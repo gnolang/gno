@@ -75,6 +75,8 @@ type ForeignNode struct {
 	blockCounter *foreignBlockCounter
 	// icons is the <gno-icon> budget, shared with nested renders the same way.
 	icons *iconBudget
+	// references is the reference-link budget, shared the same way.
+	references *referenceBudget
 	// GnoCtx is the render context (GnoURL, chain id, …) captured at
 	// parse time. The renderer rebuilds the inner instance's
 	// parser.Context from it so links inside the sandbox get the same
@@ -225,6 +227,7 @@ func (*foreignParser) Open(parent ast.Node, reader text.Reader, pc parser.Contex
 		DepthAtParse: depthBefore + 1,
 		blockCounter: counter,
 		icons:        getIconBudget(pc),
+		references:   getReferenceBudget(pc),
 		GnoCtx:       getGnoContext(pc),
 	}
 	// parser.NoChildren — load-bearing opacity invariant: the body must
@@ -382,6 +385,7 @@ func (r *foreignRendererHTML) renderForeign(w util.BufWriter, _ []byte, node ast
 	innerCtx := NewGnoParserContext(n.GnoCtx)
 	innerCtx.Set(gnoForeignBlockKey, n.blockCounter)
 	innerCtx.Set(iconBudgetKey, n.icons)
+	innerCtx.Set(referenceBudgetKey, n.references)
 	// Flag the inner context as a foreign/untrusted origin so links
 	// inside the sandbox render as user-generated content (rel="ugc",
 	// no first-party tx/internal trust icons) and cannot borrow the

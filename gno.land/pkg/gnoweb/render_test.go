@@ -382,6 +382,65 @@ func TestRenderDocumentation_OverSizeCapServesEscapedPlainText(t *testing.T) {
 	assert.Contains(t, out, "too large to render", "a notice explains why the page is unstyled")
 }
 
+// reflinkFlood returns n references `[x][r]` to one definition whose
+// destination is dest: unbounded, it renders n copies of dest.
+func reflinkFlood(n int, dest string) string {
+	return "[r]: " + dest + "\n\n" + strings.Repeat("[x][r]\n", n)
+}
+
+// floodDest is a 10 KB destination, so 2,000 references to it would render
+// 20 MB of links from a 24 KB source.
+var floodDest = "https://example.com/" + strings.Repeat("a", 10_000)
+
+// floodLinks is how many references to floodDest fit in one Convert.
+var floodLinks = md.MaxReferenceBytesPerConvert / len(floodDest)
+
+// renderRealm renders src as a realm page and returns the HTML.
+func renderRealm(t *testing.T, src string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	_, err := newTestRenderer().RenderRealm(&buf, &weburl.GnoURL{Path: "/r/mock/path"}, []byte(src), RealmRenderContext{})
+	require.NoError(t, err)
+	return buf.String()
+}
+
+func TestRenderRealm_ReferenceFloodIsBounded(t *testing.T) {
+	out := renderRealm(t, reflinkFlood(2_000, floodDest))
+	assert.Equal(t, floodLinks, strings.Count(out, floodDest))
+	assert.Contains(t, out, "[x][r]", "a reference past the budget stays text")
+}
+
+func TestRenderRealm_ForeignBlocksShareReferenceBudget(t *testing.T) {
+	block := "<gno-foreign>\n" + reflinkFlood(200, floodDest) + "</gno-foreign>\n\n"
+	assert.Equal(t, floodLinks, strings.Count(renderRealm(t, strings.Repeat(block, 3)), floodDest))
+}
+
+func TestRenderRealm_ForeignBlockFindsPageBudgetSpent(t *testing.T) {
+	src := reflinkFlood(2_000, floodDest) + "\n<gno-foreign>\n" + reflinkFlood(200, floodDest) + "</gno-foreign>\n"
+	assert.Equal(t, floodLinks, strings.Count(renderRealm(t, src), floodDest))
+}
+
+// A reference costing exactly what is left still renders.
+func TestRenderRealm_ReferenceBudgetSpentExactly(t *testing.T) {
+	dest := "/" + strings.Repeat("a", 1_023)
+	require.Zero(t, md.MaxReferenceBytesPerConvert%len(dest))
+	out := renderRealm(t, reflinkFlood(md.MaxReferenceBytesPerConvert/len(dest)+1, dest))
+	assert.Equal(t, md.MaxReferenceBytesPerConvert/len(dest), strings.Count(out, `"`+dest+`"`))
+}
+
+func TestRenderRealm_ReferenceTitlesCountAgainstBudget(t *testing.T) {
+	title := strings.Repeat("t", 10_000)
+	src := "[r]: /a \"" + title + "\"\n\n" + strings.Repeat("![x][r]\n", 2_000)
+	assert.Equal(t, md.MaxReferenceBytesPerConvert/(len("/a")+len(title)), strings.Count(renderRealm(t, src), title))
+}
+
+func TestRenderDocumentation_ReferenceFloodIsBounded(t *testing.T) {
+	r := newTestRenderer()
+	var buf bytes.Buffer
+	require.NoError(t, r.RenderDocumentation(&buf, []byte(reflinkFlood(2_000, floodDest))))
+	assert.Equal(t, floodLinks, strings.Count(buf.String(), floodDest))
+}
+
 func TestRenderer_RenderSource_Gno(t *testing.T) {
 	r := newTestRenderer()
 	w := &bytes.Buffer{}
