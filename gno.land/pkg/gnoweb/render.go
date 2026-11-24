@@ -303,7 +303,8 @@ func (p *pageDocRenderer) RenderDocumentation(w io.Writer, src []byte) error {
 		return p.writePlain(w, src)
 	}
 	return p.render(w, src, func(out *cappedBuffer) error {
-		return p.documentationGM.Convert(src, out)
+		pctx := md.WithReferenceBudget(parser.NewContext())
+		return p.documentationGM.Convert(src, out, parser.WithContext(pctx))
 	})
 }
 
