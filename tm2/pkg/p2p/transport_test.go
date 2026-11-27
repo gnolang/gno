@@ -2,8 +2,11 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -587,5 +590,108 @@ func TestMultiplexTransport_Accept(t *testing.T) {
 
 		// Remove the peer
 		peers[0].Remove(p)
+	})
+}
+
+func TestMultiplexTransport_AcceptBackoff(t *testing.T) {
+	t.Parallel()
+
+	// errNoDescriptor is what Accept returns once the process has no descriptor left
+	errNoDescriptor := errors.New("too many open files")
+
+	// runLoop runs the accept loop until the test ends, over a listener whose
+	// Accept returns acceptFn(n) on its nth call, and returns the times of the
+	// first count calls
+	runLoop := func(t *testing.T, count int, acceptFn func(n int) (net.Conn, error)) []time.Time {
+		t.Helper()
+
+		var (
+			mu    sync.Mutex
+			calls []time.Time
+			done  = make(chan struct{})
+		)
+
+		transport := NewMultiplexTransport(
+			types.NodeInfo{},
+			*types.GenerateNodeKey(),
+			conn.DefaultMConnConfig(),
+			log.NewNoopLogger(),
+		)
+		transport.listener = &mockListener{
+			acceptFn: func() (net.Conn, error) {
+				mu.Lock()
+				defer mu.Unlock()
+
+				calls = append(calls, time.Now())
+				if len(calls) == count {
+					close(done)
+				}
+
+				return acceptFn(len(calls))
+			},
+		}
+
+		go transport.runAcceptLoop(transport.ctx)
+
+		t.Cleanup(func() {
+			require.NoError(t, transport.Close())
+
+			// Accept keeps failing after Close, so the loop can only leave
+			// through the context Close cancels
+			select {
+			case _, ok := <-transport.peerCh:
+				assert.False(t, ok)
+			case <-time.After(2 * time.Second):
+				t.Error("accept loop did not stop")
+			}
+		})
+
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("accept was not retried")
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		return slices.Clone(calls[:count])
+	}
+
+	t.Run("failing accept waits between attempts", func(t *testing.T) {
+		t.Parallel()
+
+		calls := runLoop(t, 11, func(int) (net.Conn, error) {
+			return nil, errNoDescriptor
+		})
+
+		// The wait doubles from 5ms and stops at 1s
+		waits := []time.Duration{5, 10, 20, 40, 80, 160, 320, 640, 1000, 1000}
+		for i, wait := range waits {
+			assert.GreaterOrEqual(t, calls[i+1].Sub(calls[i]), wait*time.Millisecond, "wait %d", i)
+		}
+		assert.Less(t, calls[10].Sub(calls[9]), 1500*time.Millisecond)
+		assert.Less(t, calls[10].Sub(calls[0]), 3800*time.Millisecond)
+	})
+
+	t.Run("accepted connection resets the wait", func(t *testing.T) {
+		t.Parallel()
+
+		// Six failures, one connection, then failures again
+		calls := runLoop(t, 9, func(n int) (net.Conn, error) {
+			if n == 7 {
+				local, remote := net.Pipe()
+				_ = remote.Close()
+
+				return local, nil
+			}
+
+			return nil, errNoDescriptor
+		})
+
+		// Six failures grow the wait to 160ms. The connection does not wait
+		// that long, and the next failure waits 5ms again rather than 320ms.
+		assert.Less(t, calls[7].Sub(calls[6]), 160*time.Millisecond)
+		assert.Less(t, calls[8].Sub(calls[7]), 50*time.Millisecond)
 	})
 }

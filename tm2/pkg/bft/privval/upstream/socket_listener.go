@@ -16,6 +16,7 @@ package upstream
 // Same trade-off CometBFT makes.
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -23,6 +24,10 @@ import (
 
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
 )
+
+// errConnRejected marks an Accept error for a connection the listener took and
+// then refused, so the endpoint can tell it from a failure of the listener.
+var errConnRejected = errors.New("upstream.TCPListener: connection rejected")
 
 // ---- TCP Listener -----------------------------------------------------------
 
@@ -105,7 +110,7 @@ func (ln *TCPListener) Accept() (net.Conn, error) {
 	sconn, err := MakeSecretConnection(timeoutConn, ln.secretConnKey)
 	if err != nil {
 		_ = timeoutConn.Close()
-		return nil, fmt.Errorf("upstream.TCPListener: SecretConnection handshake: %w", err)
+		return nil, fmt.Errorf("%w: SecretConnection handshake: %w", errConnRejected, err)
 	}
 
 	// MakeSecretConnection returns crypto.PubKey (interface); guarantee
@@ -115,7 +120,7 @@ func (ln *TCPListener) Accept() (net.Conn, error) {
 	remEd25519, ok := sconn.RemotePubKey().(ed25519.PubKeyEd25519)
 	if !ok {
 		_ = sconn.Close()
-		return nil, fmt.Errorf("upstream.TCPListener: remote pubkey is %T, expected ed25519", sconn.RemotePubKey())
+		return nil, fmt.Errorf("%w: remote pubkey is %T, expected ed25519", errConnRejected, sconn.RemotePubKey())
 	}
 	if err := checkAuthorizedKey(remEd25519, ln.authorizedKeys); err != nil {
 		_ = sconn.Close()
@@ -228,5 +233,5 @@ func checkAuthorizedKey(remotePubKey ed25519.PubKeyEd25519, authorizedKeys []ed2
 	}) {
 		return nil
 	}
-	return fmt.Errorf("upstream.TCPListener: remote pubkey %s not in allowlist", remotePubKey)
+	return fmt.Errorf("%w: remote pubkey %s not in allowlist", errConnRejected, remotePubKey)
 }
