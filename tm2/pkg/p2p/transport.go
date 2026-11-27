@@ -1,11 +1,13 @@
 package p2p
 
 import (
+	"container/list"
 	"context"
 	goerrors "errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"sync"
 	"time"
@@ -20,6 +22,20 @@ import (
 
 // defaultHandshakeTimeout is the timeout for the STS handshaking protocol
 const defaultHandshakeTimeout = 3 * time.Second
+
+// Inbound connections in their handshake are bounded to a quarter of the
+// descriptor limit, within these figures; once full, a new connection evicts
+// the oldest one still in its handshake.
+const (
+	minInboundHandshakes = 64
+	maxInboundHandshakes = 1024
+)
+
+// maxInboundHandshakesPerIP bounds those from one source, an IPv4 address or
+// IPv6 /64, so one address cannot take every slot; a holder of a shorter IPv6
+// prefix spans many sources. It applies where the switch keeps one peer per
+// IP, its default, leaving room for reconnects.
+const maxInboundHandshakesPerIP = 4
 
 var (
 	errTransportClosed        = errors.New("transport is closed")
@@ -66,6 +82,28 @@ type MultiplexTransport struct {
 	// peer currently. All relevant configuration should be refactored into options
 	// with sane defaults.
 	mConfig conn.MConnConfig
+
+	// allowDuplicateIP lifts the per-source bound on inbound handshakes, for a
+	// switch admitting several peers from one IP
+	allowDuplicateIP bool
+
+	// handshakeBound bounds the inbound connections held before the switch
+	// takes them, one more waiting in peerCh
+	handshakeBound int
+
+	// handshakeEnd, nil outside tests, runs between the end of an inbound
+	// handshake and its slot leaving eviction's reach
+	handshakeEnd func(*handshakeSlots, *inboundSlot)
+}
+
+// TransportOption is an optional parameter of the multiplex transport
+type TransportOption func(*MultiplexTransport)
+
+// WithTransportAllowDuplicateIP lifts the per-source bound on inbound handshakes.
+// Pass the value given to the switch's WithAllowDuplicateIP: a switch keeping
+// several peers from one IP needs their handshakes to run at once.
+func WithTransportAllowDuplicateIP(allow bool) TransportOption {
+	return func(mt *MultiplexTransport) { mt.allowDuplicateIP = allow }
 }
 
 // NewMultiplexTransport returns a tcp connected multiplexed peer.
@@ -74,9 +112,10 @@ func NewMultiplexTransport(
 	nodeKey types.NodeKey,
 	mConfig conn.MConnConfig,
 	logger *slog.Logger,
+	opts ...TransportOption,
 ) *MultiplexTransport {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &MultiplexTransport{
+	mt := &MultiplexTransport{
 		ctx:           ctx,
 		cancelFn:      cancel,
 		peerCh:        make(chan peerInfo, 1),
@@ -85,7 +124,15 @@ func NewMultiplexTransport(
 		nodeKey:       nodeKey,
 		logger:        logger,
 		connUpgradeFn: conn.MakeSecretConnection,
+
+		handshakeBound: inboundHandshakeBound(softNoFileLimit()),
 	}
+
+	for _, opt := range opts {
+		opt(mt)
+	}
+
+	return mt
 }
 
 // NetAddress returns the transport's listen address (for p2p connections)
@@ -188,6 +235,11 @@ func (mt *MultiplexTransport) runAcceptLoop(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // cancel sub-connection process
 
+	slots := handshakeSlots{max: mt.handshakeBound, perIP: make(map[string]int)}
+	if !mt.allowDuplicateIP {
+		slots.maxPerIP = maxInboundHandshakesPerIP
+	}
+
 	// Accept fails on every call once the process has no descriptor left,
 	// so a failed Accept waits before the next attempt rather than spin.
 	var acceptDelay time.Duration
@@ -215,11 +267,23 @@ func (mt *MultiplexTransport) runAcceptLoop(ctx context.Context) {
 			continue
 		}
 
+		// A connection refused a slot is closed before any read or write
+		slot := slots.acquire(c)
+		if slot == nil {
+			mt.logger.Debug("inbound handshakes at their limit, closing connection", "remote", c.RemoteAddr())
+			_ = c.Close()
+
+			continue
+		}
+
 		// Process the new connection asynchronously
 		wg.Add(1)
 
 		go func(c net.Conn) {
-			defer wg.Done()
+			defer func() {
+				slots.release(slot)
+				wg.Done()
+			}()
 
 			info, err := mt.processConn(c, "")
 			if err != nil {
@@ -234,6 +298,17 @@ func (mt *MultiplexTransport) runAcceptLoop(ctx context.Context) {
 				return
 			}
 
+			if mt.handshakeEnd != nil {
+				mt.handshakeEnd(&slots, slot)
+			}
+
+			// Evicted as its handshake ended: the connection is closed already
+			if !slots.handshakeDone(slot) {
+				mt.activeConns.Delete(c.RemoteAddr().String())
+
+				return
+			}
+
 			select {
 			case mt.peerCh <- info:
 			case <-ctx.Done():
@@ -242,6 +317,119 @@ func (mt *MultiplexTransport) runAcceptLoop(ctx context.Context) {
 			}
 		}(c)
 	}
+}
+
+// inboundHandshakeBound returns the bound on inbound handshakes for a soft
+// descriptor limit, which ok reports readable
+func inboundHandshakeBound(limit uint64, ok bool) int {
+	if !ok || limit >= math.MaxInt64 { // unreadable, or no limit
+		return minInboundHandshakes
+	}
+
+	return int(min(max(limit/4, minInboundHandshakes), maxInboundHandshakes))
+}
+
+// handshakeSlots holds the inbound connections from accept until their peer
+// enters peerCh: their count in all and per source, and, oldest first, the
+// ones still in their handshake, which a new connection may evict
+type handshakeSlots struct {
+	mu       sync.Mutex
+	max      int
+	total    int
+	perIP    map[string]int
+	maxPerIP int       // 0 for no per-source bound
+	pending  list.List // *inboundSlot in their handshake, oldest first
+}
+
+// inboundSlot is the slot one inbound connection holds
+type inboundSlot struct {
+	conn    net.Conn
+	ip      string
+	pending *list.Element // nil once the handshake is over
+	freed   bool
+}
+
+// acquire takes a slot for c, or returns nil where c's source is at its bound.
+// With every slot taken, it closes the oldest connection still in its
+// handshake and takes that one's slot, or returns nil where none is left.
+func (s *handshakeSlots) acquire(c net.Conn) *inboundSlot {
+	ip := remoteSource(c)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.maxPerIP > 0 && s.perIP[ip] >= s.maxPerIP {
+		return nil
+	}
+
+	if s.total >= s.max {
+		oldest := s.pending.Front()
+		if oldest == nil {
+			return nil
+		}
+
+		s.evictLocked(oldest.Value.(*inboundSlot))
+	}
+
+	slot := &inboundSlot{conn: c, ip: ip}
+	slot.pending = s.pending.PushBack(slot)
+	s.total++
+	s.perIP[ip]++
+
+	return slot
+}
+
+// handshakeDone puts the slot out of eviction's reach, and reports whether
+// the slot is still held, false where eviction closed the connection first
+func (s *handshakeSlots) handshakeDone(slot *inboundSlot) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if slot.pending != nil {
+		s.pending.Remove(slot.pending)
+		slot.pending = nil
+	}
+
+	return !slot.freed
+}
+
+// release frees the slot, unless eviction already did
+func (s *handshakeSlots) release(slot *inboundSlot) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !slot.freed {
+		s.freeLocked(slot)
+	}
+}
+
+// evictLocked frees slot and closes its connection, which ends its handshake
+func (s *handshakeSlots) evictLocked(slot *inboundSlot) {
+	s.freeLocked(slot)
+	_ = slot.conn.Close()
+}
+
+func (s *handshakeSlots) freeLocked(slot *inboundSlot) {
+	if slot.pending != nil {
+		s.pending.Remove(slot.pending)
+		slot.pending = nil
+	}
+
+	slot.freed = true
+	s.total--
+	if s.perIP[slot.ip]--; s.perIP[slot.ip] == 0 {
+		delete(s.perIP, slot.ip)
+	}
+}
+
+// remoteSource returns the source a connection comes from, an IPv4 address
+// or an IPv6 /64, or its whole remote address where that is not TCP
+func remoteSource(c net.Conn) string {
+	if tcp, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+		return ipSource(tcp.IP)
+	}
+
+	return c.RemoteAddr().String()
 }
 
 // processConn handles the raw connection by upgrading it and verifying it
