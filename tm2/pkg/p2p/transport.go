@@ -188,12 +188,17 @@ func (mt *MultiplexTransport) runAcceptLoop(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // cancel sub-connection process
 
+	// Accept fails on every call once the process has no descriptor left,
+	// so a failed Accept waits before the next attempt rather than spin.
+	var acceptDelay time.Duration
+
 	for {
 		// Accept an incoming peer connection
 		c, err := mt.listener.Accept()
 
 		switch {
 		case err == nil: // ok
+			acceptDelay = 0
 		case goerrors.Is(err, net.ErrClosed):
 			// Listener has been closed, this is not recoverable.
 			mt.logger.Info("listener has been closed")
@@ -201,6 +206,12 @@ func (mt *MultiplexTransport) runAcceptLoop(ctx context.Context) {
 		default:
 			// An error occurred during accept, report and continue
 			mt.logger.Warn("accept p2p connection error", "err", err)
+			acceptDelay = min(max(2*acceptDelay, 5*time.Millisecond), time.Second)
+			select {
+			case <-time.After(acceptDelay):
+			case <-ctx.Done():
+				return
+			}
 			continue
 		}
 
