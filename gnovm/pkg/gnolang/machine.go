@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -577,26 +578,28 @@ func (m *Machine) Stacktrace() (stacktrace Stacktrace) {
 		return
 	}
 
-	calls := make([]StacktraceCall, 0, len(m.Frames))
-	for i := len(m.Frames) - 1; i >= 0; i-- {
-		fr := &m.Frames[i]
-		if fr.IsCall() && fr.Func.Name != "panic" {
-			calls = append(calls, StacktraceCall{
-				CallExpr: fr.Source.(*CallExpr),
-				IsDefer:  fr.IsDefer,
-				FuncLoc:  fr.Func.GetSource(m.Store).GetLocation(),
-				FuncName: stacktraceFuncName(fr),
-			})
+	// Past maxStacktraceSize calls only the outermost and innermost halves are
+	// kept. Each kept call is found by a binary search on numTraceCalls.
+	const halfMax = maxStacktraceSize / 2
+	total := m.numTraceCalls()
+	listed := min(total, maxStacktraceSize)
+	stacktrace.NumFramesElided = total - listed
+	calls := make([]StacktraceCall, 0, listed)
+	for k := range listed {
+		n := listed - k
+		if k < halfMax {
+			n = total - k
 		}
-	}
-
-	// if the stacktrace is too long, we trim it down to maxStacktraceSize
-	if len(calls) > maxStacktraceSize {
-		const halfMax = maxStacktraceSize / 2
-
-		stacktrace.NumFramesElided = len(calls) - maxStacktraceSize
-		calls = append(calls[:halfMax], calls[len(calls)-halfMax:]...)
-		calls = calls[:len(calls):len(calls)] // makes remaining part of "calls" GC'able
+		i := sort.Search(len(m.Frames), func(j int) bool {
+			return m.Frames[j].numTraceCalls >= n
+		})
+		fr := &m.Frames[i]
+		calls = append(calls, StacktraceCall{
+			CallExpr: fr.Source.(*CallExpr),
+			IsDefer:  fr.IsDefer,
+			FuncLoc:  fr.Func.GetSource(m.Store).GetLocation(),
+			FuncName: stacktraceFuncName(fr),
+		})
 	}
 
 	stacktrace.Calls = calls
@@ -2584,11 +2587,21 @@ func (m *Machine) PushFrameBasic(s Stmt) {
 		NumExprs:  len(m.Exprs),
 		NumStmts:  len(m.Stmts),
 		NumBlocks: len(m.Blocks),
+
+		numTraceCalls: m.numTraceCalls(),
 	}
 	if debug {
 		m.Printf("+F %#v\n", fr)
 	}
 	m.Frames = append(m.Frames, fr)
+}
+
+// numTraceCalls returns how many frames on the stack a stacktrace lists.
+func (m *Machine) numTraceCalls() int {
+	if len(m.Frames) == 0 {
+		return 0
+	}
+	return m.Frames[len(m.Frames)-1].numTraceCalls
 }
 
 // TODO: track breaks/panics/returns on frame and
@@ -2622,6 +2635,11 @@ func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, is
 		Defers:        nil,
 		IsDefer:       isDefer,
 		LastException: m.Exception,
+
+		numTraceCalls: m.numTraceCalls(),
+	}
+	if fv.Name != "panic" {
+		fr.numTraceCalls++
 	}
 	if debug {
 		if m.Package == nil {
