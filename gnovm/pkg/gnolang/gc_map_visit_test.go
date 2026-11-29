@@ -11,7 +11,7 @@ import (
 func gcTestMap(n int, mk func(i int) (k, v TypedValue)) *MapValue {
 	mv := &MapValue{List: &MapList{}}
 	mv.vmap = make(map[MapKey]*MapListItem, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		k, v := mk(i)
 		item := &MapListItem{Key: k, Value: v}
 		if mv.List.Head == nil {
