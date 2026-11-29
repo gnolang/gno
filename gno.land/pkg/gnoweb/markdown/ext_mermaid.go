@@ -29,6 +29,10 @@ type mermaidNode struct {
 	// width is the width attribute of a <gno-mermaid> block: "", "fit" or
 	// "full".
 	width string
+	// title is the title attribute of a <gno-mermaid> block, its character
+	// references and backslash escapes resolved, as in a gno-details
+	// summary.
+	title string
 	// bad marks a <gno-mermaid> opener with another attribute or value.
 	bad bool
 	// stray marks a tag line that opens no block: a self-closing opener or a
@@ -115,7 +119,7 @@ func renderMermaid(w util.BufWriter, _ []byte, node ast.Node, entering bool) (as
 		return ast.WalkContinue, nil // show the code
 	}
 	b.tries++
-	svg, width, err := mermaid.Render(n.src)
+	svg, width, err := mermaid.Render(n.src, n.title)
 	if err != nil {
 		return ast.WalkContinue, nil
 	}
@@ -154,22 +158,28 @@ var (
 )
 
 // parseMermaidOpenTag reports whether a trimmed line is a <gno-mermaid>
-// opener, and returns its width. valid is false for another attribute, a
-// width other than fit or full, or a repeated one: the block still takes its
-// body, which shows as code, rather than drawing what it was not asked to.
-func parseMermaidOpenTag(line []byte) (tag, valid bool, width string) {
+// opener, and returns its width and title. valid is false for another
+// attribute, a width other than fit or full, or a repeated attribute: the
+// block still takes its body, which shows as code, rather than drawing what
+// it was not asked to.
+func parseMermaidOpenTag(line []byte) (tag, valid bool, width, title string) {
 	valid = true
+	hasTitle := false
 	size, selfClosing := scanGnoTag(line, mermaidOpenPrefix, len(line), func(key, val []byte) {
-		if v := string(val); bytes.EqualFold(key, []byte("width")) && width == "" && (v == "fit" || v == "full") {
+		switch v := string(val); {
+		case bytes.EqualFold(key, []byte("width")) && width == "" && (v == "fit" || v == "full"):
 			width = v
-		} else {
+		case bytes.EqualFold(key, []byte("title")) && !hasTitle:
+			hasTitle = true
+			title = string(util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(val))))
+		default:
 			valid = false
 		}
 	})
 	if size == 0 || size < len(line) || selfClosing {
-		return false, false, ""
+		return false, false, "", ""
 	}
-	return true, valid, width
+	return true, valid, width, title
 }
 
 // isMermaidClose reports whether a trimmed line is a </gno-mermaid> tag,
@@ -210,11 +220,11 @@ func (mermaidParser) Open(_ ast.Node, reader text.Reader, _ parser.Context) (ast
 		return nil, parser.NoChildren
 	}
 	reader.AdvanceToEOL()
-	tag, valid, width := parseMermaidOpenTag(line)
+	tag, valid, width, title := parseMermaidOpenTag(line)
 	if !tag {
 		return &mermaidNode{stray: true}, parser.NoChildren
 	}
-	n := &mermaidNode{width: width, bad: !valid}
+	n := &mermaidNode{width: width, title: title, bad: !valid}
 	n.AppendChild(n, ast.NewCodeBlock())
 	return n, parser.NoChildren
 }

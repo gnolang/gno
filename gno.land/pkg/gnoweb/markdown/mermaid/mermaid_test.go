@@ -32,7 +32,7 @@ func TestGolden(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			in, err := os.ReadFile(src)
 			require.NoError(t, err)
-			out, _, err := Render(string(in))
+			out, _, err := Render(string(in), "")
 			require.NoError(t, err)
 			checkSVG(t, out)
 			golden := strings.TrimSuffix(src, ".mmd") + ".svg"
@@ -55,7 +55,7 @@ func TestTabs(t *testing.T) {
 		"xychart-beta\nx-axis\t[a]\nbar\t[1]",
 		"timeline\n2020 :\ta\nsection\tS\n2021 : b",
 	} {
-		_, _, err := Render(src)
+		_, _, err := Render(src, "")
 		assert.NoError(t, err, src)
 	}
 }
@@ -66,7 +66,7 @@ func renderErrors(t *testing.T, cases map[string][2]string) {
 	t.Helper()
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			out, _, err := Render(c[0])
+			out, _, err := Render(c[0], "")
 			var e *Error
 			require.True(t, errors.As(err, &e), "got %v", err)
 			assert.Contains(t, e.Error(), c[1])
@@ -82,91 +82,39 @@ func TestRenderErrors(t *testing.T) {
 		"unknown type":       {"graphviz\n  a -> b", `unsupported diagram type "graphviz"`},
 		"too long":           {"pie\n" + strings.Repeat(" ", MaxSourceLen), "longer than"},
 		"invalid utf-8":      {"pie\n\"a\xff\" : 1", "UTF-8"},
-		"unclosed front":     {"---\ntitle: x\npie", "frontmatter"},
+		"frontmatter":        {"---\ntitle: x\n---\npie", `unsupported diagram type "---"`},
 		"unclosed directive": {"%%{init: {\n\"theme\": \"dark\"\npie\n\"a\" : 1", "directive"},
 	})
 }
 
 func TestScan(t *testing.T) {
-	var m meta
-	lines, err := scan("\n---\ntitle: \"From front\"\nconfig:\n  title: nested\n---\n%%{init: {\n  \"theme\": \"dark\"\n}}%%\npie\n  %% a comment\n\t\"50%% off\" : 1\naccDescr { Our share }\n", &m)
+	lines, err := scan("\n%%{init: {\n  \"theme\": \"dark\"\n}}%%\npie\n  %% a comment\n\t\"50%% off\" : 1\naccDescr { Our share }\n")
 	require.NoError(t, err)
-	assert.Equal(t, "From front", m.title, "a title nested under config is not the diagram's")
-	assert.Equal(t, []line{{n: 10, text: "pie"}, {n: 12, indent: 1, text: `"50%% off" : 1`}, {n: 13, text: "accDescr { Our share }"}}, lines,
+	assert.Equal(t, []line{{n: 5, text: "pie"}, {n: 7, indent: 1, text: `"50%% off" : 1`}, {n: 8, text: "accDescr { Our share }"}}, lines,
 		"only whole-line comments are dropped, as Mermaid does")
+	var m meta
 	body, err := accessibility(lines[1:], &m)
 	require.NoError(t, err)
 	assert.Equal(t, "Our share", m.accDescr)
 	assert.Equal(t, lines[1:2], body)
 }
 
-func TestFrontmatterTitle(t *testing.T) {
-	// The title is a YAML scalar on one line.
-	for value, want := range map[string]string{
-		`My chart # draft`:    "My chart",
-		`C# notes`:            "C# notes",
-		`'It''s'`:             "It's",
-		`"a \"b\" \\ \u00e9"`: `a "b" \ é`,
-		`"'kept'"  # quoted`:  "'kept'",
-		`# only a comment`:    "",
-		`2026`:                "2026",
-		`-5`:                  "-5",
-		``:                    "",
-		// As Mermaid draws them: js-yaml 4.3's JSON schema reads the value,
-		// and a truthy one is drawn as JavaScript writes it (checked against
-		// js-yaml 4.3.2).
-		`3.14`:                   "3.14",
-		`-3.14`:                  "-3.14",
-		`2024.1`:                 "2024.1",
-		`1e-7`:                   "1e-7",
-		`-.5`:                    "-.5", // a string to js-yaml
-		`1_000`:                  "1_000",
-		`~`:                      "",
-		`null`:                   "",
-		`false`:                  "",
-		`0`:                      "",
-		`-0`:                     "",
-		`.nan`:                   "",
-		`TRUE`:                   "true",
-		`1.50`:                   "1.5",
-		`1.0`:                    "1",
-		`.5`:                     "0.5",
-		`+5`:                     "5",
-		`007`:                    "7",
-		`1e3`:                    "1000",
-		`0x10`:                   "16",
-		`-0x10`:                  "-16",
-		`0b101`:                  "5",
-		`0o17`:                   "15",
-		`.inf`:                   "Infinity",
-		`-.inf`:                  "-Infinity",
-		`0.0000001`:              "1e-7",
-		`1000000000000000000000`: "1e+21",
-		`12345678901234567890`:   "12345678901234567000",
-	} {
-		var m meta
-		_, err := scan("---\ntitle: "+value+"\n---\npie", &m)
-		require.NoError(t, err, value)
-		assert.Equal(t, want, m.title, value)
-	}
-	var m meta
-	_, err := scan("---\nTitle: x\n---\npie", &m)
+func TestRenderTitle(t *testing.T) {
+	// The title Render is given is drawn as given, above any type, kanban
+	// included, which has no title statement.
+	out, _, err := Render("kanban\n  c\n    a", "'Q' #59; <b>")
 	require.NoError(t, err)
-	assert.Empty(t, m.title, "YAML keys are case-sensitive")
+	assert.Contains(t, string(out), ">&#39;Q&#39; #59; &lt;b&gt;<")
 
-	for _, value := range []string{
-		">", "|-", "'unclosed", `"unclosed`, `"x" y`, `'x'#c`, `"\q"`, `"\ud800"`,
-		"[a, b]", "&anchor x", "*alias", "- x", "Time: 10:30", "a\n  continued", "\n  next line",
-	} {
-		_, err := scan("---\ntitle: "+value+"\n---\npie", &meta{})
-		var e *Error
-		assert.True(t, errors.As(err, &e), "%q: got %v", value, err)
-	}
-
-	// Render draws the title as YAML reads it, without unquoting it again.
-	out, _, err := Render("---\ntitle: \"'Q' #59;\"\n---\npie\n\"a\" : 1")
+	// A title statement replaces it.
+	out, _, err = Render("pie title From the source\n\"a\" : 1", "Given")
 	require.NoError(t, err)
-	assert.Contains(t, string(out), ">&#39;Q&#39; #59;<")
+	assert.Contains(t, string(out), ">From the source<")
+	assert.NotContains(t, string(out), "Given")
+
+	// It counts toward MaxSourceLen.
+	_, _, err = Render("pie\n\"a\" : 1", strings.Repeat("x", MaxSourceLen))
+	assert.ErrorContains(t, err, "longer than")
 }
 
 // toLines makes the lines of a diagram's body, numbered from 1.
@@ -372,13 +320,13 @@ func TestParseNumber(t *testing.T) {
 	}
 }
 
-// FuzzRender checks that any source either fails with an *Error or draws an
-// SVG made only of what svgWriter writes, within MaxOutputLen.
+// FuzzRender checks that any source and title either fail with an *Error or
+// draw an SVG made only of what svgWriter writes, within MaxOutputLen.
 func FuzzRender(f *testing.F) {
 	sources, _ := filepath.Glob("testdata/*.mmd")
 	for _, src := range sources {
 		in, _ := os.ReadFile(src)
-		f.Add(string(in))
+		f.Add(string(in), "")
 	}
 	for _, seed := range []string{
 		"pie\n\"<x>\" : 1",
@@ -388,10 +336,11 @@ func FuzzRender(f *testing.F) {
 		"xychart-beta\nx-axis \"t [s]\" [a, b]\ny-axis 0 --> 5\nbar [-1, 9, 3]",
 		"kanban\nc\n  a[\"q\"]@{ label: x, priority: 'Very Low' }",
 	} {
-		f.Add(seed)
+		f.Add(seed, "")
 	}
-	f.Fuzz(func(t *testing.T, src string) {
-		out, _, err := Render(src)
+	f.Add("pie\n\"a\" : 1", "</text><script>x</script>")
+	f.Fuzz(func(t *testing.T, src, title string) {
+		out, _, err := Render(src, title)
 		if err != nil {
 			var e *Error
 			require.True(t, errors.As(err, &e), "error %v is not an *Error", err)

@@ -1515,20 +1515,20 @@ kanban
     g2[Grant: audit of r/gov/dao]@{ priority: 'Low' }
 ±±±
 
-#### Width
+#### Width and title
 
-To choose the width, write the source in a ±<gno-mermaid>± block instead, with no code fence inside. Its ±width± attribute is ±fit± (shrunk to the container when wider, never enlarged) or ±full± (as wide as the container). Another attribute or value shows the source as code.
+To choose the width or the title, write the source in a ±<gno-mermaid>± block instead, with no code fence inside. Its ±width± attribute is ±fit± (shrunk to the container when wider, never enlarged) or ±full± (as wide as the container). Its ±title± attribute is drawn above the diagram, kanban boards included; a title statement in the source replaces it. Another attribute or value shows the source as code.
 
 ±±±markdown
-<gno-mermaid width="fit">
-pie title Treasury
+<gno-mermaid width="fit" title="Treasury">
+pie
     "Grants" : 60
     "Operations" : 40
 </gno-mermaid>
 ±±±
 
-<gno-mermaid width="fit">
-pie title Treasury
+<gno-mermaid width="fit" title="Treasury">
+pie
     "Grants" : 60
     "Operations" : 40
 </gno-mermaid>

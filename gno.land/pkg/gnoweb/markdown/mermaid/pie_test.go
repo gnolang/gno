@@ -26,7 +26,7 @@ func TestPieErrors(t *testing.T) {
 func TestPieWhole(t *testing.T) {
 	// A single slice is a full circle: an arc cannot start and end at the
 	// same point. A zero slice draws nothing but keeps its legend row.
-	out, _, err := Render("pie\n\"all\" : 3\n\"none\" : 0")
+	out, _, err := Render("pie\n\"all\" : 3\n\"none\" : 0", "")
 	require.NoError(t, err)
 	s := string(out)
 	assert.Contains(t, s, `<circle class="gno-mermaid__slice gno-mermaid__c0"`)
@@ -39,7 +39,7 @@ func TestPieWhole(t *testing.T) {
 func TestPieNearlyWhole(t *testing.T) {
 	// A slice a hair short of a full turn would start and end at the same
 	// rounded point, which SVG does not draw: it goes through its middle.
-	out, _, err := Render("pie\n\"big\" : 999999\n\"small\" : 1")
+	out, _, err := Render("pie\n\"big\" : 999999\n\"small\" : 1", "")
 	require.NoError(t, err)
 	big := regexp.MustCompile(`d="M126 126L126 16A110 110 0 0 1 ([\d.]+ [\d.]+)A110 110 0 0 1 126 16Z"`)
 	m := big.FindSubmatch(out)
@@ -76,7 +76,7 @@ func TestPieLegend(t *testing.T) {
 func TestPieTitleComment(t *testing.T) {
 	// As in Mermaid's pie grammar, %% ends a title and starts a comment.
 	for _, src := range []string{"pie title Votes %% draft\n\"a\" : 1", "pie\ntitle Votes %%draft\n\"a\" : 1"} {
-		out, _, err := Render(src)
+		out, _, err := Render(src, "")
 		require.NoError(t, err, src)
 		assert.Contains(t, string(out), ">Votes<", src)
 		assert.NotContains(t, string(out), "draft", src)

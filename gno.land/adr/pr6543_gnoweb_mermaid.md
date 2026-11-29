@@ -42,17 +42,14 @@ Mermaid, chosen for what realms show:
 | `timeline` | `title`, `section`, periods with events on their line or on continuation lines; a colon followed by a space separates events |
 | `kanban` | columns and cards by indentation, `id[label]` or a bare label, the `label`, `ticket`, `assigned` and `priority` metadata |
 
-Every type also takes `accTitle`, `accDescr`, `%%` comment lines, a YAML
-frontmatter (its `title` is drawn as Mermaid draws it: read with js-yaml
-4.3's JSON schema, then written as JavaScript writes it when truthy, so
-`1.50` draws `1.5`, `0x10` draws `16`, and `false`, `0` or `null` draw no
-title; a block scalar, a collection or an unclosed quote is refused) and
+Every type also takes `accTitle`, `accDescr`, `%%` comment lines and
 entity codes (`#59;`, `#quot;`, any HTML entity name; a code for HTML
 white space, `#10;` or `#NewLine;`, draws as a space, as the browser shows
 Mermaid's, and one for another control character stays as written). Keywords ignore ASCII case, as in Mermaid. `%%{init}%%`
-directives and the frontmatter's configuration are ignored, since gnoweb's
-theme decides the colors, and so are kanban metadata keys outside the four
-above.
+directives are ignored, since gnoweb's theme decides the colors, and so are
+kanban metadata keys outside the four above. A YAML frontmatter is not
+read: a source that starts with one shows as code. A title goes in the
+source's `title` statement or in the `title` attribute of `<gno-mermaid>`.
 
 Anything else (another diagram type, a statement outside the table, a
 malformed line, a node shape or icon, a `()` in the sender or receiver of
@@ -77,18 +74,21 @@ block takes the same source as its body and options as attributes, the
 way gnoweb's other blocks do (`<gno-details summary="…">`,
 `<gno-columns>`), with no fence inside:
 
-    <gno-mermaid width="full">
-    pie title Votes
+    <gno-mermaid width="full" title="Votes">
+    pie
         "Yes" : 42
     </gno-mermaid>
 
-Its one attribute, `width`, is `fit` (shrunk to the container when wider,
-never enlarged, as Mermaid draws by default) or `full` (the container's
-width); without it the diagram keeps its natural size and scrolls when
-wider, so its text stays the size of the page's. The body is read verbatim
-up to a `</gno-mermaid>` line, like a fence. Another attribute or value,
-or a block its container or the document ends before the close tag, shows
-the body as code, so a mistake shows the source rather than a guess. A tag line that opens no block (a self-closing
+It takes two attributes. `width` is `fit` (shrunk to the container when
+wider, never enlarged, as Mermaid draws by default) or `full` (the
+container's width); without it the diagram keeps its natural size and
+scrolls when wider, so its text stays the size of the page's. `title` is
+drawn above the diagram, for any type, kanban included, which has no title
+statement; its character references and backslash escapes are resolved, as
+in a `<gno-details>` summary, and a title statement in the source replaces
+it. The body is read verbatim up to a `</gno-mermaid>` line, like a fence.
+Another attribute or value, a repeated attribute, or a block its container
+or the document ends before the close tag, shows the body as code, so a mistake shows the source rather than a guess. A tag line that opens no block (a self-closing
 `<gno-mermaid/>`, a close tag with no block to end) renders as a comment,
 as a stray `<gno-details>` tag does, rather than as an HTML block hiding
 the lines up to the next blank one. In a `<gno-columns>` column, a diagram
@@ -191,6 +191,11 @@ bounds of its own.
   one sets no limit on its layout work; and all but one write inline styles
   the CSP drops. Vendoring one would mean owning tens of thousands of
   unproven lines.
+- **Mermaid's YAML frontmatter for the title.** Mermaid reads it with
+  js-yaml, which draws `0x10` as `16` and `false` as no title: drawing it
+  as Mermaid does takes a YAML reader of its own, for one key, in a syntax
+  unlike the other gno-* blocks. The `title` attribute does the same job
+  the way `<gno-details>` takes its summary.
 - **Rendering as an image** (`<img src="data:image/svg+xml…">`). It would
   contain any SVG a third-party renderer writes, but loses the theme, text
   selection and the page font. Writing the SVG ourselves makes the

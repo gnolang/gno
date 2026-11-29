@@ -82,7 +82,7 @@ func TestSplitTitle(t *testing.T) {
 func TestXYChartWideXTitle(t *testing.T) {
 	// The x-axis title, centered under the plot, fits the drawing.
 	const title = "A very long x axis title that is much wider than the plot"
-	out, width, err := Render("xychart-beta\nx-axis \"" + title + "\" [a]\nbar [1]")
+	out, width, err := Render("xychart-beta\nx-axis \""+title+"\" [a]\nbar [1]", "")
 	require.NoError(t, err)
 	m := regexp.MustCompile(`x="([\d.]+)" y="[\d.]+" text-anchor="middle" font-size="12">` + title).FindSubmatch(out)
 	require.NotNil(t, m, "%s", out)

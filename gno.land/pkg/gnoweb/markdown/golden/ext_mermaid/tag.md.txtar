@@ -21,6 +21,14 @@ pie
     "Yes" : 3
 </gno-mermaid>
 
+A title, for any type; a title statement in the source replaces it:
+
+<gno-mermaid title="Sprint &amp; \*grants\*" width="fit">
+kanban
+  Todo
+    a[Audit]
+</gno-mermaid>
+
 An unknown width shows the source:
 
 <gno-mermaid width="huge">
@@ -40,6 +48,11 @@ pie
 <p>As wide as its container:</p>
 <div class="gno-mermaid gno-mermaid--full"><div class="gno-mermaid__scale" data-copy-exclude><svg xmlns="http://www.w3.org/2000/svg" class="gno-mermaid__svg" width="370.11" height="252" viewBox="0 0 370.11 252" font-size="14" role="img" aria-label="Pie chart"><circle class="gno-mermaid__slice gno-mermaid__c0" cx="126" cy="126" r="110"/><rect class="gno-mermaid__fill gno-mermaid__c0" x="268" y="120" width="12" height="12" rx="2"/><text x="288" y="131">Yes 100%</text></svg><svg class="gno-mermaid__floor" width="278" height="0" aria-hidden="true"></svg></div><pre class="u-sr-only">pie
     &quot;Yes&quot; : 3
+</pre></div>
+<p>A title, for any type; a title statement in the source replaces it:</p>
+<div class="gno-mermaid gno-mermaid--fit"><div class="gno-mermaid__scale" data-copy-exclude><svg xmlns="http://www.w3.org/2000/svg" class="gno-mermaid__svg" width="252" height="151.6" viewBox="0 0 252 151.6" font-size="14" role="img" aria-label="Sprint &amp; *grants*"><text class="gno-mermaid__title" x="126" y="32" text-anchor="middle" font-size="16">Sprint &amp; *grants*</text><g transform="translate(0 32)"><rect class="gno-mermaid__box" x="16" y="16" width="220" height="87.6" rx="6"/><text class="gno-mermaid__title" x="28" y="39.3">Todo</text><text class="gno-mermaid__muted" x="224" y="38.4" text-anchor="end" font-size="12">1</text><rect class="gno-mermaid__ticket" x="28" y="52.8" width="196" height="32.8" rx="4"/><text x="36" y="74.1">Audit</text></g></svg><svg class="gno-mermaid__floor" width="189" height="0" aria-hidden="true"></svg></div><pre class="u-sr-only">kanban
+  Todo
+    a[Audit]
 </pre></div>
 <p>An unknown width shows the source:</p>
 <pre><code>pie

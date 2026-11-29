@@ -47,11 +47,13 @@ func TestMermaidFences(t *testing.T) {
 
 func TestMermaidTag(t *testing.T) {
 	const pie = "pie\n\"a\" : 1\n"
-	// The golden file ext_mermaid/tag.md covers each width and an unknown one.
+	// The golden file ext_mermaid/tag.md covers each width, a title and an
+	// unknown width.
 	for name, c := range map[string]struct{ src, want string }{
 		"tag case":      {"<GNO-MERMAID width=full>\n" + pie + "</gno-mermaid >\n", `<div class="gno-mermaid gno-mermaid--full"><div class="gno-mermaid__scale" data-copy-exclude><svg`},
 		"in a list":     {"- x\n\n  <gno-mermaid>\n  pie\n  \"a\" : 1\n  </gno-mermaid>\n", `<div class="gno-mermaid"><div class="gno-mermaid__scale" data-copy-exclude><svg`},
 		"after text":    {"Votes:\n<gno-mermaid>\n" + pie + "</gno-mermaid>\n", "<p>Votes:</p>\n<div class=\"gno-mermaid\"><div class=\"gno-mermaid__scale\" data-copy-exclude><svg"},
+		"two titles":    {"<gno-mermaid title=a title=b>\n" + pie + "</gno-mermaid>\n", "<pre><code>pie"},
 		"bad attribute": {"<gno-mermaid width=fit style=x>\n" + pie + "</gno-mermaid>\n", "<pre><code>pie"},
 		"unclosed":      {"<gno-mermaid>\n" + pie, "<pre><code>pie"},
 		"list ends":     {"- <gno-mermaid>\n  " + pie + "\nafter\n", "<pre><code>pie"},
@@ -65,6 +67,11 @@ func TestMermaidTag(t *testing.T) {
 			assert.NotContains(t, html, "gno-mermaid>", "the tags never reach the page")
 		})
 	}
+
+	// The title attribute is read as a gno-details summary is, then drawn
+	// as text.
+	html, _ := renderMermaidDoc(t, "<gno-mermaid title='a &lt;b&gt; \\& &#38;'>\n"+pie+"</gno-mermaid>\n")
+	assert.Contains(t, html, `aria-label="a &lt;b&gt; &amp; &amp;"><text class="gno-mermaid__title"`)
 }
 
 func TestMermaidStrayTag(t *testing.T) {
@@ -133,7 +140,7 @@ func TestMermaidBytesSpent(t *testing.T) {
 	for i := range 800 {
 		fmt.Fprintf(&big, "\"%d\" : 1\n", i)
 	}
-	svg, _, err := mermaid.Render(big.String())
+	svg, _, err := mermaid.Render(big.String(), "")
 	require.NoError(t, err)
 	fits := maxMermaidBytes / len(svg)
 	require.Less(t, fits+2, maxMermaidTries)
