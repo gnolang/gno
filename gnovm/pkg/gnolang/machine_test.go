@@ -406,13 +406,14 @@ func TestSecondStaticBlockPassAllocatesNoFrames(t *testing.T) {
 	// .loopvar suffix, so the second run has nothing to rename: every frame
 	// is empty, and initStaticBlocks1 must not allocate one per function,
 	// loop or block.
-	src := "package main\n\n"
+	var src strings.Builder
+	src.WriteString("package main\n\n")
 	for i := range 20 {
-		src += fmt.Sprintf("func f%d(x int) (y int) {\n\tfor i := 0; i < x; i++ {\n\t\tfunc(i int) { y += i }(i)\n\t}\n\treturn\n}\n\n", i)
+		fmt.Fprintf(&src, "func f%d(x int) (y int) {\n\tfor i := 0; i < x; i++ {\n\t\tfunc(i int) { y += i }(i)\n\t}\n\treturn\n}\n\n", i)
 	}
 	m := NewMachine("", nil)
 	defer m.Release()
-	fn, err := m.ParseFile("main.gno", src)
+	fn, err := m.ParseFile("main.gno", src.String())
 	require.NoError(t, err)
 	fset := &FileSet{Files: []*FileNode{fn}}
 	pn := NewPackageNode("main", "main", fset)
