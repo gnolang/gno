@@ -44,7 +44,7 @@ func TestNoGoGenerateSurvivesTranspile(t *testing.T) {
 
 	r := rand.New(rand.NewSource(6078))
 	accepted := 0
-	for i := 0; i < 20000; i++ {
+	for range 20000 {
 		src := wraps[r.Intn(len(wraps))](frag(r))
 		if _, found, err := gno.FindDirectiveComment(src); found || err != nil {
 			continue
