@@ -84,9 +84,5 @@ the reference 8168 machine is a possible follow-up.
   builds a graph in which about 5% of objects are small maps. It now
   reports about 12% more visits for the same work, so its ns/visit figure
   drops. Keep this in mind when recalibrating `gcVisitGasTable`.
-- **Follow-up, out of scope:** `ArrayValue`, `StructValue` and `Block`
-  traversals still skip `V == nil` slots for free. `make([]int, 1e5)` costs
-  about 7 visits. Those are contiguous scans (about 1-3 ns/slot), so the
-  gap is much smaller than for maps. It should get a per-slot slope like
-  `gcStackScanSlopeGas` in a separate PR, because it would touch every
-  block and many goldens.
+- **Follow-up, out of scope:** GC metering of other value kinds is
+  tracked separately.
