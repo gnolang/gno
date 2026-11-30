@@ -153,7 +153,7 @@ func NewHTMLRenderer(logger *slog.Logger, cfg RenderConfig, client ClientAdapter
 		),
 	))
 
-	// Doc-context renderer. parser.WithAttribute consumes the Pandoc-style
+	// Doc-context renderer. ExtDocHeadingIDs consumes the Pandoc-style
 	// `{#id}` heading suffixes emitted by gnovm/pkg/doc; ExtCodeExpand wraps
 	// fenced code blocks in collapsible <details>.
 	docFormatter := chromahtml.New(cfg.ChromaOptions...)
@@ -163,8 +163,8 @@ func NewHTMLRenderer(logger *slog.Logger, cfg RenderConfig, client ClientAdapter
 			md.ExtCodeExpand(docFormatter, cfg.ChromaStyle),
 			md.ExtEmphasis, // bound emphasis-parsing cost (yuin/goldmark#555)
 			md.ExtDocLinks,
+			md.ExtDocHeadingIDs, // not parser.WithAttribute, whose attribute step is quadratic
 		),
-		goldmark.WithParserOptions(parser.WithAttribute()),
 	}
 
 	return &HTMLRenderer{

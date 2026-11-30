@@ -6,8 +6,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	md "github.com/gnolang/gno/gno.land/pkg/gnoweb/markdown"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
@@ -91,6 +93,38 @@ func TestHTMLRenderer_RenderDocumentation_EmphasisGuardActive(t *testing.T) {
 	// carries the guard.
 	n := strings.Count(buf.String(), "<em>")
 	assert.LessOrEqualf(t, n, md.MaxEmphasisDelimitersPerBlock, "documentationGM lacks the emphasis guard: <em>=%d", n)
+}
+
+// The `{#id}` suffix gnovm/pkg/doc writes after a heading becomes its id.
+func TestHTMLRenderer_RenderDocumentation_HeadingID(t *testing.T) {
+	var buf bytes.Buffer
+	require.NoError(t, newTestRenderer().RenderDocumentation(&buf, []byte("### Title {#hdr-Title}\n")))
+	assert.Equal(t, "<h3 id=\"hdr-Title\">Title</h3>\n", buf.String())
+}
+
+// TestHTMLRenderer_RenderDocumentation_HeadingAttributesLinear renders one
+// heading of n nested attribute blocks, then of 4n. goldmark's attribute step
+// takes 16 times as long on the larger one, so a bound of 10 passes linear
+// time and fails goldmark's.
+func TestHTMLRenderer_RenderDocumentation_HeadingAttributesLinear(t *testing.T) {
+	r := newTestRenderer()
+	measure := func(n int) time.Duration {
+		src := []byte("### h " + strings.Repeat("{a=", n) + " {#hdr-h}\n")
+		best := time.Duration(1<<63 - 1)
+		for range 5 {
+			runtime.GC()
+			start := time.Now()
+			require.NoError(t, r.RenderDocumentation(io.Discard, src))
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	const n = 2000
+	small, large := measure(n), measure(4*n)
+	if large < 20*time.Millisecond {
+		return // below this the ratio is noise; nothing quadratic stays there
+	}
+	assert.Less(t, large, 10*small, "n=%d took %v, 4n took %v", n, small, large)
 }
 
 func TestRenderer_RenderRealm_Markdown(t *testing.T) {
