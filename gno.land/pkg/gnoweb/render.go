@@ -147,7 +147,9 @@ func NewHTMLRenderer(logger *slog.Logger, cfg RenderConfig, client ClientAdapter
 	}
 	cfg.IPFSGateway = gateway
 
-	gmOpts := append(cfg.GoldmarkOptions, goldmark.WithExtensions(
+	// Each renderer gets its own parser: goldmark's cannot be reused once it has parsed.
+	gmOpts := append([]goldmark.Option{goldmark.WithParser(md.NewParser())}, cfg.GoldmarkOptions...)
+	gmOpts = append(gmOpts, goldmark.WithExtensions(
 		markdown.NewHighlighting(
 			markdown.WithFormatOptions(cfg.ChromaOptions...), // force using chroma config
 		),
@@ -158,6 +160,7 @@ func NewHTMLRenderer(logger *slog.Logger, cfg RenderConfig, client ClientAdapter
 	// fenced code blocks in collapsible <details>.
 	docFormatter := chromahtml.New(cfg.ChromaOptions...)
 	docOpts := []goldmark.Option{
+		goldmark.WithParser(md.NewParser()),
 		goldmark.WithExtensions(
 			markdown.NewHighlighting(markdown.WithFormatOptions(cfg.ChromaOptions...)),
 			md.ExtCodeExpand(docFormatter, cfg.ChromaStyle),

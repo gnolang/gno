@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	md "github.com/gnolang/gno/gno.land/pkg/gnoweb/markdown"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,9 +29,29 @@ func footnotePage(n int) string {
 	return b.String()
 }
 
+// nestedFootnotePage writes lines of footnote definitions nested past the
+// container-depth cap, about n definitions in all, after one referenced
+// definition. Each definition the cap refuses stays on its line as text that
+// reads like a reference.
+func nestedFootnotePage(n int) string {
+	var b strings.Builder
+	b.WriteString("[^z]\n\n[^z]: z\n\n")
+	depth := md.MaxContainerDepth + 8
+	label := 0
+	for range n / depth {
+		for range depth {
+			fmt.Fprintf(&b, "[^%d]: ", label)
+			label++
+		}
+		b.WriteString("a\n\n")
+	}
+	return b.String()
+}
+
 // TestFootnotesLinearProductionRender requires four times the footnotes, the
-// `!x^` runs or the lines of one paragraph each holding a reference, to take
-// less than ten times as long, on a page and in a
+// `!x^` runs, the lines of one paragraph each holding a reference or the
+// definitions nested past the depth cap, to take less than ten times as long,
+// on a page and in a
 // <gno-foreign> block: 4 times is linear, 16 quadratic. Each size keeps its
 // fastest of 5 runs, and the runs alternate so a burst of load on the machine
 // slows both sizes.
@@ -47,6 +68,7 @@ func TestFootnotesLinearProductionRender(t *testing.T) {
 		"definitions": footnotePage,
 		"bang":        func(n int) string { return strings.Repeat("!a^", n) },
 		"lines":       func(n int) string { return "[^1]: x\n\n" + strings.Repeat("a[^1]\n", n) },
+		"nested":      nestedFootnotePage,
 	}
 	wraps := map[string]func(string) string{
 		"page":    func(s string) string { return s },

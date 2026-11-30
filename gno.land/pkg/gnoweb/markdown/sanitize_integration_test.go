@@ -340,6 +340,7 @@ func renderMarkdown(t *testing.T, src string) string {
 	// under production parsing.
 	ext := NewGnoExtension()
 	m := goldmark.New(
+		goldmark.WithParser(NewParser()),
 		goldmark.WithExtensions(
 			extension.Strikethrough,
 			ExtTable,

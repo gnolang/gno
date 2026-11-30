@@ -445,6 +445,7 @@ func (r *foreignRendererHTML) renderForeign(w util.BufWriter, _ []byte, node ast
 // would multiply cross-block ID collisions.
 func buildInnerForeignMarkdown(imgValidator ImageValidatorFunc) goldmark.Markdown {
 	m := goldmark.New(
+		goldmark.WithParser(NewParser()),
 		goldmark.WithExtensions(
 			extension.Strikethrough,
 			ExtTable,

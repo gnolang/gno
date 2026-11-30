@@ -164,14 +164,15 @@ func (a footnoteASTTransformer) Transform(node *gast.Document, reader text.Reade
 type footnoteExtension struct{}
 
 // ExtFootnote renders PHP Markdown Extra footnotes as extension.Footnote does,
-// except that `!x^label]` stays text. It finds each reference's definition in
-// a map and orders the definitions with one sort.
+// except that `!x^label]` stays text and definitions nest at most
+// MaxContainerDepth deep. It finds each reference's definition in a map and
+// orders the definitions with one sort.
 var ExtFootnote goldmark.Extender = footnoteExtension{}
 
 func (footnoteExtension) Extend(m goldmark.Markdown) {
 	m.Parser().AddOptions(
 		parser.WithBlockParsers(
-			util.Prioritized(footnoteBlockParser{extension.NewFootnoteBlockParser()}, 999),
+			util.Prioritized(depthCappedParser{footnoteBlockParser{extension.NewFootnoteBlockParser()}}, 999),
 		),
 		parser.WithInlineParsers(
 			util.Prioritized(footnoteParser{}, 101),
