@@ -2,7 +2,9 @@ package chainmap
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -150,14 +152,16 @@ func TestCards_SlowIndexerDoesNotStarveCards(t *testing.T) {
 	}, time.Second, 10*time.Millisecond, "the scan was started for the next reader")
 }
 
-// An aggregate whose tip is long past means the indexer stopped answering:
-// "over the last 7 days" would no longer hold, so the cards leave it off.
-func TestCards_StaleActivityIsLeftOff(t *testing.T) {
+// An aggregate whose last refresh failed means the indexer stopped
+// answering: "over the last 7 days" would no longer hold, so the cards leave
+// it off. An old tip alone says nothing: a chain without empty blocks, or a
+// quiet spell with no listing to refresh the aggregate, leaves one behind.
+func TestCards_ActivityAfterAFailedRefreshIsLeftOff(t *testing.T) {
 	t.Parallel()
 
 	idx := &fakeIndexer{tip: 1000, t0: time.Now().Add(-1000 * time.Second)}
 	h := New(Deps{Indexer: idx, Imports: fakeImports{}, Packages: fakePackages{summaries: cardSummaries}, Domain: "gno.land"})
-	old := time.Now().Add(-10 * 24 * time.Hour)
+	old := time.Now().Add(-time.Hour)
 	h.activity.store(activityKey, &Activity{
 		Callers: map[string]int{"gno.land/r/demo/blog": 2},
 		Last:    map[string]int{"gno.land/r/demo/blog": 900},
@@ -165,6 +169,10 @@ func TestCards_StaleActivityIsLeftOff(t *testing.T) {
 	}, nil)
 
 	cards := h.Cards(context.Background(), []string{"/r/demo/blog"})
+	assert.Equal(t, 2, cards[0].WeeklyUsers, "an old tip from a good scan is shown")
+
+	h.activity.store(activityKey, nil, errors.New("indexer down"))
+	cards = h.Cards(context.Background(), []string{"/r/demo/blog"})
 	assert.True(t, cards[0].Known)
 	assert.Zero(t, cards[0].WeeklyUsers)
 	assert.True(t, cards[0].LastUsed.IsZero())
@@ -179,16 +187,20 @@ func (panickingPackages) Summary(context.Context, string) (PackageSummary, error
 }
 
 // A read that panics runs on the flight's goroutine, out of reach of
-// net/http's recover: it must leave a blank card, not stop gnoweb.
+// net/http's recover: it must leave a blank card, not stop gnoweb, and log
+// once, not once per listing that reads the remembered failure.
 func TestCards_PanickingReadLeavesTheCardBlank(t *testing.T) {
 	t.Parallel()
 
-	h := New(Deps{Imports: fakeImports{}, Packages: panickingPackages{}})
+	var logs syncBuffer
+	h := New(Deps{Imports: fakeImports{}, Packages: panickingPackages{}, Logger: logs.logger()})
 	for range 2 {
 		cards := h.Cards(context.Background(), []string{"/r/demo/blog"})
 		assert.Equal(t, []components.PackageCard{{Path: "/r/demo/blog", Realm: true}}, cards)
 	}
 	assert.Eventually(t, func() bool { return len(h.cardSlots) == 0 }, time.Second, 10*time.Millisecond, "the slot is given back")
+	assert.Equal(t, 1, strings.Count(logs.String(), "level=ERROR"), logs.String())
+	assert.Contains(t, logs.String(), `key=/r/demo/blog`)
 }
 
 // Pure packages are never called: their listing does not ask for activity.
@@ -310,6 +322,14 @@ func TestDescribe(t *testing.T) {
 		// A disclaimer first: the card starts at the paragraph naming the
 		// package.
 		{"avl", "v0 - Unaudited: use at your own risk.\n\nPackage avl provides an AVL tree.\n\nMore.", "provides an AVL tree. More."},
+		// It stops before another file's package comment, which go/doc
+		// joins after it and which opens with the package's name again.
+		{"fqname", "v0 - Unaudited.\n\nPackage fqname provides identifiers.\n\nPackage fqname provides utilities.", "provides identifiers."},
+		{"urequire", "v0 - Unaudited.\n\nPackage urequire provides assertions.\n\nurequire is a sister package.\nXXX: codegen the package.", "provides assertions."},
+		{"mux", "Package mux provides routing.\n\nThe mux package aims to be simple.", "provides routing. The mux package aims to be simple."},
+		// go/doc escapes an underscore in markdown.
+		{"my_token", "v0 - Unaudited.\n\nPackage my\\_token is a GRC20 token.", "GRC20 token."},
+		{"my_token", "Package my_token is a GRC20 token.", "GRC20 token."},
 		// No clause anywhere: the doc comment from its start.
 		{"avl", "v0 - Unaudited.\n\nAn AVL tree.", "v0 - Unaudited. An AVL tree."},
 		// A package qdoc could not name.

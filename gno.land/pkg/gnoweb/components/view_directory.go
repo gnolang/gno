@@ -35,8 +35,8 @@ type PackageCard struct {
 	// Actions counts the exported crossing functions a reader can call.
 	Actions int
 
-	// Known is set once the chain answered for the package: the fields
-	// below are blank, not zero, without it.
+	// Known is set once the chain answered for the package: Block and Date
+	// are blank, not zero, without it.
 	Known bool
 	// Block is the height the package was deployed at; 0 is genesis, and a
 	// negative one unknown.
@@ -45,7 +45,8 @@ type PackageCard struct {
 	Date time.Time
 
 	// WeeklyUsers counts the distinct addresses that called the realm over
-	// the indexer's last seven days; AtLeast marks it a lower bound.
+	// the indexer's last seven days, whether or not the chain answered in
+	// time; AtLeast marks it a lower bound.
 	WeeklyUsers int
 	AtLeast     bool
 	// LastUsed is about when the latest of those calls ran.

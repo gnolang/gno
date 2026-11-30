@@ -83,14 +83,14 @@ func New(deps Deps) *Handler {
 	}
 	h := &Handler{deps: deps}
 	if deps.Packages != nil {
-		h.summaries = newSummaryFlight()
+		h.summaries = newSummaryFlight(deps.Logger)
 		h.cardSlots = make(chan struct{}, maxCardFetches)
 	}
 	if deps.Indexer != nil {
-		h.activity = newActivityFlight()
+		h.activity = newActivityFlight(deps.Logger)
 		h.closedBands = new(closedBands)
-		h.importers = newImporterFlights()
-		h.blockTimes = newBlockTimeFlight()
+		h.importers = newImporterFlights(deps.Logger)
+		h.blockTimes = newBlockTimeFlight(deps.Logger)
 	}
 	return h
 }

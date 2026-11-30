@@ -37,12 +37,13 @@ and its tooltip says so.
         {{ end }}
       </div>
       {{ with .Description }}<p class="b-pkg-card__desc">{{ . }}</p>{{ end }}
-      {{ if .Known }}
+      {{ $block := and .Known (ge .Block 0) }}
+      {{ if or .Actions $block .WeeklyUsers }}
       <ul class="b-pkg-card__meta" aria-label="Details">
         {{ if .Actions }}
         <li><svg class="c-icon" aria-hidden="true"><use href="#ico-tx-link"></use></svg>{{ .Actions }} {{ if eq .Actions 1 }}action{{ else }}actions{{ end }}</li>
         {{ end }}
-        {{ if ge .Block 0 }}
+        {{ if $block }}
         <li title="The block this package was deployed in.">
           <svg class="c-icon" aria-hidden="true"><use href="#ico-hash"></use></svg>{{ if .Block }}Block {{ .Block }}{{ else }}Genesis{{ end }}
         </li>
