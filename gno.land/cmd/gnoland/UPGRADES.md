@@ -63,19 +63,33 @@ gnokey query params/node:p:halt_min_version
 A halt proposal can also record the release the chain resumes with, so that
 operators and their tooling can fetch and check the exact artifacts before the
 halt. `r/sys/params.NewSetHaltWithArtifactsRequest` sets these two keys next to
-the two above (on a chain whose `r/sys/params` predates it, the generic
-`NewSysParamStringPropRequest` / `NewSysParamStringsPropRequest` write them):
+the two above and shows their values in the proposal's description:
 
 | Param | Type | Meaning |
 |---|---|---|
 | `node:p:halt_image` | `string` | `vX.Y.Z@sha256:<hex>`: digest of the release's multi-platform image index. `""` = none. |
-| `node:p:halt_binaries` | `[]string` | `<os>/<arch>=vX.Y.Z@sha256:<hex>`: sha256 of each release binary, one version for the list. |
+| `node:p:halt_binaries` | `[]string` | `<os>/<arch>=vX.Y.Z@sha256:<hex>`: sha256 of each release binary, one version for the list, at most 16 entries. |
 
-The node checks the format when the proposal executes and nothing else: it does
-not enforce the digests, and the [restart gates](#restart-gates) use
-`halt_min_version` only. Each value names its version, and a halt proposal that
-sets only the height and the floor leaves the previous artifacts in place, so
-trust a value only when its version equals `halt_min_version`.
+On a chain whose `r/sys/params` predates that helper, the generic
+`NewSysParamStringPropRequest` / `NewSysParamStringsPropRequest` write them, one
+proposal per key. Their description names only the key: voters read the value
+in the transaction that created the proposal.
+
+The node checks the formats, and that the binaries name one version, when the
+proposal executes, and nothing else: it does not enforce the digests, and the [restart gates](#restart-gates) use
+`halt_min_version` only. For tooling:
+
+- Use a value only when its version equals `halt_min_version`. A halt proposal
+  that sets only the height and the floor (`NewSetHaltRequest`, including its
+  cancel) leaves the previous artifacts in place; they are then stale, and a
+  floor for another version tells them apart. A floor for the same version
+  does not: artifacts recorded for it stay in force until they are cleared,
+  with `NewSetHaltWithArtifactsRequest` at height 0 or the generic factories.
+- The recorded digest names the artifacts governance voted for; it does not
+  replace the release's own checks. Verify the artifact's signature and
+  provenance from the release workflow as before. Whether tooling may take a
+  higher patch of the same release in place of the recorded artifacts (a fix
+  cut after the vote, which the floor accepts) is not settled yet (#6239).
 
 The height must be strictly greater than the height at which the proposal
 executes, but nothing enforces a *minimum* notice period — a proposal executing

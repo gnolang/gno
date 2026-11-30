@@ -30,28 +30,30 @@ func TestWillSetParamHaltImage(t *testing.T) {
 		})
 	}
 
-	invalid := map[string]string{
-		"no version":            testDigest,
-		"empty version":         "@" + testDigest,
-		"no v prefix":           "1.9.0@" + testDigest,
-		"two components":        "v1.9@" + testDigest,
-		"build metadata":        "v1.9.0+abc@" + testDigest,
-		"betanet tag":           "chain/gnoland1.1@" + testDigest,
-		"launch tag":            "chain/mainnet@" + testDigest,
-		"no digest":             "v1.9.0",
-		"empty digest":          "v1.9.0@",
-		"other algorithm":       "v1.9.0@sha512:" + strings.Repeat("ab", 32),
-		"short hex":             "v1.9.0@sha256:" + strings.Repeat("ab", 31),
-		"long hex":              "v1.9.0@sha256:" + strings.Repeat("ab", 33),
-		"uppercase hex":         "v1.9.0@sha256:" + strings.Repeat("AB", 32),
-		"non-hex":               "v1.9.0@sha256:" + strings.Repeat("zz", 32),
-		"image ref, no version": "ghcr.io/gnolang/gno/gnoland:v1.9.0@" + testDigest,
+	// Each case names the rule that must refuse it.
+	invalid := map[string]struct{ value, reason string }{
+		"no version":            {testDigest, "want vX.Y.Z@sha256:<hex>"},
+		"empty version":         {"@" + testDigest, "is not a release tag"},
+		"no v prefix":           {"1.9.0@" + testDigest, "is not a release tag"},
+		"two components":        {"v1.9@" + testDigest, "is not a release tag"},
+		"build metadata":        {"v1.9.0+abc@" + testDigest, "is not a release tag"},
+		"betanet tag":           {"chain/gnoland1.1@" + testDigest, "is not a release tag"},
+		"launch tag":            {"chain/mainnet@" + testDigest, "is not a release tag"},
+		"version too long":      {"v1.9.0-" + strings.Repeat("a", 58) + "@" + testDigest, "longer than 64 bytes"},
+		"no digest":             {"v1.9.0", "want vX.Y.Z@sha256:<hex>"},
+		"empty digest":          {"v1.9.0@", "want the sha256 algorithm"},
+		"other algorithm":       {"v1.9.0@sha512:" + strings.Repeat("ab", 32), "want the sha256 algorithm"},
+		"short hex":             {"v1.9.0@sha256:" + strings.Repeat("ab", 31), "must have 64 hex characters"},
+		"long hex":              {"v1.9.0@sha256:" + strings.Repeat("ab", 33), "must have 64 hex characters"},
+		"uppercase hex":         {"v1.9.0@sha256:" + strings.Repeat("AB", 32), "must be lowercase hex"},
+		"non-hex":               {"v1.9.0@sha256:" + strings.Repeat("zz", 32), "must be lowercase hex"},
+		"image ref, no version": {"ghcr.io/gnolang/gno/gnoland:v1.9.0@" + testDigest, "is not a release tag"},
 	}
-	for name, v := range invalid {
+	for name, tc := range invalid {
 		t.Run("invalid/"+name, func(t *testing.T) {
 			t.Parallel()
-			assert.PanicsWithValue(t, fmt.Sprintf("invalid halt_image %q: %v", v, mustErr(parseHaltArtifact(v))),
-				func() { npk.WillSetParam(sdk.Context{}, "p:halt_image", v) })
+			assertPanicContains(t, "invalid halt_image", tc.reason,
+				func() { npk.WillSetParam(sdk.Context{}, "p:halt_image", tc.value) })
 		})
 	}
 
@@ -76,7 +78,8 @@ func TestWillSetParamHaltBinaries(t *testing.T) {
 			"darwin/amd64=" + ref, "darwin/arm64=" + ref,
 			"linux/amd64=" + ref, "linux/arm64=" + ref,
 		},
-		"rc": {"linux/amd64=v1.9.0-rc.2@" + testDigest},
+		"rc":      {"linux/amd64=v1.9.0-rc.2@" + testDigest},
+		"longest": longestBinaries(),
 	}
 	for name, v := range valid {
 		t.Run("valid/"+name, func(t *testing.T) {
@@ -89,25 +92,30 @@ func TestWillSetParamHaltBinaries(t *testing.T) {
 	for i := range tooMany {
 		tooMany[i] = fmt.Sprintf("linux/arch%d=%s", i, ref)
 	}
-	invalid := map[string][]string{
-		"no platform":         {ref},
-		"empty platform":      {"=" + ref},
-		"os only":             {"linux=" + ref},
-		"empty arch":          {"linux/=" + ref},
-		"three parts":         {"linux/arm/v7=" + ref},
-		"uppercase platform":  {"Linux/amd64=" + ref},
-		"bad artifact":        {"linux/amd64=v1.9.0"},
-		"empty artifact":      {"linux/amd64="},
-		"duplicate platform":  {"linux/amd64=" + ref, "linux/amd64=" + ref},
-		"mixed versions":      {"linux/amd64=" + ref, "linux/arm64=v1.9.1@" + testDigest},
-		"too many entries":    tooMany,
-		"betanet tag version": {"linux/amd64=chain/gnoland1.1@" + testDigest},
+	invalid := map[string]struct {
+		value  []string
+		reason string
+	}{
+		"no platform":         {[]string{ref}, "want <os>/<arch>="},
+		"empty platform":      {[]string{"=" + ref}, "platform must be <os>/<arch>"},
+		"os only":             {[]string{"linux=" + ref}, "platform must be <os>/<arch>"},
+		"empty arch":          {[]string{"linux/=" + ref}, "platform must be <os>/<arch>"},
+		"three parts":         {[]string{"linux/arm/v7=" + ref}, "platform must be <os>/<arch>"},
+		"uppercase platform":  {[]string{"Linux/amd64=" + ref}, "platform must be <os>/<arch>"},
+		"long platform part":  {[]string{strings.Repeat("a", 17) + "/amd64=" + ref}, "platform must be <os>/<arch>"},
+		"long platform":       {[]string{strings.Repeat("a", 40) + "=" + ref}, "platform longer than 33 bytes"},
+		"bad artifact":        {[]string{"linux/amd64=v1.9.0"}, "want vX.Y.Z@sha256:<hex>"},
+		"empty artifact":      {[]string{"linux/amd64="}, "want vX.Y.Z@sha256:<hex>"},
+		"duplicate platform":  {[]string{"linux/amd64=" + ref, "linux/amd64=" + ref}, "listed twice"},
+		"mixed versions":      {[]string{"linux/amd64=" + ref, "linux/arm64=v1.9.1@" + testDigest}, "differs from"},
+		"too many entries":    {tooMany, "17 entries, at most 16"},
+		"betanet tag version": {[]string{"linux/amd64=chain/gnoland1.1@" + testDigest}, "is not a release tag"},
 	}
-	for name, v := range invalid {
+	for name, tc := range invalid {
 		t.Run("invalid/"+name, func(t *testing.T) {
 			t.Parallel()
-			assert.PanicsWithValue(t, fmt.Sprintf("invalid halt_binaries: %v", validateHaltBinaries(v)),
-				func() { npk.WillSetParam(sdk.Context{}, "p:halt_binaries", v) })
+			assertPanicContains(t, "invalid halt_binaries", tc.reason,
+				func() { npk.WillSetParam(sdk.Context{}, "p:halt_binaries", tc.value) })
 		})
 	}
 
@@ -135,9 +143,39 @@ func TestWillSetParamHaltArtifactsNoFlushPoint(t *testing.T) {
 	assert.Equal(t, 1, flushes, "control: a halt param asks for a flush point")
 }
 
-func mustErr(_ string, err error) error {
-	if err == nil {
-		panic("expected an error")
+// longestBinaries is the longest halt_binaries the node accepts: 16 entries
+// at the longest platform and version.
+func longestBinaries() []string {
+	v := "v1.9.0-" + strings.Repeat("a", maxHaltVersionLen-len("v1.9.0-"))
+	list := make([]string, maxHaltBinaries)
+	for i := range list {
+		list[i] = fmt.Sprintf("%s%02d/%s=%s@%s", strings.Repeat("a", 14), i, strings.Repeat("b", 16), v, testDigest)
 	}
-	return err
+	return list
+}
+
+// The set_halt event NewSetHaltWithArtifactsRequest emits joins the list in
+// one attribute, which chain.Emit caps at 4096 bytes.
+func TestHaltBinariesFitAnEventAttribute(t *testing.T) {
+	t.Parallel()
+
+	list := longestBinaries()
+	assert.NoError(t, validateHaltBinaries(list))
+	assert.LessOrEqual(t, len(strings.Join(list, ",")), 4096)
+}
+
+func assertPanicContains(t *testing.T, prefix, reason string, f func()) {
+	t.Helper()
+
+	defer func() {
+		t.Helper()
+		r := recover()
+		if !assert.NotNil(t, r, "want a panic") {
+			return
+		}
+		msg := fmt.Sprint(r)
+		assert.True(t, strings.HasPrefix(msg, prefix), "panic %q, want prefix %q", msg, prefix)
+		assert.Contains(t, msg, reason)
+	}()
+	f()
 }

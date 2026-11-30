@@ -184,15 +184,23 @@ func (k nodeParamsKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 	}
 }
 
-// maxHaltBinaries caps len(halt_binaries). A release publishes a handful of
-// platforms; the cap only bounds what a proposal can write.
-const maxHaltBinaries = 32
+// Bounds on the artifact keys. A release publishes a handful of platforms and
+// short version tags; the bounds keep what a proposal can write small, and
+// small enough for the set_halt event that NewSetHaltWithArtifactsRequest
+// emits: chain.Emit refuses an attribute longer than 4096 bytes, and 16
+// binaries at the longest entry (16+1+16+1+64+1+71 bytes) join to 2735.
+// Keep in sync with examples/gno.land/r/sys/params/halt.gno.
+const (
+	maxHaltBinaries        = 16
+	maxHaltVersionLen      = 64
+	maxHaltPlatformPartLen = 16
+)
 
 // parseHaltArtifact checks an artifact reference "vX.Y.Z@sha256:<64 hex>" and
 // returns its version. The version is part of the value so that a reader can
 // tell whether the reference belongs to the current halt_min_version: a later
-// halt that rewrites only halt_min_version leaves an older reference behind,
-// and that reference must not pass for the new release's.
+// halt that rewrites only halt_min_version to another version leaves an older
+// reference behind, and that reference must not pass for the new release's.
 //
 // The version must be a release tag exactly as pushed, vMAJOR.MINOR.PATCH with
 // an optional pre-release: no build metadata, and not betanet's retired
@@ -201,6 +209,9 @@ func parseHaltArtifact(ref string) (string, error) {
 	version, digest, found := strings.Cut(ref, "@")
 	if !found {
 		return "", fmt.Errorf("want vX.Y.Z@sha256:<hex>")
+	}
+	if len(version) > maxHaltVersionLen {
+		return "", fmt.Errorf("version longer than %d bytes", maxHaltVersionLen)
 	}
 	if canon, ok := parseReleaseVersion(version); !ok || canon != version || strings.HasPrefix(version, legacyChainPrefix) {
 		return "", fmt.Errorf("version %q is not a release tag vMAJOR.MINOR.PATCH[-PRERELEASE]", version)
@@ -234,9 +245,12 @@ func validateHaltBinaries(list []string) error {
 		if !found {
 			return fmt.Errorf("entry %q: want <os>/<arch>=vX.Y.Z@sha256:<hex>", entry)
 		}
+		if len(platform) > 2*maxHaltPlatformPartLen+1 {
+			return fmt.Errorf("platform longer than %d bytes", 2*maxHaltPlatformPartLen+1)
+		}
 		goos, goarch, found := strings.Cut(platform, "/")
 		if !found || !isPlatformPart(goos) || !isPlatformPart(goarch) {
-			return fmt.Errorf("entry %q: platform must be <os>/<arch> in lowercase letters and digits", entry)
+			return fmt.Errorf("entry %q: platform must be <os>/<arch>, each 1 to %d lowercase letters and digits", entry, maxHaltPlatformPartLen)
 		}
 		if seen[platform] {
 			return fmt.Errorf("entry %q: platform %s listed twice", entry, platform)
@@ -256,7 +270,7 @@ func validateHaltBinaries(list []string) error {
 }
 
 func isPlatformPart(s string) bool {
-	if s == "" {
+	if s == "" || len(s) > maxHaltPlatformPartLen {
 		return false
 	}
 	for _, c := range s {

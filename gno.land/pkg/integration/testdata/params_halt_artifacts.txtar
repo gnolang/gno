@@ -19,13 +19,16 @@ stdout 'data: \n'
 gnokey query params/node:p:halt_binaries
 stdout 'data: \n'
 
-## Proposal 0: halt with artifacts sets all four keys.
-gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_with_artifacts.gno
+## Proposal 0: halt with artifacts sets all four keys and emits them in set_halt.
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_0.gno
 stdout OK!
 gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/vote_0.gno
 stdout OK!
 gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/execute_0.gno
 stdout OK!
+stdout '"type":"set_halt"'
+stdout '"key":"image","value":"v1.9.0@sha256:abababababababababababababababababababababababababababababababab"'
+stdout '"key":"binaries","value":"linux/amd64=v1.9.0@sha256:abababababababababababababababababababababababababababababababab,linux/arm64=v1.9.0@sha256:abababababababababababababababababababababababababababababababab"'
 gnokey query params/node:p:halt_height
 stdout 'data: "1000000"\n'
 gnokey query params/node:p:halt_min_version
@@ -38,7 +41,7 @@ stdout 'data: \["linux/amd64=v1.9.0@sha256:ababababababababababababababababababa
 ## Proposal 1: a halt proposal without artifacts behaves as before. It writes
 ## only the height and the floor; the artifacts it leaves name the older
 ## version, which is how a reader tells they are stale.
-gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_without_artifacts.gno
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_1.gno
 stdout OK!
 gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/vote_1.gno
 stdout OK!
@@ -50,11 +53,13 @@ gnokey query params/node:p:halt_min_version
 stdout 'data: "v1.10.0"\n'
 gnokey query params/node:p:halt_image
 stdout 'data: "v1.9.0@sha256:abababababababababababababababababababababababababababababababab"\n'
+gnokey query params/node:p:halt_binaries
+stdout 'data: \["linux/amd64=v1.9.0@sha256:abababababababababababababababababababababababababababababababab","linux/arm64=v1.9.0@sha256:abababababababababababababababababababababababababababababababab"\]\n'
 
-## Proposal 2: the generic factory (the only route on a chain whose
-## r/sys/params predates the helper) writes the key too, and the node refuses
-## a malformed value at execution.
-gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_invalid_image.gno
+## Proposals 2 to 5: the generic factories (the only route on a chain whose
+## r/sys/params predates the helper) write the keys too, and the node refuses a
+## malformed value when the proposal executes.
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_2.gno
 stdout OK!
 gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/vote_2.gno
 stdout OK!
@@ -62,9 +67,7 @@ stdout OK!
 stderr 'invalid halt_image'
 gnokey query params/node:p:halt_image
 stdout 'data: "v1.9.0@sha256:abababababababababababababababababababababababababababababababab"\n'
-
-## Proposal 3: the generic factory writes a valid value.
-gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_generic_image.gno
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_3.gno
 stdout OK!
 gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/vote_3.gno
 stdout OK!
@@ -72,13 +75,41 @@ gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermin
 stdout OK!
 gnokey query params/node:p:halt_image
 stdout 'data: "v1.10.0@sha256:abababababababababababababababababababababababababababababababab"\n'
-
-## Proposal 4: a cancel clears all four keys.
-gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_cancel.gno
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_4.gno
 stdout OK!
 gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/vote_4.gno
 stdout OK!
-gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/execute_4.gno
+! gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/execute_4.gno
+stderr 'invalid halt_binaries'
+gnokey query params/node:p:halt_binaries
+stdout 'data: \["linux/amd64=v1.9.0@sha256:abababababababababababababababababababababababababababababababab","linux/arm64=v1.9.0@sha256:abababababababababababababababababababababababababababababababab"\]\n'
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_5.gno
+stdout OK!
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/vote_5.gno
+stdout OK!
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/execute_5.gno
+stdout OK!
+gnokey query params/node:p:halt_binaries
+stdout 'data: \["linux/amd64=v1.10.0@sha256:abababababababababababababababababababababababababababababababab"\]\n'
+
+## Proposal 6: the longest values the node accepts fit the set_halt event.
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_6.gno
+stdout OK!
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/vote_6.gno
+stdout OK!
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/execute_6.gno
+stdout OK!
+gnokey query params/node:p:halt_min_version
+stdout 'data: "v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"\n'
+gnokey query params/node:p:halt_binaries
+stdout 'data: \["aaaaaaaaaaaaaa00/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa01/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa02/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa03/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa04/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa05/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa06/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa07/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa08/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa09/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa10/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa11/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa12/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa13/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa14/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab","aaaaaaaaaaaaaa15/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab"\]\n'
+
+## Proposal 7: a cancel clears all four keys.
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/propose_7.gno
+stdout OK!
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/vote_7.gno
+stdout OK!
+gnokey maketx run -gas-fee 5000000ugnot -gas-wanted 100000000 -chainid=tendermint_test test1 $WORK/run/execute_7.gno
 stdout OK!
 gnokey query params/node:p:halt_height
 stdout 'data: "0"\n'
@@ -108,7 +139,7 @@ func init(cur realm) {
 	dao.UpdateImpl(cross(cur), dao.NewUpdateRequest(impl.GetInstance(0, cur), []string{"gno.land/r/gov/dao/impl/v0"}))
 }
 
--- run/propose_with_artifacts.gno --
+-- run/propose_0.gno --
 package main
 
 import (
@@ -117,60 +148,7 @@ import (
 )
 
 func main(cur realm) {
-	prop := params.NewSetHaltWithArtifactsRequest(cross(cur), 1_000_000, "v1.9.0", "v1.9.0@sha256:abababababababababababababababababababababababababababababababab", []string{"linux/amd64=v1.9.0@sha256:abababababababababababababababababababababababababababababababab", "linux/arm64=v1.9.0@sha256:abababababababababababababababababababababababababababababababab"})
-	dao.MustCreateProposal(cross(cur), prop)
-}
-
--- run/propose_without_artifacts.gno --
-package main
-
-import (
-	"gno.land/r/gov/dao"
-	"gno.land/r/sys/params"
-)
-
-func main(cur realm) {
-	prop := params.NewSetHaltRequest(cross(cur), 2_000_000, "v1.10.0")
-	dao.MustCreateProposal(cross(cur), prop)
-}
-
--- run/propose_invalid_image.gno --
-package main
-
-import (
-	"gno.land/r/gov/dao"
-	"gno.land/r/sys/params"
-)
-
-func main(cur realm) {
-	prop := params.NewSysParamStringPropRequest(cross(cur), "node", "p", "halt_image", "v1.10.0@sha256:not-hex")
-	dao.MustCreateProposal(cross(cur), prop)
-}
-
--- run/propose_generic_image.gno --
-package main
-
-import (
-	"gno.land/r/gov/dao"
-	"gno.land/r/sys/params"
-)
-
-func main(cur realm) {
-	prop := params.NewSysParamStringPropRequest(cross(cur), "node", "p", "halt_image", "v1.10.0@sha256:abababababababababababababababababababababababababababababababab")
-	dao.MustCreateProposal(cross(cur), prop)
-}
-
--- run/propose_cancel.gno --
-package main
-
-import (
-	"gno.land/r/gov/dao"
-	"gno.land/r/sys/params"
-)
-
-func main(cur realm) {
-	prop := params.NewSetHaltWithArtifactsRequest(cross(cur), 0, "", "", nil)
-	dao.MustCreateProposal(cross(cur), prop)
+	dao.MustCreateProposal(cross(cur), params.NewSetHaltWithArtifactsRequest(cross(cur), 1_000_000, "v1.9.0", "v1.9.0@sha256:abababababababababababababababababababababababababababababababab", []string{"linux/amd64=v1.9.0@sha256:abababababababababababababababababababababababababababababababab", "linux/arm64=v1.9.0@sha256:abababababababababababababababababababababababababababababababab"}))
 }
 
 -- run/vote_0.gno --
@@ -191,6 +169,18 @@ func main(cur realm) {
 	dao.ExecuteProposal(cross(cur), dao.ProposalID(0))
 }
 
+-- run/propose_1.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), params.NewSetHaltRequest(cross(cur), 2_000_000, "v1.10.0"))
+}
+
 -- run/vote_1.gno --
 package main
 
@@ -207,6 +197,18 @@ import "gno.land/r/gov/dao"
 
 func main(cur realm) {
 	dao.ExecuteProposal(cross(cur), dao.ProposalID(1))
+}
+
+-- run/propose_2.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), params.NewSysParamStringPropRequest(cross(cur), "node", "p", "halt_image", "v1.10.0@sha256:not-hex"))
 }
 
 -- run/vote_2.gno --
@@ -227,6 +229,18 @@ func main(cur realm) {
 	dao.ExecuteProposal(cross(cur), dao.ProposalID(2))
 }
 
+-- run/propose_3.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), params.NewSysParamStringPropRequest(cross(cur), "node", "p", "halt_image", "v1.10.0@sha256:abababababababababababababababababababababababababababababababab"))
+}
+
 -- run/vote_3.gno --
 package main
 
@@ -245,6 +259,18 @@ func main(cur realm) {
 	dao.ExecuteProposal(cross(cur), dao.ProposalID(3))
 }
 
+-- run/propose_4.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), params.NewSysParamStringsPropRequest(cross(cur), "node", "p", "halt_binaries", []string{"linux/amd64=v1.10.0@sha256:abababababababababababababababababababababababababababababababab", "linux/arm64=v1.9.0@sha256:abababababababababababababababababababababababababababababababab"}))
+}
+
 -- run/vote_4.gno --
 package main
 
@@ -261,4 +287,94 @@ import "gno.land/r/gov/dao"
 
 func main(cur realm) {
 	dao.ExecuteProposal(cross(cur), dao.ProposalID(4))
+}
+
+-- run/propose_5.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), params.NewSysParamStringsPropRequest(cross(cur), "node", "p", "halt_binaries", []string{"linux/amd64=v1.10.0@sha256:abababababababababababababababababababababababababababababababab"}))
+}
+
+-- run/vote_5.gno --
+package main
+
+import "gno.land/r/gov/dao"
+
+func main(cur realm) {
+	dao.MustVoteOnProposal(cross(cur), dao.NewVoteRequest(dao.YesVote, dao.ProposalID(5)))
+}
+
+-- run/execute_5.gno --
+package main
+
+import "gno.land/r/gov/dao"
+
+func main(cur realm) {
+	dao.ExecuteProposal(cross(cur), dao.ProposalID(5))
+}
+
+-- run/propose_6.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), params.NewSetHaltWithArtifactsRequest(cross(cur), 3_000_000, "v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", []string{"aaaaaaaaaaaaaa00/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa01/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa02/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa03/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa04/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa05/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa06/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa07/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa08/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa09/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa10/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa11/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa12/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa13/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa14/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab", "aaaaaaaaaaaaaa15/bbbbbbbbbbbbbbbb=v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab"}))
+}
+
+-- run/vote_6.gno --
+package main
+
+import "gno.land/r/gov/dao"
+
+func main(cur realm) {
+	dao.MustVoteOnProposal(cross(cur), dao.NewVoteRequest(dao.YesVote, dao.ProposalID(6)))
+}
+
+-- run/execute_6.gno --
+package main
+
+import "gno.land/r/gov/dao"
+
+func main(cur realm) {
+	dao.ExecuteProposal(cross(cur), dao.ProposalID(6))
+}
+
+-- run/propose_7.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), params.NewSetHaltWithArtifactsRequest(cross(cur), 0, "", "", nil))
+}
+
+-- run/vote_7.gno --
+package main
+
+import "gno.land/r/gov/dao"
+
+func main(cur realm) {
+	dao.MustVoteOnProposal(cross(cur), dao.NewVoteRequest(dao.YesVote, dao.ProposalID(7)))
+}
+
+-- run/execute_7.gno --
+package main
+
+import "gno.land/r/gov/dao"
+
+func main(cur realm) {
+	dao.ExecuteProposal(cross(cur), dao.ProposalID(7))
 }
