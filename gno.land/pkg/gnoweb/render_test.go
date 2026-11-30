@@ -4,6 +4,7 @@ import (
 	"bufio"
 	bytes "bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"runtime"
@@ -182,6 +183,95 @@ func TestRenderRealm_ForeignBudgetResetsPerCall(t *testing.T) {
 		_, err := r.RenderRealm(&out, u, []byte(src.String()), RealmRenderContext{})
 		require.NoError(t, err)
 		assert.Equal(t, md.MaxGnoForeignBlocksPerConvert, strings.Count(out.String(), `class="gno-foreign"`), "render %d", i+1)
+	}
+}
+
+// A line opening more containers than MaxContainerDepth renders that many and
+// no more.
+func TestRenderRealm_ContainerDepthCapped(t *testing.T) {
+	const extra = 8
+	deep := md.MaxContainerDepth + extra
+	var refs, defs strings.Builder
+	for i := range deep {
+		fmt.Fprintf(&refs, "[^%d]", i)
+		fmt.Fprintf(&defs, "[^%d]: ", i)
+	}
+	cases := []struct {
+		name, src string
+		tags      []string
+		contains  []string
+	}{
+		{"blockquote", strings.Repeat(">", deep) + " a", []string{"<blockquote>"}, []string{strings.Repeat("&gt;", extra) + " a"}},
+		{"bullet list", strings.Repeat("- ", deep) + "a", []string{"<ul>"}, []string{strings.Repeat("- ", extra) + "a"}},
+		{"blockquote and list", strings.Repeat("> - ", deep/2) + "a", []string{"<blockquote>", "<ul>"}, []string{strings.Repeat("&gt; - ", extra/2) + "a"}},
+		{"footnote definition", refs.String() + "\n\n" + defs.String() + "a", []string{`<li id="fn:`}, nil},
+		{
+			"blockquote inside a foreign block",
+			"<gno-foreign>\n" + strings.Repeat(">", deep) + " a\n</gno-foreign>\n",
+			[]string{"<blockquote>"}, []string{`class="gno-foreign"`, strings.Repeat("&gt;", extra) + " a"},
+		},
+		{
+			"footnote definition inside a foreign block",
+			"<gno-foreign>\n" + refs.String() + "\n\n" + defs.String() + "a\n</gno-foreign>\n",
+			[]string{`<li id="fn:`}, []string{`class="gno-foreign"`},
+		},
+	}
+	r := newTestRenderer()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			_, err := r.RenderRealm(&out, &weburl.GnoURL{Path: "/r/test"}, []byte(tc.src), RealmRenderContext{})
+			require.NoError(t, err)
+			opened := 0
+			for _, tag := range tc.tags {
+				opened += strings.Count(out.String(), tag)
+			}
+			assert.Equal(t, md.MaxContainerDepth, opened)
+			for _, want := range tc.contains {
+				assert.Contains(t, out.String(), want)
+			}
+		})
+	}
+
+	t.Run("documentation", func(t *testing.T) {
+		var out bytes.Buffer
+		require.NoError(t, r.RenderDocumentation(&out, []byte(strings.Repeat(">", deep)+" a")))
+		assert.Equal(t, md.MaxContainerDepth, strings.Count(out.String(), "<blockquote>"))
+	})
+
+	// The capped parser keeps goldmark's paragraph transformers, which resolve
+	// link reference definitions.
+	t.Run("link reference definition", func(t *testing.T) {
+		var out bytes.Buffer
+		_, err := r.RenderRealm(&out, &weburl.GnoURL{Path: "/r/test"}, []byte("[a]\n\n[a]: /x\n"), RealmRenderContext{})
+		require.NoError(t, err)
+		assert.Contains(t, out.String(), `href="/x"`)
+	})
+
+	// A list refused at the cap leaves the next list on the page intact.
+	t.Run("list after a refused list", func(t *testing.T) {
+		var out bytes.Buffer
+		src := strings.Repeat("- ", md.MaxContainerDepth) + "a\n" + strings.Repeat(" ", 2*md.MaxContainerDepth-2) + "- b\n\nc\n- d\n"
+		_, err := r.RenderRealm(&out, &weburl.GnoURL{Path: "/r/test"}, []byte(src), RealmRenderContext{})
+		require.NoError(t, err)
+		assert.Contains(t, out.String(), "<li>d</li>")
+	})
+}
+
+// TestNewHTMLRenderer_ConfigBuildsMoreThanOneRenderer renders through one
+// renderer before building the next from the same config.
+func TestNewHTMLRenderer_ConfigBuildsMoreThanOneRenderer(t *testing.T) {
+	cfg := NewDefaultRenderConfig()
+	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	src := []byte("## Title\n\n" + strings.Repeat(">", md.MaxContainerDepth+8) + " a")
+	for i := range 2 {
+		r := NewHTMLRenderer(logger, cfg, nil)
+
+		var out bytes.Buffer
+		_, err := r.RenderRealm(&out, &weburl.GnoURL{Path: "/r/test"}, src, RealmRenderContext{})
+		require.NoError(t, err, "renderer %d", i)
+		assert.Equal(t, md.MaxContainerDepth, strings.Count(out.String(), "<blockquote>"), "renderer %d", i)
+		assert.Contains(t, out.String(), `id="title"`, "renderer %d", i)
 	}
 }
 
