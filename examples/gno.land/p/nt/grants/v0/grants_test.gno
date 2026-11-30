@@ -612,3 +612,18 @@ func TestParseTranches(t *testing.T) {
 	_, err = ParseTranches("")
 	uassert.Error(t, err)
 }
+
+// Filed finds a realm, or an identity it hosts, but not its sub-realms or a
+// sibling sharing its prefix, as the freeze guard needs.
+func TestFiled(t *testing.T) {
+	p := program(t)
+	uassert.False(t, p.Filed(golf))
+	apply(t, p, golf+"/sub", two(), t0)
+	apply(t, p, golf+"2", two(), t0)
+	uassert.False(t, p.Filed(golf))
+	apply(t, p, golf+"#dao", two(), t0)
+	uassert.True(t, p.Filed(golf))
+	uassert.False(t, p.Filed(other))
+	apply(t, p, other, two(), t0)
+	uassert.True(t, p.Filed(other))
+}

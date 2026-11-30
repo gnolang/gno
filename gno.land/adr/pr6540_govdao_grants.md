@@ -43,9 +43,11 @@ change to GovDAO.
   address that never acts, such as another account's), and identified as
   the sub-realm `wallet/v0#<name>` with its own address. Only the owner spends, each spend with a
   memo in the account's public journal. GovDAO reviews this code once, so a grant to an account
-  needs no code review of its own: Thomas's diversion concern is bounded by code every account
-  shares, and Manfred's review becomes "who owns it" (and, if the owner is a realm, that realm's
-  code). The pages do not claim GovDAO reviewed the wallet; they link its source. A team may still apply from a realm of its own
+  needs no code review of its own: the review becomes "who owns it" (and, if the owner is a realm,
+  that realm's code). The diversion concern is not removed: an owner can claim a due payment and
+  spend it in the same transaction (`wallet/v0/filetests/z_claim_then_spend_filetest.gno`), so
+  what bounds it is the payment sizes and the review window, as for any grantee; the shared code
+  makes every spend public and leaves no other way out. The pages do not claim GovDAO reviewed the wallet; they link its source. A team may still apply from a realm of its own
   (`r/gnogolf/grant`); that realm's code must then be read, and every grant page says which case
   it is and prints the matching checklist.
 - **One vote per grant, a report before every payment.** Payment *i* is due after a report on it,
@@ -64,11 +66,16 @@ change to GovDAO.
   shows both.
 - **Brakes.** Cancel by proposal at any time; a cancellation fails if the grant's status changed
   since it was proposed (a request approved meanwhile is a funded grant voters did not weigh).
-  The author of the newest proposal, if it is the cancellation of that grant (exact stored title
-  and an executor created by the desk, never called) and that executor is the build the desk made
-  last, for that author, in the same block, can push the next payment back 14 days, once per
-  payment. The same-block rule stands in for a status check GovDAO does not expose: a hold cannot
-  follow a vote already lost, even by building a throwaway cancellation first. GovDAO can freeze a grantee (`NewFreezeRequest`): the
+  The author of the newest proposal, if it is the cancellation of that grant (exact stored title,
+  and an executor that names the desk as its creation realm; Hold reads that and the executor's
+  description, and never calls Execute) and that executor is the build the desk made last, for
+  that author, in the same block, can push the next payment back 14 days, once per payment. The
+  same-block rule stands in for a status check GovDAO does not expose: a hold cannot follow a vote
+  already lost, even by building a throwaway cancellation first. A member who deploys an executor
+  type of their own can fake both strings and hold with no cancellation filed
+  (`filetests/z_forged_hold_filetest.gno`); declared in a MsgRun, such a type is refused, so on a
+  chain where deploys need an approver that takes a deploy. The bound stays one hold per payment.
+  GovDAO can freeze a grantee (`NewFreezeRequest`): the
   desk pays it nothing, it cannot apply or be approved, and a wallet account cannot spend or change
   hands, until it is unfrozen. Freezing a realm also stops identities it hosts from applying or
   being approved, even when it never applied under its own path (the wallet itself included);
@@ -83,7 +90,8 @@ change to GovDAO.
 - **Bounded work.** Active grants and pending requests are listed separately, pending ones oldest
   first, so a flood of requests sinks below the approved grants. Pitches, reports and reviews are
   capped in bytes and lines, a page shows the last three reports, namespace counts stop at 1,000,
-  and journals and account lists are paged.
+  and journals and account lists are paged. A freeze checks that the grantee ever applied with a
+  lookup that stops at its first grant (`Filed`), so re-applying cannot make freezing it costly.
 - **Identity.** `GranteeOf`: the calling realm, never a user or a MsgRun. Sub-realm identities
   (`host#sub`) are accepted, which is how wallet accounts and DAOs hosted per the Common DAO Spec
   apply; each identity has one pending request at a time.
@@ -121,6 +129,9 @@ change to GovDAO.
   owner's address, what it pays its own contributors.
 - **Reuse `p/moul/grants/v0`.** Its grantees are addresses and its members vote on each milestone; here identity is the caller's realm, the whole grant is reserved, and payments follow
   reports without a vote unless GovDAO objects.
+- **Delay wallet spends, so a freeze can catch them.** A freeze is itself a GovDAO vote, at the
+  same supermajority and with no fixed duration: a delay shorter than a vote stops nothing, and a
+  longer one slows every team. The window before each payment is the brake.
 - **Link the open vote from a member-supplied proposal id.** A member could point it at a
   look-alike proposal; the page names the title instead.
 - **Refuse sub-realm identities.** Shuts out the wallet and every DAO hosted per the Common DAO
@@ -135,8 +146,15 @@ change to GovDAO.
 - A wallet account's owner can hand it over after the vote (journaled, refused while frozen);
   voters are told so. The wallet calls desk v0: a v1 desk needs a v1 wallet, and owners move their
   balance by spending it to the new account.
-- One member can delay one payment 14 days, no more, and only while filing the cancellation; the
-  hold lapses after that even if the vote is still open, until GovDAO exposes proposal status.
+- One member can delay one payment 14 days, no more, and only while filing the cancellation (or
+  with an executor of their own, see Brakes); the hold lapses after that even if the vote is still
+  open, until GovDAO exposes proposal status.
+- **A passed approval the pool cannot cover stays executable**, by anyone, until the request is
+  60 days old or the grantee re-applies or withdraws, or GovDAO cancels, freezes or closes: a
+  claim on the next deposit. Executed first, it can leave a passed Return without its amount
+  uncommitted, and anyone can then reject that Return for good
+  (`govdao_grants_standing_approval.txtar`). Both votes passed; GovDAO cancels a passed approval
+  it no longer wants. A close vote does not fail on the amount: it sends at most what it showed.
 - **Transfer lock.** Coins leave the pool and wallet accounts through `bank.SendCoins`. If GovDAO
   ever restores `bank:p:restricted_denoms=["ugnot"]` (empty on mainnet, read 2026-11-27), every
   payment, return and spend fails until the pool and each account's address are in
@@ -151,8 +169,9 @@ change to GovDAO.
   names the controller), purpose-bound treasuries (one pool serves every purpose here), and a
   Simple Majority freeze (GovDAO votes by supermajority, so `NewFreezeRequest` does too).
 - Non-ugnot coins sent to the pool are stuck. Closed grants are never pruned.
-- Follow-ups: a proposal-status getter in `impl` (a hold that lasts until its vote ends), a
-  private-package getter, a batch executor (fund and approve in one vote).
+- Follow-ups: a proposal-status getter in `impl` (a hold that lasts until its vote ends; it takes
+  an `impl/v1` and an upgrade vote, and proposals still open at the upgrade cannot execute after
+  it), a private-package getter, a batch executor (fund and approve in one vote).
 
 ## Next: a desk for any DAO
 
@@ -163,7 +182,7 @@ the wallet is for grantees, so that no grantor has to write and audit its own:
   address, its own `Rules` and its own pages.
 - Each desk names an **authority**: the identity whose crossing calls may approve, cancel, freeze,
   return funds and close. Any DAO whose executed proposals can make a crossing call qualifies;
-  `p/nt/commondao` hands its executors a DAO-scoped sub-identity that can.
+  `r/nt/commondao/v0` hands its executors a DAO-scoped sub-identity that can.
 - GovDAO keeps a thin adapter with what is specific to it: the proposal builders, the sponsor's
   review, and the hold, which reads GovDAO's proposals. A generic desk would offer a pause by its
   authority, or by guardians the authority names, instead.

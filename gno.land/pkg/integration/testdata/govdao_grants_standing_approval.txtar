@@ -1,0 +1,85 @@
+# An approval passed while the pool was short stays executable: it is a
+# claim on the next deposit. Here a non-member funds the pool, executes it,
+# and then rejects a passed Return for good with ExecuteOrRejectProposal,
+# since the Return no longer finds its amount uncommitted. Both votes passed;
+# GovDAO cancels a passed approval it no longer wants (see the ADR).
+
+loadpkg gno.land/r/gov/dao/init/v0
+loadpkg gno.land/r/gov/dao
+loadpkg gno.land/r/gov/grants/v0
+loadpkg gno.land/r/gov/grants/wallet/v0
+
+adduser bob
+
+gnoland start
+
+gnokey maketx run -gas-fee 5000001ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/run/init.gno
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/grants/wallet/v0 -func Open -args gnogolf -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid=tendermint_test test1
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/grants/wallet/v0 -func Apply -args gnogolf -args 'Big' -args 'p' -args 'all: 5' -args 0 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid=tendermint_test test1
+stdout '\(1 int\)'
+
+# Pool holds 1 GNOT. Approval of 5 GNOT passes and cannot execute or be rejected.
+gnokey maketx send -send 1000000ugnot -to g1ju6euuwzu6xnleax002yepl3dx2k9j593wg0te -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid=tendermint_test test1
+stdout OK!
+gnokey maketx run -gas-fee 4000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/sponsor.gno
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -args 0 -args YES -gas-fee 2000000ugnot -gas-wanted 30_000_000 -chainid=tendermint_test test1
+stdout OK!
+! gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteOrRejectProposal -args 0 -gas-fee 2000000ugnot -gas-wanted 40_000_000 -chainid=tendermint_test bob
+stderr 'execute again'
+
+# GovDAO passes a Return of the 1 free GNOT.
+gnokey maketx run -gas-fee 4000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/return.gno
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -args 1 -args YES -gas-fee 2000000ugnot -gas-wanted 30_000_000 -chainid=tendermint_test test1
+stdout OK!
+
+# Non-member bob funds the gap, executes the approval, then kills the Return.
+gnokey maketx send -send 4000000ugnot -to g1ju6euuwzu6xnleax002yepl3dx2k9j593wg0te -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid=tendermint_test bob
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 0 -gas-fee 2000000ugnot -gas-wanted 40_000_000 -chainid=tendermint_test bob
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteOrRejectProposal -args 1 -gas-fee 2000000ugnot -gas-wanted 40_000_000 -chainid=tendermint_test bob
+stdout '\(false bool\)'
+gnokey query vm/qrender --data 'gno.land/r/gov/dao:1'
+stdout 'PROPOSAL HAS BEEN DENIED'
+stdout 'uncommitted'
+! gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 1 -gas-fee 2000000ugnot -gas-wanted 40_000_000 -chainid=tendermint_test test1
+stderr 'already executed'
+gnokey query bank/balances/g1rfznvu6qfa0sc76cplk5wpqexvefqccjunady0
+stdout 'data: ""'
+
+-- run/init.gno --
+package main
+
+import dao "gno.land/r/gov/dao/init/v0"
+
+func main(cur realm) {
+	dao.InitWithUsers(cross(cur), "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
+}
+
+-- run/sponsor.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	grants "gno.land/r/gov/grants/v0"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), 1, "Reviewed."))
+}
+
+-- run/return.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	grants "gno.land/r/gov/grants/v0"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), grants.NewReturnRequest(cross(cur), address("g1rfznvu6qfa0sc76cplk5wpqexvefqccjunady0"), 1000000, "Back to the treasury."))
+}

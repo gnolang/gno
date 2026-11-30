@@ -363,8 +363,9 @@ func status(b *strings.Builder, g gp.Grant) {
 		}
 		if g.Held() && !due(g) {
 			ref := i64(g.Holds[len(g.Holds)-1].Ref)
-			b.WriteString("> [!WARNING] Held\n> A GovDAO member filed [proposal #" + ref + "](/r/gov/dao:" + ref +
-				") to cancel this grant and held payment " + n + " " + days(desk.Rules().HoldFor) + " more while GovDAO votes.\n\n")
+			b.WriteString("> [!WARNING] Held\n> A GovDAO member held payment " + n + " " + days(desk.Rules().HoldFor) +
+				" more, citing [proposal #" + ref + "](/r/gov/dao:" + ref + ") as a cancellation of this grant. " +
+				"The desk cannot check what that proposal executes: read it before voting.\n\n")
 		}
 	case gp.Completed:
 		b.WriteString("> [!SUCCESS] Paid in full\n> Every payment was made, each after the report it asked for.\n\n")

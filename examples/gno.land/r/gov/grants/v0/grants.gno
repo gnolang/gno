@@ -205,11 +205,11 @@ func Expire(cur realm, id int) {
 //	grants.Hold(cross(cur), id, int64(pid))
 //
 // Authorship proves membership: GovDAO only accepts proposals from members.
-// The proposal is matched by its stored title and its executor's creation
-// realm, never by calling the executor. Builders of other realms that take
-// any title (r/sys/params has some) fail the second check; what is left is a
-// member deploying an executor type of their own, so what bounds the brake is
-// one hold per payment. GovDAO exposes no proposal status, so a later hold
+// The proposal is matched by its stored title and by what its executor says
+// of itself (its creation realm and description; Execute is never called).
+// Builders of other realms that take any title (r/sys/params has some) fail
+// that check; a member who deploys an executor type of their own can fake
+// both, so what bounds the brake is one hold per payment. GovDAO exposes no proposal status, so a later hold
 // could not tell an open vote from a lost one.
 func Hold(cur realm, id int, pid int64) {
 	g := mustGet(id)
@@ -348,8 +348,7 @@ func NewReturnRequest(cur realm, to address, amount int64, reason string) dao.Pr
 // and a wallet account cannot spend; its grants are not cancelled, and a
 // payment that falls due waits.
 func NewFreezeRequest(cur realm, grantee string, freeze bool, reason string) dao.ProposalRequest {
-	// ByGrantee lists the path itself first, then the identities it hosts.
-	if l, _ := desk.ByGrantee(grantee, 0, 1); len(l) == 0 || l[0].Grantee != grantee && gp.Host(l[0].Grantee) != grantee {
+	if !desk.Filed(grantee) {
 		panic("grants: neither " + grantee + " nor an identity it hosts has ever applied")
 	}
 	if freeze == Frozen(grantee) {

@@ -108,7 +108,7 @@ func main(cur realm) {
 // > 0.00005 GNOT to the grantee realm, unless GovDAO cancels before.
 //
 // > [!WARNING] Held
-// > A GovDAO member filed [proposal #2](/r/gov/dao:2) to cancel this grant and held payment 1 14 days more while GovDAO votes.
+// > A GovDAO member held payment 1 14 days more, citing [proposal #2](/r/gov/dao:2) as a cancellation of this grant. The desk cannot check what that proposal executes: read it before voting.
 //
 // <gno-columns>
 // <gno-frame>

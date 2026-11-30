@@ -312,6 +312,21 @@ func (p *Program) Of(grantee string, count int) []Grant {
 	return out
 }
 
+// Filed reports whether grantee, or an identity it hosts ("grantee#..."),
+// ever applied. Unlike ByGrantee, it stops at the first grant it finds.
+func (p *Program) Filed(grantee string) bool {
+	found := false
+	stop := func(string, any) bool {
+		found = true
+		return true
+	}
+	p.byGrantee.Iterate(grantee+"\x00", grantee+"\x01", stop)
+	if !found {
+		p.byGrantee.Iterate(grantee+"#", grantee+"$", stop)
+	}
+	return found
+}
+
 // ByGrantee returns up to count grants, skipping offset, of the realm at
 // path and everything under it (sub-realms and sub-realm identities), in
 // path then id order, with how many there are in all, counting up to
