@@ -60,7 +60,7 @@ const (
 
 	// defaultMaxRecvBufferBytes caps the total bytes buffered across all of a
 	// connection's channels' recving buffers at any instant. Without it the
-	// exposure is the sum of every channel's RecvMessageCapacity (~21MB on a
+	// exposure is the sum of every channel's RecvMessageCapacity (~16MB on a
 	// full node), letting a peer pin that much per connection.
 	//
 	// Because it is the only bound on that exposure, it is what determines a
@@ -1141,7 +1141,7 @@ func (ch *Channel) recvPacketMsg(packet PacketMsg) ([]byte, error) {
 	// Enforce the total per-connection recving budget across all channels. The
 	// per-channel RecvMessageCapacity check above only bounds a single channel;
 	// without this, a peer can fill every channel's buffer at once (the sum of
-	// all RecvMessageCapacity values, ~21MB on a full node -- it was ~130MB
+	// all RecvMessageCapacity values, ~16MB on a full node -- it was ~130MB
 	// before the blockchain reactor's envelope was right-sized).
 	if budget := ch.conn.config.MaxRecvBufferBytes; budget > 0 {
 		if total := ch.conn.recvBufferBytes + len(packet.Bytes); total > budget {
