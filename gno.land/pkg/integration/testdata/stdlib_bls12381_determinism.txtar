@@ -7,7 +7,7 @@
 # pair is the last call before the restart and the first after it.
 # EXACT_GAS moves with the crypto/bls12381 gas rows and with unrelated gas
 # changes on the base branch; re-derive it rather than assuming it holds.
-env EXACT_GAS=13208965
+env EXACT_GAS=13209119
 
 gnoland start
 
