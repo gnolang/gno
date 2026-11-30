@@ -103,6 +103,30 @@ type (
 	errorCbFunc   func(error)
 )
 
+// deadlineWriter bounds socket writes even while sendRoutine cannot handle pings.
+type deadlineWriter struct {
+	conn    net.Conn
+	timeout time.Duration
+}
+
+func (w deadlineWriter) Write(p []byte) (n int, err error) {
+	// bufio bypasses its buffer for large writes; keep the same deadline bound.
+	for len(p) > 0 {
+		chunk := min(len(p), minWriteBufferSize)
+		if err = w.conn.SetWriteDeadline(time.Now().Add(w.timeout)); err != nil {
+			return n, err
+		}
+		var m int
+		m, err = w.conn.Write(p[:chunk])
+		n += m
+		if err != nil {
+			return n, err
+		}
+		p = p[chunk:]
+	}
+	return n, nil
+}
+
 /*
 Each peer has one `MConnection` (multiplex connection) instance.
 
@@ -216,7 +240,8 @@ type MConnConfig struct {
 	// Interval to send pings
 	PingInterval time.Duration `toml:"ping_interval"`
 
-	// Maximum wait time for pongs
+	// Maximum wait time for pongs and for each socket write. A write carries
+	// up to one write buffer, so a peer must drain that much per PongTimeout.
 	PongTimeout time.Duration `toml:"pong_timeout"`
 
 	// RecvAssemblyTimeout bounds how long a single incomplete message may be
@@ -284,7 +309,7 @@ func NewMConnectionWithConfig(conn net.Conn, chDescs []*ChannelDescriptor, onRec
 	mconn := &MConnection{
 		conn:          conn,
 		bufConnReader: bufio.NewReaderSize(conn, minReadBufferSize),
-		bufConnWriter: bufio.NewWriterSize(conn, minWriteBufferSize),
+		bufConnWriter: bufio.NewWriterSize(deadlineWriter{conn, config.PongTimeout}, minWriteBufferSize),
 		sendMonitor:   flow.New(0, 0),
 		recvMonitor:   flow.New(0, 0),
 		send:          make(chan struct{}, 1),
@@ -431,6 +456,9 @@ func (c *MConnection) flush() {
 	err := c.bufConnWriter.Flush()
 	if err != nil {
 		c.Logger.Error("MConnection flush failed", "err", err)
+		if c.IsRunning() {
+			c.stopForError(err)
+		}
 	}
 }
 
@@ -652,7 +680,9 @@ func (c *MConnection) sendPacketMsg() bool {
 	c.releaseSendBuffer(completedMessageBytes)
 	if err != nil {
 		c.Logger.Error("Failed to write PacketMsg", "err", err)
-		c.stopForError(err)
+		if c.IsRunning() {
+			c.stopForError(err)
+		}
 		return true
 	}
 	c.sendMonitor.Update(int(_n))
