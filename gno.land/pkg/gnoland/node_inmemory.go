@@ -26,6 +26,7 @@ type InMemoryNodeConfig struct {
 	DB                         db.DB     // will be initialized if nil
 	VMOutput                   io.Writer // optional
 	SkipGenesisSigVerification bool
+	UpgradeInfoPath            string // optional, see AppOptions.UpgradeInfoPath
 
 	InitChainerConfig
 }
@@ -107,6 +108,7 @@ func NewInMemoryNode(logger *slog.Logger, cfg *InMemoryNodeConfig) (*node.Node, 
 		InitChainerConfig:          cfg.InitChainerConfig,
 		VMOutput:                   cfg.VMOutput,
 		SkipGenesisSigVerification: cfg.SkipGenesisSigVerification,
+		UpgradeInfoPath:            cfg.UpgradeInfoPath,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("error initializing new app: %w", err)

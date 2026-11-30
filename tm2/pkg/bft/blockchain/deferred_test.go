@@ -108,6 +108,7 @@ type deferringSyncer struct {
 
 	mu     sync.Mutex
 	events []int64 // the heights of the EventNewBlock events fired, in order
+	early  []int64 // heights whose EventNewBlock fired before the block, state and app commit were on disk
 }
 
 // switched is what a switch to consensus found.
@@ -143,8 +144,19 @@ func newDeferringSyncer(t *testing.T, app *deferringApp) *deferringSyncer {
 	t.Cleanup(func() { evsw.Stop() })
 	evsw.AddListener("deferred-test", func(ev events.Event) {
 		if nb, ok := ev.(types.EventNewBlock); ok {
+			// What reads the disk on this event, such as gno.land's post-halt
+			// handoff, relies on the block being there already.
+			h := nb.Block.Height
+			app.mu.Lock()
+			written := int64(app.written)
+			app.mu.Unlock()
+			onDisk := store.NewBlockStore(s.blockDisk).Height() >= h &&
+				sm.LoadState(s.stateDisk).LastBlockHeight >= h && written >= h
 			s.mu.Lock()
-			s.events = append(s.events, nb.Block.Height)
+			s.events = append(s.events, h)
+			if !onDisk {
+				s.early = append(s.early, h)
+			}
 			s.mu.Unlock()
 		}
 	})
@@ -231,7 +243,7 @@ func (s *deferringSyncer) requireNoSwitch(t *testing.T, msg string) {
 // own flush points and the one before the switch are taken; by the time it
 // switches to consensus, every block, the state and the app's commits are on
 // disk and nothing is held any more; each block's events fired once, in
-// order.
+// order, and only once the block was on disk.
 func TestBlockSyncDefersWrites(t *testing.T) {
 	app := &deferringApp{flushAt: map[int64]bool{10: true, 30: true}}
 	s := newDeferringSyncer(t, app)
@@ -254,6 +266,7 @@ func TestBlockSyncDefersWrites(t *testing.T) {
 	for i, h := range s.events {
 		require.Equal(t, int64(i+1), h, "events out of order or repeated")
 	}
+	require.Empty(t, s.early, "events fired before their block was on disk")
 }
 
 // TestBlockSyncWithoutDeferral pins that block sync writes every block as it

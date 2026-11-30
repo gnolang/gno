@@ -174,6 +174,40 @@ of that guarantee.
 
 The process stays up only on a node at the tip, where the consensus routine catches the panic. A node still catching up through block sync, such as one syncing from genesis across a past halt, has nothing to catch it: the process exits with code 2, so a supervisor configured to restart on exit does fire, and the restarted node carries on past the halt if its binary meets that halt's `halt_min_version`.
 
+### The post-halt handoff file
+
+Neither the idle process nor exit code 2 tells a supervisor for sure that the
+chain halted: exit code 2 is any unrecovered panic. A governance halt therefore
+also writes `upgrade-info.json` in the node's data directory (`--data-dir`):
+
+```json
+{
+  "version": 1,
+  "chain_id": "gnoland-1",
+  "halt_height": 704052,
+  "halt_min_version": "v1.9.0"
+}
+```
+
+- **When.** Once block `halt_height` is on disk: the node writes the file when it
+  receives the event for that block, which fires only after the application's
+  commit and the node's state record are written, at the tip and in block sync
+  alike. If the node stops before writing the file, it writes it at its next
+  start, while the committed height is still `halt_height`, before the restart
+  gates run: an old binary that the gates refuse still leaves the file.
+- **How.** Atomically (temporary file, `fsync`, rename, `fsync` of the
+  directory), so a reader sees no file or the whole file. A failed write is
+  logged and changes nothing else: the halt goes on as described above.
+- **What it does not change.** The node still idles at the tip and exits with
+  code 2 in block sync. A halt set only in `config.toml` writes no file.
+- **Lifetime.** The node never deletes the file; it states a fact about block
+  `halt_height`. A supervisor records which handoffs it has acted on in its own
+  state, and compares `halt_height` with that record. An empty
+  `halt_min_version` means the halt sets no version floor.
+
+Go programs can read it with `gnoland.ReadUpgradeInfo`, which refuses a format
+`version` it does not know.
+
 ### Restart gates
 
 If `halt_min_version` is set, the node checks the running binary against it at
