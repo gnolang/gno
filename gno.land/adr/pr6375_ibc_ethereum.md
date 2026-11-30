@@ -2,11 +2,11 @@
 
 - **Status:** proposed. The protocol path works end to end on a local 3-validator gno.land testnet ⇄ Ethereum
   Sepolia. The safety and governance controls (§7) are built on both chains: the gno.land side in gno-realms
-  `feat/ibc-controls` ([ADR 0004](https://github.com/allinbits/gno-realms/blob/feat/ibc-controls/docs/adrs/0004-ethereum-route-controls.md)),
+  `feat/ibc-controls` ([ADR 0004](https://github.com/allinbits/gno-realms/blob/master/docs/adrs/0004-ethereum-route-controls.md)),
   the Ethereum side in gno-eth-ibc `feat/ibc-controls` (72a41de,
-  [`docs/controls.md`](https://github.com/allinbits/gno-eth-ibc/blob/feat/ibc-controls/docs/controls.md)). On
+  [`docs/controls.md`](https://github.com/allinbits/gno-eth-ibc/blob/main/docs/controls.md)). On
   gno.land every amount is a native `uint256` (gno-realms `feat/ibc-uint256`,
-  [ADR 0005](https://github.com/allinbits/gno-realms/blob/feat/ibc-uint256/docs/adrs/0005-uint256-amounts.md)),
+  [ADR 0005](https://github.com/allinbits/gno-realms/blob/master/docs/adrs/0005-uint256-amounts.md)),
   which depends on the VM's `int256`/`uint256` types (gnolang/gno#6387) and on grc20 v1 (gnolang/gno#6388), both for
   new chains only; the bridge launches on a fresh chain whose genesis carries them (§13). The monitors, the watch
   tool and the setup audit tool (T4–T6) are not built. This document describes the design as built; where the
@@ -20,11 +20,11 @@
   [`gnovm/adr/pr6358_param_key_colons.md`](../../gnovm/adr/pr6358_param_key_colons.md),
   [`gnovm/adr/pr6387_native_int256.md`](../../gnovm/adr/pr6387_native_int256.md) (native `int256`/`uint256`),
   [`gno.land/adr/pr6388_grc20_uint256.md`](pr6388_grc20_uint256.md) (grc20 v1 with `uint256` amounts),
-  [gno-realms ADR 0003 — Ethereum light client](https://github.com/allinbits/gno-realms/blob/feat/ibc-controls/docs/adrs/0003-ethereum-light-client.md),
-  [gno-realms ADR 0004 — Ethereum route controls](https://github.com/allinbits/gno-realms/blob/feat/ibc-controls/docs/adrs/0004-ethereum-route-controls.md),
-  [gno-realms ADR 0005 — uint256 amounts on the Ethereum route](https://github.com/allinbits/gno-realms/blob/feat/ibc-uint256/docs/adrs/0005-uint256-amounts.md),
-  [gno-realms upgrade runbook](https://github.com/allinbits/gno-realms/blob/feat/ibc-controls/docs/upgrade-runbook.md),
-  [gno-eth-ibc `docs/controls.md`](https://github.com/allinbits/gno-eth-ibc/blob/feat/ibc-controls/docs/controls.md).
+  [gno-realms ADR 0003 — Ethereum light client](https://github.com/allinbits/gno-realms/blob/master/docs/adrs/0003-ethereum-light-client.md),
+  [gno-realms ADR 0004 — Ethereum route controls](https://github.com/allinbits/gno-realms/blob/master/docs/adrs/0004-ethereum-route-controls.md),
+  [gno-realms ADR 0005 — uint256 amounts on the Ethereum route](https://github.com/allinbits/gno-realms/blob/master/docs/adrs/0005-uint256-amounts.md),
+  [gno-realms upgrade runbook](https://github.com/allinbits/gno-realms/blob/master/docs/upgrade-runbook.md),
+  [gno-eth-ibc `docs/controls.md`](https://github.com/allinbits/gno-eth-ibc/blob/main/docs/controls.md).
 
 ## Contents
 
@@ -385,9 +385,9 @@ Repositories and branches:
 | Short name | Location |
 |---|---|
 | **gno** | this branch, `feat/secp256k1-validators-ibc` (gnolang/gno, `origin`) |
-| **gno-realms** | [allinbits/gno-realms `master`](https://github.com/allinbits/gno-realms/tree/717e4f0) at 717e4f0: everything this ADR describes there is merged (the controls #89, #90-#93, ADR 0004; `uint256` amounts #85, ADR 0005; Ethereum consensus-state pruning #96 and #102; opaque proofs #99, ADR 0006; multi-route governance #100, ADR 0007; the Arc client #98, ADR 0008). The feature branches the links below name are where each piece was developed. |
+| **gno-realms** | [allinbits/gno-realms `master`](https://github.com/allinbits/gno-realms/tree/c941678) at c941678: everything this ADR describes there is merged (the controls #89, #90-#93, ADR 0004; `uint256` amounts #85, ADR 0005; Ethereum consensus-state pruning #96 and #102; opaque proofs #99, ADR 0006; multi-route governance #100, ADR 0007; the Arc client #98, ADR 0008; the kind 1 tombstone horizon #103). The feature branches the links below name are where each piece was developed. |
 | **ts-relayer** | [allinbits/ibc-v2-ts-relayer PR #40](https://github.com/allinbits/ibc-v2-ts-relayer/pull/40) (`feat/ethereum-clients`) |
-| **gno-eth-ibc** | [allinbits/gno-eth-ibc](https://github.com/allinbits/gno-eth-ibc) (`main`): the Solidity contracts, deployment scripts, Go relayer, testnet and e2e scripts; the controls merged in #2 (`docs/controls.md`), the Arc route in #3. |
+| **gno-eth-ibc** | [allinbits/gno-eth-ibc](https://github.com/allinbits/gno-eth-ibc) (`main`): the Solidity contracts, deployment scripts, Go relayer, testnet and e2e scripts; the controls merged in #2 (`docs/controls.md`), the Arc route in #3, the kind 1 tombstone horizon in #5 (f97c8b5). |
 | **bridges** | [gnolang/bridges](https://github.com/gnolang/bridges): `main` (Solana, live) and [`ethereum-draft`](https://github.com/gnolang/bridges/tree/ethereum-draft) |
 | **eureka** | [cosmos/solidity-ibc-eureka `solidity-v3.0.2`](https://github.com/cosmos/solidity-ibc-eureka/tree/solidity-v3.0.2) |
 
@@ -3598,8 +3598,8 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
     default" (§7.12), the guardians' no-veto rule names its recovery exception (§7.4, §8.2), kind 14's native path
     in §9's execution frames, `clearRecoveryBlock` possibly still needed after a disable, gno.land's record of the
     dispatch and ack stated, and kind 14 in the overview's kind list.
-- 2026-11-24, the kind 1 tombstone finding (maintainer review of 794aafccf, §5.4), implemented in gno-eth-ibc and
-  gno-realms (branches `fix/tombstone-horizon`) and here: `IBCAdmin` tombstones a cancel's ranges only up to
+- 2026-11-24, the kind 1 tombstone finding (maintainer review of 794aafccf, §5.4), implemented in gno-eth-ibc #5 and
+  gno-realms #103 (both merged 2026-11-30) and here: `IBCAdmin` tombstones a cancel's ranges only up to
   `lastSeq + W` (a forged cancel burns at most 64 numbers past the head, not the epoch), acknowledges a cancelled
   decision with status 6 and a duplicate of a recorded one with status 7, and keeps a kind 10 whose new client is
   not enrolled pending instead of spending it.
@@ -3621,9 +3621,9 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
   - [branch `feat/ethereum-light-client`](https://github.com/allinbits/gno-realms/tree/feat/ethereum-light-client)
   - ADRs [0001](https://github.com/allinbits/gno-realms/blob/feat/ethereum-light-client/docs/adrs/0001-proxy-realm-for-core-upgrades.md), [0002](https://github.com/allinbits/gno-realms/blob/feat/ethereum-light-client/docs/adrs/0002-proxy-realm-for-transfer-upgrades.md), [0003](https://github.com/allinbits/gno-realms/blob/feat/ethereum-light-client/docs/adrs/0003-ethereum-light-client.md)
   - [branch `feat/ibc-controls`](https://github.com/allinbits/gno-realms/tree/feat/ibc-controls): ADR
-    [0004](https://github.com/allinbits/gno-realms/blob/feat/ibc-controls/docs/adrs/0004-ethereum-route-controls.md)
+    [0004](https://github.com/allinbits/gno-realms/blob/master/docs/adrs/0004-ethereum-route-controls.md)
     (Ethereum route controls, `ibcgov`, core changes), the
-    [upgrade runbook](https://github.com/allinbits/gno-realms/blob/feat/ibc-controls/docs/upgrade-runbook.md)
+    [upgrade runbook](https://github.com/allinbits/gno-realms/blob/master/docs/upgrade-runbook.md)
     (§7 Ethereum routes, §8 incident drill)
   - [branch `feat/ibc-uint256`](https://github.com/allinbits/gno-realms/tree/feat/ibc-uint256): ADR
     [0005](https://github.com/allinbits/gno-realms/blob/feat/ibc-uint256/docs/adrs/0005-uint256-amounts.md)
@@ -3644,5 +3644,5 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
   and its Electra, Fulu and Gloas updates.
 - Upstream: [gnolang/gno#6358](https://github.com/gnolang/gno/pull/6358) (param key colons),
   [gnolang/gno#5583](https://github.com/gnolang/gno/pull/5583) (BLS).
-- [allinbits/gno-eth-ibc](https://github.com/allinbits/gno-eth-ibc): [`docs/controls.md`](https://github.com/allinbits/gno-eth-ibc/blob/feat/ibc-controls/docs/controls.md) (the Ethereum controls as built, branch `feat/ibc-controls`), [`contracts/test/fixtures/gov-vectors.json`](https://github.com/allinbits/gno-eth-ibc/blob/feat/ibc-controls/contracts/test/fixtures/gov-vectors.json) (governance wire vectors), [`CONTEXT.md`](https://github.com/allinbits/gno-eth-ibc/blob/main/CONTEXT.md) (state of the work), [`docs/bridges-review.md`](https://github.com/allinbits/gno-eth-ibc/blob/main/docs/bridges-review.md) (review of gnolang/bridges),
+- [allinbits/gno-eth-ibc](https://github.com/allinbits/gno-eth-ibc): [`docs/controls.md`](https://github.com/allinbits/gno-eth-ibc/blob/main/docs/controls.md) (the Ethereum controls as built, branch `feat/ibc-controls`), [`contracts/test/fixtures/gov-vectors.json`](https://github.com/allinbits/gno-eth-ibc/blob/main/contracts/test/fixtures/gov-vectors.json) (governance wire vectors), [`CONTEXT.md`](https://github.com/allinbits/gno-eth-ibc/blob/main/CONTEXT.md) (state of the work), [`docs/bridges-review.md`](https://github.com/allinbits/gno-eth-ibc/blob/main/docs/bridges-review.md) (review of gnolang/bridges),
   [`contracts/README.md`](https://github.com/allinbits/gno-eth-ibc/blob/main/contracts/README.md) (GnoLightClient design and gas scaling).
