@@ -112,21 +112,16 @@ func (pool *BlockPool) OnStart() error {
 func (pool *BlockPool) makeRequestersRoutine() {
 	for pool.IsRunning() {
 		_, numPending, lenRequesters := pool.GetStatus()
-		switch {
-		case numPending >= maxPendingRequests:
-			// sleep for a bit.
-			time.Sleep(requestIntervalMS * time.Millisecond)
-			// check for timed out peers
-			pool.removeTimedoutPeers()
-		case lenRequesters >= maxTotalRequesters:
-			// sleep for a bit.
-			time.Sleep(requestIntervalMS * time.Millisecond)
-			// check for timed out peers
-			pool.removeTimedoutPeers()
-		default:
-			// request for more blocks.
-			pool.makeNextRequester()
+		// Unless a requester was made, sleep and check for timed-out peers:
+		// at either cap, and when makeNextRequester has nothing to make
+		// because every height up to maxPeerHeight has a requester or no peer
+		// has reported a height yet. Looping straight back there spins.
+		belowCaps := numPending < maxPendingRequests && lenRequesters < maxTotalRequesters
+		if belowCaps && pool.makeNextRequester() {
+			continue
 		}
+		time.Sleep(requestIntervalMS * time.Millisecond)
+		pool.removeTimedoutPeers()
 	}
 }
 
@@ -234,15 +229,16 @@ func (pool *BlockPool) PopRequest() {
 	}
 }
 
-// RedoRequest invalidates the block at pool.height,
-// Remove the peer and redo request from others.
-// Returns the ID of the removed peer.
-func (pool *BlockPool) RedoRequest(height int64) p2pTypes.ID {
+// RedoRequest removes the peer that sent the rejected block, one of the two
+// PeekTwoBlocks returned, so every height asked of that peer is asked again,
+// and returns its ID. It returns "" when the pool no longer holds that block:
+// its sender was removed already, and the peer asked for the height since did
+// not send it.
+func (pool *BlockPool) RedoRequest(rejected *types.Block) p2pTypes.ID {
 	pool.mtx.Lock()
 	defer pool.mtx.Unlock()
 
-	request := pool.requesters[height]
-	peerID := request.getPeerID()
+	peerID := pool.requesters[rejected.Height].senderOf(rejected)
 	if peerID != p2pTypes.ID("") {
 		// RemovePeer will redo all requesters associated with this peer.
 		pool.removePeer(peerID)
@@ -261,8 +257,10 @@ func (pool *BlockPool) IsWaitingOn(peerID p2pTypes.ID) bool {
 }
 
 // AddBlock validates that the block comes from the peer it was expected from and calls the requester to store it.
+// It returns why it refused the block, for the caller to stop the connection
+// that sent it: a report by peer ID can reach a new connection holding that ID.
 // TODO: ensure that blocks come in order for each peer.
-func (pool *BlockPool) AddBlock(peerID p2pTypes.ID, block *types.Block, blockSize int) {
+func (pool *BlockPool) AddBlock(peerID p2pTypes.ID, block *types.Block, blockSize int) error {
 	pool.mtx.Lock()
 	defer pool.mtx.Unlock()
 
@@ -276,19 +274,18 @@ func (pool *BlockPool) AddBlock(peerID p2pTypes.ID, block *types.Block, blockSiz
 		if peer := pool.peers[peerID]; peer != nil {
 			if _, ok := peer.late[block.Height]; ok {
 				delete(peer.late, block.Height)
-				return
+				return nil
 			}
 		}
-		pool.sendError(errors.New("peer sent us a block we didn't ask it for"), peerID)
-		return
+		return errors.New("peer sent us a block we didn't ask it for")
 	}
 
 	if peer, ok := requester.setBlock(block, peerID); ok {
 		pool.releasePending(peer, blockSize)
-	} else {
-		pool.Logger.Warn("invalid peer", "peer", peerID, "blockHeight", block.Height)
-		pool.sendError(errors.New("invalid peer"), peerID)
+		return nil
 	}
+	pool.Logger.Warn("invalid peer", "peer", peerID, "blockHeight", block.Height)
+	return errors.New("invalid peer")
 }
 
 // MaxPeerHeight returns the highest reported height.
@@ -330,25 +327,28 @@ func (pool *BlockPool) RemovePeer(peerID p2pTypes.ID) {
 }
 
 func (pool *BlockPool) removePeer(peerID p2pTypes.ID) {
+	peer, ok := pool.peers[peerID]
+	if !ok {
+		return
+	}
+	// Only requesters still on this entry are redone: one on an earlier entry
+	// under the same ID got its redo when that entry was removed.
 	for _, requester := range pool.requesters {
-		if requester.getPeerID() == peerID {
-			requester.redo(peerID)
+		if requester.getPeer() == peer {
+			requester.redo()
 		}
 	}
 
-	peer, ok := pool.peers[peerID]
-	if ok {
-		if peer.timeout != nil {
-			peer.timeout.Stop()
-		}
+	if peer.timeout != nil {
+		peer.timeout.Stop()
+	}
 
-		delete(pool.peers, peerID)
+	delete(pool.peers, peerID)
 
-		// Find a new peer with the biggest height and update maxPeerHeight if the
-		// peer's height was the biggest.
-		if peer.height == pool.maxPeerHeight {
-			pool.updateMaxPeerHeight()
-		}
+	// Find a new peer with the biggest height and update maxPeerHeight if the
+	// peer's height was the biggest.
+	if peer.height == pool.maxPeerHeight {
+		pool.updateMaxPeerHeight()
 	}
 }
 
@@ -395,13 +395,16 @@ func (pool *BlockPool) pickIncrAvailablePeer(bpr *bpRequester) *bpPeer {
 	return nil
 }
 
-func (pool *BlockPool) makeNextRequester() {
+// makeNextRequester adds a requester for the lowest height without one and
+// returns true, or returns false and adds nothing when that height is above
+// maxPeerHeight.
+func (pool *BlockPool) makeNextRequester() bool {
 	pool.mtx.Lock()
 	defer pool.mtx.Unlock()
 
 	nextHeight := pool.height + pool.requestersLen()
 	if nextHeight > pool.maxPeerHeight {
-		return
+		return false
 	}
 
 	request := newBPRequester(pool, nextHeight)
@@ -413,6 +416,7 @@ func (pool *BlockPool) makeNextRequester() {
 	if err != nil {
 		request.Logger.Error("Error starting request", "err", err)
 	}
+	return true
 }
 
 func (pool *BlockPool) requestersLen() int64 {
@@ -536,6 +540,11 @@ func (peer *bpPeer) onTimeout() {
 	peer.pool.mtx.Lock()
 	defer peer.pool.mtx.Unlock()
 
+	// removePeer's Stop does not cancel a callback already waiting for the lock,
+	// and a new connection may hold the ID of an entry it removed.
+	if peer.pool.peers[peer.id] != peer {
+		return
+	}
 	err := errors.New("peer did not send us anything")
 	peer.pool.sendError(err, peer.id)
 	peer.logger.Error("SendTimeout", "reason", err, "timeout", peer.pool.peerTimeout)
@@ -549,7 +558,7 @@ type bpRequester struct {
 	pool       *BlockPool
 	height     int64
 	gotBlockCh chan struct{}
-	redoCh     chan p2pTypes.ID // redo may send multitime, add peerId to identify repeat
+	redoCh     chan struct{}
 
 	mtx   sync.Mutex
 	peer  *bpPeer // the entry the request is sent to and counted against
@@ -561,7 +570,7 @@ func newBPRequester(pool *BlockPool, height int64) *bpRequester {
 		pool:       pool,
 		height:     height,
 		gotBlockCh: make(chan struct{}, 1),
-		redoCh:     make(chan p2pTypes.ID, 1),
+		redoCh:     make(chan struct{}, 1),
 
 		block: nil,
 	}
@@ -599,20 +608,36 @@ func (bpr *bpRequester) getBlock() *types.Block {
 	return bpr.block
 }
 
-func (bpr *bpRequester) getPeerID() p2pTypes.ID {
+func (bpr *bpRequester) getPeer() *bpPeer {
 	bpr.mtx.Lock()
 	defer bpr.mtx.Unlock()
-	if bpr.peer == nil {
+	return bpr.peer
+}
+
+// senderOf returns the peer that sent block, or "" when the requester holds
+// another block or none, or the pool removed that entry. Needs pool.mtx.
+func (bpr *bpRequester) senderOf(block *types.Block) p2pTypes.ID {
+	bpr.mtx.Lock()
+	defer bpr.mtx.Unlock()
+	if bpr.block != block || bpr.pool.peers[bpr.peer.id] != bpr.peer {
 		return ""
 	}
 	return bpr.peer.id
 }
 
-// This is called from the requestRoutine, upon redo().
+// reset clears the request for another pick, unless PopRequest has removed the
+// requester. Called from the requestRoutine, upon redo().
 func (bpr *bpRequester) reset() {
+	bpr.pool.mtx.Lock()
+	defer bpr.pool.mtx.Unlock()
 	bpr.mtx.Lock()
 	defer bpr.mtx.Unlock()
 
+	// A popped requester's block re-counted as pending below is a count no
+	// pop gives back.
+	if bpr.pool.requesters[bpr.height] != bpr {
+		return
+	}
 	if bpr.block != nil {
 		atomic.AddInt32(&bpr.pool.numPending, 1)
 	}
@@ -624,9 +649,9 @@ func (bpr *bpRequester) reset() {
 // Tells bpRequester to pick another peer and try again.
 // NOTE: Nonblocking, and does nothing if another redo
 // was already requested.
-func (bpr *bpRequester) redo(peerID p2pTypes.ID) {
+func (bpr *bpRequester) redo() {
 	select {
-	case bpr.redoCh <- peerID:
+	case bpr.redoCh <- struct{}{}:
 	default:
 	}
 }
@@ -662,13 +687,9 @@ OUTER_LOOP:
 				return
 			case <-bpr.Quit():
 				return
-			case peerID := <-bpr.redoCh:
-				if peerID == bpr.getPeerID() {
-					bpr.reset()
-					continue OUTER_LOOP
-				} else {
-					continue WAIT_LOOP
-				}
+			case <-bpr.redoCh:
+				bpr.reset()
+				continue OUTER_LOOP
 			case <-bpr.gotBlockCh:
 				// We got a block!
 				// Continue the for-loop and wait til Quit.
