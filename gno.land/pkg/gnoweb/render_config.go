@@ -44,7 +44,7 @@ func NewDefaultGoldmarkOptions() []goldmark.Option {
 		goldmark.WithExtensions(
 			extension.Strikethrough,
 			md.ExtTable,
-			extension.Footnote,
+			md.ExtFootnote,
 			extension.TaskList,
 			md.NewGnoExtension(
 				md.WithImageValidator(md.AllowSvgDataImage),

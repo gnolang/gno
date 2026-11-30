@@ -343,7 +343,7 @@ func renderMarkdown(t *testing.T, src string) string {
 		goldmark.WithExtensions(
 			extension.Strikethrough,
 			ExtTable,
-			extension.Footnote,
+			ExtFootnote,
 			extension.TaskList,
 		),
 	)
