@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
@@ -104,6 +105,15 @@ func (ln *TCPListener) Accept() (net.Conn, error) {
 	// Apply read/write deadlines transparently for downstream readers.
 	timeoutConn := newTimeoutConn(tc, ln.timeoutReadWrite)
 
+	// Cap the whole handshake: per-read deadlines alone let a client sending
+	// one byte at a time hold Accept, and every signer behind it, forever.
+	if ln.timeoutReadWrite > 0 {
+		if err := timeoutConn.SetReadDeadline(time.Now().Add(ln.timeoutReadWrite)); err != nil {
+			_ = timeoutConn.Close()
+			return nil, fmt.Errorf("upstream.TCPListener: handshake deadline: %w", err)
+		}
+	}
+
 	// Use the upstream-compat SecretConnection (Merlin-bound, v0.34
 	// AuthSigMessage shape) instead of tm2's chain-internal handshake;
 	// see secret_connection.go for the audit trail vs cometbft v0.34.
@@ -125,6 +135,12 @@ func (ln *TCPListener) Accept() (net.Conn, error) {
 	if err := checkAuthorizedKey(remEd25519, ln.authorizedKeys); err != nil {
 		_ = sconn.Close()
 		return nil, err
+	}
+
+	// Lift the handshake ceiling; the endpoint sets one per response.
+	if err := timeoutConn.SetReadDeadline(time.Time{}); err != nil {
+		_ = sconn.Close()
+		return nil, fmt.Errorf("upstream.TCPListener: clear handshake deadline: %w", err)
 	}
 
 	return sconn, nil
@@ -188,24 +204,58 @@ func (ln *UnixListener) Accept() (net.Conn, error) {
 // ---- Connection wrapper ----------------------------------------------------
 
 // timeoutConn wraps a net.Conn to apply a read/write deadline on every op.
-// Mirrors cometbft/privval/socket_listeners.go::timeoutConn.
+// Mirrors cometbft/privval/socket_listeners.go::timeoutConn, except that a
+// read deadline the caller sets is a ceiling no per-read deadline passes.
 type timeoutConn struct {
 	net.Conn
 	timeout time.Duration
+
+	// readDeadlineMtx stops a read arming its deadline from overwriting a
+	// ceiling set at the same moment.
+	readDeadlineMtx sync.Mutex
+	readDeadline    time.Time // the ceiling; zero for none
 }
 
 func newTimeoutConn(conn net.Conn, timeout time.Duration) *timeoutConn {
 	return &timeoutConn{Conn: conn, timeout: timeout}
 }
 
+// SetDeadline implements net.Conn, recording t as the read ceiling.
+func (c *timeoutConn) SetDeadline(t time.Time) error {
+	c.readDeadlineMtx.Lock()
+	defer c.readDeadlineMtx.Unlock()
+	c.readDeadline = t
+	return c.Conn.SetDeadline(t)
+}
+
+// SetReadDeadline implements net.Conn, recording t as the read ceiling.
+func (c *timeoutConn) SetReadDeadline(t time.Time) error {
+	c.readDeadlineMtx.Lock()
+	defer c.readDeadlineMtx.Unlock()
+	c.readDeadline = t
+	return c.Conn.SetReadDeadline(t)
+}
+
 // Read implements net.Conn.
 func (c *timeoutConn) Read(b []byte) (int, error) {
 	if c.timeout > 0 {
-		if err := c.SetReadDeadline(time.Now().Add(c.timeout)); err != nil {
+		if err := c.armReadDeadline(); err != nil {
 			return 0, err
 		}
 	}
 	return c.Conn.Read(b)
+}
+
+// armReadDeadline sets one read's deadline to timeout from now, capped at the
+// ceiling, on Conn directly so it is not recorded as the ceiling.
+func (c *timeoutConn) armReadDeadline() error {
+	c.readDeadlineMtx.Lock()
+	defer c.readDeadlineMtx.Unlock()
+	deadline := time.Now().Add(c.timeout)
+	if !c.readDeadline.IsZero() && c.readDeadline.Before(deadline) {
+		deadline = c.readDeadline
+	}
+	return c.Conn.SetReadDeadline(deadline)
 }
 
 // Write implements net.Conn.
