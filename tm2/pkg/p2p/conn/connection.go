@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
@@ -309,6 +310,9 @@ func NewMConnectionWithConfig(conn net.Conn, chDescs []*ChannelDescriptor, onRec
 
 	mconn.BaseService = *service.NewBaseService(nil, "MConnection", mconn)
 
+	// The switch logs each peer's arrival and removal, once
+	mconn.SetLifecycleLogLevel(slog.LevelDebug)
+
 	// maxPacketMsgSize() is a bit heavy, so call just once
 	mconn._maxPacketMsgSize = mconn.maxPacketMsgSize()
 
@@ -440,6 +444,18 @@ func (c *MConnection) _recover() {
 		c.Logger.Error("MConnection panicked", "err", r, "stack", string(debug.Stack()))
 		c.stopForError(errors.New("recovered from panic: %v", r))
 	}
+}
+
+// IsConnClosed reports whether err only says the connection is gone: the remote
+// closed or reset it, or it was closed already. Peers end connections this way
+// all the time and the switch logs the peer's removal once, so callers log it
+// below Error
+func IsConnClosed(err error) bool {
+	return goerrors.Is(err, io.EOF) ||
+		goerrors.Is(err, net.ErrClosed) ||
+		goerrors.Is(err, syscall.ECONNRESET) ||
+		goerrors.Is(err, syscall.ECONNABORTED) ||
+		goerrors.Is(err, syscall.EPIPE)
 }
 
 func (c *MConnection) stopForError(r error) {
@@ -594,7 +610,11 @@ FOR_LOOP:
 			break FOR_LOOP
 		}
 		if err != nil {
-			c.Logger.Error("Connection failed @ sendRoutine", "conn", c, "err", err)
+			if IsConnClosed(err) {
+				c.Logger.Debug("Connection is closed @ sendRoutine", "conn", c, "err", err)
+			} else {
+				c.Logger.Error("Connection failed @ sendRoutine", "conn", c, "err", err)
+			}
 			c.stopForError(err)
 			break FOR_LOOP
 		}
@@ -703,8 +723,8 @@ FOR_LOOP:
 			}
 
 			if c.IsRunning() {
-				if goerrors.Is(err, io.EOF) {
-					c.Logger.Info("Connection is closed @ recvRoutine (likely by the other side)", "conn", c)
+				if IsConnClosed(err) {
+					c.Logger.Debug("Connection is closed @ recvRoutine (likely by the other side)", "conn", c, "err", err)
 				} else {
 					c.Logger.Error("Connection failed @ recvRoutine (reading byte)", "conn", c, "err", err)
 				}

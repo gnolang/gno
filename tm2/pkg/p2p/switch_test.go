@@ -3295,7 +3295,8 @@ func TestMultiplexSwitch_RegisterPeer(t *testing.T) {
 
 // requireRollbackAnnouncesOneDisconnect has a connection of a peer registered,
 // then a replacing connection of the same peer fail to be added, and requires
-// the peer to be gone with one connect and one disconnect announced for it.
+// the peer to be gone with one connect and one disconnect announced and logged
+// for it.
 // wire sets up how the remote's close of the replacing connection lands, and
 // returns the connection to add and a function to run once its add returned
 func requireRollbackAnnouncesOneDisconnect(
@@ -3315,6 +3316,8 @@ func requireRollbackAnnouncesOneDisconnect(
 
 	withRealStop(ours)
 	withRealStop(theirs)
+
+	logs := captureLogs(sw)
 
 	replacing, settle := wire(sw, ours, theirs)
 
@@ -3345,6 +3348,10 @@ func requireRollbackAnnouncesOneDisconnect(
 
 	assert.Equal(t, 1, connected)
 	assert.Equal(t, 1, disconnected)
+
+	// The log matches the events, whichever path announced the disconnect
+	assert.Equal(t, 1, strings.Count(logs.String(), "Added peer"))
+	assert.Equal(t, 1, strings.Count(logs.String(), "Removed peer"))
 }
 
 func TestMultiplexSwitch_AddPeerSimultaneousOpen(t *testing.T) {
