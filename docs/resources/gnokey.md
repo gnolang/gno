@@ -100,7 +100,9 @@ for a `/p/` package, and on a chain running the `inert` code submission policy
 described under [`enablepkg` and `rejectpkg`](#enablepkg-and-rejectpkg).
 
 Run it from the package directory, publishing to a path under a
-[namespace](./users-and-teams.md) you own:
+[namespace](./users-and-teams.md) you own. This deploys to the testnet: put its
+current chain ID, listed in [Networks](./gnoland-networks.md), in place of
+`<chain-id>`:
 
 ```bash
 gnokey maketx addpkg \
@@ -108,8 +110,8 @@ gnokey maketx addpkg \
   -pkgdir "." \
   -gas-fee 4000ugnot \
   -gas-wanted 4000000 \
-  -chainid staging \
-  -remote "https://rpc.staging.gno.land:443" \
+  -chainid <chain-id> \
+  -remote "https://rpc.latest.testnets.gno.land:443" \
   mykey
 ```
 
@@ -195,8 +197,10 @@ cannot reach. What it prints with `println` comes back in the output. The whole
 program is one transaction: if it panics, none of its changes are kept. For what
 only `Run` can do, see [When to use `Run` over `Call`](#when-to-use-run-over-call).
 
-This program increments the [counter realm](https://staging.gno.land/r/demo/counter)
-and prints the new value:
+This program increments the [counter realm](../../examples/gno.land/r/demo/counter)
+and prints the new value. `Run` is not open to everyone on the public testnet,
+and the counter realm is not deployed there, so it runs against a local
+[gnodev](./gnodev.md) chain, which serves the example realms:
 
 ```go
 package main
@@ -214,8 +218,8 @@ Save it as `script.gno` and send it:
 gnokey maketx run \
   -gas-fee 20000ugnot \
   -gas-wanted 20000000 \
-  -chainid staging \
-  -remote "https://rpc.staging.gno.land:443" \
+  -chainid dev \
+  -remote "http://localhost:26657" \
   mykey ./script.gno
 ```
 
@@ -229,6 +233,11 @@ OK!
 `-max-deposit` works as for `Call`. `-send` does not pay a realm here: under
 `Run` the coins go from your address back to it. To pay a realm, use
 `maketx call -send`.
+
+A run can send coins from your account to another address only up to
+`-max-send`, summed over the whole run, whichever code makes the transfer.
+Without the flag such a send fails with
+`run sends more coins than its max send allows`.
 
 #### When to use `Run` over `Call`
 
@@ -378,7 +387,7 @@ friends), see [Query state API](../builders/query-state-api.md).
 Returns information about an address:
 
 ```bash
-gnokey query auth/accounts/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 -remote https://rpc.staging.gno.land:443
+gnokey query auth/accounts/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 -remote https://rpc.gno.land:443
 ```
 
 ```console
@@ -614,7 +623,7 @@ Evaluates `Render(<renderpath>)` on a package path, given as
 realm renders its root path:
 
 ```bash
-gnokey query vm/qrender --data "gno.land/r/gnoland/wugnot:" -remote https://rpc.staging.gno.land:443
+gnokey query vm/qrender --data "gno.land/r/gnoland/wugnot:" -remote https://rpc.gno.land:443
 ```
 
 ```console
