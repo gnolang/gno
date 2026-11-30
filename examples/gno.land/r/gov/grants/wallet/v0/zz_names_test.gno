@@ -20,6 +20,10 @@ func TestOwnerOutsideNamespaceIsShown(cur realm, t *testing.T) {
 	names.Enable(cross(cur))
 	uassert.True(t, strings.Contains(Render("zzlate"), "Owner outside the namespace"))
 
+	// Once the check is on, only who may deploy under a namespace opens it.
+	testing.SetRealm(testing.NewUserRealm(bob))
+	uassert.AbortsContains(t, cur, "only who may deploy", func() { Open(cross(cur), "zzother") })
+
 	// An account named after its owner's own address stays inside it.
 	testing.SetRealm(testing.NewUserRealm(alice))
 	Open(cross(cur), alice.String())

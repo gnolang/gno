@@ -124,6 +124,15 @@ change to GovDAO.
     uncommitted pool, up to what it held when proposed. Running grants go on unless the vote also
     cancels them, so a move to a v1 desk does not re-vote every running grant; a later close can
     still cancel them all. Close walks only active grants, which only GovDAO creates.
+- **Spam.** A request reaches a GovDAO vote only if a member files it, so spam can only crowd
+  the desk's pages. Each request locks storage that is never returned, since closed grants are
+  not pruned (about 0.7 GNOT at the default price, 1.1 GNOT with a wallet account to open). A
+  namespace has at most 3 requests waiting at once, its wallet accounts and its realms together;
+  a grantee replacing its own request is not counted twice. The pages show 25 waiting requests,
+  oldest first, and anyone can expire one after 60 days. A namespace is cheap to get (a g1
+  address is one), so the cap stops one actor from flooding the desk, not a determined one
+  paying for each request. Polkadot and Cosmos use deposits instead; refundable ones would mean
+  taking coins with every request.
 - **Bounded work.** Active grants and pending requests are listed separately, pending ones oldest
   first, so a flood of requests sinks below the approved grants. Pitches, reports and reviews are
   capped in bytes and lines, a page shows the last three reports, namespace counts stop at 1,000,
@@ -197,7 +206,8 @@ change to GovDAO.
   by design, since the wallet has no admin, which is why voters only weigh who owns an account.
   Coins already sent to a realm of its own cannot be frozen at all.
 - A wallet account's owner can hand it over after the vote (journaled, refused while frozen);
-  voters are told so. The wallet calls desk v0: a v1 desk needs a v1 wallet, and owners move their
+  voters are told so. A handed-over account still counts toward its namespace's cap of 3
+  waiting requests. The wallet calls desk v0: a v1 desk needs a v1 wallet, and owners move their
   balance by spending it to the new account.
 - One member can delay one payment 14 days, no more, and only while filing the cancellation (or
   with an executor of their own, see Brakes); the hold lapses after that even if the vote is still

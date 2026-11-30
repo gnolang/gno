@@ -366,18 +366,44 @@ func (p *Program) ByGranteeExcept(path, host string, offset, count int) ([]Grant
 		total++
 		return total >= MaxListed
 	}
-	// The path itself, then its sub-realm identities, then its sub-realms:
-	// "\x00", "#" and "/" are the only bytes that may follow it.
-	ranges := [][2]string{{path + "\x00", path + "\x01"}, {path + "#", path + "$"}, {path + "/", path + "0"}}
-	if strings.HasPrefix(host, path+"/") {
-		ranges = append(ranges[:2], [2]string{path + "/", host + "#"}, [2]string{host + "$", path + "0"})
-	}
+	ranges := append([][2]string{{path + "\x00", path + "\x01"}}, under(path, host)...)
 	for _, r := range ranges {
 		if total < MaxListed {
 			p.byGrantee.Iterate(r[0], r[1], cb)
 		}
 	}
 	return out, total
+}
+
+// PendingUnder counts, up to max, the pending requests of path and of
+// everything under it, leaving out the sub-realm identities of host as
+// ByGranteeExcept does. A desk can cap what one namespace has waiting with it.
+func (p *Program) PendingUnder(path, host string, max int) int {
+	n := 0
+	if p.pending.Has(path) {
+		n++
+	}
+	cb := func(string, any) bool {
+		n++
+		return n >= max
+	}
+	for _, r := range under(path, host) {
+		if n < max {
+			p.pending.Iterate(r[0], r[1], cb)
+		}
+	}
+	return n
+}
+
+// under is the key ranges of what sits under path: its sub-realm identities
+// ("#") and its sub-realms ("/"), the only bytes that may follow a path, less
+// the identities of host when host is a realm under path.
+func under(path, host string) [][2]string {
+	r := [][2]string{{path + "#", path + "$"}, {path + "/", path + "0"}}
+	if strings.HasPrefix(host, path+"/") {
+		r = append(r[:1], [2]string{path + "/", host + "#"}, [2]string{host + "$", path + "0"})
+	}
+	return r
 }
 
 // Apply files a request for grantee, which must come from GranteeOf. Inputs

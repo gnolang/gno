@@ -38,6 +38,8 @@ const (
 	path       = "gno.land/r/gov/grants/v0"
 	walletPath = "gno.land/r/gov/grants/wallet/v0"
 	day        = 24 * time.Hour
+	// maxWaiting is how many requests one namespace can have waiting at once.
+	maxWaiting = 3
 )
 
 // Tranche is one payment of a grant; see gno.land/p/nt/grants/v0.
@@ -98,7 +100,8 @@ func GrantsOf(path string) []gp.Grant {
 
 // Apply files a grant request for the calling realm and returns its id. It
 // must be called from a realm's code: users and MsgRun scripts are refused,
-// because the grantee is the realm and the money goes to its address.
+// because the grantee is the realm and the money goes to its address. A
+// namespace has at most 3 requests waiting at once.
 // Amounts are in ugnot. period is the minimum time between two payments,
 // ignored for a single payment. A request the realm still has pending is
 // superseded.
@@ -109,6 +112,10 @@ func Apply(cur realm, title, pitch string, tranches []Tranche, period time.Durat
 		panic("grants: GovDAO froze " + grantee + " or its host; it cannot apply until it is unfrozen")
 	}
 	prev, superseding := desk.PendingOf(grantee)
+	if ns := namespace(grantee); !superseding && waitingIn(ns) >= maxWaiting {
+		panic("grants: namespace " + ns + " already has " + itoa(maxWaiting) +
+			" requests waiting; withdraw one or wait for GovDAO's decision")
+	}
 	id, err := desk.Apply(grantee, title, pitch, tranches, period, time.Now())
 	check(err)
 	if superseding {
@@ -440,6 +447,13 @@ func NewCloseRequest(cur realm, to address, reason string, cancelGrants bool) da
 func pay(cur realm, to address, amount int64) {
 	send(cur, to, amount)
 	chain.Emit("PoolReturned", "amount", i64(amount), "to", to.String())
+}
+
+// waitingIn counts, up to maxWaiting, the requests waiting in namespace ns:
+// its wallet accounts, then its own realms.
+func waitingIn(ns string) int {
+	n := desk.PendingUnder(walletPath+"#"+ns, "", maxWaiting)
+	return n + desk.PendingUnder("gno.land/r/"+ns, walletPath, maxWaiting-n)
 }
 
 // hostFrozen reports whether GovDAO froze grantee or the realm whose code

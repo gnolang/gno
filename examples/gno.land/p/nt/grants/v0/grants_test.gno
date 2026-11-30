@@ -627,3 +627,23 @@ func TestFiled(t *testing.T) {
 	apply(t, p, other, two(), t0)
 	uassert.True(t, p.Filed(other))
 }
+
+// PendingUnder counts the pending requests of a path and of what sits under
+// it, never a sibling sharing its prefix, stops at max, and can leave out
+// the identities a realm under the path hosts.
+func TestPendingUnder(t *testing.T) {
+	p := program(t)
+	apply(t, p, golf, two(), t0)
+	apply(t, p, golf+"#dao", two(), t0)
+	sub := apply(t, p, golf+"/sub", two(), t0)
+	apply(t, p, golf+"/sub#acct", two(), t0)
+	apply(t, p, golf+"2", two(), t0)
+	uassert.Equal(t, 4, p.PendingUnder(golf, "", 10))
+	uassert.Equal(t, 2, p.PendingUnder(golf, "", 2))
+	// Within one range too: the walk stops at max, whatever lies beyond.
+	uassert.Equal(t, 1, p.PendingUnder("gno.land/r/test", "", 1))
+	uassert.Equal(t, 3, p.PendingUnder(golf, golf+"/sub", 10))
+	urequire.NoError(t, p.Approve(sub, 400, "", "", "", t0))
+	uassert.Equal(t, 3, p.PendingUnder(golf, "", 10))
+	uassert.Equal(t, 1, p.PendingUnder(golf+"2", "", 10))
+}

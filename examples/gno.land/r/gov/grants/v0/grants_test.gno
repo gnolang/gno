@@ -260,3 +260,29 @@ func TestGnot(t *testing.T) {
 	uassert.Equal(t, "-123 GNOT", gnot(-123_000_000))
 	uassert.Equal(t, "-9,223,372,036,854.775808 GNOT", gnot(-1<<63))
 }
+
+// A namespace has at most maxWaiting requests waiting, across its realms; a
+// grantee replacing its own request is not counted twice, and a decision or
+// a withdrawal frees a slot. Other namespaces are not affected.
+func TestNamespaceWaitingCap(cur realm, t *testing.T) {
+	const ns = "gno.land/r/capped/"
+	ids := []int{}
+	for _, r := range []string{"a", "b", "c"} {
+		testing.SetRealm(testing.NewCodeRealm(ns + r))
+		ids = append(ids, Apply(cross(cur), "t", "p", tranches(), 30*day))
+	}
+	testing.SetRealm(testing.NewCodeRealm(ns + "d"))
+	uassert.AbortsContains(t, cur, "already has 3 requests waiting", func() {
+		Apply(cross(cur), "t", "p", tranches(), 30*day)
+	})
+	testing.SetRealm(testing.NewCodeRealm(ns + "a"))
+	uassert.NotAborts(t, cur, func() { Apply(cross(cur), "replaced", "p", tranches(), 30*day) })
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/elsewhere/d"))
+	uassert.NotAborts(t, cur, func() { Apply(cross(cur), "t", "p", tranches(), 30*day) })
+
+	testing.SetRealm(testing.NewCodeRealm(ns + "b"))
+	Withdraw(cross(cur), ids[1])
+	testing.SetRealm(testing.NewCodeRealm(ns + "d"))
+	uassert.NotAborts(t, cur, func() { Apply(cross(cur), "t", "p", tranches(), 30*day) })
+	uassert.True(t, strings.Contains(Render(""), "at most 3"))
+}

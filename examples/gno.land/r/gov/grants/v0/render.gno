@@ -119,7 +119,8 @@ func home() string {
 	b.WriteString("\n</gno-details>\n\n")
 
 	b.WriteString("<gno-details summary=\"Rules\">\n\n")
-	b.WriteString("- A realm has one pending request at a time; a new one supersedes it. A request nobody approves within " + days(r.Expiry) + " expires.\n")
+	b.WriteString("- A realm has one pending request at a time; a new one supersedes it. A namespace has at most " + itoa(maxWaiting) +
+		" waiting at once. A request nobody approves within " + days(r.Expiry) + " expires.\n")
 	b.WriteString("- A grant is approved only if the pool covers all of it on top of what is already committed.\n")
 	b.WriteString("- Every payment needs a report on what it pays for, then " + days(r.Window) + " in which GovDAO can object, and at least " +
 		"the grant's period (" + days(r.MinPeriod) + " or more) after the previous payment. The periods add up to a year at most; " +
