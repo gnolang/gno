@@ -1,5 +1,22 @@
 # ADR: GovDAO grants for realms (`r/gov/grants/v0`, `r/gov/grants/wallet/v0`, `p/nt/grants/v0`)
 
+## In short
+
+- **Where coins go.** Coins leave the pool only by `Claim`, to the grantee's own address, or by a
+  Return or Close vote, to the address that vote names and never more than it showed. Coins leave
+  a wallet account only by its owner's journaled `Spend`, never while it is frozen.
+- **Once approved**, a grant pays as voted unless GovDAO stops it. The first payment can be claimed
+  as early as 14 days after approval: an advance needs nothing more; any other payment needs its
+  report (and the verifier's sign-off, if the vote named one), then 14 days, and at least the
+  grant's period after the previous payment.
+- **Stopping a payment** takes a cancel or freeze vote, filed by a MsgRun-allowlisted member (3 on
+  mainnet today), passed (4 of 6 today) and executed before someone claims: GovDAO has the 14 days
+  after each report or sign-off, 28 if the member who files the cancellation holds the payment.
+  What was paid stays paid; a freeze keeps a wallet account from spending what is still in it.
+- **Trusted:** the sponsor's review, the MsgRun-allowlisted signers, the verifier if any (it can
+  only withhold a payment, never speed one up), and whoever controls the grantee: an account's
+  owner, or the grantee realm's code.
+
 ## Context
 
 Projects and teams (a game shipping versions, a marketing team with a budget) want GovDAO funding
@@ -36,28 +53,29 @@ change to GovDAO.
   normally where they came from, never more than the amount the proposal showed: funds that reach
   the pool while a close is voted stay for a return vote. Approval requires full coverage on
   top of what is committed, so every approved grant is payable.
-- **Grantees are code, hosted by default.** `r/gov/grants/wallet/v0` holds one account per
-  namespace (`gnogolf`, or `gnogolf/cup`), opened by whoever may deploy under that namespace
-  (`r/sys/names`), owned by one address: a user, a multisig account, or a realm whose code calls
-  the wallet (a handover takes the new owner's `AcceptOwnership`, so no account can be handed to an
-  address that never acts, such as another account's), and identified as
-  the sub-realm `wallet/v0#<name>` with its own address. Only the owner spends, each spend with a
-  memo in the account's public journal. GovDAO reviews this code once, so a grant to an account
-  needs no code review of its own: the review becomes "who owns it" (and, if the owner is a realm,
-  that realm's code). The diversion concern is not removed: an owner can claim a due payment and
-  spend it in the same transaction (`wallet/v0/filetests/z_claim_then_spend_filetest.gno`), so
-  what bounds it is the payment sizes and the review window, as for any grantee; the shared code
-  makes every spend public and leaves no other way out. The pages do not claim GovDAO reviewed the wallet; they link its source. A team may still apply from a realm of its own
-  (`r/gnogolf/grant`); that realm's code must then be read, and every grant page says which case
-  it is and prints the matching checklist.
-- **One vote per grant, a report before every payment.** Payment *i* is due after a report on it,
-  a 14-day window, and at least the grant's period (≥ 30 days) after payment *i−1*. The one
-  exception is an advance: a first payment of at most 20% of the grant, due 14 days after
-  approval. A single-payment grant is therefore paid after its work is reported. A report on an
-  advance not yet claimed is refused, since claiming it would discard the report; so is a report
-  past its deadline, so a grantee cannot take back an expiry anyone may already call. Reports carry an
-  optional link (a gno.land path or an https URL, restricted to characters that cannot end a
-  markdown link, and without `$`, which on gnoweb opens a page that can prefill a transaction). The periods add up to at most a year; a slower grantee takes longer.
+- **Grantees are code, hosted by default.** `r/gov/grants/wallet/v0` holds one account per namespace
+  (`gnogolf`, or `gnogolf/cup`), opened by whoever may deploy under that namespace (`r/sys/names`),
+  owned by one address: a user, a multisig account, or a realm whose code calls the wallet (a
+  handover takes the new owner's `AcceptOwnership`, so no account can be handed to an address that
+  never acts, such as another account's), and identified as the sub-realm `wallet/v0#<name>` with
+  its own address. Only the owner spends, each spend with a memo in the account's public journal.
+  GovDAO reviews this code once, so a grant to an account needs no code review of its own: the
+  review becomes "who owns it" (and, if the owner is a realm, that realm's code). The diversion
+  concern is not removed: an owner can claim a due payment and spend it in the same transaction
+  (`wallet/v0/filetests/z_claim_then_spend_filetest.gno`), so what bounds it is the payment sizes
+  and the review window, as for any grantee; the shared code makes every spend public and leaves no
+  other way out. The pages do not claim GovDAO reviewed the wallet; they link its source. A team may
+  still apply from a realm of its own (`r/gnogolf/grant`); that realm's code must then be read, and
+  every grant page says which case it is and prints the matching checklist.
+- **One vote per grant, a report before every payment.** Payment *i* is due after a report on it, a
+  14-day window, and at least the grant's period (≥ 30 days) after payment *i−1*. The one exception
+  is an advance: a first payment of at most 20% of the grant, due 14 days after approval. A
+  single-payment grant is therefore paid after its work is reported. A report on an advance not yet
+  claimed is refused, since claiming it would discard the report; so is a report past its deadline,
+  so a grantee cannot take back an expiry anyone may already call. Reports carry an optional link (a
+  gno.land path or an https URL, restricted to characters that cannot end a markdown link, and
+  without `$`, which on gnoweb opens a page that can prefill a transaction). The periods add up to
+  at most a year; a slower grantee takes longer.
 - **A named sponsor.** `NewApproveRequest` takes a review statement (who controls the grantee
   and how they are known, what was checked, any conflict of interest), checked as the approval
   will check it, and must be built in the sponsor's own MsgRun; the proposal shows the review in
@@ -68,42 +86,44 @@ change to GovDAO.
   whether payments follow the grantee's word or a check against evidence: a user, a multisig
   account, or a committee realm (for a DAO of `r/nt/commondao/v0`, the `dao/N` identity its
   executors cross with, not commondao's own address; the sponsor's review names it, since voters
-  only see an address). Voters see it and the grant keeps it. A report on such
-  a grant opens nothing: the verifier's `Verify` of the latest report on the next payment opens
-  the review window, once, and that report is final. Silence is not consent: an unsigned report
-  lets anyone expire the grant like an unreported one, which returns its reservation. A grant
-  stores only when its current window opened (`OpenedAt`); which reports were signed off follows
-  from the lifecycle (`SignedOff`), and each sign-off is a `GrantVerified` event, so no report
-  carries a field every grant would pay storage for. The verifier cannot be the pool, the grantee
-  or its host. Whether it is independent of whoever controls the grantee is for voters to judge: the
-  desk cannot see a wallet account's owner (the wallet imports the desk) or a multisig's signers.
-  GovDAO keeps the last word on stopping a payment, since its window still runs after the
-  sign-off: a verifier that colludes leaves the grant where it would be without one. It cannot
-  release a payment the verifier withholds: the grant then expires, or the grantee withdraws, and
-  the team applies again. The advance is unaffected.
-- **Brakes.** Cancel by proposal at any time; a cancellation fails if the grant's status changed
-  since it was proposed (a request approved meanwhile is a funded grant voters did not weigh).
-  The author of the newest proposal, if it is the cancellation of that grant (exact stored title,
-  and an executor that names the desk as its creation realm; Hold reads that and the executor's
-  description, and never calls Execute) and that executor is the build the desk made last, for
-  that author, in the same block, can push the next payment back 14 days, once per payment. The
-  same-block rule stands in for a status check GovDAO does not expose: a hold cannot follow a vote
-  already lost, even by building a throwaway cancellation first. A member who deploys an executor
-  type of their own can fake both strings and hold with no cancellation filed
-  (`filetests/z_forged_hold_filetest.gno`); declared in a MsgRun, such a type is refused, so on a
-  chain where deploys need an approver that takes a deploy. The bound stays one hold per payment.
-  GovDAO can freeze a grantee (`NewFreezeRequest`): the
-  desk pays it nothing, it cannot apply or be approved, and a wallet account cannot spend or change
-  hands, until it is unfrozen. Freezing a realm also stops identities it hosts from applying or
-  being approved, even when it never applied under its own path (the wallet itself included);
-  those already approved stay
-  payable until each is frozen, and their pages do not show them as frozen. Other wallet accounts
-  of the same namespace are grantees of their own, and the freeze proposal says so. The grantee can
-  withdraw. Anyone can expire a request pending 60 days, or a grant whose next payment is still
-  unreported 60 days after its period. `NewCloseRequest` stops new requests and approvals and
-  returns the uncommitted pool, up to what it held when proposed; running grants go on unless the vote also cancels them, so a move
-  to a v1 desk does not re-vote every running grant; a later close can still cancel them all. Close walks only active grants, which only
-  GovDAO creates.
+  only see an address). Voters see it and the grant keeps it. A report on such a grant opens
+  nothing: the verifier's `Verify` of the latest report on the next payment opens the review window,
+  once, and that report is final. Silence is not consent: an unsigned report lets anyone expire the
+  grant like an unreported one, which returns its reservation. A grant stores only when its current
+  window opened (`OpenedAt`); which reports were signed off follows from the lifecycle
+  (`SignedOff`), and each sign-off is a `GrantVerified` event, so no report carries a field every
+  grant would pay storage for. The verifier cannot be the pool, the grantee or its host. Whether it
+  is independent of whoever controls the grantee is for voters to judge: the desk cannot see a
+  wallet account's owner (the wallet imports the desk) or a multisig's signers. GovDAO keeps the
+  last word on stopping a payment, since its window still runs after the sign-off: a verifier that
+  colludes leaves the grant where it would be without one. It cannot release a payment the verifier
+  withholds: the grant then expires, or the grantee withdraws, and the team applies again. The
+  advance is unaffected.
+- **Brakes.**
+  - *Cancel*, by proposal, at any time. It fails if the grant's status changed since it was
+    proposed: a request approved meanwhile is a funded grant voters did not weigh.
+  - *Hold.* The member who files a cancellation can push the next payment back 14 days, once per
+    payment, by calling `Hold` in the same MsgRun. Hold accepts only the newest proposal, written
+    by the caller, with the cancellation's exact title, an executor that names the desk as its
+    creation realm, and the description of the build the desk made last for that caller in that
+    block. It reads those strings and never calls `Execute`. The same-block rule stands in for a
+    status check GovDAO does not expose: a hold cannot follow a vote already lost, even after
+    building a throwaway cancellation. A member who deploys an executor type of their own can fake
+    the strings and hold with no cancellation filed (`filetests/z_forged_hold_filetest.gno`). Such
+    a type is refused when declared in a MsgRun, so on a chain where deploys need an approver this
+    takes a deploy. The bound stays one hold per payment.
+  - *Freeze*, by proposal (`NewFreezeRequest`). The desk pays a frozen grantee nothing, it cannot
+    apply or be approved, and a frozen wallet account cannot spend or change hands, until it is
+    unfrozen. Freezing a realm also stops identities it hosts from applying or being approved, even
+    when it never applied under its own path (the wallet itself included). Those already approved
+    stay payable until each is frozen, and their pages do not show them as frozen. Other wallet
+    accounts of the same namespace are grantees of their own, and the freeze proposal says so.
+  - *Withdraw and expire.* The grantee can withdraw. Anyone can expire a request pending 60 days,
+    or a grant whose next payment is still unreported, or unsigned, 60 days after its period.
+  - *Close*, by proposal (`NewCloseRequest`). It stops new requests and approvals and returns the
+    uncommitted pool, up to what it held when proposed. Running grants go on unless the vote also
+    cancels them, so a move to a v1 desk does not re-vote every running grant; a later close can
+    still cancel them all. Close walks only active grants, which only GovDAO creates.
 - **Bounded work.** Active grants and pending requests are listed separately, pending ones oldest
   first, so a flood of requests sinks below the approved grants. Pitches, reports and reviews are
   capped in bytes and lines, a page shows the last three reports, namespace counts stop at 1,000,
@@ -118,14 +138,14 @@ change to GovDAO.
   closing vote cancels.
 - **Voters and observers.** Proposal descriptions lead with facts the desk computes and show every
   deliverable in full, so no term hides past a cut; grantee and sponsor words are escaped and
-  labelled (only the pitch is clamped, and says where the full text is), and quoted line by line on the pages, so they
-  cannot open a heading, link or code fence.
-- **Pages.** gnoweb extensions only: cards, alerts, collapsible sections, icons, and one-click
-  call forms for the calls anyone may make (Claim, Expire), for a grant's verifier (Verify) and for
-  an account's owner. "Needs attention" lists payments to release, grants to expire, reports
-  waiting for their verifier, and reports GovDAO can still object to.
-  A pending grant's page names the title its vote carries in GovDAO's proposals rather than
-  linking a proposal id, which a member could point at a look-alike.
+  labelled (only the pitch is clamped, and says where the full text is), and quoted line by line on
+  the pages, so they cannot open a heading, link or code fence.
+- **Pages.** gnoweb extensions only: cards, alerts, collapsible sections, icons, and one-click call
+  forms for the calls anyone may make (Claim, Expire), for a grant's verifier (Verify) and for an
+  account's owner. "Needs attention" lists payments to release, grants to expire, reports waiting
+  for their verifier, and reports GovDAO can still object to. A pending grant's page names the title
+  its vote carries in GovDAO's proposals rather than linking a proposal id, which a member could
+  point at a look-alike.
 
 ## Alternatives considered
 
@@ -145,11 +165,19 @@ change to GovDAO.
   whatever is delivered, and only a user's direct call can fund one, so GovDAO could not. Grants
   here are paid against reports instead. The two fit side by side: a funded team can vest, from its
   owner's address, what it pays its own contributors.
-- **Reuse `p/moul/grants/v0`.** Its grantees are addresses and its members vote on each milestone; here identity is the caller's realm, the whole grant is reserved, and payments follow
-  reports without a vote unless GovDAO objects.
+- **Reuse `p/moul/grants/v0`.** Its grantees are addresses and its members vote on each milestone;
+  here identity is the caller's realm, the whole grant is reserved, and payments follow reports
+  without a vote unless GovDAO objects.
 - **A verifier on every grant.** Positive sign-off is how milestone grants are paid elsewhere
   (Arbitrum's MSS signers, Optimism's Grants Council, Polkadot's curators), but it is slower and
   the team bears the verifier's delays; it stays GovDAO's choice per grant.
+- **A minority veto** (Lido's Easy Track, where a small objection blocks a payment). The desk cannot
+  read GovDAO's member list, its size or a proposal's status; a member proves membership only by
+  filing a proposal, as Hold does. A veto built that way would need a fixed count, so with 6
+  members and 3 MsgRun signers one or two people could block a grant GovDAO approved by
+  supermajority. Hold caps one member's power at a 14-day delay per payment, and the verifier
+  offers a positive check instead. A status getter in GovDAO (a follow-up) would let a hold last
+  until its cancellation vote ends.
 - **Let GovDAO replace a verifier.** Deferred: a grant whose verifier disappears expires and the
   team applies again for what is left, one vote either way.
 - **Delay wallet spends, so a freeze can catch them.** A freeze is itself a GovDAO vote, at the
@@ -165,7 +193,9 @@ change to GovDAO.
 - Deployable with the current GovDAO, by the `gov` namespace owner and, on mainnet, an approver.
 - Worst case after approval: what was paid before GovDAO cancels or freezes, bounded by the
   advance, the payment sizes, the spacing and the window. Coins already in a wallet account can be
-  frozen, not taken back; coins already sent to a realm of its own cannot be frozen at all.
+  frozen, not taken back: they move again only after an unfreeze, by the owner. There is no sweep
+  by design, since the wallet has no admin, which is why voters only weigh who owns an account.
+  Coins already sent to a realm of its own cannot be frozen at all.
 - A wallet account's owner can hand it over after the vote (journaled, refused while frozen);
   voters are told so. The wallet calls desk v0: a v1 desk needs a v1 wallet, and owners move their
   balance by spending it to the new account.
@@ -191,6 +221,8 @@ change to GovDAO.
   framework, a known human identity for Ecosystem Treasury recipients (here, the sponsor's review
   names the controller), purpose-bound treasuries (one pool serves every purpose here), and a
   Simple Majority freeze (GovDAO votes by supermajority, so `NewFreezeRequest` does too).
+- Amounts are fixed in ugnot when voted, and a grant runs about a year, longer with late reports:
+  its value follows GNOT's price. GovDAO can cancel and the team can apply again.
 - Non-ugnot coins sent to the pool are stuck. Closed grants are never pruned.
 - Follow-ups: a proposal-status getter in `impl` (a hold that lasts until its vote ends; it takes
   an `impl/v1` and an upgrade vote, and proposals still open at the upgrade cannot execute after

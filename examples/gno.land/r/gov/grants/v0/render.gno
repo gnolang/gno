@@ -136,7 +136,7 @@ func home() string {
 	b.WriteString("- The grantee can withdraw a request or a grant; what it was not paid goes back to the pool.\n")
 	b.WriteString("- A payment left unreported for " + days(r.Expiry) + " after its period lets anyone expire the grant and free its reservation.\n")
 	b.WriteString("- GovDAO can close the desk in one vote: no new request or approval, running grants go on (or are cancelled, if the vote says so), " +
-		"and the uncommitted pool goes back to the treasury.\n\n")
+		"and the uncommitted funds (the whole pool if the grants are cancelled), up to what the vote showed, go to the address the vote names.\n\n")
 	b.WriteString("</gno-details>\n")
 	return b.String()
 }
