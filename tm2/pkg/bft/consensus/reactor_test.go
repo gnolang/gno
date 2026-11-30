@@ -15,7 +15,6 @@ import (
 	sm "github.com/gnolang/gno/tm2/pkg/bft/state"
 	"github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/bitarray"
-	"github.com/gnolang/gno/tm2/pkg/crypto/tmhash"
 	"github.com/gnolang/gno/tm2/pkg/events"
 	p2pTesting "github.com/gnolang/gno/tm2/pkg/internal/p2p"
 	"github.com/gnolang/gno/tm2/pkg/log"
@@ -801,8 +800,7 @@ func TestProposalPOLMessageValidateBasic(t *testing.T) {
 func TestBlockPartMessageValidateBasic(t *testing.T) {
 	t.Parallel()
 
-	testPart := new(types.Part)
-	testPart.Proof.LeafHash = tmhash.Sum([]byte("leaf"))
+	testPart := types.NewPartSetFromData([]byte("block"), types.BlockPartSizeBytes).GetPart(0)
 	testCases := []struct {
 		testName      string
 		messageHeight int64

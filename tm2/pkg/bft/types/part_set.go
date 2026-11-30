@@ -26,13 +26,26 @@ type Part struct {
 
 // ValidateBasic performs basic validation.
 func (part *Part) ValidateBasic() error {
-	if part.Index < 0 {
-		return errors.New("negative Index")
-	}
 	if len(part.Bytes) > BlockPartSizeBytes {
 		return errors.New("too big: %d bytes, max: %d", len(part.Bytes), BlockPartSizeBytes)
 	}
 	if err := part.Proof.ValidateBasic(); err != nil {
+		return errors.Wrap(err, "wrong Proof")
+	}
+	// What the proof shows alone, which a part of any valid proposal passes: its
+	// index, total and bytes. Matching a proposal's root is AddPart's check.
+	if part.Proof.Index != part.Index {
+		return errors.New("index %d differs from proof index %d", part.Index, part.Proof.Index)
+	}
+	if part.Proof.Total > MaxBlockPartsCount {
+		return errors.New("proof total %d is more parts than any part set header admits, %d", part.Proof.Total, MaxBlockPartsCount)
+	}
+	ownRoot, err := part.Proof.ComputeRootHash()
+	if err != nil {
+		return errors.Wrap(err, "wrong Proof")
+	}
+	// Against its own root, Verify checks only that the leaf hash is the bytes'.
+	if err := part.Proof.Verify(ownRoot, part.Bytes); err != nil {
 		return errors.Wrap(err, "wrong Proof")
 	}
 	return nil
