@@ -43,7 +43,7 @@ func NewDefaultGoldmarkOptions() []goldmark.Option {
 		goldmark.WithParserOptions(parser.WithAutoHeadingID()),
 		goldmark.WithExtensions(
 			extension.Strikethrough,
-			extension.Table,
+			md.ExtTable,
 			extension.Footnote,
 			extension.TaskList,
 			md.NewGnoExtension(

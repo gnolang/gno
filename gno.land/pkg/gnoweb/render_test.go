@@ -382,6 +382,13 @@ func TestRenderDocumentation_OverSizeCapServesEscapedPlainText(t *testing.T) {
 	assert.Contains(t, out, "too large to render", "a notice explains why the page is unstyled")
 }
 
+// paddedTable returns a table with k header columns and k one-cell rows,
+// which goldmark pads to k*(k+1) cells from about 8 bytes of source per
+// column.
+func paddedTable(k int) string {
+	return "|" + strings.Repeat("h|", k) + "\n|" + strings.Repeat("-|", k) + "\n" + strings.Repeat("|x|\n", k)
+}
+
 // reflinkFlood returns n references `[x][r]` to one definition whose
 // destination is dest: unbounded, it renders n copies of dest.
 func reflinkFlood(n int, dest string) string {
@@ -402,6 +409,74 @@ func renderRealm(t *testing.T, src string) string {
 	_, err := newTestRenderer().RenderRealm(&buf, &weburl.GnoURL{Path: "/r/mock/path"}, []byte(src), RealmRenderContext{})
 	require.NoError(t, err)
 	return buf.String()
+}
+
+func TestRenderRealm_PaddedTableOverBudgetStaysText(t *testing.T) {
+	src := paddedTable(2_000) // 4,002,000 cells
+	out := renderRealm(t, src)
+	assert.NotContains(t, out, "<table")
+	assert.Less(t, len(out), 2*len(src))
+}
+
+// A table is charged the cells goldmark builds, outer pipes adding no column:
+// 2 columns by 8,192 rows spend the whole budget, so the one-cell table after
+// it stays text.
+func TestRenderRealm_TableChargedItsBuiltCells(t *testing.T) {
+	src := "|a|b|\n|-|-|\n" + strings.Repeat("|x|y|\n", 8_191) + "\nc|\n-|\n" // 16,384 cells, then 1
+	out := renderRealm(t, src)
+	assert.Equal(t, 1, strings.Count(out, "<table"))
+	assert.Equal(t, 16_382, strings.Count(out, "<td"))
+}
+
+// Only the first delimiter row sets the columns; a wider dash-only row below
+// it is a body row cut to 2 cells.
+func TestRenderRealm_LaterDelimiterRowsAddNoColumn(t *testing.T) {
+	wide := strings.Repeat("-|", 900) + "\n"
+	out := renderRealm(t, "a|b\n-|-\n"+strings.Repeat(wide, 20)) // 42 cells
+	assert.Equal(t, 1, strings.Count(out, "<table"))
+	assert.Equal(t, 40, strings.Count(out, "<td"))
+}
+
+// A delimiter row with alignment colons, spaces and CRLF endings is charged
+// its own columns.
+func TestRenderRealm_AlignedCRLFTableRenders(t *testing.T) {
+	src := "| h | h |\r\n| :- | -: |\r\n" + strings.Repeat("| x | y |\r\n", 8_000) // 16,002 cells
+	out := renderRealm(t, src)
+	assert.Equal(t, 1, strings.Count(out, "<table"))
+	assert.Equal(t, 16_000, strings.Count(out, "<td"))
+}
+
+func TestRenderRealm_TableUnderBudgetRenders(t *testing.T) {
+	out := renderRealm(t, paddedTable(100)) // 10,100 cells
+	assert.Equal(t, 1, strings.Count(out, "<table"))
+}
+
+func TestRenderRealm_ForeignBlocksShareTableBudget(t *testing.T) {
+	block := "<gno-foreign>\n" + paddedTable(80) + "</gno-foreign>\n\n" // 6,480 cells each
+	out := renderRealm(t, strings.Repeat(block, 3))
+	assert.Equal(t, 2, strings.Count(out, "<table"))
+}
+
+func TestRenderRealm_TableAfterLeadingLinesIsCharged(t *testing.T) {
+	block := "lead\n" + paddedTable(80) + "\n" // 6,480 cells each
+	out := renderRealm(t, strings.Repeat(block, 3))
+	assert.Equal(t, 2, strings.Count(out, "<table"))
+}
+
+func TestRenderRealm_PipesOutsideATableCostNothing(t *testing.T) {
+	prose := "x\n" + strings.Repeat("|", 50) + "\n" + strings.Repeat("x\n", 148) // pipes alone are no delimiter row
+	out := renderRealm(t, prose+"\n"+paddedTable(100))
+	assert.Equal(t, 1, strings.Count(out, "<table"))
+}
+
+// A cell's escaped pipes, what sanitize.TableCell writes for every `|`, add no
+// column, so they do not push a small table past the cell budget.
+func TestRenderRealm_EscapedPipesDoNotWidenTable(t *testing.T) {
+	name := strings.Repeat(`\|`, 100)
+	src := "|name|a|b|\n|-|-|-|\n" + strings.Repeat("|alice|1|2|\n", 199) + "|" + name + "|1|2|\n"
+	out := renderRealm(t, src)
+	assert.Equal(t, 1, strings.Count(out, "<table"))
+	assert.Equal(t, 600, strings.Count(out, "<td"))
 }
 
 func TestRenderRealm_ReferenceFloodIsBounded(t *testing.T) {

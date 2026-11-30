@@ -334,7 +334,7 @@ func renderMarkdown(t *testing.T, src string) string {
 	ctxOpts := parser.WithContext(NewGnoParserContext(GnoContext{GnoURL: gnourl, Links: FollowInternalLinks}))
 	// Mirror gnoweb's production extension chain (render_config.go:43-54)
 	// so goldens exercise the same parser configuration users hit. Without
-	// extension.Table, the table-related fixtures would render as plain
+	// ExtTable, the table-related fixtures would render as plain
 	// paragraphs instead of <table>, masking whether the sanitizer's
 	// table-preservation / cross-paragraph-isolation claims actually hold
 	// under production parsing.
@@ -342,7 +342,7 @@ func renderMarkdown(t *testing.T, src string) string {
 	m := goldmark.New(
 		goldmark.WithExtensions(
 			extension.Strikethrough,
-			extension.Table,
+			ExtTable,
 			extension.Footnote,
 			extension.TaskList,
 		),
