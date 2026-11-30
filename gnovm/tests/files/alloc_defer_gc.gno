@@ -28,5 +28,5 @@ func main() {
 }
 
 // Output:
-// MemStats:  Allocator{maxBytes:100000000, bytes:10358}
+// MemStats:  Allocator{maxBytes:100000000, bytes:10438}
 // defer ran
