@@ -4496,8 +4496,9 @@ main.is-dev-mode > section:has(:is(.c-overview-view, .c-listing-view)) {
    what the file declares. The name is what a reader scans for, so it is never
    cut: below --lg the column is left out and the tags wrap under a name they
    would squeeze; from --lg the rows share one grid, whose name column is as
-   wide as the longest name, up to half the row. A name longer than its room
-   wraps. */
+   wide as the longest name, up to half the row and short of 22rem kept for
+   the description and tags, but never below 16rem, which holds a name of
+   about 23 characters on one line. A name longer than its room wraps, after an underscore first. */
 .b-pkg-list--files {
 	& .b-pkg-list__link {
 		flex-wrap: wrap;
@@ -4518,7 +4519,10 @@ main.is-dev-mode > section:has(:is(.c-overview-view, .c-listing-view)) {
 
 	@media (--lg) {
 		display: grid;
-		grid-template-columns: fit-content(50%) minmax(0, 1fr) auto;
+		--name-max: min(50%, max(16rem, 100% - 22rem));
+		grid-template-columns: fit-content(var(--name-max)) minmax(0, 1fr) auto;
+		/* Not what the rows show (they keep their own 12px), but the subgrid
+		   sizes its columns with it: without it the name column narrows. */
 		column-gap: var(--g-space-6);
 
 		& > .b-pkg-list__item,
@@ -4526,10 +4530,6 @@ main.is-dev-mode > section:has(:is(.c-overview-view, .c-listing-view)) {
 			display: grid;
 			grid-column: 1 / -1;
 			grid-template-columns: subgrid;
-		}
-
-		& .b-pkg-list__tags {
-			justify-content: flex-end;
 		}
 
 		/* A row without tags lends their column to its description. */
@@ -4550,7 +4550,6 @@ main.is-dev-mode > section:has(:is(.c-overview-view, .c-listing-view)) {
 
 .b-pkg-list__desc {
 	display: none;
-	flex: 1;
 	min-inline-size: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;

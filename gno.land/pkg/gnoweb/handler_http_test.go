@@ -4978,7 +4978,7 @@ func TestHTTPHandler_DirectoryView(t *testing.T) {
 			require.Equal(t, http.StatusOK, rr.Code)
 			body := rr.Body.String()
 			assert.Contains(t, body, `<ul class="b-pkg-list b-pkg-list--files">`)
-			assert.Contains(t, body, `<span class="b-pkg-list__desc">Set(), Get()</span>`)
+			assert.Contains(t, body, `<span class="b-pkg-list__desc" title="Set(), Get()">Set(), Get()</span>`)
 			assert.Contains(t, body, ">1 action</span>")
 			assert.Contains(t, body, "Module path and Gno version")
 			assert.NotContains(t, body, "could not be loaded")

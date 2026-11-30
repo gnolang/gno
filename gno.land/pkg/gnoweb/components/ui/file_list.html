@@ -13,9 +13,9 @@ rendered page share it. Accepts: []FileLink.
     <a href="{{ .Link }}" class="b-pkg-list__link">
       <span class="c-with-icon u-font-mono">
         <svg class="c-icon" aria-hidden="true"><use href="#ico-file"></use></svg>
-        <span title="{{ .Name }}">{{ .Name }}</span>
+        <span>{{ range $i, $s := split .Name "_" }}{{ if $i }}_<wbr>{{ end }}{{ $s }}{{ end }}</span>
       </span>
-      <span class="b-pkg-list__desc"{{ with .Detail }} title="{{ . }}"{{ end }}>{{ .Summary }}</span>
+      <span class="b-pkg-list__desc"{{ with or .Detail .Summary }} title="{{ . }}"{{ end }}>{{ .Summary }}</span>
       {{ if or .Actions .Render .State .IsReadme .IsLicense .IsConfig .IsTest }}
       <span class="b-pkg-list__tags">
         {{ with .Actions }}<span class="b-pkg-list__stat" title="Exported crossing functions: each call sends a transaction.">{{ . }} {{ if eq . 1 }}action{{ else }}actions{{ end }}</span>{{ end }}

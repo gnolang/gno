@@ -49,9 +49,18 @@ exported function, crossing or not; the tooltip says what is counted.
 `b-pkg-list` with a `b-pkg-list--files` modifier for the description column.
 The name is what a reader scans for, so it is never cut. From `--lg` the rows
 share one grid (`subgrid`), whose name column is as wide as the longest name,
-up to half the row, so descriptions line up; a longer name wraps, and a row
-without tags lends their column to its description. Below `--lg`
-the description column is hidden, and the tags wrap under a name they would
+up to half the row and short of 22rem kept for the description and tags, but
+never below 16rem, which holds a name of about 23 characters on one line, so
+descriptions line up; a longer name wraps, after an underscore first, and a row without
+tags lends their column to its description. A description too long for its
+row keeps its full text in its tooltip. On boards2's 24 code files, the
+half-row cap alone cut 7 descriptions at 1000px and 6 at 1024px, where this
+cuts 4 at both; it never cuts more, since the column is never wider, and
+breaks no name inside a word. Below about 950px the two are the same: a
+narrower column there broke names without an underscore, such as
+`tavernquestboard.gno`, and letting the column grow to the longest of them
+(`overflow-wrap: break-word`) let one long name push the list wider than the
+page. Below `--lg` the description column is hidden, and the tags wrap under a name they would
 squeeze. A width computed from the names server-side would need an inline
 `style`, which gnoweb's `style-src` does not allow. The Source Files heading
 is no longer a link to the directory page.

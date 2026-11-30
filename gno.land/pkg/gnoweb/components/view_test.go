@@ -378,7 +378,7 @@ func TestHelpViewEval(t *testing.T) {
 func TestDirectoryView(t *testing.T) {
 	t.Parallel()
 	pkgPath := "/p/demo/path"
-	files := []string{"file1.gno", "file2.gno"}
+	files := []string{"file1.gno", "my_long_file.gno"}
 	jdoc := &doc.JSONDocumentation{Funcs: []*doc.JSONFunc{{Name: "New", File: "file1.gno"}}}
 
 	view := DirectoryView(pkgPath, files, jdoc, ViewModePackage, nil)
@@ -400,7 +400,10 @@ func TestDirectoryView(t *testing.T) {
 	html := buf.String()
 	// The Content tab lists the files with the overview's template.
 	assert.Contains(t, html, `<ul class="b-pkg-list b-pkg-list--files">`)
-	assert.Contains(t, html, `<span class="b-pkg-list__desc">New()</span>`)
+	// A description too long for its row can be read in full on hover.
+	assert.Contains(t, html, `<span class="b-pkg-list__desc" title="New()">New()</span>`)
+	// A long name breaks after an underscore before anywhere else.
+	assert.Contains(t, html, `<span>my_<wbr>long_<wbr>file.gno</span>`)
 	assert.NotContains(t, html, "could not be loaded")
 }
 
