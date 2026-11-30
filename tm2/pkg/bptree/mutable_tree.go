@@ -509,13 +509,13 @@ func (t *MutableTree) Load() (int64, error) {
 
 // LoadReadonly loads the latest version WITHOUT fast-index maintenance
 // (Load's ensureFastIndex can rebuild the index, i.e. WRITE). For read-only
-// consumers — the store layer's immutable/query views, which may sit on a
-// snapshot or read-only DB and may run concurrently with the live writer —
-// loading must never mutate shared persistent state. Fast-index READS remain
-// available for snapshots taken via getImmutable, which gates them on the
-// stamp covering the snapshot version and on fastGet's per-entry version guard;
-// a bare working-tree read after LoadReadonly is outside the trust contract
-// (see fast_index.go).
+// consumers — the store layer's immutable view of the latest version, which
+// may sit on a snapshot or read-only DB and may run concurrently with the live
+// writer — loading must never mutate shared persistent state. Fast-index
+// READS remain available for snapshots taken via getImmutable, which gates
+// them on the stamp covering the snapshot version and on fastGet's per-entry
+// version guard; a bare working-tree read after LoadReadonly is outside the
+// trust contract (see fast_index.go).
 func (t *MutableTree) LoadReadonly() (int64, error) {
 	if err := t.ndb.discoverVersions(); err != nil {
 		return 0, err
