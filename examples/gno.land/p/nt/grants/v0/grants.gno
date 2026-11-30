@@ -1,24 +1,13 @@
 // Package grants is the lifecycle of a grant program whose grantees are
-// realms, not people.
-//
-// A realm asks for an amount split into tranches. The grantor votes once,
-// on the whole request. Every tranche needs a report from the grantee on what
-// it promised, a review window after that report, and at least one period
-// since the previous payment. The one exception is a small first tranche, an
-// advance within the share the rules allow, paid a review window after
-// approval. The grantor may name a verifier for a grant, such as a
-// committee: its reports then open the review window only once the verifier
-// signs them off. The grantor can cancel at any time, and put a hold that pushes
-// the next payment back while it decides; the grantee can withdraw. A grant
-// left unattended expires and gives its reservation back. The program can be
-// closed to new requests, with or without cancelling the running grants.
+// realms: one vote per grant, then each tranche paid after a report (or its
+// verifier's sign-off) and a review window, with cancel, hold, expiry and
+// close. gno.land/r/gov/grants/v0 is GovDAO's desk built on it.
 //
 // The package is pure. It holds no coins and reads no chain state. The realm
 // on top derives the grantee with GranteeOf (never from input), supplies the
 // time and the balance it holds, and performs the transfer Claim hands back.
 // Approve refuses a grant the balance cannot fully cover, so a realm that
 // moves coins only through Claim can always pay every approved tranche.
-// gno.land/r/gov/grants/v0 is GovDAO's desk built on it.
 package grants
 
 import (
@@ -639,9 +628,9 @@ func (p *Program) Cancel(id int, reason string, now time.Time) error {
 }
 
 // ExpiresAt is when a pending grant, or an active grant whose next tranche
-// still waits for its report (or, with a verifier, its sign-off), can be expired: Expiry after the request, or
-// after the period that tranche had to be delivered in. It is zero when
-// nothing can expire.
+// still waits for its report (or, with a verifier, its sign-off), can be
+// expired: Expiry after the request, or after the period that tranche had to
+// be delivered in. It is zero when nothing can expire.
 func (p *Program) ExpiresAt(g Grant) time.Time {
 	switch {
 	case g.Status == Pending:
@@ -709,14 +698,11 @@ func (p *Program) Hold(id int, ref int64, now time.Time) error {
 }
 
 // Close stops the program taking requests and approving them. Running grants
-// go on under the same rules unless cancel is set: then every active grant is
-// cancelled with reason and Committed drops to zero, so the realm can return
-// its whole balance. A program closed without cancelling can be closed again
-// with cancel while it still has active grants. Pending requests are left as they are: nothing can
-// approve them any more, and they expire like any other.
-//
-// Only active grants are walked. The grantor alone makes a grant active, so
-// nobody else can make Close too costly to run.
+// go on unless cancel is set: then every active grant is cancelled with reason
+// and Committed drops to zero. A program closed without cancel can be closed
+// again with it while it has active grants. Pending requests stay, and can no
+// longer be approved. Only active grants are walked, and only the grantor
+// makes a grant active, so nobody else can make Close too costly to run.
 func (p *Program) Close(reason string, cancel bool, now time.Time) error {
 	if p.closed && (!cancel || p.active.Size() == 0) {
 		return ErrClosed

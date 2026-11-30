@@ -18,11 +18,9 @@ const (
 )
 
 // Render serves the desk at "", active grants at "active/<n>", requests
-// waiting for GovDAO at "waiting/<n>", every grant at "all/<n>", one grant at "grant/<id>" (its reports at
-// "grant/<id>/reports"), and every grant under a namespace at "ns/<name>".
-//
-// Pages use gnoweb's extensions (cards, alerts, collapsible sections, icons
-// and call forms). Everything a grantee wrote is escaped line by line and
+// waiting for GovDAO at "waiting/<n>", every grant at "all/<n>", one grant at
+// "grant/<id>" (its reports at "grant/<id>/reports"), and a namespace's grants
+// at "ns/<name>". Everything a grantee wrote is escaped line by line and
 // quoted, so none of it can take the shape of the desk's own markup.
 func Render(p string) string {
 	parts := strings.Split(p, "/")

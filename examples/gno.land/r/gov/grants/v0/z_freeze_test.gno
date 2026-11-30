@@ -181,7 +181,7 @@ func TestProposalInputsAreChecked(cur realm, t *testing.T) {
 	uassert.AbortsContains(t, cur, "reserved", func() { NewCancelRequest(cross(cur), id, "withdrawn by the grantee") })
 	// Invisible text would pass the vote and fail at execution.
 	testing.SetRealm(testing.NewUserRealm(member))
-	uassert.AbortsContains(t, cur, "write a reason", func() { NewCancelRequest(cross(cur), id, "\u200b\u2066") })
+	uassert.AbortsContains(t, cur, "reason must be", func() { NewCancelRequest(cross(cur), id, "\u200b\u2066") })
 	testing.SetRealm(testing.NewUserRealm(member))
 	uassert.AbortsContains(t, cur, "other than the pool", func() { NewReturnRequest(cross(cur), Address(), 1, "r") })
 	testing.SetRealm(testing.NewUserRealm(member))

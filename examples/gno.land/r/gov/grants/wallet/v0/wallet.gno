@@ -1,19 +1,13 @@
 // Package wallet holds grant accounts for teams and projects: the way to take
 // GovDAO grants from gno.land/r/gov/grants/v0 without deploying code.
 //
-// An account is named after a namespace: "gnogolf", or "gnogolf/cup" for a
-// second project. Whoever may deploy under that namespace (r/sys/names) opens
-// it and owns it, and can hand it over, for instance to a multisig account or to
-// a DAO realm whose code calls this wallet, which takes it by accepting it. Each account is a sub-realm identity of this realm,
-// gno.land/r/gov/grants/wallet/v0#<name>, with an address of its own: the
-// desk pays its grants there, and only its owner moves coins out, each spend
-// with a memo in the account's public journal. There is no other way out: no
-// admin, no stored callback, no upgrade. GovDAO can freeze an account through
-// the desk: a frozen account cannot spend or change hands, and is paid
-// nothing.
-//
-// Every account runs this same code, to review once; a grant to an account
-// leaves voters one thing to check, who owns it.
+// An account is named after a namespace ("gnogolf", or "gnogolf/cup") and
+// opened by whoever may deploy under it. It is the sub-realm identity
+// gno.land/r/gov/grants/wallet/v0#<name>, with an address of its own where
+// the desk pays. Only its owner moves coins out, each spend journaled; there
+// is no admin, no stored callback and no upgrade. A frozen account cannot
+// spend or change hands, and is paid nothing. Every account runs this code,
+// so voters only weigh who owns one.
 package wallet
 
 import (
@@ -147,12 +141,12 @@ func Spend(cur realm, name string, to address, amount, memo string) {
 }
 
 // TransferOwnership offers account name to newOwner: a user or multisig
-// account, or a realm whose code calls this wallet. It changes hands once newOwner calls AcceptOwnership,
-// which proves it can act: an address that never can, such as another
-// account's, cannot lock the account. Until then the owner keeps it and can
-// offer it again, or withdraw the offer by offering the account to itself,
-// which works even while GovDAO has the account frozen. Owner only; any
-// other offer is refused while the account is frozen. Every step is journaled.
+// account, or a realm whose code calls this wallet. It changes hands once
+// newOwner calls AcceptOwnership, which proves it can act, so the account
+// never ends up with an address that cannot. Until then the owner keeps it and
+// can offer it again, or withdraw the offer by offering it to itself, even
+// while frozen. Any other offer is refused while frozen. Owner only; every
+// step is journaled.
 func TransferOwnership(cur realm, name string, newOwner address) {
 	a := mustOwn(cur, name)
 	if newOwner == a.owner {

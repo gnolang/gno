@@ -1,40 +1,18 @@
-// Package grants is GovDAO's grant desk for realms.
+// Package grants is GovDAO's grant desk for realms: one GovDAO vote approves
+// a grant, and each payment then waits for the grantee's public report. A
+// grantee is a realm or an account of gno.land/r/gov/grants/wallet/v0. The
+// rules and their durations are on the desk's page.
 //
-// A grantee is code, never a person: an account in the shared wallet at
-// gno.land/r/gov/grants/wallet/v0, which any team or project opens for its
-// namespace, or a realm of its own (a project, a team, a DAO hosted
-// by a realm) that calls the desk from its code. A GovDAO member sponsors the
-// request, with a review statement, as one proposal. If it passes, the
-// grant's total is reserved in the pool, and each payment then becomes
-// claimable on its own: after the grantee reports on what it promised, a
-// review window passes, and a minimum period has gone by since the previous
-// payment. A small first payment, an advance, is the only one paid without a
-// report. GovDAO can name a verifier for a grant, such as a committee, whose
-// sign-off each report then needs before its window opens. GovDAO can cancel
-// a grant or freeze a grantee at any time, and the member who files a
-// cancellation can hold the next payment while GovDAO votes; the grantee can
-// withdraw. Grants nobody attends to expire. GovDAO
-// can close the desk to new requests in one vote. The rules and their
-// durations are on the desk's page.
-//
-// The pool is this realm's own address. Whoever holds the funds GovDAO
-// assigns to grants sends ugnot to it: a GovDAO treasury payment proposal,
-// or the holder of the Ecosystem Treasury account. Coins leave it by exactly
-// these paths, and nothing else in this realm moves coins:
+// The pool is this realm's own address. Coins leave it by exactly these
+// paths, and nothing else in this realm moves coins:
 //
 //   - a due payment, to the address of the grantee, which is derived from the
 //     caller's identity when it applies and never taken as input;
 //   - NewReturnRequest and NewCloseRequest, GovDAO proposals sending
-//     uncommitted funds to the address the vote names, normally where they
-//     came from.
+//     uncommitted funds to the address the vote names.
 //
 // A grant is only approved if the pool can pay all of it on top of what is
 // already promised, so an approved grant is always fully funded.
-//
-// What the grantee does with the coins is decided by its code. Every wallet
-// account runs the same code, to review once, and journals every spend. A realm
-// of its own needs that review before the vote: every grant page carries
-// the checklist.
 package grants
 
 import (
@@ -208,22 +186,17 @@ func Expire(cur realm, id int) {
 	chain.Emit("GrantExpired", "id", itoa(id), "grantee", g.Grantee)
 }
 
-// Hold pushes the next payment of grant id back while GovDAO votes on
-// cancelling it, once per payment. Only the author of the newest GovDAO
-// proposal can place it, only if that proposal is the cancellation this desk
-// builds for that grant, and only in the block the author built it in, so it
-// is the last line of the MsgRun that files the cancellation, before any vote:
+// Hold pushes the next payment of grant id back 14 days while GovDAO votes on
+// cancelling it, once per payment. Call it from the MsgRun that files the
+// cancellation, as its last line:
 //
 //	pid := dao.MustCreateProposal(cross(cur), grants.NewCancelRequest(cross(cur), id, reason))
 //	grants.Hold(cross(cur), id, int64(pid))
 //
-// Authorship proves membership: GovDAO only accepts proposals from members.
-// The proposal is matched by its stored title and by what its executor says
-// of itself (its creation realm and description; Execute is never called).
-// Builders of other realms that take any title (r/sys/params has some) fail
-// that check; a member who deploys an executor type of their own can fake
-// both, so what bounds the brake is one hold per payment. GovDAO exposes no proposal status, so a later hold
-// could not tell an open vote from a lost one.
+// The caller must be the author of the newest proposal, so a member, and that
+// proposal the cancellation built in this block; its Execute is never called.
+// A member who deploys an executor of their own can fake that match, so the
+// bound is one hold per payment.
 func Hold(cur realm, id int, pid int64) {
 	g := mustGet(id)
 	p, err := dao.GetProposal(dao.ProposalID(pid))
@@ -245,16 +218,12 @@ func Hold(cur realm, id int, pid int64) {
 }
 
 // NewApproveRequest builds the GovDAO proposal that approves grant id and
-// reserves its total in the pool. review is the sponsor's statement, shown to
-// voters and kept on the grant: who controls the grantee and how they are
-// known, what was checked in its code, any conflict of interest. The sponsor
-// is the address that builds the request, in its own MsgRun; GovDAO records
-// the member who files it as the proposal's author. verifier, if not empty,
-// must sign off every report with Verify before its review window opens.
-// If the pool is short when the proposal is executed, execution fails and
-// changes nothing, so it can be executed again once the pool is funded. A
-// request that expired or is no longer pending makes execution fail with an
-// error, which ExecuteOrRejectProposal turns into a rejection.
+// reserves its total. review is the sponsor's statement, shown to voters and
+// kept on the grant: who controls the grantee, what was checked, any conflict
+// of interest. The sponsor is the address building the request, in its own
+// MsgRun. verifier, if not empty, must sign off every report with Verify. If
+// the pool is short at execution, it fails and can be executed again once the
+// pool is funded; a request that expired or is no longer pending is rejected.
 func NewApproveRequest(cur realm, id int, review string, verifier address) dao.ProposalRequest {
 	if desk.Closed() {
 		check(gp.ErrClosed)
@@ -521,12 +490,10 @@ func mustGet(id int) gp.Grant {
 }
 
 func mustReason(reason string) {
-	if reason == gp.WithdrawnReason {
-		panic("grants: that reason is reserved for a grantee's own withdrawal")
-	}
 	// As the desk checks it when the vote executes, so a passed vote cannot fail on it.
-	if gp.CheckReason(reason) != nil || reason == "REASON" {
-		panic("grants: write a reason of 1 to " + itoa(gp.MaxReason) + " bytes")
+	check(gp.CheckReason(reason))
+	if reason == "REASON" {
+		panic("grants: write a reason of your own")
 	}
 }
 
