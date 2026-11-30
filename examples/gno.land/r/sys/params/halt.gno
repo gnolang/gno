@@ -2,6 +2,7 @@ package params
 
 import (
 	"strconv"
+	"strings"
 
 	"chain"
 	prms "sys/params"
@@ -13,6 +14,8 @@ const (
 	nodeModulePrefix  = "node"
 	haltHeightKey     = "halt_height"
 	haltMinVersionKey = "halt_min_version"
+	haltImageKey      = "halt_image"
+	haltBinariesKey   = "halt_binaries"
 )
 
 // NewSetHaltRequest creates a GovDAO proposal to halt all chain nodes at the given block height.
@@ -56,4 +59,79 @@ func NewSetHaltRequest(cur realm, height int64, minVersion string) dao.ProposalR
 
 	e := dao.NewSimpleExecutor(0, cur, callback, "")
 	return dao.NewProposalRequest("Set node halt height", desc, e)
+}
+
+// NewSetHaltWithArtifactsRequest creates a GovDAO proposal like NewSetHaltRequest
+// that also records the release the chain resumes with: image is the digest of the
+// release's multi-platform image index and binaries the sha256 of each release
+// binary, so operators and their tooling can fetch and check the exact artifacts
+// before the halt.
+//
+//	image:    "vX.Y.Z@sha256:<64 hex>"
+//	binaries: "<os>/<arch>=vX.Y.Z@sha256:<64 hex>", one per platform
+//
+// Each value names minVersion, which this function requires: a later halt that
+// rewrites only halt_min_version then leaves a value whose version no longer
+// matches, and readers ignore it. The node checks the formats when the proposal
+// executes; it does not enforce the digests, and its restart gates still use
+// minVersion only.
+//
+// Use height=0 to cancel a scheduled halt: it clears all four keys, and the
+// other arguments must then be empty.
+func NewSetHaltWithArtifactsRequest(cur realm, height int64, minVersion, image string, binaries []string) dao.ProposalRequest {
+	if height == 0 {
+		if minVersion != "" || image != "" || len(binaries) != 0 {
+			panic("a cancel (height 0) takes no version, image or binaries")
+		}
+	} else {
+		if minVersion == "" {
+			panic("artifacts need a minVersion to belong to")
+		}
+		if image == "" && len(binaries) == 0 {
+			panic("no artifacts given: use NewSetHaltRequest")
+		}
+		if image != "" && !strings.HasPrefix(image, minVersion+"@") {
+			panic("image " + image + " does not name version " + minVersion)
+		}
+		for _, b := range binaries {
+			_, ref, _ := strings.Cut(b, "=")
+			if !strings.HasPrefix(ref, minVersion+"@") {
+				panic("binary " + b + " does not name version " + minVersion)
+			}
+		}
+	}
+	// Copy: the caller keeps its slice.
+	bins := make([]string, len(binaries))
+	copy(bins, binaries)
+
+	callback := func(cur realm) error {
+		prms.SetSysParamInt64(nodeModulePrefix, "p", haltHeightKey, height)
+		prms.SetSysParamString(nodeModulePrefix, "p", haltMinVersionKey, minVersion)
+		prms.SetSysParamString(nodeModulePrefix, "p", haltImageKey, image)
+		prms.SetSysParamStrings(nodeModulePrefix, "p", haltBinariesKey, bins)
+		chain.Emit("set_halt",
+			"height", strconv.FormatInt(height, 10),
+			"min_version", minVersion,
+			"image", image,
+			"binaries", strings.Join(bins, ","),
+		)
+		return nil
+	}
+
+	var desc string
+	if height == 0 {
+		desc = "Cancel the scheduled chain halt and clear the minimum version and release artifacts."
+	} else {
+		desc = "Halt the chain at block " + strconv.FormatInt(height, 10) + "." +
+			" Requires binary version >= " + minVersion + " to resume."
+		if image != "" {
+			desc += "\n\nImage: " + image
+		}
+		if len(bins) > 0 {
+			desc += "\n\nBinaries:\n- " + strings.Join(bins, "\n- ")
+		}
+	}
+
+	e := dao.NewSimpleExecutor(0, cur, callback, "")
+	return dao.NewProposalRequest("Set node halt height and release artifacts", desc, e)
 }
