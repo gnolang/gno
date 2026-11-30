@@ -64,6 +64,23 @@ change to GovDAO.
   full and the grant keeps it with the address that built the request. GovDAO records the member
   who filed it as the proposal's author; a request built by one address and filed by another
   shows both.
+- **An optional verifier.** `NewApproveRequest` can name a verifier, so GovDAO decides per grant
+  whether payments follow the grantee's word or a check against evidence: a user, a multisig
+  account, or a committee realm (for a DAO of `r/nt/commondao/v0`, the `dao/N` identity its
+  executors cross with, not commondao's own address; the sponsor's review names it, since voters
+  only see an address). Voters see it and the grant keeps it. A report on such
+  a grant opens nothing: the verifier's `Verify` of the latest report on the next payment opens
+  the review window, once, and that report is final. Silence is not consent: an unsigned report
+  lets anyone expire the grant like an unreported one, which returns its reservation. A grant
+  stores only when its current window opened (`OpenedAt`); which reports were signed off follows
+  from the lifecycle (`SignedOff`), and each sign-off is a `GrantVerified` event, so no report
+  carries a field every grant would pay storage for. The verifier cannot be the pool, the grantee
+  or its host. Whether it is independent of whoever controls the grantee is for voters to judge: the
+  desk cannot see a wallet account's owner (the wallet imports the desk) or a multisig's signers.
+  GovDAO keeps the last word on stopping a payment, since its window still runs after the
+  sign-off: a verifier that colludes leaves the grant where it would be without one. It cannot
+  release a payment the verifier withholds: the grant then expires, or the grantee withdraws, and
+  the team applies again. The advance is unaffected.
 - **Brakes.** Cancel by proposal at any time; a cancellation fails if the grant's status changed
   since it was proposed (a request approved meanwhile is a funded grant voters did not weigh).
   The author of the newest proposal, if it is the cancellation of that grant (exact stored title,
@@ -104,8 +121,9 @@ change to GovDAO.
   labelled (only the pitch is clamped, and says where the full text is), and quoted line by line on the pages, so they
   cannot open a heading, link or code fence.
 - **Pages.** gnoweb extensions only: cards, alerts, collapsible sections, icons, and one-click
-  call forms for the calls anyone may make (Claim, Expire) and for an account's owner. "Needs
-  attention" lists payments to release, grants to expire, and reports GovDAO can still object to.
+  call forms for the calls anyone may make (Claim, Expire), for a grant's verifier (Verify) and for
+  an account's owner. "Needs attention" lists payments to release, grants to expire, reports
+  waiting for their verifier, and reports GovDAO can still object to.
   A pending grant's page names the title its vote carries in GovDAO's proposals rather than
   linking a proposal id, which a member could point at a look-alike.
 
@@ -129,6 +147,11 @@ change to GovDAO.
   owner's address, what it pays its own contributors.
 - **Reuse `p/moul/grants/v0`.** Its grantees are addresses and its members vote on each milestone; here identity is the caller's realm, the whole grant is reserved, and payments follow
   reports without a vote unless GovDAO objects.
+- **A verifier on every grant.** Positive sign-off is how milestone grants are paid elsewhere
+  (Arbitrum's MSS signers, Optimism's Grants Council, Polkadot's curators), but it is slower and
+  the team bears the verifier's delays; it stays GovDAO's choice per grant.
+- **Let GovDAO replace a verifier.** Deferred: a grant whose verifier disappears expires and the
+  team applies again for what is left, one vote either way.
 - **Delay wallet spends, so a freeze can catch them.** A freeze is itself a GovDAO vote, at the
   same supermajority and with no fixed duration: a delay shorter than a vote stops nothing, and a
   longer one slows every team. The window before each payment is the brake.

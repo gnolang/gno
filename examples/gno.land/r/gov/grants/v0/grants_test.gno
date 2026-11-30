@@ -68,7 +68,7 @@ func TestProposalBuildersRefuseBadInput(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(member))
 	uassert.AbortsContains(t, cur, "no such grant", func() {
-		NewApproveRequest(cross(cur), 9999, "Reviewed: test grantee.")
+		NewApproveRequest(cross(cur), 9999, "Reviewed: test grantee.", "")
 	})
 	testing.SetRealm(testing.NewUserRealm(member))
 	uassert.AbortsContains(t, cur, "reason", func() {
@@ -90,7 +90,7 @@ func TestHoldNeedsTheAuthorOfTheNewestCancellation(cur realm, t *testing.T) {
 	id := Apply(cross(cur), "t", "p", tranches(), 30*day)
 
 	testing.SetRealm(testing.NewUserRealm(member))
-	approve := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed: test grantee."))
+	approve := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed: test grantee.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(approve), "YES")
 	urequire.True(t, dao.ExecuteProposal(cross(cur), approve))
 
@@ -143,7 +143,7 @@ func TestHoldNeedsTheSameBlock(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/test/lostvote"))
 	id := Apply(cross(cur), "t", "p", tranches(), 30*day)
 	testing.SetRealm(testing.NewUserRealm(member))
-	approve := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed: test grantee."))
+	approve := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed: test grantee.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(approve), "YES")
 	urequire.True(t, dao.ExecuteProposal(cross(cur), approve))
 
@@ -171,7 +171,7 @@ func TestStaleCancellationFails(cur realm, t *testing.T) {
 	id := Apply(cross(cur), "t", "p", tranches(), 30*day)
 	testing.SetRealm(testing.NewUserRealm(member))
 	cancel := dao.MustCreateProposal(cross(cur), NewCancelRequest(cross(cur), id, "Refuse it."))
-	approve := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed: test grantee."))
+	approve := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed: test grantee.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(cancel), "YES")
 	dao.MustVoteOnProposalSimple(cross(cur), int64(approve), "YES")
 	urequire.True(t, dao.ExecuteProposal(cross(cur), approve))
@@ -186,7 +186,7 @@ func TestApprovalShowsWholeDeliverables(cur realm, t *testing.T) {
 	id, err := desk.Apply("gno.land/r/test/longterms", "t", "p", []Tranche{{Deliverable: long, Amount: 80}, {Deliverable: "b", Amount: 320}}, 30*day, time.Now())
 	urequire.NoError(t, err)
 	testing.SetRealm(testing.NewUserRealm(member))
-	pid := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed: test grantee."))
+	pid := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed: test grantee.", ""))
 	p, _ := dao.GetProposal(pid)
 	uassert.True(t, strings.Contains(p.Description(), "ESCAPECLAUSE"))
 }
@@ -222,7 +222,7 @@ func TestUnderfundedApprovalPanics(cur realm, t *testing.T) {
 	id := Apply(cross(cur), "t", "p", []Tranche{{Deliverable: "all", Amount: 1_000_000}}, 0)
 
 	testing.SetRealm(testing.NewUserRealm(member))
-	pid := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed: test grantee."))
+	pid := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed: test grantee.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(pid), "YES")
 	uassert.AbortsContains(t, cur, "execute again", func() {
 		dao.ExecuteOrRejectProposal(cross(cur), pid)

@@ -217,7 +217,7 @@ import (
 )
 
 func main(cur realm) {
-	dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), 1, " "))
+	dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), 1, " ", ""))
 }
 
 -- run/sponsor.gno --
@@ -230,7 +230,7 @@ import (
 
 func main(cur realm) {
 	dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), 1,
-		"Owner known to GovDAO (test1), a user, not a realm. No conflict of interest."))
+		"Owner known to GovDAO (test1), a user, not a realm. No conflict of interest.", ""))
 }
 
 -- run/freeze.gno --

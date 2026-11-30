@@ -33,7 +33,7 @@ func TestEveryStateTellsWhatComesNext(cur realm, t *testing.T) {
 	}
 	approved := func(name string, at int) int {
 		id := mk(name, at+1)
-		urequire.NoError(t, desk.Approve(id, big, "", "", ago(at)))
+		urequire.NoError(t, desk.Approve(id, big, "", "", "", ago(at)))
 		return id
 	}
 	claim := func(id, at int) {
@@ -115,7 +115,7 @@ func TestReportsPage(cur realm, t *testing.T) {
 	const who = "gno.land/r/states/reporter"
 	id, err := desk.Apply(who, "Reporter", "p", []Tranche{{"a", 1}, {"b", 2}, {"c", 2}}, 30*day, ago(121))
 	urequire.NoError(t, err)
-	urequire.NoError(t, desk.Approve(id, 1<<50, "", "", ago(120)))
+	urequire.NoError(t, desk.Approve(id, 1<<50, "", "", "", ago(120)))
 	_, _, err = desk.Claim(id, ago(106))
 	urequire.NoError(t, err)
 	for i := 0; i < 3; i++ {
@@ -154,7 +154,7 @@ func TestHoldDelaysClaim(cur realm, t *testing.T) {
 	const who = "gno.land/r/states/heldpay"
 	id, err := desk.Apply(who, "Held", "p", tranches(), 30*day, start)
 	urequire.NoError(t, err)
-	urequire.NoError(t, desk.Approve(id, 1<<50, "", "", start))
+	urequire.NoError(t, desk.Approve(id, 1<<50, "", "", "", start))
 	urequire.NoError(t, desk.Hold(id, 2_000_000, start.Add(day)))
 	testing.IssueCoins(Address(), coins(Committed()))
 
@@ -205,7 +205,7 @@ func TestStaleProposalsAreRejectable(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/stale/taker"))
 	taker := Apply(cross(cur), "t", "p", []Tranche{{Deliverable: "all", Amount: Available()}}, 0)
 	testing.SetRealm(testing.NewUserRealm(member))
-	take := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), taker, "Reviewed: test grantee."))
+	take := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), taker, "Reviewed: test grantee.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(take), "YES")
 	urequire.True(t, dao.ExecuteProposal(cross(cur), take))
 	uassert.False(t, dao.ExecuteOrRejectProposal(cross(cur), ret))
@@ -214,7 +214,7 @@ func TestStaleProposalsAreRejectable(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/stale/changer"))
 	first := Apply(cross(cur), "t", "p", tranches(), 30*day)
 	testing.SetRealm(testing.NewUserRealm(member))
-	old := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), first, "Reviewed: test grantee."))
+	old := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), first, "Reviewed: test grantee.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(old), "YES")
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/stale/changer"))
 	Apply(cross(cur), "t", "p again", tranches(), 30*day)

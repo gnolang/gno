@@ -44,7 +44,7 @@ func main(cur realm) {
 	id := grants.Apply(cross(cur), "Victim", "p", []grants.Tranche{{Deliverable: "a", Amount: 80}, {Deliverable: "b", Amount: 320}}, 30*24*time.Hour)
 	testing.IssueCoins(grants.Address(), chain.NewCoins(chain.NewCoin("ugnot", 400)))
 	testing.SetRealm(testing.NewUserRealm(member))
-	pid := dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), id, "Reviewed."))
+	pid := dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), id, "Reviewed.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(pid), "YES")
 	dao.ExecuteProposal(cross(cur), pid)
 

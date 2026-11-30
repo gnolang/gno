@@ -45,7 +45,7 @@ func main(cur realm) {
 	wallet.Open(cross(cur), "cone")
 	id := wallet.Apply(cross(cur), "cone", "T", "A pitch.", "all: 10", 0)
 	testing.IssueCoins(grants.Address(), chain.NewCoins(chain.NewCoin("ugnot", 10_000_000)))
-	pid := dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), id, "Reviewed."))
+	pid := dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), id, "Reviewed.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(pid), "YES")
 	println("approved:", dao.ExecuteProposal(cross(cur), pid))
 	wallet.Report(cross(cur), "cone", id, "Done.", "")

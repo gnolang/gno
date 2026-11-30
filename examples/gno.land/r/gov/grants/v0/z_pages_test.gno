@@ -34,7 +34,7 @@ func TestPagesStayWellFormedWithHostileGrantees(cur realm, t *testing.T) {
 	active := Apply(cross(cur), "b", hostile, ts, 30*day)
 
 	testing.SetRealm(testing.NewUserRealm(member))
-	pid := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), active, "Reviewed: test grantee."))
+	pid := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), active, "Reviewed: test grantee.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(pid), "YES")
 	urequire.True(t, dao.ExecuteProposal(cross(cur), pid))
 	p, _ := dao.GetProposal(pid)

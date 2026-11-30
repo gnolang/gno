@@ -41,7 +41,7 @@ func main(cur realm) {
 
 	testing.IssueCoins(grants.Address(), chain.NewCoins(chain.NewCoin("ugnot", 70)))
 	testing.SetRealm(testing.NewUserRealm(member))
-	pid := dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), second, "Reviewed: test grantee."))
+	pid := dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), second, "Reviewed: test grantee.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(pid), "YES")
 	dao.ExecuteProposal(cross(cur), pid)
 	// A single payment is paid once its work is reported.

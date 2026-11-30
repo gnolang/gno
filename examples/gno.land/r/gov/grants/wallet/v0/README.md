@@ -12,7 +12,8 @@ The way to take GovDAO grants from [`r/gov/grants/v0`](../../v0) without deployi
 2. **Apply** from the account's page: a title, a pitch, and tranches such as
    `v3 design published: 1000; v3 live with 100 players: 4000` in whole GNOT.
 3. Once GovDAO approves, **report** on each payment (with a link to what shows it). A payment falls
-   due after its report and GovDAO's review window; anyone then releases it with Claim on the grant's
+   due after its report and GovDAO's review window (if GovDAO named a verifier for the grant, the
+   window opens once the verifier signs the report off, and the report is then final); anyone then releases it with Claim on the grant's
    page at the desk, and it arrives at the account's own address,
    `chain.PackageAddress("gno.land/r/gov/grants/wallet/v0#<name>")`. A first payment of at most the
    desk's advance share (20%) needs no report: claim it, then report on payment 2.

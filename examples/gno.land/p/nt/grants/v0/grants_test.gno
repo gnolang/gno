@@ -51,7 +51,7 @@ func apply(t *testing.T, p *Program, grantee string, ts []Tranche, now time.Time
 func approved(t *testing.T) (*Program, int) {
 	p := program(t)
 	id := apply(t, p, golf, two(), t0)
-	urequire.NoError(t, p.Approve(id, 400, "", "", t0))
+	urequire.NoError(t, p.Approve(id, 400, "", "", "", t0))
 	return p, id
 }
 
@@ -149,11 +149,11 @@ func TestApplySupersedesPendingOfTheSameGrantee(t *testing.T) {
 	uassert.Equal(t, "pending", status(p, b))
 	g, _ := p.Get(a)
 	uassert.Equal(t, "superseded by #4", g.Reason)
-	uassert.ErrorIs(t, p.Approve(a, 1000, "", "", at(day)), ErrNotPending)
+	uassert.ErrorIs(t, p.Approve(a, 1000, "", "", "", at(day)), ErrNotPending)
 	uassert.Equal(t, 3, p.WaitingCount())
 
 	// An active grant is not superseded: a team can line up its next budget.
-	urequire.NoError(t, p.Approve(b, 400, "", "", at(day)))
+	urequire.NoError(t, p.Approve(b, 400, "", "", "", at(day)))
 	c := apply(t, p, golf, two(), at(2*day))
 	uassert.Equal(t, "active", status(p, b))
 	uassert.Equal(t, "pending", status(p, c))
@@ -165,20 +165,20 @@ func TestApproveReservesAndRefuses(t *testing.T) {
 	a := apply(t, p, golf, two(), t0)
 	b := apply(t, p, other, two(), t0)
 
-	uassert.ErrorIs(t, p.Approve(a, 399, "", "", t0), ErrUnderfunded)
-	urequire.NoError(t, p.Approve(a, 400, "", "", t0))
+	uassert.ErrorIs(t, p.Approve(a, 399, "", "", "", t0), ErrUnderfunded)
+	urequire.NoError(t, p.Approve(a, 400, "", "", "", t0))
 	uassert.Equal(t, int64(400), p.Committed())
 
 	// 700 held, 400 already promised: b's 400 does not fit.
-	uassert.ErrorIs(t, p.Approve(b, 700, "", "", t0), ErrUnderfunded)
-	urequire.NoError(t, p.Approve(b, 800, "", "", t0))
+	uassert.ErrorIs(t, p.Approve(b, 700, "", "", "", t0), ErrUnderfunded)
+	urequire.NoError(t, p.Approve(b, 800, "", "", "", t0))
 	uassert.Equal(t, int64(800), p.Committed())
 
-	uassert.ErrorIs(t, p.Approve(a, 10_000, "", "", t0), ErrNotPending)
-	uassert.ErrorIs(t, p.Approve(99, 10_000, "", "", t0), ErrNotFound)
+	uassert.ErrorIs(t, p.Approve(a, 10_000, "", "", "", t0), ErrNotPending)
+	uassert.ErrorIs(t, p.Approve(99, 10_000, "", "", "", t0), ErrNotFound)
 
 	c := apply(t, p, "gno.land/r/test/late", two(), t0)
-	uassert.ErrorIs(t, p.Approve(c, 10_000, "", "", at(60*day)), ErrExpired)
+	uassert.ErrorIs(t, p.Approve(c, 10_000, "", "", "", at(60*day)), ErrExpired)
 	uassert.Equal(t, "pending", status(p, c))
 }
 
@@ -219,7 +219,7 @@ func TestPaymentSchedule(t *testing.T) {
 func TestLateGranteeIsStillSpaced(t *testing.T) {
 	p := program(t)
 	id := apply(t, p, golf, three(), t0)
-	urequire.NoError(t, p.Approve(id, 4, "", "", t0))
+	urequire.NoError(t, p.Approve(id, 4, "", "", "", t0))
 	claim(t, p, id, at(89*day))
 	urequire.NoError(t, p.Report(golf, id, "b", "", at(89*day)))
 	claim(t, p, id, at(119*day))
@@ -325,7 +325,7 @@ func TestExpire(t *testing.T) {
 func TestClaimThenExpireIsRefused(t *testing.T) {
 	p := program(t)
 	id := apply(t, p, golf, three(), t0)
-	urequire.NoError(t, p.Approve(id, 4, "", "", t0))
+	urequire.NoError(t, p.Approve(id, 4, "", "", "", t0))
 	claim(t, p, id, at(14*day))
 	urequire.NoError(t, p.Report(golf, id, "b", "", at(89*day)))
 	claim(t, p, id, at(120*day))
@@ -350,7 +350,7 @@ func TestClose(t *testing.T) {
 	uassert.Equal(t, 0, p.ActiveCount())
 	uassert.Equal(t, "cancelled", status(p, id))
 	uassert.Equal(t, "pending", status(p, pending))
-	uassert.ErrorIs(t, p.Approve(pending, 10_000, "", "", at(20*day)), ErrClosed)
+	uassert.ErrorIs(t, p.Approve(pending, 10_000, "", "", "", at(20*day)), ErrClosed)
 	urequire.NoError(t, p.Expire(pending, at(60*day)))
 
 	_, err := p.Apply(golf, "t", "p", two(), month, t0)
@@ -366,7 +366,7 @@ func TestCloseKeepsRunningGrants(t *testing.T) {
 	urequire.NoError(t, p.Close("moving to v1", false, at(day)))
 	uassert.True(t, p.Closed())
 	uassert.Equal(t, int64(400), p.Committed())
-	uassert.ErrorIs(t, p.Approve(pending, 10_000, "", "", at(day)), ErrClosed)
+	uassert.ErrorIs(t, p.Approve(pending, 10_000, "", "", "", at(day)), ErrClosed)
 	claim(t, p, id, at(14*day))
 	urequire.NoError(t, p.Report(golf, id, "done", "", at(20*day)))
 	claim(t, p, id, at(44*day))
@@ -382,8 +382,8 @@ func TestFirstPaymentNeedsReportUnlessAdvance(t *testing.T) {
 	one := apply(t, p, other, []Tranche{{"shipped v3", 50}}, t0)
 	g, _ := p.Get(id)
 	uassert.False(t, g.Advance)
-	urequire.NoError(t, p.Approve(id, 150, "", "", t0))
-	urequire.NoError(t, p.Approve(one, 150, "", "", t0))
+	urequire.NoError(t, p.Approve(id, 150, "", "", "", t0))
+	urequire.NoError(t, p.Approve(one, 150, "", "", "", t0))
 
 	_, _, err := p.Claim(id, at(9*month))
 	uassert.ErrorIs(t, err, ErrNotReported)
@@ -414,7 +414,7 @@ func TestEachPaymentNeedsItsOwnReport(t *testing.T) {
 	p := program(t)
 	id := apply(t, p, golf, three(), t0)
 	uassert.ErrorIs(t, p.Report(golf, id, "early", "", t0), ErrNotActive)
-	urequire.NoError(t, p.Approve(id, 4, "", "", t0))
+	urequire.NoError(t, p.Approve(id, 4, "", "", "", t0))
 	claim(t, p, id, at(14*day))
 	urequire.NoError(t, p.Report(golf, id, "b and c done", "", at(20*day)))
 	claim(t, p, id, at(44*day))
@@ -464,9 +464,9 @@ func TestWithdraw(t *testing.T) {
 func TestApproveRecordsTheSponsor(t *testing.T) {
 	p := program(t)
 	id := apply(t, p, golf, two(), t0)
-	uassert.ErrorContains(t, p.Approve(id, 400, "g1x", strings.Repeat("x", MaxReview+1), t0), "review")
-	uassert.ErrorContains(t, p.Approve(id, 400, strings.Repeat("g", MaxLink+1), "ok", t0), "sponsor")
-	urequire.NoError(t, p.Approve(id, 400, "g1sponsor", "Code: hosted wallet. Owner: known.", t0))
+	uassert.ErrorContains(t, p.Approve(id, 400, "g1x", strings.Repeat("x", MaxReview+1), "", t0), "review")
+	uassert.ErrorContains(t, p.Approve(id, 400, strings.Repeat("g", MaxLink+1), "ok", "", t0), "sponsor")
+	urequire.NoError(t, p.Approve(id, 400, "g1sponsor", "Code: hosted wallet. Owner: known.", "", t0))
 	g, _ := p.Get(id)
 	uassert.Equal(t, "g1sponsor", g.Sponsor)
 	uassert.Equal(t, "Code: hosted wallet. Owner: known.", g.Review)
@@ -552,7 +552,7 @@ func TestReportLimits(t *testing.T) {
 
 	q := program(t)
 	qid := apply(t, q, golf, three(), t0)
-	urequire.NoError(t, q.Approve(qid, 4, "", "", t0))
+	urequire.NoError(t, q.Approve(qid, 4, "", "", "", t0))
 	claim(t, q, qid, at(14*day))
 	for i := 0; i < MaxReportsPerPayment; i++ {
 		urequire.NoError(t, q.Report(golf, qid, "b", "", at(20*day)))

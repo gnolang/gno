@@ -16,8 +16,9 @@ desk, err := grants.NewProgram(grants.Rules{Window: 14 * day, MinPeriod: 30 * da
 
 grantee, err := grants.GranteeOf(0, cur)                       // in a crossing function of the desk
 id, err := desk.Apply(grantee, title, pitch, tranches, 30*day, time.Now())
-err = desk.Approve(id, balance, sponsor, review, time.Now())    // reserves the total
+err = desk.Approve(id, balance, sponsor, review, verifier, time.Now()) // reserves the total; verifier may be ""
 err = desk.Report(grantee, id, "v3 is live", "/r/team/game", time.Now())
+_, err = desk.Verify(verifier, id, report, time.Now())          // with a verifier: its sign-off opens the window
 to, amount, err := desk.Claim(id, time.Now())                   // once due; the desk sends the coins
 ```
 

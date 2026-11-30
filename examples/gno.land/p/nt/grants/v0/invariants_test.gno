@@ -16,14 +16,21 @@ import (
 //   - the active and waiting indexes hold exactly the open grants, oldest first;
 //   - a grantee never has two pending requests;
 //   - a closed grant never changes status again;
-//   - nothing is paid before it is due, and each payment is the next tranche.
+//   - nothing is paid before it is due, and each payment is the next tranche;
+//   - a grant with a verifier is paid only after its sign-off, and only the
+//     verifier signs off.
 func TestInvariantsUnderRandomOperations(t *testing.T) {
+	verified := 0
 	for _, seed := range []uint64{42, 7, 1234567, 99} {
-		randomRun(t, seed)
+		verified += randomRun(t, seed)
+	}
+	if verified == 0 {
+		t.Fatal("no grant with a verifier was ever paid: the sign-off check went untested")
 	}
 }
 
-func randomRun(t *testing.T, seed uint64) {
+// randomRun returns how many payments went to grants with a verifier.
+func randomRun(t *testing.T, seed uint64) int {
 	p := program(t)
 	grantees := []string{golf, golf + "#dao1", golf + "#dao2", other, "gno.land/r/test/golf/v2"}
 	var (
@@ -31,7 +38,8 @@ func randomRun(t *testing.T, seed uint64) {
 		now           = t0
 		final         = map[int]string{}
 	)
-	claims := 0
+	claims, verified := 0, 0
+	signed := map[int]int64{} // grant id -> sign-off of its next tranche, as the test saw it
 	rnd := func(n int) int {
 		seed = seed*6364136223846793005 + 1442695040888963407
 		return int((seed >> 33) % uint64(n))
@@ -39,11 +47,11 @@ func randomRun(t *testing.T, seed uint64) {
 
 	for step := 0; step < 400; step++ {
 		now = now.Add(time.Duration(rnd(10*24)) * time.Hour)
-		op := rnd(10)
+		op := rnd(11)
 		id := rnd(p.Size()+2) + 1
 		// Reports, claims and holds go to running grants, or the payment
 		// checks below would almost never see a claim.
-		if l := p.Active(0, p.ActiveCount()); len(l) > 0 && (op == 4 || op == 5 || op == 8) {
+		if l := p.Active(0, p.ActiveCount()); len(l) > 0 && (op == 4 || op == 5 || op == 8 || op == 10) {
 			id = l[rnd(len(l))].ID
 		}
 		if l := p.Waiting(0, p.WaitingCount()); len(l) > 0 && op == 3 {
@@ -61,7 +69,12 @@ func randomRun(t *testing.T, seed uint64) {
 		case 2:
 			balance += int64(rnd(300))
 		case 3:
-			p.Approve(id, balance, "", "", now)
+			// Every other grant gets a verifier.
+			v := ""
+			if id%2 == 0 {
+				v = "v"
+			}
+			p.Approve(id, balance, "", "", v, now)
 		case 4:
 			if g, ok := p.Get(id); ok {
 				p.Report(g.Grantee, id, "r", "", now)
@@ -70,13 +83,17 @@ func randomRun(t *testing.T, seed uint64) {
 			_, amount, err := p.Claim(id, now)
 			if err == nil {
 				claims++
-				if !mayPay(p.Rules(), before, now.Unix()) {
+				if before.Verifier != "" {
+					verified++
+				}
+				if !mayPay(p.Rules(), before, signed[id], now.Unix()) {
 					t.Fatalf("step %d: grant %d paid before it was due", step, id)
 				}
 				if amount != before.Tranches[len(before.PaidAt)].Amount {
 					t.Fatalf("step %d: grant %d paid %d, not its next tranche", step, id, amount)
 				}
 				balance -= amount
+				delete(signed, id)
 			}
 		case 6:
 			p.Cancel(id, "stop", now)
@@ -85,6 +102,20 @@ func randomRun(t *testing.T, seed uint64) {
 		case 9:
 			if g, ok := p.Get(id); ok {
 				p.Withdraw(g.Grantee, id, now)
+			}
+		case 10:
+			if g, ok := p.Get(id); ok {
+				by := "v"
+				if rnd(4) == 0 {
+					by = "x"
+				}
+				_, err := p.Verify(by, id, len(g.Reports)-1-rnd(2), now)
+				if err == nil && (by != g.Verifier || g.OpenedAt != 0) {
+					t.Fatalf("step %d: grant %d took a sign-off from %q", step, id, by)
+				}
+				if err == nil {
+					signed[id] = now.Unix()
+				}
 			}
 		case 8:
 			// Refs below the grant's last one are stale and must be refused.
@@ -99,7 +130,8 @@ func randomRun(t *testing.T, seed uint64) {
 		}
 		check(t, p, step, balance, final)
 	}
-	t.Logf("claims=%d", claims)
+	t.Logf("claims=%d verified=%d", claims, verified)
+	return verified
 }
 
 func check(t *testing.T, p *Program, step int, balance int64, final map[int]string) {
@@ -149,23 +181,27 @@ func check(t *testing.T, p *Program, step int, balance int64, final map[int]stri
 }
 
 // mayPay works out from g's history, not from payableAt, whether its next
-// tranche may be paid at now: a report on that tranche (approval, for an
-// advance) a window old, the period since the previous payment, and a hold's
+// tranche may be paid at now: a report on that tranche (its sign-off, with a
+// verifier; approval, for an advance) a window old, the period since the previous payment, and a hold's
 // extra time.
-func mayPay(r Rules, g Grant, now int64) bool {
+func mayPay(r Rules, g Grant, signedAt, now int64) bool {
 	if g.Status != Active {
 		return false
 	}
 	next := len(g.PaidAt)
 	since := g.ApprovedAt
 	if next > 0 || !g.Advance {
-		since = -1
+		since = 0
 		for _, rp := range g.Reports {
 			if rp.Tranche == next {
 				since = rp.At
 			}
 		}
-		if since < 0 {
+		if g.Verifier != "" {
+			// The sign-off opens the window; a report alone, nothing.
+			since = signedAt
+		}
+		if since == 0 {
 			return false
 		}
 	}

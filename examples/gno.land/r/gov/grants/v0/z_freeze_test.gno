@@ -22,7 +22,7 @@ func TestFreezeAndUnfreeze(cur realm, t *testing.T) {
 	id := Apply(cross(cur), "t", "p", tranches(), 30*day)
 	testing.IssueCoins(Address(), coins(Committed()+400))
 	testing.SetRealm(testing.NewUserRealm(member))
-	pid := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed."))
+	pid := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(pid), "YES")
 	urequire.True(t, dao.ExecuteProposal(cross(cur), pid))
 
@@ -69,7 +69,7 @@ func TestFreezeAfterProposalMakesApprovalRejectable(cur realm, t *testing.T) {
 	id := Apply(cross(cur), "t", "p", tranches(), 30*day)
 	testing.IssueCoins(Address(), coins(Committed()+400))
 	testing.SetRealm(testing.NewUserRealm(member))
-	approve := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed."))
+	approve := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed.", ""))
 	freeze := dao.MustCreateProposal(cross(cur), NewFreezeRequest(cross(cur), who, true, "Doubts."))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(approve), "YES")
 	dao.MustVoteOnProposalSimple(cross(cur), int64(freeze), "YES")
@@ -86,10 +86,10 @@ func TestApprovalReviewIsCheckedUpFront(cur realm, t *testing.T) {
 	id := Apply(cross(cur), "t", "p", tranches(), 30*day)
 	testing.SetRealm(testing.NewUserRealm(member))
 	uassert.AbortsContains(t, cur, "lines", func() {
-		NewApproveRequest(cross(cur), id, strings.Repeat("ok\n", 50))
+		NewApproveRequest(cross(cur), id, strings.Repeat("ok\n", 50), "")
 	})
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/some/realm"))
-	uassert.AbortsContains(t, cur, "own MsgRun", func() { NewApproveRequest(cross(cur), id, "Reviewed.") })
+	uassert.AbortsContains(t, cur, "own MsgRun", func() { NewApproveRequest(cross(cur), id, "Reviewed.", "") })
 }
 
 // A wallet account's grants count for its namespace, never for gov, where
@@ -99,7 +99,7 @@ func TestWalletGrantsCountForTheirNamespace(cur realm, t *testing.T) {
 	id, err := desk.Apply(grantee, "Wallet team grant", "p", tranches(), 30*day, time.Now())
 	urequire.NoError(t, err)
 	testing.SetRealm(testing.NewUserRealm(member))
-	text := approveText(mustGet(id), member.String(), "Reviewed.")
+	text := approveText(mustGet(id), member.String(), "Reviewed.", "")
 	uassert.True(t, strings.Contains(text, "this one included: 1"), text)
 	uassert.True(t, strings.Contains(text, "check its owner there"))
 	uassert.True(t, strings.Contains(Render("ns/walletteam"), "Wallet team grant"))
@@ -128,7 +128,7 @@ func TestHoldRefusesALookAlikeCancellation(cur realm, t *testing.T) {
 	id := Apply(cross(cur), "Forged", "p", tranches(), 30*day)
 	testing.IssueCoins(Address(), coins(Committed()+400))
 	testing.SetRealm(testing.NewUserRealm(member))
-	pid := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed."))
+	pid := dao.MustCreateProposal(cross(cur), NewApproveRequest(cross(cur), id, "Reviewed.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(pid), "YES")
 	urequire.True(t, dao.ExecuteProposal(cross(cur), pid))
 
@@ -147,7 +147,7 @@ func TestFrozenHostCannotBringNewIdentities(cur realm, t *testing.T) {
 	seatMember(cur)
 	a, err := desk.Apply(host+"#a", "A", "p", tranches(), 30*day, time.Now())
 	urequire.NoError(t, err)
-	urequire.NoError(t, desk.Approve(a, 1<<50, "", "", time.Now()))
+	urequire.NoError(t, desk.Approve(a, 1<<50, "", "", "", time.Now()))
 	testing.IssueCoins(Address(), coins(Committed()))
 	testing.SetRealm(testing.NewUserRealm(member))
 	freeze := dao.MustCreateProposal(cross(cur), NewFreezeRequest(cross(cur), host, true, "Diverts funds."))
@@ -157,7 +157,7 @@ func TestFrozenHostCannotBringNewIdentities(cur realm, t *testing.T) {
 	id, err := desk.Apply(host+"#fresh", "Fresh", "p", tranches(), 30*day, time.Now())
 	urequire.NoError(t, err)
 	testing.SetRealm(testing.NewUserRealm(member))
-	uassert.AbortsContains(t, cur, "or its host", func() { NewApproveRequest(cross(cur), id, "Reviewed.") })
+	uassert.AbortsContains(t, cur, "or its host", func() { NewApproveRequest(cross(cur), id, "Reviewed.", "") })
 	page := Render("grant/" + itoa(id))
 	uassert.True(t, strings.Contains(page, "Grantee frozen"))
 	uassert.False(t, strings.Contains(page, "NewApproveRequest(cross(cur), "+itoa(id)), "no approval script")
@@ -173,7 +173,7 @@ func TestProposalInputsAreChecked(cur realm, t *testing.T) {
 	id := Apply(cross(cur), "t", "p", tranches(), 30*day)
 	testing.SetRealm(testing.NewUserRealm(member))
 	uassert.AbortsContains(t, cur, "write your own review", func() {
-		NewApproveRequest(cross(cur), id, "REVIEW: who controls the grantee")
+		NewApproveRequest(cross(cur), id, "REVIEW: who controls the grantee", "")
 	})
 	testing.SetRealm(testing.NewUserRealm(member))
 	uassert.AbortsContains(t, cur, "write a reason", func() { NewCancelRequest(cross(cur), id, "REASON") })
@@ -199,7 +199,7 @@ func TestWalletHostCanBeFrozen(cur realm, t *testing.T) {
 	dao.MustVoteOnProposalSimple(cross(cur), int64(freeze), "YES")
 	urequire.True(t, dao.ExecuteProposal(cross(cur), freeze))
 	testing.SetRealm(testing.NewUserRealm(member))
-	uassert.AbortsContains(t, cur, "or its host", func() { NewApproveRequest(cross(cur), id, "Reviewed.") })
+	uassert.AbortsContains(t, cur, "or its host", func() { NewApproveRequest(cross(cur), id, "Reviewed.", "") })
 	uassert.True(t, strings.Contains(Render("grant/"+itoa(id)), "Grantee frozen"))
 
 	testing.SetRealm(testing.NewUserRealm(member))

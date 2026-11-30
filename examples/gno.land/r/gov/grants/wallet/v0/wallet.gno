@@ -406,7 +406,8 @@ func accountPage(name string, a *account, page int) string {
 	}
 	b.WriteString("<gno-details summary=\"Report on a grant\">\n\nThe report opens " +
 		strconv.FormatInt(int64(grants.Rules().Window/(24*time.Hour)), 10) + " days in which GovDAO can object before the payment; " +
-		"reporting again restarts them.\n\n<gno-form exec=\"Report\">\n" + field +
+		"reporting again restarts them. If GovDAO named a verifier for the grant, its sign-off opens them instead, " +
+		"and a signed-off report takes no correction.\n\n<gno-form exec=\"Report\">\n" + field +
 		"<gno-input name=\"id\" type=\"number\" placeholder=\"Grant id\" />\n" +
 		"<gno-textarea name=\"body\" rows=\"8\" placeholder=\"Done: what the deliverable promised. Numbers: users, transactions, reach. Spent: see the journal. Next: what the next payment pays for.\" />\n" +
 		"<gno-input name=\"link\" type=\"text\" placeholder=\"What shows it: /r/gnogolf/game:v3 or https://…\" />\n" +

@@ -6,7 +6,9 @@
 // it promised, a review window after that report, and at least one period
 // since the previous payment. The one exception is a small first tranche, an
 // advance within the share the rules allow, paid a review window after
-// approval. The grantor can cancel at any time, and put a hold that pushes
+// approval. The grantor may name a verifier for a grant, such as a
+// committee: its reports then open the review window only once the verifier
+// signs them off. The grantor can cancel at any time, and put a hold that pushes
 // the next payment back while it decides; the grantee can withdraw. A grant
 // left unattended expires and gives its reservation back. The program can be
 // closed to new requests, with or without cancelling the running grants.
@@ -77,6 +79,10 @@ var (
 	ErrClosed      = errors.New("grants: the program is closed")
 	ErrNotRealm    = errors.New("grants: grantees are realms; call from your realm's code")
 	ErrAdvance     = errors.New("grants: the advance needs no report; claim it, then report on payment 2")
+	ErrUnsigned    = errors.New("grants: the report on the next tranche waits for the verifier's sign-off")
+	ErrNotVerifier = errors.New("grants: only the grant's verifier may sign off its reports")
+	ErrVerified    = errors.New("grants: the report on the next payment is already signed off")
+	ErrStaleReport = errors.New("grants: only the latest report on the next payment can be signed off")
 )
 
 // Rules are the grantor's terms, fixed when the program is created.
@@ -154,15 +160,16 @@ type Grant struct {
 	Period   time.Duration // minimum time between two payments
 	Advance  bool          // tranche 0 is paid without a report
 
-	Sponsor string // who put the grant to the grantor, recorded on approval
-	Review  string // what the sponsor checked, recorded on approval
+	Sponsor  string // who put the grant to the grantor, recorded on approval
+	Review   string // what the sponsor checked, recorded on approval
+	Verifier string // who signs off each report before its window opens, "" for none
 
-	Status     Status
-	Reason     string   // why it was cancelled, withdrawn or superseded
-	Reports    []Report // append-only
-	PaidAt     []int64  // PaidAt[i] is when tranche i was paid
-	ReportedAt int64    // latest report on the next tranche
-	Holds      []Hold   // append-only, at most one per tranche
+	Status   Status
+	Reason   string   // why it was cancelled, withdrawn or superseded
+	Reports  []Report // append-only
+	PaidAt   []int64  // PaidAt[i] is when tranche i was paid
+	OpenedAt int64    // when the next tranche's review window opened: its latest report, or its sign-off with a verifier
+	Holds    []Hold   // append-only, at most one per tranche
 
 	AppliedAt  int64
 	ApprovedAt int64
@@ -185,6 +192,27 @@ func (g Grant) Paid() int64 {
 		t += g.Tranches[i].Amount
 	}
 	return t
+}
+
+// Unsigned reports whether the next tranche of an active grant has a report
+// its verifier has not signed off yet.
+func (g Grant) Unsigned() bool {
+	n := len(g.Reports)
+	return g.Status == Active && g.Verifier != "" && g.OpenedAt == 0 && n > 0 && g.Reports[n-1].Tranche == len(g.PaidAt)
+}
+
+// SignedOff reports whether the verifier signed off report i. With a
+// verifier, the latest report on a tranche is signed off once the tranche is
+// paid or its window opened, and no other report ever is.
+func (g Grant) SignedOff(i int) bool {
+	if g.Verifier == "" || i < 0 || i >= len(g.Reports) {
+		return false
+	}
+	t := g.Reports[i].Tranche
+	if i+1 < len(g.Reports) && g.Reports[i+1].Tranche == t {
+		return false
+	}
+	return t < len(g.PaidAt) || g.OpenedAt != 0
 }
 
 // Held reports whether the next tranche of an active grant is under a hold.
@@ -435,13 +463,14 @@ func (p *Program) Apply(grantee, title, pitch string, tranches []Tranche, period
 // the grantor holds right now; a grant it cannot fully cover on top of what
 // is already committed is refused and nothing changes. sponsor and review,
 // who put the grant forward and what they checked, are kept on the grant;
-// both may be empty.
-func (p *Program) Approve(id int, balance int64, sponsor, review string, now time.Time) error {
+// both may be empty. verifier, if not empty, must sign off every report
+// before it opens the review window (see Verify).
+func (p *Program) Approve(id int, balance int64, sponsor, review, verifier string, now time.Time) error {
 	if p.closed {
 		return ErrClosed
 	}
-	if len(sponsor) > MaxLink {
-		return errors.New("grants: sponsor must be at most " + strconv.Itoa(MaxLink) + " bytes")
+	if len(sponsor) > MaxLink || len(verifier) > MaxLink {
+		return errors.New("grants: sponsor and verifier must be at most " + strconv.Itoa(MaxLink) + " bytes")
 	}
 	if review != "" {
 		if err := CheckReview(review); err != nil {
@@ -466,6 +495,7 @@ func (p *Program) Approve(id int, balance int64, sponsor, review string, now tim
 	g.Status = Active
 	g.Sponsor = sponsor
 	g.Review = review
+	g.Verifier = verifier
 	g.ApprovedAt = now.Unix()
 	key := seqid.ID(id).String()
 	p.waiting.Remove(key)
@@ -475,20 +505,16 @@ func (p *Program) Approve(id int, balance int64, sponsor, review string, now tim
 }
 
 // Report posts the grantee's statement on its next unpaid tranche and
-// restarts that tranche's review window. link may be empty. A grant whose
-// report is already overdue (see ExpiresAt) takes none.
+// restarts that tranche's review window; with a verifier, the window waits
+// for its sign-off, and a signed-off report takes no correction. link may be
+// empty. A grant whose report is already overdue (see ExpiresAt) takes none.
 func (p *Program) Report(grantee string, id int, body, link string, now time.Time) error {
 	g, err := p.mine(grantee, id)
 	if err != nil {
 		return err
 	}
-	if g.Status != Active {
-		return ErrNotActive
-	}
-	if at := p.ExpiresAt(*g); !at.IsZero() && !now.Before(at) {
-		// Past its deadline the grant is anyone's to expire: a late report
-		// must not take that back.
-		return ErrExpired
+	if err := p.live(g, now); err != nil {
+		return err
 	}
 	if err := checkProse("report", body, MaxReport); err != nil {
 		return err
@@ -501,6 +527,9 @@ func (p *Program) Report(grantee string, id int, body, link string, now time.Tim
 		// Claim would discard it: a report is on the payment it unlocks.
 		return ErrAdvance
 	}
+	if g.Verifier != "" && g.OpenedAt != 0 {
+		return ErrVerified
+	}
 	onNext := 0
 	for i := len(g.Reports) - 1; i >= 0 && g.Reports[i].Tranche == next; i-- {
 		onNext++
@@ -509,7 +538,48 @@ func (p *Program) Report(grantee string, id int, body, link string, now time.Tim
 		return ErrReportsFull
 	}
 	g.Reports = append(g.Reports, Report{Tranche: next, Body: body, Link: link, At: now.Unix()})
-	g.ReportedAt = now.Unix()
+	if g.Verifier == "" {
+		g.OpenedAt = now.Unix()
+	}
+	return nil
+}
+
+// Verify records the grant's verifier signing off report, which must be the
+// latest report and be on the next unpaid tranche, and returns the grantee.
+// The sign-off opens that tranche's review window, once. verifier must be the
+// caller's identity (cur.Previous().Address() in a crossing function), never
+// an argument.
+func (p *Program) Verify(verifier string, id, report int, now time.Time) (grantee string, err error) {
+	g := p.get(id)
+	if g == nil {
+		return "", ErrNotFound
+	}
+	if g.Verifier == "" || verifier != g.Verifier {
+		return "", ErrNotVerifier
+	}
+	if err := p.live(g, now); err != nil {
+		return "", err
+	}
+	if g.OpenedAt != 0 {
+		return "", ErrVerified
+	}
+	if report != len(g.Reports)-1 || !g.Unsigned() {
+		return "", ErrStaleReport
+	}
+	g.OpenedAt = now.Unix()
+	return g.Grantee, nil
+}
+
+// live refuses a grant that is not active, or whose next tranche is overdue
+// (see ExpiresAt): past its deadline the grant is anyone's to expire, and a
+// late report or sign-off must not take that back.
+func (p *Program) live(g *Grant, now time.Time) error {
+	if g.Status != Active {
+		return ErrNotActive
+	}
+	if at := p.ExpiresAt(*g); !at.IsZero() && !now.Before(at) {
+		return ErrExpired
+	}
 	return nil
 }
 
@@ -543,7 +613,7 @@ func (p *Program) Claim(id int, now time.Time) (grantee string, amount int64, er
 	}
 	amount = g.Tranches[len(g.PaidAt)].Amount
 	g.PaidAt = append(g.PaidAt, now.Unix())
-	g.ReportedAt = 0
+	g.OpenedAt = 0
 	p.committed -= amount
 	if len(g.PaidAt) == len(g.Tranches) {
 		p.finish(g, Completed, now)
@@ -569,14 +639,14 @@ func (p *Program) Cancel(id int, reason string, now time.Time) error {
 }
 
 // ExpiresAt is when a pending grant, or an active grant whose next tranche
-// still waits for its report, can be expired: Expiry after the request, or
+// still waits for its report (or, with a verifier, its sign-off), can be expired: Expiry after the request, or
 // after the period that tranche had to be delivered in. It is zero when
 // nothing can expire.
 func (p *Program) ExpiresAt(g Grant) time.Time {
 	switch {
 	case g.Status == Pending:
 		return time.Unix(g.AppliedAt+secs(p.rules.Expiry), 0)
-	case g.Status == Active && g.ReportedAt == 0 && (len(g.PaidAt) > 0 || !g.Advance):
+	case g.Status == Active && g.OpenedAt == 0 && (len(g.PaidAt) > 0 || !g.Advance):
 		since := g.ApprovedAt
 		if n := len(g.PaidAt); n > 0 {
 			since = g.PaidAt[n-1]
@@ -746,10 +816,12 @@ func (p *Program) payableAt(g *Grant) (int64, error) {
 	switch {
 	case next == 0 && g.Advance:
 		at = g.ApprovedAt + secs(p.rules.Window)
-	case g.ReportedAt == 0:
+	case g.Unsigned():
+		return 0, ErrUnsigned
+	case g.OpenedAt == 0:
 		return 0, ErrNotReported
 	default:
-		at = g.ReportedAt + secs(p.rules.Window)
+		at = g.OpenedAt + secs(p.rules.Window)
 		if next > 0 {
 			if spaced := g.PaidAt[next-1] + secs(g.Period); spaced > at {
 				at = spaced

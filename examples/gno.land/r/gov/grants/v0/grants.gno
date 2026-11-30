@@ -9,9 +9,11 @@
 // claimable on its own: after the grantee reports on what it promised, a
 // review window passes, and a minimum period has gone by since the previous
 // payment. A small first payment, an advance, is the only one paid without a
-// report. GovDAO can cancel a grant or freeze a grantee at any time, and the
-// member who files a cancellation can hold the next payment while GovDAO
-// votes; the grantee can withdraw. Grants nobody attends to expire. GovDAO
+// report. GovDAO can name a verifier for a grant, such as a committee, whose
+// sign-off each report then needs before its window opens. GovDAO can cancel
+// a grant or freeze a grantee at any time, and the member who files a
+// cancellation can hold the next payment while GovDAO votes; the grantee can
+// withdraw. Grants nobody attends to expire. GovDAO
 // can close the desk to new requests in one vote. The rules and their
 // durations are on the desk's page.
 //
@@ -141,7 +143,8 @@ func Apply(cur realm, title, pitch string, tranches []Tranche, period time.Durat
 // Report posts the grantee's statement on its next unpaid payment: what
 // that tranche's deliverable promised, with numbers, and link, which may be
 // empty, to what shows it (a gno.land path such as "/r/team/game:v3", or an
-// https URL). Posting again adds a report and restarts the review window.
+// https URL). Posting again adds a report and restarts the review window; on
+// a grant with a verifier, reports wait for its sign-off instead (see Verify).
 func Report(cur realm, id int, body, link string) {
 	grantee, err := gp.GranteeOf(0, cur)
 	check(err)
@@ -175,6 +178,16 @@ func Claim(cur realm, id int) {
 	chain.Emit("GrantPaid", "id", itoa(id), "grantee", grantee, "amount", i64(amount))
 }
 
+// Verify signs off report, the latest report on grant id's next payment, as
+// the verifier GovDAO named when it approved the grant: a user, a multisig
+// account, or a realm such as a committee's DAO. The payment's review window
+// opens then; a signed-off report takes no correction.
+func Verify(cur realm, id, report int) {
+	grantee, err := desk.Verify(cur.Previous().Address().String(), id, report, time.Now())
+	check(err)
+	chain.Emit("GrantVerified", "id", itoa(id), "grantee", grantee, "report", itoa(report))
+}
+
 // Frozen reports whether GovDAO froze grantee: the desk pays it nothing, it
 // cannot apply, and a wallet account cannot spend or change hands, until
 // GovDAO unfreezes it.
@@ -187,8 +200,8 @@ func FrozenReason(grantee string) string {
 }
 
 // Expire closes a grant left unattended: a request nobody approved in time,
-// or a grant whose next payment was never reported. Anyone may call it; an
-// expired grant gives what it had not been paid back to the pool.
+// or a grant whose next payment was never reported or signed off. Anyone may
+// call it; an expired grant gives what it had not been paid back to the pool.
 func Expire(cur realm, id int) {
 	check(desk.Expire(id, time.Now()))
 	g, _ := desk.Get(id)
@@ -236,12 +249,13 @@ func Hold(cur realm, id int, pid int64) {
 // voters and kept on the grant: who controls the grantee and how they are
 // known, what was checked in its code, any conflict of interest. The sponsor
 // is the address that builds the request, in its own MsgRun; GovDAO records
-// the member who files it as the proposal's author. If the pool is short when the
-// proposal is executed, execution fails and changes nothing, so it can be
-// executed again once the pool is funded. A request that expired or is no
-// longer pending makes execution fail with an error, which
-// ExecuteOrRejectProposal turns into a rejection.
-func NewApproveRequest(cur realm, id int, review string) dao.ProposalRequest {
+// the member who files it as the proposal's author. verifier, if not empty,
+// must sign off every report with Verify before its review window opens.
+// If the pool is short when the proposal is executed, execution fails and
+// changes nothing, so it can be executed again once the pool is funded. A
+// request that expired or is no longer pending makes execution fail with an
+// error, which ExecuteOrRejectProposal turns into a rejection.
+func NewApproveRequest(cur realm, id int, review string, verifier address) dao.ProposalRequest {
 	if desk.Closed() {
 		check(gp.ErrClosed)
 	}
@@ -263,12 +277,19 @@ func NewApproveRequest(cur realm, id int, review string) dao.ProposalRequest {
 	if !time.Now().Before(desk.ExpiresAt(g)) {
 		panic("grants: grant #" + itoa(id) + " has expired; the grantee must apply again")
 	}
-	grantee := g.Grantee
+	// Bech32 also accepts an all-uppercase spelling, which Verify's caller never has.
+	verifier = address(strings.ToLower(string(verifier)))
+	if verifier != "" && (!usable(verifier) ||
+		verifier == chain.PackageAddress(g.Grantee) || verifier == chain.PackageAddress(gp.Host(g.Grantee))) {
+		panic("grants: the verifier must be a valid address other than the pool, the grantee and its host")
+	}
+	// Captured as one struct, not five variables: the stored proposal keeps fewer objects.
+	a := approval{id, g.Grantee, sponsor, review, string(verifier)}
 	cb := func(cur realm) error {
-		if hostFrozen(grantee) {
-			return errors.New("grants: GovDAO froze " + grantee + " or its host after this was proposed")
+		if hostFrozen(a.grantee) {
+			return errors.New("grants: GovDAO froze " + a.grantee + " or its host after this was proposed")
 		}
-		err := desk.Approve(id, Balance(), sponsor, review, time.Now())
+		err := desk.Approve(a.id, Balance(), a.sponsor, a.review, a.verifier, time.Now())
 		if err == gp.ErrUnderfunded {
 			// A panic cannot be turned into a rejection, so the passed
 			// proposal stays executable once the pool is funded. Returning
@@ -278,14 +299,19 @@ func NewApproveRequest(cur realm, id int, review string) dao.ProposalRequest {
 		if err != nil {
 			return err
 		}
-		chain.Emit("GrantApproved", "id", itoa(id), "grantee", grantee, "sponsor", sponsor)
+		chain.Emit("GrantApproved", "id", itoa(a.id), "grantee", a.grantee, "sponsor", a.sponsor, "verifier", a.verifier)
 		return nil
 	}
 	return dao.NewProposalRequest(
 		approveTitle(g),
-		approveText(g, sponsor, review),
+		approveText(g, sponsor, review, verifier),
 		dao.NewSimpleExecutor(0, cur, cb, "Approves grant #"+itoa(id)+" of "+path),
 	)
+}
+
+type approval struct {
+	id                                 int
+	grantee, sponsor, review, verifier string
 }
 
 // NewCancelRequest builds the GovDAO proposal that cancels grant id. Paid
@@ -453,8 +479,11 @@ func pay(cur realm, to address, amount int64) {
 // freezing each one.
 func hostFrozen(grantee string) bool { return Frozen(grantee) || Frozen(gp.Host(grantee)) }
 
+// usable reports whether a is a valid address other than the pool's.
+func usable(a address) bool { return a.IsValid() && a != Address() }
+
 func mustDestination(to address) {
-	if !to.IsValid() || to == Address() {
+	if !usable(to) {
 		panic("grants: name a valid address, other than the pool, to send the funds to")
 	}
 }

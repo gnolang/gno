@@ -18,10 +18,11 @@ GovDAO can stop it. A small first payment, an advance, is the only one paid with
   The package doc of `grants.gno` lists every path coins can take.
 - **GovDAO members:** each grant page prints the MsgRun that sponsors it (with your review, kept on
   the grant), cancels it, holds its next payment or freezes its grantee, and the checklist to go
-  through first.
+  through first. A sponsor can name a verifier, a committee for instance: each report on that
+  grant then waits for the verifier's `Verify` before GovDAO's window opens.
 - **Everyone:** the desk's page shows the pool, what needs attention (payments to release, grants
-  to expire, reports to read), and the open grants with their next step. Each grant has its own
-  page: status, a one-click Claim or Expire form when one is due, payments, timeline, pitch,
+  to expire, reports waiting for a verifier, reports to read), and the open grants with their next step. Each grant has its own
+  page: status, a one-click Claim, Expire or Verify form when one is due, payments, timeline, pitch,
   sponsor's review and reports. `ns/<name>` sums up a namespace, wallet accounts included.
 
 The rules and their durations are on the realm's page; the lifecycle is the pure package

@@ -128,6 +128,9 @@ func home() string {
 		"late reports push payments later.\n")
 	b.WriteString("- The one exception is an advance: a first payment of at most " + itoa(r.Advance) + "% of the grant is due " +
 		days(r.Window) + " after approval, without a report.\n")
+	b.WriteString("- GovDAO can name a verifier when it approves a grant, a committee for instance: that grant's reports open the " +
+		days(r.Window) + " only once the verifier signs them off, a signed-off report takes no correction, and a report left unsigned " +
+		"lets anyone expire the grant like an unreported one.\n")
 	b.WriteString("- GovDAO can cancel at any time; paid payments stay paid. The member who files a cancellation can hold the next payment " +
 		days(r.HoldFor) + " more, once per payment. GovDAO can also freeze a grantee: no payment reaches it and a wallet account cannot spend.\n")
 	b.WriteString("- The grantee can withdraw a request or a grant; what it was not paid goes back to the pool.\n")
@@ -158,7 +161,8 @@ func howToApply(b *strings.Builder) {
 }
 
 // attention lists what someone can act on right now: a payment to release,
-// a grant to expire, a report GovDAO can still object to.
+// a grant to expire, a report waiting for its verifier, a report GovDAO can
+// still object to.
 func attention(b *strings.Builder, open []gp.Grant) {
 	var items []string
 	for _, g := range open {
@@ -170,7 +174,10 @@ func attention(b *strings.Builder, open []gp.Grant) {
 			items = append(items, label+": left unattended, [Expire]("+tx("Expire", g.ID)+") frees its reservation")
 		case expirable(g):
 			items = append(items, label+": nobody approved it in time, [Expire]("+tx("Expire", g.ID)+") closes it")
-		case g.Status == gp.Active && g.ReportedAt != 0 && !Frozen(g.Grantee):
+		case g.Unsigned():
+			items = append(items, label+": report on payment "+itoa(len(g.PaidAt)+1)+" waits for "+sanitize.InlineCode(g.Verifier)+
+				" to sign it off")
+		case g.Status == gp.Active && g.OpenedAt != 0 && !Frozen(g.Grantee):
 			if at, err := desk.PayableAt(g.ID); err == nil {
 				items = append(items, label+": report on payment "+itoa(len(g.PaidAt)+1)+" to read, pays "+date(at.Unix())+
 					" unless GovDAO objects")
@@ -247,7 +254,7 @@ func grantPage(g gp.Grant) string {
 	if at, err := desk.PayableAt(g.ID); err == nil {
 		next = when(at)
 	} else if g.Status == gp.Active {
-		next = "after a report"
+		next = "after a " + reportWord(g.Verifier)
 	}
 	b.WriteString(cards(
 		card("coins", "Total", gnot(g.Total())),
@@ -256,11 +263,15 @@ func grantPage(g gp.Grant) string {
 		card("wallet", "Paid to", sanitize.InlineCode(short(g.Grantee))),
 	))
 	b.WriteString("Payouts go to " + sanitize.InlineCode(chain.PackageAddress(g.Grantee).String()) +
-		", the grantee's own address. Where they go next is on [its page](" + granteePage(g.Grantee) + ").\n\n")
+		", the grantee's own address. Where they go next is on [its page](" + granteePage(g.Grantee) + ").")
+	if g.Verifier != "" {
+		b.WriteString(" Each report needs the sign-off of " + sanitize.InlineCode(g.Verifier) + ", the verifier GovDAO named.")
+	}
+	b.WriteString("\n\n")
 
 	b.WriteString("## <gno-icon name=\"list\" /> Payments\n\n| # | Deliverable, in the grantee's words | Amount | Due | State |\n| --- | --- | --- | --- | --- |\n")
 	for i, t := range g.Tranches {
-		due := "report + " + days(r.Window)
+		due := reportWord(g.Verifier) + " + " + days(r.Window)
 		if i == 0 && g.Advance {
 			due = "advance, " + days(r.Window) + " after approval"
 		} else if i > 0 {
@@ -325,11 +336,15 @@ func status(b *strings.Builder, g gp.Grant) {
 	case gp.Active:
 		at, err := desk.PayableAt(g.ID)
 		switch {
-		case err == gp.ErrNotReported && expirable(g):
-			b.WriteString("> [!CAUTION] Payment " + n + " never reported\n> The grantee did not report on it in time. " +
-				"Anyone can expire the grant, which returns what it was not paid to the pool:\n\n")
+		case (err == gp.ErrNotReported || err == gp.ErrUnsigned) && expirable(g):
+			what := "never reported\n> The grantee did not report on it in time."
+			if err == gp.ErrUnsigned {
+				what = "never signed off\n> The verifier did not sign off its report in time."
+			}
+			b.WriteString("> [!CAUTION] Payment " + n + " " + what +
+				" Anyone can expire the grant, which returns what it was not paid to the pool:\n\n")
 			b.WriteString(form("Expire", g.ID))
-		case err == gp.ErrNotReported:
+		case err == gp.ErrNotReported || err == gp.ErrUnsigned:
 			// As payableAt: the report plus the window, no sooner than the
 			// period after the last payment, and a hold adds HoldFor after
 			// whichever is later, that or when it was placed.
@@ -345,12 +360,21 @@ func status(b *strings.Builder, g gp.Grant) {
 				}
 				earliest = earliest.Add(desk.Rules().HoldFor)
 			}
-			b.WriteString("> [!NOTE] Waiting for the grantee's report on payment " + n + "\n> The report is due before " +
-				when(desk.ExpiresAt(g)) + ". Payment follows " + days(wait) + " after the report")
+			head, after := "Waiting for the grantee's report on payment "+n+"\n> The report is due before ", "the report"
+			if err == gp.ErrUnsigned {
+				head, after = "Waiting for the verifier's sign-off on payment "+n+"\n> The sign-off is due before ", "the sign-off"
+			} else if g.Verifier != "" {
+				head, after = "Waiting for the grantee's report on payment "+n+", then its sign-off\n> The sign-off is due before ", "the sign-off"
+			}
+			b.WriteString("> [!NOTE] " + head + when(desk.ExpiresAt(g)) + ". Payment follows " + days(wait) + " after " + after)
 			if !earliest.IsZero() {
 				b.WriteString(", and no sooner than " + when(earliest))
 			}
 			b.WriteString(", unless GovDAO objects.\n\n")
+			if err == gp.ErrUnsigned {
+				b.WriteString("The verifier signs off the latest report, below, with:\n\n" +
+					form("Verify", g.ID, "report", itoa(len(g.Reports)-1)))
+			}
 		case !time.Now().Before(at) && Frozen(g.Grantee):
 			b.WriteString("> [!NOTE] Payment " + n + " is due and waits\n> GovDAO froze the grantee; the payment can be released once it is unfrozen.\n\n")
 		case !time.Now().Before(at):
@@ -401,6 +425,11 @@ func timeline(b *strings.Builder, g gp.Grant) {
 	for _, rp := range g.Reports {
 		evs = append(evs, event{rp.At, "<gno-icon name=\"chat\" /> Report on payment " + itoa(rp.Tranche+1)})
 	}
+	// Earlier sign-offs are in the GrantVerified events; a grant keeps only the latest.
+	if g.Verifier != "" && g.OpenedAt != 0 {
+		evs = append(evs, event{g.OpenedAt, "<gno-icon name=\"shield-check\" /> Report on payment " +
+			itoa(len(g.PaidAt)+1) + " signed off by the verifier"})
+	}
 	for _, h := range g.Holds {
 		evs = append(evs, event{h.At, "<gno-icon name=\"lock\" /> Payment " + itoa(h.Tranche+1) +
 			" held by [proposal #" + i64(h.Ref) + "](/r/gov/dao:" + i64(h.Ref) + ")"})
@@ -439,9 +468,10 @@ func members(b *strings.Builder, g gp.Grant) {
 		b.WriteString("GovDAO froze this grantee or its host: it cannot be approved until GovDAO unfreezes it.\n\n")
 	} else if g.Status == gp.Pending {
 		b.WriteString("Not sponsored yet? Read the checklist below, then file it with this MsgRun; your review is shown to voters " +
-			"and stays on the grant:\n\n")
+			"and stays on the grant. Leave the last argument empty, or name a verifier, a committee's address for instance, " +
+			"that must sign off every report before its " + days(r.Window) + " open:\n\n")
 		b.WriteString(script(daoImports, "dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), "+itoa(g.ID)+
-			", \"REVIEW: who controls the grantee and how you know them; what you checked; any conflict of interest\"))"))
+			", \"REVIEW: who controls the grantee and how you know them; what you checked; any conflict of interest\", \"\"))"))
 	} else {
 		body := "dao.MustCreateProposal(cross(cur), grants.NewCancelRequest(cross(cur), " + itoa(g.ID) + ", \"REASON\"))"
 		if g.Held() {
@@ -484,7 +514,11 @@ func reports(b *strings.Builder, g gp.Grant, n int) {
 		if i == len(g.Reports)-1 {
 			open = " open"
 		}
-		b.WriteString("<gno-details summary=\"On payment " + itoa(rp.Tranche+1) + ", " + whenU(rp.At) + "\"" + open + ">\n\n" +
+		signed := ""
+		if g.SignedOff(i) {
+			signed = ", signed off by the verifier"
+		}
+		b.WriteString("<gno-details summary=\"On payment " + itoa(rp.Tranche+1) + ", " + whenU(rp.At) + signed + "\"" + open + ">\n\n" +
 			"_Written by the grantee:_\n\n" + quote(rp.Body))
 		if u := sanitize.URL(rp.Link); u != "" {
 			b.WriteString("<gno-icon name=\"link\" /> What it shows: [" + escape(rp.Link) + "](" + u + ")\n\n")
@@ -539,19 +573,20 @@ func nsGrants(ns string, max int) ([]gp.Grant, int) {
 // Facts the desk computes come first; the sponsor's and the grantee's words
 // come last or in their own column, escaped and clamped, so they cannot pose
 // as terms.
-func approveText(g gp.Grant, sponsor, review string) string {
+func approveText(g gp.Grant, sponsor, review string, verifier address) string {
 	r := desk.Rules()
+	report := "a public " + reportWord(string(verifier))
 	var b strings.Builder
 	b.WriteString("If this passes, " + sanitize.InlineCode(g.Grantee) + " can receive up to **" + gnot(g.Total()) +
 		"** in " + payments(len(g.Tranches)) + ": ")
 	if g.Advance {
 		b.WriteString("the first, an advance, " + days(r.Window) + " after this executes")
 		if len(g.Tranches) > 1 {
-			b.WriteString("; each later one only after a public report, " + days(r.Window) + " to object, and at least " +
+			b.WriteString("; each later one only after " + report + ", " + days(r.Window) + " to object, and at least " +
 				days(g.Period) + " after the previous one")
 		}
 	} else {
-		b.WriteString("each only after a public report on it and " + days(r.Window) + " to object")
+		b.WriteString("each only after " + report + " on it and " + days(r.Window) + " to object")
 		if len(g.Tranches) > 1 {
 			b.WriteString(", at least " + days(g.Period) + " apart")
 		}
@@ -564,6 +599,12 @@ func approveText(g gp.Grant, sponsor, review string) string {
 	}
 	b.WriteString("- Grantee: " + code + ". Payouts go to " + sanitize.InlineCode(chain.PackageAddress(g.Grantee).String()) + ".\n")
 	b.WriteString("- Sponsor: " + sanitize.InlineCode(sponsor) + ", whose review is below.\n")
+	if verifier != "" {
+		b.WriteString("- Verifier: " + sanitize.InlineCode(verifier.String()) + "; a report it does not sign off is never paid, " +
+			"and the grant then expires like an unreported one.\n")
+	} else {
+		b.WriteString("- Verifier: none.\n")
+	}
 	_, n := nsGrants(namespace(g.Grantee), 0)
 	b.WriteString("- Grants filed by this namespace, this one included: " + count(n) +
 		" ([list](" + link("ns/"+namespace(g.Grantee)) + ")).\n")
@@ -574,8 +615,9 @@ func approveText(g gp.Grant, sponsor, review string) string {
 	b.WriteString("\n- Must execute before " + when(desk.ExpiresAt(g)) + ", or the request expires.\n")
 	b.WriteString("- Reports, reviewer checklist: [grant #" + itoa(g.ID) + "](" + link("grant/"+itoa(g.ID)) + ").\n\n")
 	b.WriteString("| # | Amount | Due | Deliverable, in the grantee's words |\n| --- | --- | --- | --- |\n")
+	after := "after a " + reportWord(string(verifier))
 	for i, t := range g.Tranches {
-		due := "after a report"
+		due := after
 		if i == 0 && g.Advance {
 			due = "advance, " + days(r.Window) + " after approval"
 		}
@@ -621,7 +663,11 @@ func nextStep(g gp.Grant) string {
 	case g.Status != gp.Active:
 		return badge(g)
 	case expirable(g):
-		return "<gno-icon name=\"alarm\" /> payment " + n + " never reported · [Expire](" + tx("Expire", g.ID) + ")"
+		what := " never reported"
+		if g.Unsigned() {
+			what = " never signed off"
+		}
+		return "<gno-icon name=\"alarm\" /> payment " + n + what + " · [Expire](" + tx("Expire", g.ID) + ")"
 	case Frozen(g.Grantee):
 		return "<gno-icon name=\"lock\" /> grantee frozen by GovDAO"
 	case due(g):
@@ -630,6 +676,9 @@ func nextStep(g gp.Grant) string {
 	held := ""
 	if g.Held() {
 		held = " <gno-icon name=\"lock\" label=\"held\" />"
+	}
+	if g.Unsigned() {
+		return "<gno-icon name=\"shield-check\" /> payment " + n + " waits for the verifier's sign-off" + held
 	}
 	if at, err := desk.PayableAt(g.ID); err == nil {
 		return "<gno-icon name=\"calendar\" /> payment " + n + " due " + date(at.Unix()) + held
@@ -643,7 +692,9 @@ func nextStep(g gp.Grant) string {
 func checklist(g gp.Grant) string {
 	people := "- Who controls it, and is that person or team known to GovDAO? Name them in your review.\n" +
 		"- Do you, or anyone voting, have an interest in it? Say so in your review, and abstain.\n" +
-		"- Do past reports and spends match what was promised? See [its other grants](" + link("ns/"+namespace(g.Grantee)) + ").\n"
+		"- Do past reports and spends match what was promised? See [its other grants](" + link("ns/"+namespace(g.Grantee)) + ").\n" +
+		"- Naming a verifier? Say in your review who it is (for a realm, its path: voters only see its address); it must be " +
+		"independent of the grantee and of whoever controls it; if it is a realm, read its code too, and do not name a private one.\n"
 	if hosted(g.Grantee) {
 		return "\n**This grantee is an account in [the grant wallet](" + granteePage(g.Grantee) + "),** whose [code](" +
 			realmLink(walletPath) + "$source) every account shares: only its owner can spend, every spend is journaled there, " +
@@ -664,6 +715,15 @@ func checklist(g gp.Grant) string {
 }
 
 // ----- helpers -----
+
+// reportWord is what each payment needs before its window opens, given the
+// grant's verifier.
+func reportWord(verifier string) string {
+	if verifier != "" {
+		return "signed-off report"
+	}
+	return "report"
+}
 
 // due reports whether anyone can release the next payment right now.
 func due(g gp.Grant) bool {
@@ -706,6 +766,8 @@ func Label(g gp.Grant) string {
 	switch {
 	case g.Status == gp.Pending && expirable(g):
 		return "expired unapproved"
+	case g.Unsigned() && expirable(g):
+		return "sign-off overdue"
 	case g.Status == gp.Active && expirable(g):
 		return "report overdue"
 	case g.Status == gp.Completed:
@@ -750,10 +812,17 @@ func cards(items ...string) string {
 	return b.String()
 }
 
-// form is a one-click call on this realm for grant id.
-func form(fn string, id int) string {
-	return "<gno-form exec=\"" + fn + "\">\n<gno-input name=\"id\" type=\"number\" value=\"" + itoa(id) +
-		"\" readonly=\"true\" />\n</gno-form>\n\n"
+// form is a one-click call on this realm for grant id, with more readonly
+// number fields given as name, value pairs.
+func form(fn string, id int, fields ...string) string {
+	fields = append([]string{"id", itoa(id)}, fields...)
+	var b strings.Builder
+	b.WriteString("<gno-form exec=\"" + fn + "\">\n")
+	for i := 0; i+1 < len(fields); i += 2 {
+		b.WriteString("<gno-input name=\"" + fields[i] + "\" type=\"number\" value=\"" + fields[i+1] + "\" readonly=\"true\" />\n")
+	}
+	b.WriteString("</gno-form>\n\n")
+	return b.String()
 }
 
 const daoImports = "\"gno.land/r/gov/dao\"\n\tgrants \"" + path + "\""

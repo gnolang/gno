@@ -40,7 +40,7 @@ func TestCloseReturnsEverythingOnce(cur realm, t *testing.T) {
 	uassert.False(t, dao.ExecuteOrRejectProposal(cross(cur), second))
 
 	// A request left pending is no longer offered to GovDAO.
-	uassert.AbortsContains(t, cur, "closed", func() { NewApproveRequest(cross(cur), waiter, "Reviewed: test grantee.") })
+	uassert.AbortsContains(t, cur, "closed", func() { NewApproveRequest(cross(cur), waiter, "Reviewed: test grantee.", "") })
 	page := Render("grant/" + itoa(waiter))
 	uassert.True(t, strings.Contains(page, "Desk closed"))
 	uassert.False(t, strings.Contains(page, "NewApproveRequest"), "no sponsor script once closed")

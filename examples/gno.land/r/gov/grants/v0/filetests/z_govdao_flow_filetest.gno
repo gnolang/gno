@@ -50,7 +50,7 @@ func main(cur realm) {
 
 	// A member sponsors it; GovDAO votes and executes. Nothing is paid yet.
 	testing.SetRealm(testing.NewUserRealm(member))
-	pid := dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), id, "Reviewed: test grantee."))
+	pid := dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), id, "Reviewed: test grantee.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(pid), "YES")
 	println("approve executed:", dao.ExecuteProposal(cross(cur), pid), "golf:", golf(), "committed:", grants.Committed())
 
@@ -74,7 +74,7 @@ func main(cur realm) {
 	id2 := grants.Apply(cross(cur), "Gnogolf cup", "A monthly cup.",
 		[]grants.Tranche{{Deliverable: "cup rules published", Amount: 50}, {Deliverable: "first cup held", Amount: 250}}, 30*day)
 	testing.SetRealm(testing.NewUserRealm(member))
-	pid2 := dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), id2, "Reviewed: test grantee."))
+	pid2 := dao.MustCreateProposal(cross(cur), grants.NewApproveRequest(cross(cur), id2, "Reviewed: test grantee.", ""))
 	dao.MustVoteOnProposalSimple(cross(cur), int64(pid2), "YES")
 	dao.ExecuteProposal(cross(cur), pid2)
 	pid3 := dao.MustCreateProposal(cross(cur), grants.NewCancelRequest(cross(cur), id2, "The cup moved to another chain."))
@@ -209,6 +209,7 @@ func main(cur realm) {
 // - Who controls it, and is that person or team known to GovDAO? Name them in your review.
 // - Do you, or anyone voting, have an interest in it? Say so in your review, and abstain.
 // - Do past reports and spends match what was promised? See [its other grants](/r/gov/grants/v0:ns/test).
+// - Naming a verifier? Say in your review who it is (for a realm, its path: voters only see its address); it must be independent of the grantee and of whoever controls it; if it is a realm, read its code too, and do not name a private one.
 // - Is `private = true` in its `gnomod.toml`? A private realm can be redeployed with new code at the same address after the vote: do not fund one.
 // - Who can make it call `Report`? That report is the gate before each payment.
 // - Every `SendCoins` and `NewBanker`: to whom, behind which check?
@@ -229,6 +230,7 @@ func main(cur realm) {
 //
 // - Grantee: a realm of its own, [`r/test/golf`](/r/test/golf) ([source](/r/test/golf$source)): **read it before voting**. Payouts go to `g14y9694fdtdf8wuwfwturkzftcypv8nyprhpuum`.
 // - Sponsor: `g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5`, whose review is below.
+// - Verifier: none.
 // - Grants filed by this namespace, this one included: 1 ([list](/r/gov/grants/v0:ns/test)).
 // - Pool when proposed: 0.001 GNOT available of 0.001 GNOT.
 // - Must execute before 2009-04-14 23:31 UTC, or the request expires.
