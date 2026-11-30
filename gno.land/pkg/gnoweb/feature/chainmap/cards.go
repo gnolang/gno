@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -76,12 +77,6 @@ const (
 
 	// descriptionMaxRunes caps a card's description at about two lines.
 	descriptionMaxRunes = 240
-
-	// activityMaxAge is how old the week's tip may be for a card to show its
-	// activity. The aggregate is refreshed every activityTTL, so a tip older
-	// than this means the indexer, or the chain, stopped some time ago, and
-	// "the last 7 days" no longer ends now.
-	activityMaxAge = 3 * activityTTL
 )
 
 // errCardsBusy is returned when every card fetch slot is taken. Transient, so
@@ -99,15 +94,16 @@ type cardSummary struct {
 // newSummaryFlight keeps genesis packages over the others when full: the
 // chain bounds those, while anyone can deploy enough packages to push out
 // the rest.
-func newSummaryFlight() *flight[cardSummary] {
+func newSummaryFlight(logger *slog.Logger) *flight[cardSummary] {
 	return &flight[cardSummary]{
 		ttl: summaryTTL, errTTL: failureTTL, timeout: summaryTimeout, max: cardCacheMax, stale: true,
-		keep: func(s cardSummary) bool { return s.height == 0 },
+		keep:   func(s cardSummary) bool { return s.height == 0 },
+		logger: logger,
 	}
 }
 
-func newBlockTimeFlight() *flight[time.Time] {
-	return &flight[time.Time]{ttl: blockTimeTTL, errTTL: failureTTL, timeout: summaryTimeout, max: cardCacheMax}
+func newBlockTimeFlight(logger *slog.Logger) *flight[time.Time] {
+	return &flight[time.Time]{ttl: blockTimeTTL, errTTL: failureTTL, timeout: summaryTimeout, max: cardCacheMax, logger: logger}
 }
 
 // Cards describes each package of a listing, in the order given. Whatever is
@@ -129,8 +125,9 @@ func (h *Handler) Cards(ctx context.Context, paths []string) []components.Packag
 
 	// The week's activity is read beside the packages and never waited on
 	// past them: once they are in, the cards show the aggregate the flight
-	// holds, and a scan this starts carries on for the next reader. Only
-	// realms are called, so a listing of pure packages never asks.
+	// holds, unless its last refresh failed, and a scan this starts carries
+	// on for the next reader. Only realms are called, so a listing of pure
+	// packages never asks.
 	activity := h.activity != nil && realms
 	if activity {
 		// Detached from the listing, so the scan starts even when every
@@ -156,7 +153,7 @@ func (h *Handler) Cards(ctx context.Context, paths []string) []components.Packag
 	if !activity {
 		return cards
 	}
-	if week, ok := h.activity.held(activityKey); ok && time.Since(week.Until) < activityMaxAge {
+	if week, ok := h.activity.current(activityKey); ok {
 		for i := range cards {
 			if cards[i].Realm {
 				fillActivity(&cards[i], week, h.deps.Domain+cards[i].Path)
@@ -183,10 +180,8 @@ func (h *Handler) fillCard(ctx context.Context, c *components.PackageCard) {
 	})
 	switch {
 	case err == nil:
-	case errors.Is(err, ErrPending), errors.Is(err, ErrNotLive), errors.Is(err, errTransient):
-		return
-	case errors.Is(err, errFetchPanicked):
-		h.deps.Logger.Error("cards: package summary panicked", "path", c.Path, "error", err)
+	case errors.Is(err, ErrPending), errors.Is(err, ErrNotLive), errors.Is(err, errTransient),
+		errors.Is(err, errFetchPanicked): // the flight logged the panic
 		return
 	default:
 		h.deps.Logger.Debug("cards: package unreadable", "path", c.Path, "error", err)
@@ -218,7 +213,7 @@ func (h *Handler) takeCardSlot() (release func(), err error) {
 // joins the one running, and logs a failure. Cards read the aggregate from
 // the flight, so they never wait on the scan.
 func (h *Handler) startActivity(ctx context.Context) {
-	if _, err := h.weekActivity(ctx); err != nil && !errors.Is(err, ErrPending) {
+	if _, err := h.weekActivity(ctx); err != nil && !errors.Is(err, ErrPending) && !errors.Is(err, errFetchPanicked) {
 		h.deps.Logger.Warn("cards: activity unavailable", "error", err)
 	}
 }
@@ -259,18 +254,27 @@ func fillActivity(c *components.PackageCard, a *Activity, pkgPath string) {
 
 // describe is a card's description: the opening of the doc comment, plain
 // text, in the author's words and case, less the Go doc clause naming the
-// package, "Package foo is a", which the card's title already says. A doc
-// comment that opens with something else, such as a disclaimer, and names
-// the package in a later paragraph is read from that paragraph.
+// package, "Package foo is a", which the card's title already says. When a
+// paragraph opens with that clause, the card reads from it, so a disclaimer
+// before it is left out, and stops before another file's package comment.
 func describe(doc, name string) string {
 	if name == "" {
 		return markdown.Summary(doc, descriptionMaxRunes)
 	}
-	clause := regexp.MustCompile(`^(?i)package\s+` + regexp.QuoteMeta(name) + `\s+(?:(?:is|are)\s+)?(?:(?:an?|the)\s+)?`)
+	// The doc is markdown, where go/doc escapes an underscore: "my\_token".
+	quoted := strings.ReplaceAll(regexp.QuoteMeta(name), "_", `\\?_`)
+	clause := regexp.MustCompile(`^(?i)package\s+` + quoted + `\s+(?:(?:is|are)\s+)?(?:(?:an?|the)\s+)?`)
+	// go/doc joins the package comments of every file: the next one opens
+	// with the package's name again.
+	again := regexp.MustCompile(`^(?i)(?:package\s+)?` + quoted + `\b`)
 	paras := strings.Split(doc, "\n\n")
 	for i, p := range paras {
 		if clause.MatchString(p) {
-			doc = strings.Join(paras[i:], "\n\n")
+			end := i + 1
+			for end < len(paras) && !again.MatchString(paras[end]) {
+				end++
+			}
+			doc = strings.Join(paras[i:end], "\n\n")
 			break
 		}
 	}

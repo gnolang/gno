@@ -22,7 +22,7 @@ without asking authors for anything.
 ### One card per package, in the listing's list rendering only
 
 The explorer listing draws each package as a card: its path, the opening of its
-doc comment, a few facts as tags, a line of details, and the four links it
+doc comment, a line of details, and the four links it
 already had (Open, Browse, Source, Action; a pure package keeps Browse and
 Source). The map rendering, the package's own directory and the rail are
 unchanged. The cards replace the explorer branch of `ui/dir_list`, which now
@@ -55,10 +55,17 @@ by days after a long halt.
 
 The description keeps the author's words and case. Only the Go doc clause
 naming the package itself ("Package foo is a", `foo` being the name in qdoc's
-package line) is dropped, since the card's title says it. A doc comment that
-opens with something else and names the package in a later paragraph, such as
-the `v0 - Unaudited` disclaimer of most `p/nt` packages, is read from that
-paragraph.
+package line, matched with the backslash go/doc puts before an underscore in
+markdown) is dropped, since the card's title says it. When a paragraph opens
+with that clause, the card reads from it, so what comes before it, such as
+the `v0 - Unaudited` disclaimer of most `p/nt` packages, is left out. It
+stops before the next paragraph that opens with the package's name again:
+go/doc joins the package comments of every file, so `fqname` and `mdalert`
+stated their opening sentence twice and `urequire` ended on another file's
+`XXX` line. Reading only the clause's paragraph was tried: on the 148
+packages of `examples/` it fixed those three but cut a second sentence from
+ten others (`mux`, `svg`, `coins`, ...); this rule changes only those three.
+A doc comment with no such paragraph is read from its start.
 
 ### The cards live in `feature/chainmap`
 
@@ -75,7 +82,10 @@ readers share one fetch, the doc comment is reduced to its description once,
 in the fetch, and a failure is remembered a minute. An answer is fresh for a
 minute, then served while it is read again: a package can change under the
 same path (a private realm redeployed, any realm reloaded by gnodev), and a
-listing still renders at once.
+listing still renders at once. A node without `vm/qpkgmeta_json`, which the
+client tells apart as `ErrClientUnknownQuery`, still gives a card without its
+block line; any other metadata failure, such as a timeout, fails the read, so
+the card keeps its last good answer.
 
 A listing waits at most `cardsWait` (1.5 s). A card not ready by then shows
 its path and links, and its fetch finishes for the next reader. A card whose
@@ -96,34 +106,46 @@ cards' cache keys are package paths from the node's listing (at most 1,000)
 and deploy heights, never a value from the URL, and each cache holds at most
 4,096 entries. When the summaries' cache is full, genesis packages go last:
 the chain bounds those, while anyone can deploy enough packages to push the
-others out. Keeping only genesis packages across requests was considered, but
-a listing of other packages would then read every one on every load, and past
-what eight slots read in 1.5 s it would never fill. The activity scan is one
-shared aggregate.
+others out. A node without `vm/qpkgmeta_json` cannot tell a genesis package
+apart, so there eviction is oldest-first. Keeping only genesis packages across
+requests was considered, but a listing of other packages would then read
+every one on every load, and past what eight slots read in 1.5 s it would
+never fill. The activity scan is one shared aggregate.
 
 A fetch runs on singleflight's goroutine, where a panic is re-raised out of
 reach of net/http's recover and would stop gnoweb. A doc comment is untrusted
-input to the markdown parser, so the flight recovers a panicking fetch and
-remembers it as a failure, for every flight in the package.
+input to the markdown parser, so every flight in the package recovers a
+panicking fetch and remembers it as a failure, for at least a minute, even
+in the imports flight, which remembers no other failure. errgroup does not recover either, and keeps only the
+first error, so the goroutines a fetch fans out to (the activity scan's
+bands, the importers scan's) run in a group that turns a panic into an error
+and reports it over a sibling's failure. The flight logs a panic once, with
+the stack it was raised on, and its readers do not log it again: a warm stale
+flight serves its last good answer over the failure, so no reader would see
+it, and a cold one hands the remembered failure to every reader for a minute.
 
 The week's activity is never waited on. The scan starts beside the packages,
 and once they are in, the cards show the aggregate the flight already holds,
-fresh or stale; the scan carries on for the next reader. An aggregate whose
-tip block is more than 15 minutes old is left off the cards: the indexer has
-stopped answering, and "over the last 7 days" no longer ends now. A listing
-of pure packages, which are never called, does not ask for it. A cold listing
-of 142 packages filled 15, 29, 43 then 61 descriptions over four loads
-against gnoland-1; a warm one renders as fast as before, whatever the
-indexer does.
+fresh or stale; the scan carries on for the next reader, and a card whose
+chain read missed the wait still shows it. An aggregate whose last refresh
+failed is left off the cards: the indexer has stopped answering,
+and "over the last 7 days" no longer ends now. The tip's age was considered
+instead, but nothing refreshes the aggregate between readers, and on a chain
+without empty blocks the tip is the last transaction: either leaves an old tip
+behind a scan that just succeeded. A listing of pure packages, which are
+never called, does not ask for it. A cold listing of 142 packages filled 15,
+29, 43 then 61 descriptions over four loads against gnoland-1; a warm one
+renders as fast as before, whatever the indexer does.
 
 ### Plain text only
 
 The description is the plain text of the doc comment's leading paragraphs,
+from the one naming the package when there is one,
 read the way `markdown.Lead` reads a page: image alt text is skipped, format
 characters (bidi overrides, zero-width joiners) are dropped, raw HTML is not
 kept, and the template escapes what remains. The doc comment is untrusted, so
 `markdown.Summary` parses only its first 8 KiB, under the realm renderer's
-emphasis guard. Tags come from a fixed set.
+emphasis guard.
 
 ### Built from what gnoweb already has
 
@@ -170,8 +192,8 @@ page (#6411) does.
 
 ### Files
 
-- `feature/chainmap/cards.go`: `Cards`, `PackageReader`, caches, description
-  and tag rules; `activity.go` tracks each realm's latest call.
+- `feature/chainmap/cards.go`: `Cards`, `PackageReader`, caches and the
+  description rule; `activity.go` tracks each realm's latest call.
 - `components/view_directory.go`, `components/ui/pkg_cards.html`: the card
   data and markup; `views/directory.html` uses them.
 - `markdown/summary.go`: `Summary`, the plain-text opening of a document.

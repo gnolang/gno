@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -36,7 +40,8 @@ type flight[T any] struct {
 	// ttl is how long an answer is served as fresh.
 	ttl time.Duration
 	// errTTL is how long a failure is remembered, so a failing backend is not
-	// asked again by every reader. Zero remembers none.
+	// asked again by every reader. Zero remembers none but a panic, which is
+	// kept failureTTL.
 	errTTL time.Duration
 	// timeout bounds one fetch, whoever started it. A fetch cut short is a
 	// failure here.
@@ -52,6 +57,8 @@ type flight[T any] struct {
 	// keep, when set, marks answers evicted only once no other is left, so
 	// keys a caller does not bound cannot push out the ones it does.
 	keep func(T) bool
+	// logger reports a recovered panic, once per panic; nil is slog.Default.
+	logger *slog.Logger
 
 	mu      sync.Mutex
 	entries map[string]flightEntry[T]
@@ -67,6 +74,9 @@ type flightEntry[T any] struct {
 	err error
 	at  time.Time
 	seq uint64
+	// failed is set on a good answer a stale flight kept when the refresh
+	// after it failed.
+	failed bool
 }
 
 // fresh returns the answer for key if it is still fresh.
@@ -80,6 +90,9 @@ func (f *flight[T]) fresh(key string) (flightEntry[T], bool) {
 	ttl := f.ttl
 	if e.err != nil || (f.partial != nil && f.partial(e.val)) {
 		ttl = f.errTTL
+		if errors.Is(e.err, errFetchPanicked) {
+			ttl = max(ttl, failureTTL)
+		}
 	}
 	return e, time.Since(e.at) < ttl
 }
@@ -102,28 +115,22 @@ func (f *flight[T]) get(ctx context.Context, key string, fetch func(context.Cont
 		return zero, fmt.Errorf("%w: %w", ErrPending, err)
 	}
 
-	ch := f.group.DoChan(key, func() (res any, err error) {
-		// singleflight re-raises a panic on a goroutine of its own, out of
-		// reach of net/http's per-request recover: it would end gnoweb. A
-		// fetch that panics fails like any other.
-		defer func() {
-			if r := recover(); r != nil {
-				var zero T
-				res, err = f.store(key, zero, fmt.Errorf("%w: %.512v", errFetchPanicked, r)), nil
-			}
-		}()
+	ch := f.group.DoChan(key, func() (any, error) {
 		// A reader arriving as the previous fetch lands must not start
 		// another one.
 		if e, ok := f.fresh(key); ok {
 			return e, nil
 		}
-		fctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
-		defer cancel(nil)
-		stop := time.AfterFunc(f.timeout, func() { cancel(errFetchTimeout) })
-		defer stop.Stop()
-		val, err := fetch(fctx)
-		if err != nil && errors.Is(context.Cause(fctx), errFetchTimeout) {
-			err = fmt.Errorf("%w: %w", errFetchTimeout, err)
+		val, err := f.run(ctx, fetch)
+		// Logged here, once: a stale flight serves its last good answer over
+		// the failure, and a cold one hands it to every reader for errTTL.
+		if pe := (*panicError)(nil); errors.As(err, &pe) {
+			logger := f.logger
+			if logger == nil {
+				logger = slog.Default()
+			}
+			logger.Error("fetch panicked", "key", key, "error", err, "stack", string(pe.stack))
+			pe.stack = nil // the failure is remembered for errTTL; its stack need not be
 		}
 		return f.store(key, val, err), nil
 	})
@@ -144,12 +151,90 @@ func (f *flight[T]) get(ctx context.Context, key string, fetch func(context.Cont
 	}
 }
 
+// run is one fetch, bounded by the flight's timeout. singleflight re-raises a
+// panic on a goroutine of its own, out of reach of net/http's per-request
+// recover, where it would end gnoweb: a fetch that panics fails like any
+// other.
+func (f *flight[T]) run(ctx context.Context, fetch func(context.Context) (T, error)) (val T, err error) {
+	defer recovered(&err)
+	fctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	defer cancel(nil)
+	stop := time.AfterFunc(f.timeout, func() { cancel(errFetchTimeout) })
+	defer stop.Stop()
+	val, err = fetch(fctx)
+	if err != nil && errors.Is(context.Cause(fctx), errFetchTimeout) {
+		err = fmt.Errorf("%w: %w", errFetchTimeout, err)
+	}
+	return val, err
+}
+
+// panicError is a recovered panic, with the stack it was raised on.
+type panicError struct {
+	value string
+	stack []byte
+}
+
+func (e *panicError) Error() string { return errFetchPanicked.Error() + ": " + e.value }
+func (e *panicError) Unwrap() error { return errFetchPanicked }
+
+// recovered turns a panic into *err; a fetch defers it.
+func recovered(err *error) {
+	if r := recover(); r != nil {
+		*err = newPanicError(r)
+	}
+}
+
+func newPanicError(r any) *panicError {
+	return &panicError{value: fmt.Sprintf("%.512v", r), stack: debug.Stack()}
+}
+
+// workers runs the goroutines a fetch fans out to, out of reach of the
+// flight's recover. errgroup neither recovers nor keeps more than the first
+// error, so a panic on a worker its sibling's failure cancelled would go
+// unlogged: Wait returns the first panic over any other error.
+type workers struct {
+	g        *errgroup.Group
+	panicked atomic.Pointer[panicError]
+}
+
+func (w *workers) Go(fn func() error) {
+	w.g.Go(func() (err error) {
+		defer w.recover(&err)
+		return fn()
+	})
+}
+
+func (w *workers) recover(err *error) {
+	if r := recover(); r != nil {
+		pe := newPanicError(r)
+		w.panicked.CompareAndSwap(nil, pe)
+		*err = pe
+	}
+}
+
+func (w *workers) Wait() error {
+	err := w.g.Wait()
+	if pe := w.panicked.Load(); pe != nil {
+		return pe
+	}
+	return err
+}
+
 // held returns key's last good answer, however old, without fetching.
 func (f *flight[T]) held(key string) (T, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e, ok := f.entries[key]
 	return e.val, ok && e.err == nil
+}
+
+// current is held, less an answer whose last refresh failed: a backend that
+// stopped answering.
+func (f *flight[T]) current(key string) (T, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e, ok := f.entries[key]
+	return e.val, ok && e.err == nil && !e.failed
 }
 
 // store records an answer, evicting the oldest when full, and returns what
@@ -161,11 +246,14 @@ func (f *flight[T]) store(key string, val T, err error) flightEntry[T] {
 	f.stored++
 	e := flightEntry[T]{val: val, err: err, at: time.Now(), seq: f.stored}
 	if err != nil {
-		if f.errTTL == 0 || errors.Is(err, errTransient) {
+		// A panic is remembered even where no other failure is, or each
+		// reader would log it again.
+		if errors.Is(err, errTransient) || (f.errTTL == 0 && !errors.Is(err, errFetchPanicked)) {
 			return e
 		}
 		if old, ok := f.entries[key]; ok && f.stale && old.err == nil {
 			old.at = time.Now().Add(f.errTTL - f.ttl)
+			old.failed = true
 			f.entries[key] = old
 			return old
 		}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -625,11 +626,30 @@ func TestHTTPHandler_ExplorerPathsListBrowse(t *testing.T) {
 	assert.NotContains(t, body, ">read-only<")
 }
 
-// noMetaClient is a node without vm/qpkgmeta_json.
-type noMetaClient struct{ *gnoweb.MockClient }
+// metaErrClient answers vm/qpkgmeta_json with err.
+type metaErrClient struct {
+	*gnoweb.MockClient
+	err error
+}
 
-func (noMetaClient) PackageMeta(context.Context, string) (*vm.PackageMeta, error) {
-	return nil, errors.New("unknown query path")
+func (c metaErrClient) PackageMeta(context.Context, string) (*vm.PackageMeta, error) {
+	return nil, c.err
+}
+
+// errNoMetaQuery is what the client returns from a node without
+// vm/qpkgmeta_json.
+var errNoMetaQuery = fmt.Errorf("%w: unknown vm query endpoint qpkgmeta_json", gnoweb.ErrClientUnknownQuery)
+
+// listingWithMetaErr serves the listing above pkg from a node whose
+// vm/qpkgmeta_json answers metaErr.
+func listingWithMetaErr(t *testing.T, pkg *gnoweb.MockPackage, metaErr error) string {
+	t.Helper()
+	handler, err := gnoweb.NewHTTPHandler(
+		slog.New(slog.NewTextHandler(&testingLogger{t}, nil)),
+		newTestHandlerConfig(t, metaErrClient{gnoweb.NewMockClient(pkg), metaErr}),
+	)
+	require.NoError(t, err)
+	return serveGet(handler, path.Dir(pkg.Path)+"/").Body.String()
 }
 
 // A node that cannot say when a package was deployed still describes it: the
@@ -638,23 +658,45 @@ func (noMetaClient) PackageMeta(context.Context, string) (*vm.PackageMeta, error
 func TestHTTPHandler_CardWithoutPackageMeta(t *testing.T) {
 	t.Parallel()
 
-	pkg := &gnoweb.MockPackage{
+	body := listingWithMetaErr(t, &gnoweb.MockPackage{
 		Path:       "/r/mock/sub",
 		Files:      map[string]string{"sub.gno": `package sub`},
 		PackageDoc: "Package sub is a demo realm.",
 		Functions:  []*doc.JSONFunc{{Name: "Post", Crossing: true}},
-	}
-	handler, err := gnoweb.NewHTTPHandler(
-		slog.New(slog.NewTextHandler(&testingLogger{t}, nil)),
-		newTestHandlerConfig(t, noMetaClient{gnoweb.NewMockClient(pkg)}),
-	)
-	require.NoError(t, err)
-
-	body := serveGet(handler, "/r/mock/").Body.String()
+	}, errNoMetaQuery)
 	assert.Contains(t, body, `<p class="b-pkg-card__desc">demo realm.</p>`)
 	assert.Contains(t, body, "1 action<")
 	assert.NotContains(t, body, "Genesis")
 	assert.NotContains(t, body, "Block ")
+}
+
+// A node that has the query but fails it, here on a timeout, fails the card's
+// read: stored as an unknown height, it would replace a good card with one
+// missing its block line for a whole summaryTTL.
+func TestHTTPHandler_CardPackageMetaFailure(t *testing.T) {
+	t.Parallel()
+
+	body := listingWithMetaErr(t, &gnoweb.MockPackage{
+		Path:       "/r/mock/sub",
+		Files:      map[string]string{"sub.gno": `package sub`},
+		PackageDoc: "Package sub is a demo realm.",
+	}, gnoweb.ErrClientTimeout)
+	assert.Contains(t, body, `href="/r/mock/sub"`)
+	assert.NotContains(t, body, "b-pkg-card__desc")
+}
+
+// A pure package on a node without vm/qpkgmeta_json has nothing to list:
+// no empty Details list is left under its description.
+func TestHTTPHandler_CardWithoutDetails(t *testing.T) {
+	t.Parallel()
+
+	body := listingWithMetaErr(t, &gnoweb.MockPackage{
+		Path:       "/p/mock/sub",
+		Files:      map[string]string{"sub.gno": `package sub`},
+		PackageDoc: "Package sub is a demo package.",
+	}, errNoMetaQuery)
+	assert.Contains(t, body, `<p class="b-pkg-card__desc">demo package.</p>`)
+	assert.NotContains(t, body, `aria-label="Details"`)
 }
 
 // TestNewWebHandlerInvalidConfig ensures that NewWebHandler fails on invalid config.

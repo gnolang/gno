@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -283,5 +284,67 @@ func TestFlightFetchOutlivesItsReader(t *testing.T) {
 	})
 	if v != 7 || err != nil {
 		t.Fatalf("get = %d, %v; want the answer of the fetch whose reader left", v, err)
+	}
+}
+
+// A panic on a warm stale flight is served over by the last good answer, so
+// no reader sees it: the flight logs it, once, and the answer stops counting
+// as current until a refresh succeeds.
+func TestFlightLogsAPanicOnceAndMarksTheAnswer(t *testing.T) {
+	t.Parallel()
+
+	var logs syncBuffer
+	f := &flight[int]{ttl: time.Minute, errTTL: time.Minute, timeout: time.Second, max: 1, stale: true,
+		logger: logs.logger()}
+	f.entries = map[string]flightEntry[int]{"k": {val: 1, at: time.Now().Add(-2 * time.Minute)}}
+
+	for range 3 {
+		if v, err := f.get(context.Background(), "k", func(context.Context) (int, error) { panic("boom") }); v != 1 || err != nil {
+			t.Fatalf("get = %d, %v; want the last good answer", v, err)
+		}
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ok := f.current("k"); !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the failed refresh never marked the answer")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if v, ok := f.held("k"); v != 1 || !ok {
+		t.Fatalf("held = %d, %v; want the last good answer kept", v, ok)
+	}
+	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 {
+		t.Fatalf("logged %d errors, want 1:\n%s", n, logs.String())
+	}
+
+	f.store("k", 2, nil)
+	if v, ok := f.current("k"); v != 2 || !ok {
+		t.Fatalf("current = %d, %v; a refresh that succeeds is current again", v, ok)
+	}
+}
+
+// A flight that remembers no failure still remembers a panic, so a read that
+// panics is logged once a minute, not once per reader.
+func TestFlightRemembersAPanicWithoutErrTTL(t *testing.T) {
+	t.Parallel()
+
+	var logs syncBuffer
+	f := &flight[int]{ttl: time.Minute, timeout: time.Second, max: 4, logger: logs.logger()}
+	for range 3 {
+		if _, err := f.get(context.Background(), "k", func(context.Context) (int, error) { panic("boom") }); !errors.Is(err, errFetchPanicked) {
+			t.Fatalf("get = %v, want the panicked fetch", err)
+		}
+	}
+	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 {
+		t.Fatalf("logged %d errors, want 1:\n%s", n, logs.String())
+	}
+	if _, err := f.get(context.Background(), "other", func(context.Context) (int, error) { return 0, errors.New("down") }); err == nil {
+		t.Fatal("want the failure")
+	}
+	if _, ok := f.fresh("other"); ok {
+		t.Fatal("any other failure is still not remembered")
 	}
 }

@@ -3,6 +3,7 @@ package chainmap
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"maps"
 	"sync"
 	"time"
@@ -94,8 +95,8 @@ func (a *Activity) timeOf(height int) time.Time {
 // newActivityFlight holds the one aggregate. A stale one is served at once
 // while a request refreshes it, so after the first map nobody waits on the
 // indexer for activity.
-func newActivityFlight() *flight[*Activity] {
-	return &flight[*Activity]{ttl: activityTTL, errTTL: failureTTL, timeout: activityTimeout, max: 1, stale: true}
+func newActivityFlight(logger *slog.Logger) *flight[*Activity] {
+	return &flight[*Activity]{ttl: activityTTL, errTTL: failureTTL, timeout: activityTimeout, max: 1, stale: true, logger: logger}
 }
 
 // bandCounts are the successful calls of one band, per package.
@@ -223,6 +224,7 @@ func computeActivity(ctx context.Context, idx Indexer, closed *closedBands) (*Ac
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(bandConcurrency)
+	w := &workers{g: g}
 	for i := range bands {
 		if bands[i] != nil {
 			continue
@@ -230,8 +232,8 @@ func computeActivity(ctx context.Context, idx Indexer, closed *closedBands) (*Ac
 		aligned := first + i*bandWidth
 		lower, upper := max(aligned, from-1), min(aligned+bandWidth, tip)
 		whole := lower == aligned && upper == aligned+bandWidth
-		g.Go(func() error {
-			// Checked here, not before g.Go, which may block on the limit
+		w.Go(func() error {
+			// Checked here, not before w.Go, which may block on the limit
 			// past the moment the refresh gave up: a band started then would
 			// only fail. A refresh out of time fails as a whole, and the last
 			// good week stays served.
@@ -252,7 +254,7 @@ func computeActivity(ctx context.Context, idx Indexer, closed *closedBands) (*Ac
 			return nil
 		})
 	}
-	if err := g.Wait(); err != nil {
+	if err := w.Wait(); err != nil {
 		return nil, err
 	}
 

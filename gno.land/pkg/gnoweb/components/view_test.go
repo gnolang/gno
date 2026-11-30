@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gnolang/gno/gnovm/pkg/doc"
@@ -373,6 +374,16 @@ func TestHelpViewEval(t *testing.T) {
 	assert.Contains(t, html, `class="b-action-eval-form" data-action-eval-target="js-only" hidden>`)
 	assert.Contains(t, html, `<section class="b-result" data-action-eval-target="js-only" hidden>`)
 	assert.Contains(t, html, `<noscript><p class="u-color-tertiary">The evaluator needs JavaScript.</p></noscript>`)
+}
+
+// A card whose chain read missed the listing's wait still shows its
+// activity, which comes from the indexer, and no block it does not know.
+func TestExplorerView_ActivityWithoutChainAnswer(t *testing.T) {
+	cards := []PackageCard{{Path: "/r/demo/a", Realm: true, WeeklyUsers: 2, LastUsed: time.Now().Add(-time.Hour)}}
+	var buf strings.Builder
+	require.NoError(t, ExplorerView("/r/demo/", []string{"/r/demo/a"}, false, nil, cards).Render(&buf))
+	assert.Contains(t, buf.String(), "2 weekly users")
+	assert.NotContains(t, buf.String(), "Genesis")
 }
 
 func TestDirectoryView(t *testing.T) {

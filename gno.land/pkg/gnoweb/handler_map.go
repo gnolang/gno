@@ -72,7 +72,8 @@ func (r chainReader) Imports(ctx context.Context, pkgPath string) ([]string, err
 // Summary reads the package at pkgPath, a gnoweb path: its name, doc comment
 // and exported crossing functions from vm/qdoc, its deploy height from its
 // metadata. A node without vm/qpkgmeta_json still gives the rest, as
-// pendingApprovalView assumes.
+// pendingApprovalView assumes; any other metadata failure fails the read, so
+// the card's cache keeps its last good answer.
 func (r chainReader) Summary(ctx context.Context, pkgPath string) (chainmap.PackageSummary, error) {
 	d, err := r.doc(ctx, pkgPath)
 	if err != nil {
@@ -83,8 +84,11 @@ func (r chainReader) Summary(ctx context.Context, pkgPath string) (chainmap.Pack
 	if f := strings.Fields(d.PackageLine); len(f) > 1 {
 		s.Name = f[1]
 	}
-	if meta, err := r.client.PackageMeta(ctx, pkgPath); err == nil {
+	switch meta, err := r.client.PackageMeta(ctx, pkgPath); {
+	case err == nil:
 		s.Height = meta.Height
+	case !errors.Is(err, ErrClientUnknownQuery):
+		return chainmap.PackageSummary{}, err
 	}
 	for _, fn := range d.Funcs {
 		if components.IsAction(fn) {
