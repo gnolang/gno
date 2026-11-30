@@ -132,7 +132,7 @@ const (
 	ATTR_PREDEFINED            GnoAttribute = "ATTR_PREDEFINED"
 	ATTR_TYPE_VALUE            GnoAttribute = "ATTR_TYPE_VALUE"
 	ATTR_TYPEOF_VALUE          GnoAttribute = "ATTR_TYPEOF_VALUE"
-	ATTR_ELIDED_CONVERSION     GnoAttribute = "ATTR_ELIDED_CONVERSION"
+	ATTR_ELIDED_CONVERSION     GnoAttribute = "ATTR_ELIDED_CONVERSION" // bool; operand of an elided T(x).
 	ATTR_IOTA                  GnoAttribute = "ATTR_IOTA"
 	ATTR_HEAP_DEFINES          GnoAttribute = "ATTR_HEAP_DEFINES" // []Name heap items.
 	ATTR_HEAP_USES             GnoAttribute = "ATTR_HEAP_USES"    // []Name heap items used.

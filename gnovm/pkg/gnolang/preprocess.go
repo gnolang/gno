@@ -2633,9 +2633,11 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				// The exception is the operand of & only, so it is applied
 				// here rather than inside isAddressable, which is also used
 				// for slicing. go2gno drops parentheses, so a parenthesized
-				// literal arrives as a bare *CompositeLitExpr.
+				// literal arrives as a bare *CompositeLitExpr. A converted
+				// literal, T(T{}), is not a literal.
 				_, isComposite := n.X.(*CompositeLitExpr)
-				if (!isComposite || n.X.GetAttribute(ATTR_ELIDED_CONVERSION) != nil) && !isAddressable(store, last, n.X) {
+				isLiteral := isComposite && n.X.GetAttribute(ATTR_ELIDED_CONVERSION) == nil
+				if !isLiteral && !isAddressable(store, last, n.X) {
 					panic(fmt.Sprintf(
 						"invalid operation: cannot take address of %s (value of type %s)",
 						n.X.String(), xt.String()))
@@ -5089,6 +5091,9 @@ func isConst(x Expr) bool {
 // selector, index, or slice expression. The RefExpr case applies the exception
 // at its own call site, which is what keeps &T{} legal while rejecting
 // &T{}.field, &[...]T{}[0], and [...]T{}[:].
+//
+// The operand of an elided identity conversion T(x) carries
+// ATTR_ELIDED_CONVERSION and is never addressable.
 func isAddressable(store Store, last BlockNode, x Expr) bool {
 	if x.GetAttribute(ATTR_ELIDED_CONVERSION) != nil {
 		return false
