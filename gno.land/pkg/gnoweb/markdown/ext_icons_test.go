@@ -242,7 +242,7 @@ func newProductionLikeMarkdown() goldmark.Markdown {
 		goldmark.WithParserOptions(parser.WithAutoHeadingID()),
 		goldmark.WithExtensions(
 			extension.Strikethrough,
-			extension.Table,
+			ExtTable,
 			NewGnoExtension(),
 		),
 	)
