@@ -448,7 +448,7 @@ func buildInnerForeignMarkdown(imgValidator ImageValidatorFunc) goldmark.Markdow
 		goldmark.WithExtensions(
 			extension.Strikethrough,
 			ExtTable,
-			extension.Footnote,
+			ExtFootnote,
 			extension.TaskList,
 		),
 	)
