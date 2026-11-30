@@ -197,21 +197,17 @@ func TestNoBlockResponse(t *testing.T) {
 	}
 }
 
-// TestFastSyncBlocksLargerThanSendBudgetShare checks that a node keeps
-// answering a syncing peer whose requests in flight need more than the
-// connection's send budget. Dropping the responses that do not fit would
-// stall the sync.
-func TestFastSyncBlocksLargerThanSendBudgetShare(t *testing.T) {
-	t.Parallel()
+// startBigBlockSync starts a node holding maxBlockHeight blocks of two txSize
+// txs each and a node with none, runs beforeConnect, when set, on the second,
+// and connects the two, which then sync. It returns both reactors.
+func startBigBlockSync(t *testing.T, testName string, maxBlockHeight int64, txSize int, beforeConnect func(syncer *BlockchainReactor)) (source, syncer *BlockchainReactor) {
+	t.Helper()
 
-	config, _ = cfg.ResetTestRoot("blockchain_reactor_send_budget_test")
-	defer os.RemoveAll(config.RootDir)
+	config, _ = cfg.ResetTestRoot(testName)
+	rootDir := config.RootDir
+	t.Cleanup(func() { os.RemoveAll(rootDir) })
 	genDoc, privVals := randGenesisDoc(1, false, 30)
 
-	const (
-		maxBlockHeight = int64(25)
-		txSize         = 750_000 // two per block, under the 2MB MaxDataBytes default
-	)
 	bigTxs := func(height int64) (txs []types.Tx) {
 		for i := range 2 {
 			tx := make([]byte, txSize)
@@ -235,25 +231,43 @@ func TestFastSyncBlocksLargerThanSendBudgetShare(t *testing.T) {
 			p2p.WithReactor("BLOCKCHAIN", reactorPairs[i].reactor),
 		}
 	}
-	defer func() {
+	t.Cleanup(func() {
 		for _, r := range reactorPairs {
 			r.reactor.Stop()
 			r.app.Stop()
 		}
-	}()
+	})
+	source, syncer = reactorPairs[0].reactor, reactorPairs[1].reactor
+	if beforeConnect != nil {
+		beforeConnect(syncer)
+	}
 
 	ctx, cancelFn := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancelFn()
+	t.Cleanup(cancelFn)
 	p2pTesting.MakeConnectedPeers(t, ctx, p2pTesting.TestingConfig{
 		Count:         2,
 		P2PCfg:        config.P2P,
 		SwitchOptions: options,
 		Channels:      []byte{BlockchainChannel},
 	})
+	return source, syncer
+}
+
+// TestFastSyncBlocksLargerThanSendBudgetShare checks that a node keeps
+// answering a syncing peer whose requests in flight need more than the
+// connection's send budget. Dropping the responses that do not fit would
+// stall the sync.
+func TestFastSyncBlocksLargerThanSendBudgetShare(t *testing.T) {
+	t.Parallel()
+
+	const (
+		maxBlockHeight = int64(25)
+		txSize         = 750_000 // two per block, under the 2MB MaxDataBytes default
+	)
+	_, syncer := startBigBlockSync(t, "blockchain_reactor_send_budget_test", maxBlockHeight, txSize, nil)
 
 	// The pool applies a block once it holds the next one, so the last
 	// block stays unapplied.
-	syncer := reactorPairs[1].reactor
 	assert.Eventually(t, func() bool {
 		return syncer.store.Height() >= maxBlockHeight-1
 	}, 30*time.Second, 50*time.Millisecond, "sync stalled")
