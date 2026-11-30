@@ -229,11 +229,30 @@ import (
 // after merging develop, whose own changes moved the root too, so neither
 // side's value survives.
 //
+// Bumped by the small-order ed25519 fix: crypto/ed25519/ed25519_test.gno gained
+// TestVerifyRejectsSmallOrderKey, and _test.gno files are inside the stdlib
+// MemPackage committed into genesis (same class as the modexp_test.gno bump
+// above). The native change is not in the Merkle root, and crossrealm38 does
+// not use ed25519. Attributed by bisection: reverting only that test file
+// restores the previous value.
+//
+// Bumped by the CodeFence minCount cap. The cap itself lives in the injected
+// Go implementation; markdown.gno only documents it, so the shift is that
+// comment alone, as with PercentEncodeURL above. With markdown.gno restored to
+// develop's bytes and the Go cap kept, the previous value still holds.
+//
+// Re-derived on the merge of the two, whose stdlib source changes both sit
+// inside the same MemPackage root.
+//
+// Re-derived for the mainnet release line, which keeps markdown.gno identical
+// to the source gnoland-1 holds in state, so the CodeFence comment is not in
+// it. With develop's markdown.gno, develop's value above still holds.
+//
 // Hash bumped by #5679 (encoding/ascii85 + encoding/pem port): new stdlib
 // source shifts the genesis Merkle root. Re-derived after merging master,
 // whose own stdlib changes moved the root too, so neither side's value
 // survives.
-const expectedCrossrealm38Hash = "78bd08aaa5b647e89cbe827e52e54a698f105f0faefcde6e9d33d845c018a8e8"
+const expectedCrossrealm38Hash = "678a58f4d39f0a7653099e523ea373b2bef60ec5157189235e6a9c2003416394"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()
