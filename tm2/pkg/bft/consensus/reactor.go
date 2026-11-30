@@ -496,6 +496,10 @@ OUTER_LOOP:
 				logger.Debug("Sending block part", "height", prs.Height, "round", prs.Round)
 				if peer.Send(DataChannel, amino.MustMarshalAny(msg)) {
 					ps.SetHasProposalBlockPart(prs.Height, prs.Round, index)
+				} else {
+					// Send fails at once to a peer whose node info leaves out DataChannel,
+					// so wait before the next try or this loop spins.
+					time.Sleep(conR.conS.config.PeerGossipSleepDuration)
 				}
 				continue OUTER_LOOP
 			}
@@ -546,6 +550,10 @@ OUTER_LOOP:
 				if peer.Send(DataChannel, amino.MustMarshalAny(msg)) {
 					// NOTE[ZM]: A peer might have received different proposal msg so this Proposal msg will be rejected!
 					ps.SetHasProposal(rs.Proposal)
+				} else {
+					// Send fails at once to a peer whose node info leaves out DataChannel,
+					// so wait before the next try or this loop spins.
+					time.Sleep(conR.conS.config.PeerGossipSleepDuration)
 				}
 			}
 			// ProposalPOL: lets peer know which POL votes we have so far.
@@ -606,6 +614,9 @@ func (conR *ConsensusReactor) gossipDataForCatchup(logger *slog.Logger, rs *csty
 			ps.SetHasProposalBlockPart(prs.Height, prs.Round, index)
 		} else {
 			logger.Debug("Sending block part for catchup failed")
+			// Send fails at once to a peer whose node info leaves out DataChannel,
+			// so wait before the next try or this loop spins.
+			time.Sleep(conR.conS.config.PeerGossipSleepDuration)
 		}
 		return
 	}
