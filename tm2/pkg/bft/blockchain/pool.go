@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/flow"
@@ -42,6 +43,11 @@ const (
 	// Assuming a DSL connection (not a good choice) 128 Kbps (upload) ~ 15 KB/s,
 	// sending data across atlantic ~ 7.5 KB/s.
 	minRecvRate = 7680
+
+	// maxBlockBytes caps the memory of the unverified blocks the pool holds,
+	// plus what its requests in flight reserve. The two heights verified next
+	// are stored past it.
+	maxBlockBytes = 512 << 20 // 512 MiB
 )
 
 // peerTimeout is how long a peer with pending requests may go without
@@ -73,7 +79,23 @@ type BlockPool struct {
 	maxPeerHeight int64 // the biggest reported height
 
 	// atomic
-	numPending int32 // number of requests pending assignment or block response
+	numPending atomic.Int32 // number of requests pending assignment or block response
+
+	maxBytes int64 // maxBlockBytes, lowered by tests before Start
+
+	// guarded by mtx
+	// claimed is the room the heights from pool.height up claim, each from
+	// when its requester is made until its block is popped: the cost of its
+	// stored block, else the room for the block it expects.
+	claimed int64
+	// wanted is the room the heights waiting for it need beyond their claims,
+	// each since a block too large for its claim was turned away.
+	wanted int64
+	// unseenCost is what a height claims when its requester is made. It starts
+	// at an even share of maxBlockBytes, and each pop of a block, which a commit
+	// verified, sets it to a quarter over that block's cost or decays it by an
+	// eighth, whichever is larger.
+	unseenCost int64
 
 	requestsCh chan<- BlockRequest
 	errorsCh   chan<- peerError
@@ -89,7 +111,8 @@ func NewBlockPool(start int64, requestsCh chan<- BlockRequest, errorsCh chan<- p
 
 		requesters: make(map[int64]*bpRequester),
 		height:     start,
-		numPending: 0,
+		maxBytes:   maxBlockBytes,
+		unseenCost: maxBlockBytes / maxTotalRequesters,
 
 		requestsCh: requestsCh,
 		errorsCh:   errorsCh,
@@ -114,8 +137,9 @@ func (pool *BlockPool) makeRequestersRoutine() {
 		_, numPending, lenRequesters := pool.GetStatus()
 		// Unless a requester was made, sleep and check for timed-out peers:
 		// at either cap, and when makeNextRequester has nothing to make
-		// because every height up to maxPeerHeight has a requester or no peer
-		// has reported a height yet. Looping straight back there spins.
+		// because every height up to maxPeerHeight has a requester, no peer
+		// has reported a height yet, or the budget has no room for the next.
+		// Looping straight back there spins.
 		belowCaps := numPending < maxPendingRequests && lenRequesters < maxTotalRequesters
 		if belowCaps && pool.makeNextRequester() {
 			continue
@@ -155,7 +179,7 @@ func (pool *BlockPool) GetStatus() (height int64, numPending int32, lenRequester
 	pool.mtx.Lock()
 	defer pool.mtx.Unlock()
 
-	return pool.height, atomic.LoadInt32(&pool.numPending), len(pool.requesters)
+	return pool.height, pool.numPending.Load(), len(pool.requesters)
 }
 
 // IsCaughtUp returns true if this node is caught up, false - otherwise.
@@ -214,7 +238,11 @@ func (pool *BlockPool) PopRequest() {
 		// the block it held was verified, gives back what it counted as pending.
 		r.mtx.Lock()
 		block, peer := r.block, r.peer
+		if block != nil {
+			pool.unseenCost = max(r.claim+r.claim/4, pool.unseenCost-pool.unseenCost/8)
+		}
 		r.mtx.Unlock()
+		pool.release(r)
 		if block == nil {
 			pool.releasePending(peer, 0)
 			if peer != nil {
@@ -224,6 +252,7 @@ func (pool *BlockPool) PopRequest() {
 		r.Stop()
 		delete(pool.requesters, pool.height)
 		pool.height++
+		pool.grant()
 	} else {
 		panic(fmt.Sprintf("Expected requester to pop, got nothing at height %v", pool.height))
 	}
@@ -280,12 +309,100 @@ func (pool *BlockPool) AddBlock(peerID p2pTypes.ID, block *types.Block, blockSiz
 		return errors.New("peer sent us a block we didn't ask it for")
 	}
 
-	if peer, ok := requester.setBlock(block, peerID); ok {
+	peer, stored := requester.setBlock(block, peerID, decodedBytes(block, blockSize))
+	switch {
+	case peer == nil:
+		pool.Logger.Warn("invalid peer", "peer", peerID, "blockHeight", block.Height)
+		return errors.New("invalid peer")
+	case stored:
 		pool.releasePending(peer, blockSize)
-		return nil
+	default:
+		// The peer answered, so its count goes back, while the request stays
+		// pending until it is asked again.
+		pool.Logger.Debug("No room for a block above the ones verified next, asking again later",
+			"peer", peerID, "blockHeight", block.Height, "bytes", blockSize)
+		pool.releasePeerPending(peer, blockSize)
 	}
-	pool.Logger.Warn("invalid peer", "peer", peerID, "blockHeight", block.Height)
-	return errors.New("invalid peer")
+	return nil
+}
+
+// decodedBytes returns at least the memory block holds once decoded from
+// wireSize bytes: those bytes, its Block and Commit, and what each tx and
+// precommit slot adds.
+func decodedBytes(block *types.Block, wireSize int) int64 {
+	// The heap rounds each tx and vote up to its size class, adding at most a
+	// quarter and allocRounding bytes.
+	const allocRounding = 16
+	size := int64(unsafe.Sizeof(types.Block{}) + unsafe.Sizeof(types.Commit{}))
+	size += int64(wireSize) + int64(wireSize)/4
+	size += int64(cap(block.Data.Txs)) * int64(unsafe.Sizeof(types.Tx(nil))+allocRounding)
+	if block.LastCommit != nil {
+		size += int64(cap(block.LastCommit.Precommits)) * int64(unsafe.Sizeof(&types.CommitSig{})+unsafe.Sizeof(types.CommitSig{})+allocRounding)
+	}
+	return size
+}
+
+// hasRoom reports whether size more bytes fit the budget beside the room the
+// heights claim. The caller holds pool.mtx.
+func (pool *BlockPool) hasRoom(size int64) bool {
+	return pool.claimed+size <= pool.maxBytes
+}
+
+// release gives back the room r's height claims and still wants. The caller
+// holds pool.mtx.
+func (pool *BlockPool) release(r *bpRequester) {
+	pool.claimed -= r.claim
+	pool.wanted -= max(r.turnedAwayCost-r.claim, 0)
+	r.claim, r.turnedAwayCost = 0, 0
+}
+
+// grant gives the heights waiting for room what they need, lowest first, and
+// stops at the first that does not fit, so no height is asked before one below
+// it. The two heights verified next get it whatever the budget. The caller
+// holds pool.mtx.
+func (pool *BlockPool) grant() {
+	for h := pool.height; pool.wanted > 0 && h < pool.height+pool.requestersLen(); h++ {
+		r := pool.requesters[h]
+		extra := r.turnedAwayCost - r.claim
+		if extra <= 0 {
+			continue
+		}
+		if !pool.isNextToVerify(h) && !pool.hasRoom(extra) {
+			return
+		}
+		pool.claimed += extra
+		pool.wanted -= extra
+		r.claim = r.turnedAwayCost
+		select {
+		case r.roomCh <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// wantedBelow returns the room the heights below height that wait for room
+// need beyond their claims. The caller holds pool.mtx.
+func (pool *BlockPool) wantedBelow(height int64) int64 {
+	var want int64
+	for h := pool.height; want < pool.wanted && h < height; h++ {
+		r := pool.requesters[h]
+		want += max(r.turnedAwayCost-r.claim, 0)
+	}
+	return want
+}
+
+// waitsForRoom reports whether bpr's height waits for the room its block needs
+// before it is asked again.
+func (pool *BlockPool) waitsForRoom(bpr *bpRequester) bool {
+	pool.mtx.Lock()
+	defer pool.mtx.Unlock()
+	return bpr.turnedAwayCost > bpr.claim
+}
+
+// isNextToVerify reports whether height is one of the two the pool verifies
+// next: pool.height, and pool.height+1 whose commit verifies it.
+func (pool *BlockPool) isNextToVerify(height int64) bool {
+	return height <= pool.height+1
 }
 
 // MaxPeerHeight returns the highest reported height.
@@ -334,9 +451,11 @@ func (pool *BlockPool) removePeer(peerID p2pTypes.ID) {
 	// Only requesters still on this entry are redone: one on an earlier entry
 	// under the same ID got its redo when that entry was removed.
 	for _, requester := range pool.requesters {
-		if requester.getPeer() == peer {
+		requester.mtx.Lock()
+		if requester.peer == peer {
 			requester.redo()
 		}
+		requester.mtx.Unlock()
 	}
 
 	if peer.timeout != nil {
@@ -365,7 +484,8 @@ func (pool *BlockPool) updateMaxPeerHeight() {
 
 // Pick an available peer with at least bpr's height and assign it to bpr, in
 // the lock section a removePeer redoing bpr's request takes, so no removal lands
-// between counting the request and assigning it. If no peers are available, returns nil.
+// between counting the request and assigning it. If no peers are available, or
+// bpr's height waits for room, returns nil.
 func (pool *BlockPool) pickIncrAvailablePeer(bpr *bpRequester) *bpPeer {
 	pool.mtx.Lock()
 	defer pool.mtx.Unlock()
@@ -375,11 +495,12 @@ func (pool *BlockPool) pickIncrAvailablePeer(bpr *bpRequester) *bpPeer {
 	if pool.requesters[bpr.height] != bpr {
 		return nil
 	}
+	// A height whose last block was too large for its claim is asked again
+	// once grant gives it the room that block needs.
+	if bpr.turnedAwayCost > bpr.claim {
+		return nil
+	}
 	for _, peer := range pool.peers {
-		if peer.didTimeout {
-			pool.removePeer(peer.id)
-			continue
-		}
 		if peer.numPending >= maxPendingRequestsPerPeer {
 			continue
 		}
@@ -395,9 +516,12 @@ func (pool *BlockPool) pickIncrAvailablePeer(bpr *bpRequester) *bpPeer {
 	return nil
 }
 
-// makeNextRequester adds a requester for the lowest height without one and
-// returns true, or returns false and adds nothing when that height is above
-// maxPeerHeight.
+// makeNextRequester adds a requester for the lowest height without one, which
+// claims the room of a block not seen yet, and returns true. It returns false
+// and adds nothing when that height is above maxPeerHeight, or, above the two
+// heights verified next, which are made whatever the budget, when the budget
+// lacks that room beyond what the heights waiting for room want: heights get
+// room in height order, so no height is asked before one below it.
 func (pool *BlockPool) makeNextRequester() bool {
 	pool.mtx.Lock()
 	defer pool.mtx.Unlock()
@@ -406,11 +530,16 @@ func (pool *BlockPool) makeNextRequester() bool {
 	if nextHeight > pool.maxPeerHeight {
 		return false
 	}
+	if !pool.isNextToVerify(nextHeight) && !pool.hasRoom(pool.unseenCost+pool.wanted) {
+		return false
+	}
 
 	request := newBPRequester(pool, nextHeight)
+	request.claim = pool.unseenCost
+	pool.claimed += request.claim
 
 	pool.requesters[nextHeight] = request
-	atomic.AddInt32(&pool.numPending, 1)
+	pool.numPending.Add(1)
 
 	err := request.Start()
 	if err != nil {
@@ -430,10 +559,16 @@ func (pool *BlockPool) sendRequest(height int64, peerID p2pTypes.ID) {
 	pool.requestsCh <- BlockRequest{height, peerID}
 }
 
-// releasePending gives back one pending request, the peer's share only to the
-// entry that counted it: one removed and re-added under the same ID never did.
+// releasePending gives back one pending request, the peer's share as
+// releasePeerPending does.
 func (pool *BlockPool) releasePending(peer *bpPeer, recvSize int) {
-	atomic.AddInt32(&pool.numPending, -1)
+	pool.numPending.Add(-1)
+	pool.releasePeerPending(peer, recvSize)
+}
+
+// releasePeerPending gives back the peer's share of a pending request, only to
+// the entry that counted it: one removed and re-added under the same ID never did.
+func (pool *BlockPool) releasePeerPending(peer *bpPeer, recvSize int) {
 	if peer != nil && pool.peers[peer.id] == peer {
 		peer.decrPending(recvSize)
 	}
@@ -549,6 +684,10 @@ func (peer *bpPeer) onTimeout() {
 	peer.pool.sendError(err, peer.id)
 	peer.logger.Error("SendTimeout", "reason", err, "timeout", peer.pool.peerTimeout)
 	peer.didTimeout = true
+	// Removed here rather than left to the switch: the report above is lost
+	// when the switch no longer holds the peer, and its requests may be the
+	// ones the pool verifies next.
+	peer.pool.removePeer(peer.id)
 }
 
 // -------------------------------------
@@ -559,10 +698,20 @@ type bpRequester struct {
 	height     int64
 	gotBlockCh chan struct{}
 	redoCh     chan struct{}
+	roomCh     chan struct{} // signalled when grant gives the height the room it waits for
 
 	mtx   sync.Mutex
 	peer  *bpPeer // the entry the request is sent to and counted against
 	block *types.Block
+
+	// guarded by pool.mtx
+	// claim is the height's share of pool.claimed: the cost of its stored
+	// block, else the room for the block it expects.
+	claim int64
+	// turnedAwayCost is the cost of the last block at this height too large
+	// for its claim, when the budget had no room for the difference. The
+	// height is not asked again until grant grows its claim to it.
+	turnedAwayCost int64
 }
 
 func newBPRequester(pool *BlockPool, height int64) *bpRequester {
@@ -571,6 +720,7 @@ func newBPRequester(pool *BlockPool, height int64) *bpRequester {
 		height:     height,
 		gotBlockCh: make(chan struct{}, 1),
 		redoCh:     make(chan struct{}, 1),
+		roomCh:     make(chan struct{}, 1),
 
 		block: nil,
 	}
@@ -583,17 +733,37 @@ func (bpr *bpRequester) OnStart() error {
 	return nil
 }
 
-// Returns the entry the request is counted against, and true, if the peer
-// matches and block doesn't already exist.
-func (bpr *bpRequester) setBlock(block *types.Block, peerID p2pTypes.ID) (*bpPeer, bool) {
+// setBlock returns the entry the request is counted against, nil unless
+// peerID is the peer asked and no block is held, and stored unless block, of
+// cost bytes, is above the two heights verified next, exceeds the height's
+// claim, and the budget has no room for the difference beyond what the heights
+// below waiting for room want. The caller holds pool.mtx.
+func (bpr *bpRequester) setBlock(block *types.Block, peerID p2pTypes.ID, cost int64) (peer *bpPeer, stored bool) {
+	pool := bpr.pool
 	bpr.mtx.Lock()
 	if bpr.block != nil || bpr.peer == nil || bpr.peer.id != peerID {
 		bpr.mtx.Unlock()
 		return nil, false
 	}
-	bpr.block = block
-	peer := bpr.peer
+	peer = bpr.peer
+	// The two heights the pool verifies next are stored whatever the budget,
+	// so it cannot stall on blocks held above them.
+	extra := cost - bpr.claim
+	if extra > 0 && !pool.isNextToVerify(bpr.height) && !pool.hasRoom(extra+pool.wantedBelow(bpr.height)) {
+		// With no peer, a second answer is refused as from a peer not asked,
+		// and requestRoutine asks again on any redo, once grant gives the
+		// height the room this block needs.
+		bpr.peer, bpr.turnedAwayCost = nil, cost
+		pool.wanted += extra
+		bpr.redo()
+		bpr.mtx.Unlock()
+		return peer, false
+	}
+	// The claim becomes the block's cost, so a smaller block gives room back.
+	pool.claimed += extra
+	bpr.block, bpr.claim, bpr.turnedAwayCost = block, cost, 0
 	bpr.mtx.Unlock()
+	pool.grant()
 
 	select {
 	case bpr.gotBlockCh <- struct{}{}:
@@ -626,7 +796,8 @@ func (bpr *bpRequester) senderOf(block *types.Block) p2pTypes.ID {
 }
 
 // reset clears the request for another pick, unless PopRequest has removed the
-// requester. Called from the requestRoutine, upon redo().
+// requester. The height keeps its claim, which the block asked again for needs.
+// Called from the requestRoutine, upon redo().
 func (bpr *bpRequester) reset() {
 	bpr.pool.mtx.Lock()
 	defer bpr.pool.mtx.Unlock()
@@ -639,16 +810,23 @@ func (bpr *bpRequester) reset() {
 		return
 	}
 	if bpr.block != nil {
-		atomic.AddInt32(&bpr.pool.numPending, 1)
+		bpr.pool.numPending.Add(1)
 	}
 
 	bpr.peer = nil
 	bpr.block = nil
+	// A redo queued since names the request cleared here, so it is dropped:
+	// kept, it would take the channel's one slot from the next peer's redo.
+	select {
+	case <-bpr.redoCh:
+	default:
+	}
 }
 
 // Tells bpRequester to pick another peer and try again.
 // NOTE: Nonblocking, and does nothing if another redo
-// was already requested.
+// was already requested. The caller holds pool.mtx, under which reset drains
+// the channel, so no redo for a request reset clears can land after it.
 func (bpr *bpRequester) redo() {
 	select {
 	case bpr.redoCh <- struct{}{}:
@@ -667,6 +845,17 @@ OUTER_LOOP:
 		for {
 			if !bpr.IsRunning() || !bpr.pool.IsRunning() {
 				return
+			}
+			// A height waiting for room sleeps until grant gives it.
+			if bpr.pool.waitsForRoom(bpr) {
+				select {
+				case <-bpr.roomCh:
+				case <-bpr.Quit():
+					return
+				case <-bpr.pool.Quit():
+					return
+				}
+				continue PICK_PEER_LOOP
 			}
 			peer = bpr.pool.pickIncrAvailablePeer(bpr)
 			if peer == nil {
