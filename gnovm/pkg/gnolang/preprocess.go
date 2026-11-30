@@ -1610,8 +1610,9 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 
 					// OPTIMIZATION: Skip redundant type conversions when source and target types are identical
 					if at != nil && ct.TypeID() == at.TypeID() && !isUntyped(at) {
-						n.SetAttribute(ATTR_TYPEOF_VALUE, ct)
-						return n.Args[0], TRANS_CONTINUE
+						// A conversion produces an unaddressable value even when elided.
+						arg0.SetAttribute(ATTR_ELIDED_CONVERSION, true)
+						return arg0, TRANS_CONTINUE
 					}
 
 					//----------------------------------------
@@ -2634,7 +2635,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				// for slicing. go2gno drops parentheses, so a parenthesized
 				// literal arrives as a bare *CompositeLitExpr.
 				_, isComposite := n.X.(*CompositeLitExpr)
-				if !isComposite && !isAddressable(store, last, n.X) {
+				if (!isComposite || n.X.GetAttribute(ATTR_ELIDED_CONVERSION) != nil) && !isAddressable(store, last, n.X) {
 					panic(fmt.Sprintf(
 						"invalid operation: cannot take address of %s (value of type %s)",
 						n.X.String(), xt.String()))
@@ -5088,15 +5089,10 @@ func isConst(x Expr) bool {
 // selector, index, or slice expression. The RefExpr case applies the exception
 // at its own call site, which is what keeps &T{} legal while rejecting
 // &T{}.field, &[...]T{}[0], and [...]T{}[:].
-//
-// This is deliberately NOT assertValidAssignLhs: addressable and assignable
-// are different sets, and neither contains the other. A map index is
-// assignable but not addressable (`m[k] = v` is legal, `&m[k]` is not), so
-// reusing that predicate here would re-admit the cases this function exists to
-// reject. The converse direction is the useful one -- Go's assignability rule
-// is "addressable, or a map index expression" -- but that is a fix to the
-// assignment path, not to this one.
 func isAddressable(store Store, last BlockNode, x Expr) bool {
+	if x.GetAttribute(ATTR_ELIDED_CONVERSION) != nil {
+		return false
+	}
 	switch cx := x.(type) {
 	case *StarExpr:
 		// pointer indirection. Not every StarExpr is one: `*T` as a type
