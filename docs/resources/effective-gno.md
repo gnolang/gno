@@ -256,8 +256,13 @@ intermediary contract, with the wrong coins attached. Then prove your
 
 A `map` or slice is stored as one object. Reading or changing one element loads
 or rewrites the whole thing. A tree stores its nodes separately, so touching
-one key loads only the path to it. Use maps and slices for small, bounded
-state, and a tree for anything that grows.
+one key loads only the path to it. So a map update costs gas in proportion to
+the entries the map holds, a tree update in proportion to their logarithm: the
+[`gnobench` storage suite](https://github.com/moul/gno-contracts/blob/main/gnobench/reports/storage.md)
+measures a map cheaper on both gas and storage up to roughly 250 entries. Use
+maps and slices for small, bounded state, and a tree for anything that grows.
+Unlike Go, a Gno map iterates in insertion order, so ranging over one is
+deterministic; a tree iterates in key order.
 [Gno data structures](./gno-data-structures.md#tree-backed-indexes) compares
 the tree types.
 
