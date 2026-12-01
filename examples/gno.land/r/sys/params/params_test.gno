@@ -131,6 +131,35 @@ func TestNewSetHaltWithArtifactsRequestRefuses(cur realm, t *testing.T) {
 	refuse("at most 16 binaries", 100_000, "v1.9.0", "", many)
 }
 
+// The realm accepts a value exactly when the node does, on every case of the
+// node's own tests (halt_cases_test.gno, generated from them). minVersion is
+// the version the value names: the realm accepts an artifact only for that one.
+func TestNewSetHaltWithArtifactsRequestAgreesWithNode(cur realm, t *testing.T) {
+	for _, tc := range haltArtifactCases {
+		ref := tc.image
+		if len(tc.binaries) > 0 {
+			_, ref, _ = strings.Cut(tc.binaries[0], "=")
+		}
+		minVersion, _, _ := strings.Cut(ref, "@")
+		accepted := !panics(func() {
+			NewSetHaltWithArtifactsRequest(cur, 100_000, minVersion, tc.image, tc.binaries)
+		})
+		if accepted != tc.valid {
+			t.Errorf("%s: realm accepts %t, node accepts %t", tc.name, accepted, tc.valid)
+		}
+	}
+}
+
+func panics(f func()) (did bool) {
+	defer func() {
+		if recover() != nil {
+			did = true
+		}
+	}()
+	f()
+	return false
+}
+
 // The longest values the node accepts are accepted here too.
 func TestNewSetHaltWithArtifactsRequestBounds(cur realm, t *testing.T) {
 	v := "v1.9.0-" + strings.Repeat("a", 57) // 64 bytes
