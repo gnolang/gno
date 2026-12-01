@@ -202,6 +202,10 @@ type defaultStore struct {
 	// transient
 	opslog  io.Writer // for logging store operations.
 	current []string  // for detecting import cycles.
+	// GetPackage's last path and its ObjectID: every function call looks
+	// its package up by path, most often the same one as the call before.
+	lastPkgPath string
+	lastPkgOID  ObjectID
 
 	// gas
 	gctx      *store.GasContext // for storage I/O gas (nil = no charging)
@@ -401,7 +405,18 @@ func (ds *defaultStore) GetPackage(pkgPath string, isImport bool) *PackageValue 
 		}()
 	}
 
-	oid := ObjectIDFromPkgPath(pkgPath)
+	// Builtins live in .uverse: checking it first keeps calls to them from
+	// evicting the memoized path.
+	var oid ObjectID
+	switch {
+	case pkgPath == uversePkgPath:
+		oid = ObjectIDFromPkgID(uversePkgID)
+	case pkgPath == ds.lastPkgPath && !ds.lastPkgOID.IsZero():
+		oid = ds.lastPkgOID
+	default:
+		oid = ObjectIDFromPkgPath(pkgPath)
+		ds.lastPkgPath, ds.lastPkgOID = pkgPath, oid
+	}
 	// Synthetic packages are never persisted: check only the cache — a
 	// backend read would be a guaranteed miss charged as a full I/O
 	// read, and the pkgGetter cannot resolve them either.

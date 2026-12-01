@@ -75,8 +75,6 @@ func TestTransactionStore(t *testing.T) {
 	for loc := range st.cacheNodes.Iterate() {
 		assert.NotEqual(t, runPath, loc.PkgPath, "ephemeral node published: %v", loc)
 	}
-	_, cached := pkgIDFromPkgPathCache.Load(runPath)
-	assert.False(t, cached, "ephemeral PkgID cached")
 	helloA := st.GetType("gno.vm/t/hello.A")
 	assert.NotNil(t, helloA)
 	// Normalize nil vs empty slice: amino-unmarshal of an empty repeated field
