@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 
 	cstypes "github.com/gnolang/gno/tm2/pkg/bft/consensus/types"
@@ -23,9 +24,11 @@ import (
 const UpgradeInfoFile = "upgrade-info.json"
 
 // UpgradeInfoSchemaVersion is the schema version of [UpgradeInfo] this binary
-// writes. Adding an optional field keeps the same schema version, so a reader
-// ignores fields it does not know; only a change that breaks existing readers
-// (a field removed, renamed or given another meaning) raises it.
+// writes. Adding an optional field that a reader can safely ignore keeps the
+// same schema version, so a reader ignores fields it does not know. A change
+// that breaks existing readers (a field removed, renamed or given another
+// meaning), or a new field a reader must understand to act safely (one that
+// cancels or restricts the upgrade), raises it.
 const UpgradeInfoSchemaVersion = 1
 
 // UpgradeInfo is the post-halt handoff a process supervising gnoland reads to
@@ -117,7 +120,13 @@ func writeUpgradeInfo(path string, info UpgradeInfo) (err error) {
 // tempPattern is the os.CreateTemp pattern of the temporary files that
 // writeUpgradeInfo renames to path.
 func tempPattern(path string) string {
-	return "." + filepath.Base(path) + ".*.tmp"
+	return tempPrefix(path) + "*" + tempSuffix
+}
+
+const tempSuffix = ".tmp"
+
+func tempPrefix(path string) string {
+	return "." + filepath.Base(path) + "."
 }
 
 func syncDir(dir string) error {
@@ -219,9 +228,17 @@ func (w *upgradeInfoWriter) recoverAtStartup() {
 		HaltHeight:     haltHeight,
 		HaltMinVersion: minVersion,
 	}
+	// got == want compares every field: a field added later that is a slice or
+	// a map needs a comparison of its own here.
 	got, err := ReadUpgradeInfo(w.path)
 	switch {
 	case err == nil && got == want:
+		w.written.Store(haltHeight)
+		return
+	case err != nil && got.SchemaVersion > UpgradeInfoSchemaVersion &&
+		got.ChainID == want.ChainID && got.HaltHeight == want.HaltHeight:
+		// A newer binary wrote this halt's file in a schema this one does not
+		// know: keep it rather than replace it with less.
 		w.written.Store(haltHeight)
 		return
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
@@ -235,8 +252,16 @@ func (w *upgradeInfoWriter) recoverAtStartup() {
 
 // removeTempFiles removes temporary files a stop during writeUpgradeInfo left.
 func (w *upgradeInfoWriter) removeTempFiles() {
-	leftovers, _ := filepath.Glob(filepath.Join(filepath.Dir(w.path), tempPattern(w.path)))
-	for _, f := range leftovers {
+	// Match names, not a glob: the directory may contain glob metacharacters.
+	dir := filepath.Dir(w.path)
+	entries, _ := os.ReadDir(dir)
+	prefix := tempPrefix(w.path)
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, tempSuffix) {
+			continue
+		}
+		f := filepath.Join(dir, name)
 		if err := os.Remove(f); err != nil {
 			w.logger.Error("Cannot remove a temporary upgrade info file", "path", f, "err", err)
 		}
