@@ -448,7 +448,7 @@ func writeProtectedSprint(w *meteredWriter, tv TypedValue, seen *seenValues, con
 		case Float64Type:
 			w.WriteFloat(math.Float64frombits(tv.GetFloat64()), 64)
 		case UntypedBigintType:
-			w.WriteString(tv.V.(BigintValue).V.String())
+			w.WriteString(tv.V.(BigintValue).String())
 		case UntypedBigdecType:
 			w.WriteString(tv.V.(BigdecValue).String())
 		default:

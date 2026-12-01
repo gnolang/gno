@@ -3693,6 +3693,12 @@ func TestVMKeeperQueryEvalBignumGas(t *testing.T) {
 			require.Contains(t, strings.ToLower(qerr.Error()), "gas")
 		})
 	}
+
+	// An error naming a folded constant gives its bit length past the cap, so
+	// a free query cannot make the node write out its digits.
+	constant := "1" + strings.Repeat("<<10000", 100)
+	_, qerr := env.vmk.QueryEval(env.ctx, pkgPath, "func() int { "+constant+" = 1; return 0 }()")
+	require.ErrorContains(t, qerr, "cannot assign to (const (<bigint, bits=1000001> <untyped> bigint))")
 }
 
 // TestVMKeeperQueryEvalExtremeExponent pins qeval on literals near big.Float's 2^31 exponent limit.
