@@ -25,6 +25,7 @@ var (
 	ErrClientRenderNotDeclared = errors.New("render function not declared")
 	ErrClientBadRequest        = errors.New("bad request")
 	ErrClientTimeout           = errors.New("RPC node request timeout")
+	ErrClientUnknownQuery      = errors.New("RPC node has no such query")
 	ErrClientResponse          = errors.New("RPC node response error")
 	ErrClientResponseTooLarge  = errors.New("RPC node response too large")
 )
@@ -463,6 +464,10 @@ func classifyQueryError(qerr error) (string, slog.Level, error) {
 	case errors.Is(qerr, std.QueryTimeoutError{}):
 		// The node stopped the query at its wall-clock timeout.
 		return "node query timeout", slog.LevelWarn, ErrClientTimeout
+	case errors.Is(qerr, std.UnknownRequestError{}):
+		// An older node, without an endpoint gnoweb can do without: Debug,
+		// or every card read on that node would log an error.
+		return "node has no such query", slog.LevelDebug, fmt.Errorf("%w: %w", ErrClientUnknownQuery, qerr)
 	default:
 		// fallback on general error
 		return "node response error", slog.LevelError, fmt.Errorf("%w: %w", ErrClientResponse, qerr)
