@@ -236,7 +236,8 @@ func (w *upgradeInfoWriter) recoverAtStartup() {
 		w.written.Store(haltHeight)
 		return
 	case err != nil && got.SchemaVersion > UpgradeInfoSchemaVersion &&
-		got.ChainID == want.ChainID && got.HaltHeight == want.HaltHeight:
+		got.ChainID == want.ChainID && got.HaltHeight == want.HaltHeight &&
+		got.HaltMinVersion == want.HaltMinVersion:
 		// A newer binary wrote this halt's file in a schema this one does not
 		// know: keep it rather than replace it with less.
 		w.written.Store(haltHeight)
@@ -258,7 +259,8 @@ func (w *upgradeInfoWriter) removeTempFiles() {
 	prefix := tempPrefix(w.path)
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, tempSuffix) {
+		if e.IsDir() || len(name) <= len(prefix)+len(tempSuffix) ||
+			!strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, tempSuffix) {
 			continue
 		}
 		f := filepath.Join(dir, name)
