@@ -491,6 +491,7 @@ func buildInnerForeignMarkdown(imgValidator ImageValidatorFunc) goldmark.Markdow
 	ExtMention.Extend(m)  // @user / g1… mentions (system-resolved, keep chrome)
 	ExtIcons.Extend(m)    // allowlisted static glyphs, no link or script surface
 	ExtEmphasis.Extend(m) // bound emphasis-parsing cost (yuin/goldmark#555)
+	ExtLinkRefDefs.Extend(m)
 	if imgValidator != nil {
 		ExtImageValidator.Extend(m, imgValidator)
 	}

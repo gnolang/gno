@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -527,6 +528,50 @@ func TestRenderDocumentation_OverSizeCapServesEscapedPlainText(t *testing.T) {
 	assert.Contains(t, out, "&lt;script&gt;", "content is shown as escaped plain text")
 	assert.Contains(t, out, "gno-alert-warning", "the notice reuses the markdown warning-alert styling")
 	assert.Contains(t, out, "too large to render", "a notice explains why the page is unstyled")
+}
+
+// TestRenderer_LinkRefDefsLinear renders a paragraph of link reference
+// definitions through each goldmark instance gnoweb runs and fails when four
+// times the definitions take more than ten times as long, as in assertLinear
+// of the markdown package.
+func TestRenderer_LinkRefDefsLinear(t *testing.T) {
+	r := newTestRenderer()
+	realm := func(src []byte) error {
+		_, err := r.RenderRealm(io.Discard, &weburl.GnoURL{Path: "/r/x/y"}, src, RealmRenderContext{})
+		return err
+	}
+	for name, tc := range map[string]struct {
+		render func([]byte) error
+		gen    func(n int) string
+	}{
+		"realm":         {realm, func(n int) string { return strings.Repeat("[a]: /x\n", n) }},
+		"realm-quote":   {realm, func(n int) string { return strings.Repeat("> [a]: /x\n", n) }},
+		"realm-foreign": {realm, func(n int) string { return "<gno-foreign>\n" + strings.Repeat("[a]: /x\n", n) + "</gno-foreign>\n" }},
+		"documentation": {
+			func(src []byte) error { return r.RenderDocumentation(io.Discard, src) },
+			func(n int) string { return strings.Repeat("[a]: /x\n", n) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			measure := func(src []byte) time.Duration {
+				runtime.GC()
+				start := time.Now()
+				require.NoError(t, tc.render(src))
+				return time.Since(start)
+			}
+			// The sizes alternate so a burst of runner load slows both.
+			smallSrc, largeSrc := []byte(tc.gen(20000)), []byte(tc.gen(80000))
+			small, large := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
+			for range 5 {
+				small = min(small, measure(smallSrc))
+				large = min(large, measure(largeSrc))
+			}
+			if large < 20*time.Millisecond {
+				return // below this the ratio is noise
+			}
+			assert.Less(t, large, 10*small, "20000 definitions took %v, 80000 took %v", small, large)
+		})
+	}
 }
 
 // paddedTable returns a table with k header columns and k one-cell rows,

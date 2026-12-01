@@ -10,7 +10,7 @@ import (
 // own name. Rendering one select scanned every element of the form for its
 // options, so n names cost n*n (20,000 took 1.5 s).
 func TestFormSelectsLinear(t *testing.T) {
-	assertLinear(t, func(n int) string {
+	assertLinear(t, newProductionLikeMarkdown(), func(n int) string {
 		var b strings.Builder
 		b.WriteString("<gno-form>\n")
 		for i := range n {

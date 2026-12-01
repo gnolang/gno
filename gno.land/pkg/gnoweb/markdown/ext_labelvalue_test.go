@@ -55,7 +55,7 @@ func TestExtLabelValueRendersAsGoldmark(t *testing.T) {
 // TestForeignLabelParagraphParseIsNotQuadratic renders a <gno-foreign> body of
 // n shortcut link lines, then of 4n.
 func TestForeignLabelParagraphParseIsNotQuadratic(t *testing.T) {
-	assertLinear(t, func(n int) string {
+	assertLinear(t, newProductionLikeMarkdown(), func(n int) string {
 		return "<gno-foreign>\n" + strings.Repeat("[a]\n", n) + "</gno-foreign>\n"
 	}, 16000)
 }
