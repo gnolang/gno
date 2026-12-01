@@ -149,6 +149,7 @@ func NewDefaultAppConfig() *AppConfig {
 // NewRouter initializes the gnoweb router with the specified logger and configuration.
 // It sets up all routes, static asset handling, and middleware.
 func NewRouter(logger *slog.Logger, cfg *AppConfig) (http.Handler, error) {
+	logger = slog.New(clipHandler{logger.Handler()})
 	assetsBase := "/" + strings.Trim(cfg.AssetsPath, "/") + "/" // sanitize
 
 	// A canonical is resolved against the page, so an origin without a scheme
