@@ -1,0 +1,48 @@
+package gnoweb
+
+import (
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	md "github.com/gnolang/gno/gno.land/pkg/gnoweb/markdown"
+	"github.com/stretchr/testify/assert"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/text"
+)
+
+// TestRenderer_LabelParagraphParseIsNotQuadratic parses one paragraph of n
+// lines, each holding a link or footnote label, then of 4n lines, with the
+// realm and documentation instances. goldmark steps back over the paragraph's
+// lines to read each label, so unguarded the larger input takes 16 times as
+// long; the fastest of 5 runs per size keeps a GC pause out of the ratio.
+func TestRenderer_LabelParagraphParseIsNotQuadratic(t *testing.T) {
+	r := newTestRenderer()
+	for name, tc := range map[string]struct {
+		gm   goldmark.Markdown
+		line string
+	}{
+		"realm shortcut link": {r.gm, "[a]\n"},
+		"realm footnote":      {r.gm, "[^a]\n"},
+		"documentation":       {r.documentationGM, "[a]\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			measure := func(n int) time.Duration {
+				src := []byte(strings.Repeat(tc.line, n))
+				best := time.Duration(1<<63 - 1)
+				for range 5 {
+					runtime.GC()
+					start := time.Now()
+					tc.gm.Parser().Parse(text.NewReader(src), parser.WithContext(md.NewGnoParserContext(md.GnoContext{})))
+					best = min(best, time.Since(start))
+				}
+				return best
+			}
+			const n = 16000
+			small, large := measure(n), measure(4*n)
+			assert.Less(t, large, 10*small, "n=%d took %v, 4n took %v", n, small, large)
+		})
+	}
+}
