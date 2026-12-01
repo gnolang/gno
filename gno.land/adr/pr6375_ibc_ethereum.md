@@ -867,7 +867,12 @@ stays pending until the kind 6 lands or the epoch moves on. **All or nothing**: 
   enrol **waits** on `IBCAdmin` instead of being spent (its `execute` reverts `RouteTargetNotEnrolled` while the
   new client is not enrolled and the old one is the epoch's client), so rebinding the kind 6 is enough: the
   original kind 10 executes after the copy; a waiting kind 10 never runs in a later epoch. An attacker who keeps
-  forging cancels burns each repair too: that is the emergency recovery's case (§7.12).
+  forging cancels burns each repair too: that is the emergency recovery's case (§7.12). **The horizon bounds a
+  cancel's forward reach only.** Below the head a cancel reaches every pending decision of the epoch, whatever its
+  kind or age, a pending kind 6 or kind 10 included, and a rebound copy is a new recording whose 7-day delay starts
+  again. A repair is therefore safe from a forger only once it has executed. After a kind 14 nothing covers this
+  case: a party that can forge governance packets keeps the route unrepaired for as long as it forges one cancel
+  per delay (R10).
 - `ibcgov` never skips or reuses a number, so the destination never has a permanent gap. **A number's bytes are
   immutable once bound**: a dispatched decision is withdrawn only by a separate cancel decision (its own number),
   never by re-sending its number with other bytes. Since a number is bound in the transaction that dispatches it,
@@ -2073,7 +2078,8 @@ reconciliation.
     (`IBCAdmin.recoveryDisabled()`), and a recovery expectation recorded after it only holds a place in the expected
     graph, since no recovery notice can follow (gno-realms ADR 0004). Operators check the view before recording one.
   - *After it,* the channel-loss failure modes the recovery covered are permanent again: a lost governance channel
-    strands the Ethereum side's backing unless a repair was recorded before the loss (R10), a forged epoch switch on
+    strands the Ethereum side's backing unless a repair was recorded before the loss (R10; against a party forging
+    governance packets even that fails, since a forged cancel cancels a pending repair, §5.4), a forged epoch switch on
     gno.land ends Ethereum-bound governance for good (R2), and a defective transfer app or executor after a channel
     loss has no repair at all (R15). §13 gives the criteria for taking it.
 - **gno.land side, by GovDAO directly.** Create the new Ethereum client from an independently authenticated
@@ -2622,7 +2628,7 @@ Further trust assumptions of the built controls, each stated where its rule is:
 
 | Actor | Can | Cannot | Bounded by |
 |---|---|---|---|
-| > 1/3 of the trusted gno.land validator power (a coalition, or that many keys leaked), short of > 2/3 of the current set | forge a skipped header to a set it controls — a set the chain never announced, so a transition — then gno → Eth packets and governance packets; push the client past honest heights; consume governance sequence numbers | bypass Ethereum's delays, guardians or limits; avoid the quarantine (the forged set is a transition) | quarantine (every set transition, §7.10), mint limits, guardians and holds (Ethereum-local), 7-day delays, §7.12 recovery |
+| > 1/3 of the trusted gno.land validator power (a coalition, or that many keys leaked), short of > 2/3 of the current set | forge a skipped header to a set it controls — a set the chain never announced, so a transition — then gno → Eth packets and governance packets; push the client past honest heights; consume governance sequence numbers | bypass Ethereum's delays, guardians or limits; avoid the quarantine (the forged set is a transition) | quarantine (every set transition, §7.10), mint limits, guardians and holds (Ethereum-local), 7-day delays, §7.12 recovery. **After a kind 14 there is no recovery, and a forged cancel cancels every pending decision, a pre-recorded repair included (§5.4): this actor can then keep the governance channel unrepaired indefinitely (R10)** |
 | > 2/3 of the **current** trusted set's power (leaked keys, or a colluding supermajority of the live set) | forge adjacent headers of the live set, with `validatorsHash` and `nextValidatorsHash` unchanged — no transition, so **no quarantine starts** (a running one continues) and there is **no guaranteed detection window**; then the same packets and governance packets | bypass Ethereum's delays, guardians or limits | detection (§7.11) and Ethereum-local containment (flags, holds); mint limits, which bound the **rate** — `dayCap` per day, up to two day caps in any 24 hours — and not the total until a flag lands (§7.2, "Sizing `dayCap`"); 7-day delays; §7.12 recovery |
 | A GovDAO quorum (a weighted supermajority of the members; "two members" only while the DAO is that small) | replace the validator set in one proposal (active at H+2 on gno.land) | skip Ethereum's 7-day delays | quarantine (the new set is a transition) + guardians (time to leave) |
 | A controlling GovDAO quorum after the yield (§7.7) | every decision on both chains, each with its delay: replace the validator set (above; after the quarantine it holds the gno → Eth direction); replace the guardians (kind 3: at most two seats a decision, so four seats take two decisions, which may run in parallel; 7 days with no hold standing; under a hold, from day 21 of the first hold standing at or after the decision's due time — anchored at that hold, not at the capture); raise every cap (kind 4, 7 days, within the setters' numeric bounds: `dayCap` and `refundCap` at most 2^128 − 1, amounts at most 2^96 − 1); upgrade every proxy and the executor (kinds 7, 9); replace the route (kind 10); disable the emergency recovery for good (kind 14, 7 days, deferred by holds, suspended while a recovery is open) | skip a delay; re-enable or invoke the emergency recovery; act on seats before day 21 while a hold stands; change seats while an emergency recovery is open (suspended until it executes or is cancelled, §7.12); cancel an open emergency recovery (only the guardians' `cancelThreshold` can) | the delays and the guardians' holds, which give **reaction time, not a veto**: once the guardians are replaced (at least 7 days with no hold, from day 21 of the first hold under one) nothing on Ethereum refuses the quorum. The emergency recovery, enabled at launch, is the one authority it cannot use from gno.land; it can only end it, for good (kind 14). GovDAO is a trusted actor (§8.1): this row states the reach of that trust, not a bypass of it; the launch quorum and membership therefore need specifying with the fresh genesis (§13) |
@@ -2787,7 +2793,7 @@ deliberate; where it changes a rule, the rule's section now states the built beh
 | R8 | **A forged success ack** of a governance dispatch hides an undelivered decision | Anyone re-sends it (`Redispatch`); `IBCAdmin` deduplicates |
 | R9 | **Candidate implementation code** that panics, depends on the store it is handed, or refuses on an undeclared condition rolls the `Execute` back and leaves its decision pending | Declare install conditions in the manifest (`over`, and for transfer `keepsControls`), which the preflight checks; refuse anything else in `OnInstall`, which rolls the installation back; cancel the decision; ship a fixed version |
 | R9a | **A governed payment on gno.land** (sweep or settlement refund) whose token fails at runtime in a way `payable` cannot predict (e.g. a paused GRC20) rolls the `Execute` back and leaves the decision pending | Cancel the decision, or retry once the token resumes; enrolled GRC20s are assumed not to pause or blacklist the transfer realm, checked by governance before enrolment |
-| R10 | **A lost governance channel without the emergency path** strands the Ethereum side's backing (§7.12), except where a suitable repair was already recorded before the failure (a kind 6 with trusted history, or a kind 10 to an enrolled healthy target) | The recovery launches enabled, so this applies only after a kind 14 (or on a deployment without it). **After a kind 14 it is permanent again**: nothing re-enables the recovery, so the only repair is one recorded before the loss; governance disables it only on §13's criteria (owner decision, 2026-10-26) |
+| R10 | **A lost governance channel without the emergency path** strands the Ethereum side's backing (§7.12), except where a suitable repair was already recorded before the failure (a kind 6 with trusted history, or a kind 10 to an enrolled healthy target) | The recovery launches enabled, so this applies only after a kind 14 (or on a deployment without it). **After a kind 14 it is permanent again**: nothing re-enables the recovery, so the only repair is one recorded before the loss. **That exception holds only where nobody forges governance packets** (the client expired or froze): a pending repair can be cancelled like any decision, so a party that can forge a kind 1 (the > 1/3 and > 2/3 rows of §8.2) cancels it, and cancels each rebound copy within its fresh 7-day delay (§5.4). Against that party there is no repair after a kind 14. Governance disables the recovery only on §13's criteria (owner decision, 2026-10-26) |
 | R11 | **Token issuers' powers** (seize, burn, rebase, pause, blacklist, upgrade or semantic change) are trusted for enrolled tokens on both chains — Ethereum tokens and gno.land GRC20s, which must also move exact amounts, report balances truthfully and never change balances on their own or by hook | Governance vets each token before enabling it (its first limits on Ethereum, its denom on gno.land); a shortfall from these powers has no remedy in the controls and can be permanent |
 | R12 | **Ethereum keeps no cap on unacknowledged epoch advances** | gno.land catches up in prefixes (project-owner decision) |
 | R13 | ~~**A defective executor hand-over path (Ethereum):** kind 9 recorded and executed by the installed executor, so a defect in it strands Ethereum governance~~ — **resolved** | **Fully resolved.** `IBCAdmin` records and executes kind 9 itself, through its immutable `IBCAdminNative` helper, never through the installed executor, so a broken executor can be replaced by kind 9 whenever a kind 9 can be delivered — over an authenticated governance channel, or after a working recovery restores one; a broken executor cannot block the kind 9's recording, since decisions it cannot answer halt instead of reverting the delivery, and a halted decision ahead is cancelled by kind 1 (6d3933b) — with its hold and flag deferral bounded at anchor + 21 days (`IBCAdminNative.due`, 8be14ad, b053a83), so no unavailable key can keep it from landing — and during an open emergency recovery, which suspends kind 9, once the guardians cancel it natively (gno-eth-ibc af6259d, e7a299f; §5.4, §7.12). Its remaining dependencies are R14 and R15 |
@@ -2972,7 +2978,10 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
    custody of the route is no longer wanted; the governance client on Ethereum and the local Ethereum client on
    gno.land have run healthy (relayed, monitored, never frozen or expired) for a sustained period, with alerting
    in place; operators are ready to record a kind 6 client, or a kind 10 to it, early in any incident, since that
-   becomes the only repair of a channel loss; and no recovery proposal is open or gathering approvals. Process
+   becomes the only repair of a channel loss; GovDAO accepts that this repair does not hold against a party able to
+   forge governance packets, which can cancel it while it is pending and cancel every copy after it, so that a
+   forged-header compromise of the governance client then has no repair at all (§5.4, R10); and no recovery
+   proposal is open or gathering approvals. Process
    (gno-realms runbook §7): check `IBCAdmin.recoveryDisabled()` and `recovery()`; record
    `NewEthDisableRecoveryRequest` naming the route's current router client; relay it (status 1: recorded; status 5
    `client` or `disabled` is a refusal); execute it after 7 days, once no flag or hold stands and no recovery is
@@ -3610,6 +3619,13 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
   Codex reviewed both sides over several rounds (a forged 6 on an undelivered head, a
   forged held-ack reviving a withdrawn decision, the kind 6/kind 10 execution order, and a grant outliving a cancel
   a decision in flight beyond the horizon were found and fixed).
+- 2026-12-01, the backward reach of a forged cancel (maintainer re-review of 5bd626889, §5.4), checked against
+  `IBCAdmin.sol` at gno-eth-ibc f97c8b5 and `rebind.gno` at gno-realms c941678: the horizon clamps only a range's
+  upper end, no kind or age is exempt from a tombstone, and a rebound copy's delay starts at its own recording. So
+  after a kind 14 a party forging governance packets cancels a pre-recorded kind 6 or kind 10 and every copy of it.
+  No code change: exempting the repair kinds would also stop governance withdrawing a mistaken one and would make a
+  forged one uncancellable. The limit is stated instead, in §5.4, §7.12, the > 1/3 row of §8.2, R10 and the kind 14
+  criteria of §13, and in the two repositories' documents.
 
 ## 15. References
 
