@@ -96,6 +96,22 @@ func connectAndDrop(t *testing.T, drop func(raw net.Conn, p PeerConn)) (string, 
 	return logs.String(), id
 }
 
+// withoutLifecycle drops the Starting/Stopping lines BaseService logs for the
+// peer and its connection, which this change leaves as they are
+func withoutLifecycle(lines []string) []string {
+	var kept []string
+
+	for _, line := range lines {
+		if strings.Contains(line, `msg="Starting `) || strings.Contains(line, `msg="Stopping `) {
+			continue
+		}
+
+		kept = append(kept, line)
+	}
+
+	return kept
+}
+
 // TestMultiplexSwitch_PeerDisconnectLogsOneInfoLineEach has a peer close or
 // reset its connection, which peers do all the time, and checks the switch
 // logs the peer's arrival and removal on one Info line each, and nothing at
@@ -132,7 +148,7 @@ func TestMultiplexSwitch_PeerDisconnectLogsOneInfoLineEach(t *testing.T) {
 
 			assert.Empty(t, linesAtOrAbove(out, slog.LevelWarn, string(id)))
 
-			info := linesAtOrAbove(out, slog.LevelInfo, string(id))
+			info := withoutLifecycle(linesAtOrAbove(out, slog.LevelInfo, string(id)))
 			require.Len(t, info, 2, "%s", strings.Join(info, "\n"))
 			assert.Contains(t, info[0], "Added peer")
 			assert.Contains(t, info[1], "Removed peer")

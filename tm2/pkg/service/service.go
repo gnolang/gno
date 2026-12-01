@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -103,9 +102,6 @@ type BaseService struct {
 	stopped atomic.Bool
 	quit    chan struct{}
 
-	// lifecycleLevel is the level Start and Stop log at, Info by default
-	lifecycleLevel slog.Level
-
 	// The "subclass" of BaseService
 	impl Service
 }
@@ -129,14 +125,6 @@ func (bs *BaseService) SetLogger(l *slog.Logger) {
 	bs.Logger = l
 }
 
-// SetLifecycleLogLevel sets the level Start and Stop log at, Info by default.
-// A service started and stopped once per connection can lower it to Debug
-// when its owner logs those events already. Call it before Start: it is not
-// safe to call concurrently with Start or Stop
-func (bs *BaseService) SetLifecycleLogLevel(level slog.Level) {
-	bs.lifecycleLevel = level
-}
-
 // Start implements Service by calling OnStart (if defined). An error will be
 // returned if the service is already running or stopped. Not to start the
 // stopped service, you need to call Reset.
@@ -153,7 +141,7 @@ func (bs *BaseService) Start() error {
 		return ErrAlreadyStopped
 	}
 
-	bs.Logger.Log(context.Background(), bs.lifecycleLevel, fmt.Sprintf("Starting %v", bs.name), "impl", bs.impl)
+	bs.Logger.Info(fmt.Sprintf("Starting %v", bs.name), "impl", bs.impl)
 	err := bs.impl.OnStart()
 	if err != nil {
 		// revert started flag
@@ -183,7 +171,7 @@ func (bs *BaseService) Stop() error {
 		return ErrNotStarted
 	}
 
-	bs.Logger.Log(context.Background(), bs.lifecycleLevel, fmt.Sprintf("Stopping %v", bs.name), "impl", bs.impl)
+	bs.Logger.Info(fmt.Sprintf("Stopping %v", bs.name), "impl", bs.impl)
 	bs.impl.OnStop()
 	close(bs.quit)
 

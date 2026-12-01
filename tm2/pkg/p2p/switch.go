@@ -263,12 +263,8 @@ func (sw *MultiplexSwitch) Broadcast(chID byte, data []byte) {
 	}
 }
 
-// logFailedBroadcast logs a broadcast send the peer refused. A peer refuses
-// sends once it or its connection stops, which broadcasts racing a disconnect
-// meet all the time, and on a channel it does not have. Neither needs the
-// operator, and the removal of a stopped peer is logged once, as "Removed
-// peer". A running peer with the channel refuses a send that waited out the
-// send timeout on a full queue, which is backpressure
+// logFailedBroadcast logs a failed broadcast at Debug level for expected
+// failures and at Warn level for backpressure. Peer removal is logged separately.
 func (sw *MultiplexSwitch) logFailedBroadcast(p PeerConn, chID byte) {
 	stopping := !p.IsRunning()
 	if pc, ok := p.(*peer); ok && !pc.connRunning() {

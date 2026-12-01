@@ -1,9 +1,6 @@
 package service
 
 import (
-	"bytes"
-	"log/slog"
-	"strings"
 	"testing"
 	"time"
 
@@ -58,44 +55,4 @@ func TestBaseServiceReset(t *testing.T) {
 
 	err = ts.Start()
 	require.NoError(t, err)
-}
-
-func TestBaseServiceLifecycleLogLevel(t *testing.T) {
-	t.Parallel()
-
-	testTable := []struct {
-		name  string
-		set   bool
-		level slog.Level
-	}{
-		{"default", false, slog.LevelInfo},
-		{"lowered", true, slog.LevelDebug},
-	}
-
-	for _, testCase := range testTable {
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-
-			var logged bytes.Buffer
-
-			ts := &testService{}
-			ts.BaseService = *NewBaseService(
-				slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})),
-				"TestService",
-				ts,
-			)
-			if testCase.set {
-				ts.SetLifecycleLogLevel(testCase.level)
-			}
-
-			require.NoError(t, ts.Start())
-			require.NoError(t, ts.Stop())
-
-			lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
-			require.Len(t, lines, 2)
-			for _, line := range lines {
-				require.Contains(t, line, "level="+testCase.level.String()+" ")
-			}
-		})
-	}
 }

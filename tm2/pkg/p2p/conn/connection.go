@@ -310,9 +310,6 @@ func NewMConnectionWithConfig(conn net.Conn, chDescs []*ChannelDescriptor, onRec
 
 	mconn.BaseService = *service.NewBaseService(nil, "MConnection", mconn)
 
-	// The switch logs each peer's arrival and removal, once
-	mconn.SetLifecycleLogLevel(slog.LevelDebug)
-
 	// maxPacketMsgSize() is a bit heavy, so call just once
 	mconn._maxPacketMsgSize = mconn.maxPacketMsgSize()
 
@@ -446,10 +443,9 @@ func (c *MConnection) _recover() {
 	}
 }
 
-// IsConnClosed reports whether err only says the connection is gone: the remote
-// closed or reset it, or it was closed already. Peers end connections this way
-// all the time and the switch logs the peer's removal once, so callers log it
-// below Error
+// IsConnClosed reports whether err represents a closed connection.
+// Callers should log these errors below Error level, as the switch
+// already logs peer removal.
 func IsConnClosed(err error) bool {
 	return goerrors.Is(err, io.EOF) ||
 		goerrors.Is(err, net.ErrClosed) ||

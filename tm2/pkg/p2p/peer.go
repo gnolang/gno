@@ -73,9 +73,6 @@ func newPeer(
 
 	p.BaseService = *service.NewBaseService(nil, "Peer", p)
 
-	// The switch logs each peer's arrival and removal, once
-	p.SetLifecycleLogLevel(slog.LevelDebug)
-
 	return p
 }
 
