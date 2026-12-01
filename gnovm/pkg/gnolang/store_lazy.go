@@ -17,27 +17,30 @@ func (ds *defaultStore) EnableLazyBlockNodes(source func() (base, iavl store.Sto
 // delivered tx's commit shares them. Source comes from the last committed
 // height: reading via the caller's cache would make its later reads free, and
 // a package absent from the shared map is unchanged since boot.
-func (ds *defaultStore) lazyBuild(pkgPath string) bool {
-	if pkgPath == "" {
-		return false
+func (ds *defaultStore) lazyBuild(loc Location) (BlockNode, bool) {
+	pkgPath := loc.PkgPath
+	if ds.lazy == nil || pkgPath == "" {
+		return nil, false
 	}
 	// The caller already has this package's node: it is (re)deploying or
 	// rebuilding it (this also stops cycles), so the miss is real.
 	if _, ok := ds.cacheNodes.Get(PackageNodeLocation(pkgPath)); ok {
-		return false
+		return nil, false
 	}
-	// No gas, no allocator cap; the fork's state writes are dropped.
+	// No gas and no allocator cap (the machine installs an uncapped one);
+	// the fork's state writes are dropped.
 	base, iavl, release := ds.lazy()
 	defer release()
 	fork := ds.BeginTransaction(base.CacheWrap(), iavl.CacheWrap(), nil, nil).(transactionStore)
-	fork.preprocessAlloc = nil
+	fork.SetAllocator(nil)
+	fork.SetPreprocessAllocator(nil)
 	mpkg := fork.getMemPackage(pkgPath, true)
 	if mpkg == nil {
-		return false
+		return nil, false
 	}
 	m := NewMachineWithOptions(MachineOptions{Store: fork, BoundedPanicRender: true})
 	defer m.Release()
 	m.preprocessMemPackageNodes(mpkg)
 	fork.Write() // nodes into ds.cacheNodes; types and objects die with fork
-	return true
+	return ds.cacheNodes.Get(loc)
 }

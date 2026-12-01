@@ -280,13 +280,14 @@ func (vm *VMKeeper) Initialize(
 	iavlStore := ms.GetStore(vm.iavlKey)
 
 	alloc := gno.NewAllocator(maxAllocTx)
-	vm.gnoStore = gno.NewStore(alloc, baseStore, iavlStore)
-	vm.gnoStore.SetNativeResolver(stdlibs.NativeResolver)
+	gs := gno.NewStore(alloc, baseStore, iavlStore)
+	gs.SetNativeResolver(stdlibs.NativeResolver)
 	if vm.LazyBlockNodes {
+		if vm.LazySource == nil {
+			panic("LazyBlockNodes needs LazySource")
+		}
 		baseKey, iavlKey, open := vm.baseKey, vm.iavlKey, vm.LazySource
-		vm.gnoStore.(interface {
-			EnableLazyBlockNodes(func() (base, iavl store.Store, release func()))
-		}).EnableLazyBlockNodes(func() (store.Store, store.Store, func()) {
+		gs.EnableLazyBlockNodes(func() (store.Store, store.Store, func()) {
 			ms, release, err := open()
 			if err != nil {
 				panic(fmt.Sprintf("lazy block nodes: open committed view: %v", err))
@@ -294,6 +295,7 @@ func (vm *VMKeeper) Initialize(
 			return ms.GetStore(baseKey), ms.GetStore(iavlKey), release
 		})
 	}
+	vm.gnoStore = gs
 
 	if vm.gnoStore.NumMemPackages() > 0 {
 		// for now, all mem packages must be re-run after reboot.
@@ -301,18 +303,18 @@ func (vm *VMKeeper) Initialize(
 		// and memory management across many objects/types/nodes/packages.
 		start := time.Now()
 
-		m2 := gno.NewMachineWithOptions(
-			gno.MachineOptions{
-				PkgPath:            "",
-				Output:             vm.Output,
-				Store:              vm.gnoStore,
-				BoundedPanicRender: true,
-			})
-		defer m2.Release()
 		if !vm.LazyBlockNodes {
+			m2 := gno.NewMachineWithOptions(
+				gno.MachineOptions{
+					PkgPath:            "",
+					Output:             vm.Output,
+					Store:              vm.gnoStore,
+					BoundedPanicRender: true,
+				})
 			gno.DisableDebug()
 			m2.PreprocessAllFilesAndSaveBlockNodes()
 			gno.EnableDebug()
+			m2.Release()
 		}
 
 		opts := gno.TypeCheckOptions{

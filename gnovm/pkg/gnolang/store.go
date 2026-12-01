@@ -197,6 +197,7 @@ type defaultStore struct {
 	pkgGetter      PackageGetter  // non-realm packages
 	nativeResolver NativeResolver // for injecting natives
 	aminoCache     *ristretto.Cache[[]byte, Type]
+	lazy           func() (base, iavl store.Store, release func()) // nil = off; store_lazy.go
 
 	// transient
 	opslog  io.Writer // for logging store operations.
@@ -209,9 +210,6 @@ type defaultStore struct {
 
 	// realm storage changes on message level.
 	realmStorageDiffs StorageDiffs // maps realm path to size diff
-
-	// lazy block-node rebuild (PoC); see store_lazy.go.
-	lazy func() (base, iavl store.Store, release func()) // nil = off
 }
 
 var globalAminoCache = sync.OnceValue[*ristretto.Cache[[]byte, Type]](func() *ristretto.Cache[[]byte, Type] {
@@ -286,6 +284,7 @@ func (ds *defaultStore) BeginTransaction(baseStore, iavlStore store.Store, gctx 
 		// store configuration
 		pkgGetter:      ds.pkgGetter,
 		nativeResolver: ds.nativeResolver,
+		lazy:           ds.lazy,
 
 		// gas
 		gctx:       gctx,
@@ -298,8 +297,6 @@ func (ds *defaultStore) BeginTransaction(baseStore, iavlStore store.Store, gctx 
 		opslog:  nil,
 		// reset at the message level
 		realmStorageDiffs: make(StorageDiffs),
-
-		lazy: ds.lazy,
 	}
 	InitStoreCaches(ds2)
 
@@ -942,10 +939,8 @@ func (ds *defaultStore) GetBlockNodeSafe(loc Location) BlockNode {
 	if bn, exists := ds.cacheNodes.Get(loc); exists {
 		return bn
 	}
-	if ds.lazy != nil && ds.lazyBuild(loc.PkgPath) {
-		if bn, exists := ds.cacheNodes.Get(loc); exists {
-			return bn
-		}
+	if bn, ok := ds.lazyBuild(loc); ok {
+		return bn
 	}
 	// check backend.
 	if ds.baseStore != nil {
