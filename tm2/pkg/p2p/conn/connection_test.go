@@ -521,9 +521,8 @@ func TestMConnectionMultiplePings(t *testing.T) {
 }
 
 func TestMConnectionPingPongs(t *testing.T) {
-	t.Parallel()
-
-	// check that we are not leaking any go-routines
+	// Not parallel: leaktest counts every goroutine the process starts during
+	// the test, so another test running beside it reads as a leak here.
 	defer leaktest.CheckTimeout(t, 10*time.Second)()
 
 	server, client := net.Pipe()
