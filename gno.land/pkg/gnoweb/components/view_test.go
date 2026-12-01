@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
@@ -377,14 +378,23 @@ func TestHelpViewEval(t *testing.T) {
 	assert.Contains(t, html, `<noscript><p class="u-color-tertiary">The evaluator needs JavaScript.</p></noscript>`)
 }
 
+// A card whose chain read missed the listing's wait still shows its
+// activity, which comes from the indexer, and no block it does not know.
+func TestExplorerView_ActivityWithoutChainAnswer(t *testing.T) {
+	cards := []PackageCard{{Path: "/r/demo/a", Realm: true, WeeklyUsers: 2, LastUsed: time.Now().Add(-time.Hour)}}
+	var buf strings.Builder
+	require.NoError(t, ExplorerView("/r/demo/", []string{"/r/demo/a"}, false, nil, cards).Render(&buf))
+	assert.Contains(t, buf.String(), "2 weekly users")
+	assert.NotContains(t, buf.String(), "Genesis")
+}
+
 func TestDirectoryView(t *testing.T) {
 	pkgPath := "example/path"
 	files := []string{"file1.gno", "file2.gno"}
 	fileCounter := 2
-	linkType := DirLinkTypeSource
 	mode := ViewModePackage
 
-	view := DirectoryView(pkgPath, files, fileCounter, linkType, mode)
+	view := DirectoryView(pkgPath, files, fileCounter, mode)
 
 	assert.NotNil(t, view, "expected view to be non-nil")
 
@@ -402,39 +412,11 @@ func TestDirectoryView(t *testing.T) {
 	assert.NoError(t, view.Render(io.Discard))
 }
 
-func TestDirLinkType_LinkPrefix(t *testing.T) {
-	cases := []struct {
-		name     string
-		linkType DirLinkType
-		pkgPath  string
-		expected string
-	}{
-		{
-			name:     "Source link type",
-			linkType: DirLinkTypeSource,
-			pkgPath:  "/r/test/pkg",
-			expected: "/r/test/pkg$source&file=",
-		},
-		{
-			name:     "File link type",
-			linkType: DirLinkTypeFile,
-			pkgPath:  "/r/test/pkg",
-			expected: "",
-		},
-		{
-			name:     "Invalid link type",
-			linkType: DirLinkType(999),
-			pkgPath:  "/r/test/pkg",
-			expected: "",
-		},
-	}
+func TestBuildFilesLinks(t *testing.T) {
+	t.Parallel()
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			result := tc.linkType.LinkPrefix(tc.pkgPath)
-			assert.Equal(t, tc.expected, result)
-		})
-	}
+	got := buildFilesLinks([]string{"a.gno"}, "/r/test/pkg")
+	assert.Equal(t, FilesLinks{{Link: "/r/test/pkg$source&file=a.gno", Name: "a.gno"}}, got)
 }
 
 func TestUserView(t *testing.T) {
@@ -536,7 +518,7 @@ func TestListedFileLimit(t *testing.T) {
 	for _, n := range []int{maxListedFiles, maxListedFiles + 1} {
 		names := files[:n]
 		views := map[string]*View{
-			"directory": DirectoryView(u.Path, names, n, DirLinkTypeSource, ViewModeRealm),
+			"directory": DirectoryView(u.Path, names, n, ViewModeRealm),
 			"overview":  OverviewView(BuildOverview(OverviewInput{URL: u, Files: names, DocRenderer: noopRenderer{}})),
 			"source":    SourceView(SourceData{PkgPath: u.Path, Files: names, FileName: "open.toml", FileSource: rawHTMLComponent("text")}),
 		}
