@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/markdown/fenceguard"
 	"github.com/yuin/goldmark/ast"
 	east "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
@@ -43,9 +44,10 @@ func (p depthCappedParser) Open(parent ast.Node, reader text.Reader, pc parser.C
 }
 
 // NewParser returns goldmark's default parser with its blockquote and list
-// parsers capped at MaxContainerDepth.
+// parsers capped at MaxContainerDepth and its fenced-code parser guarded by
+// fenceguard.
 func NewParser() parser.Parser {
-	bps := parser.DefaultBlockParsers()
+	bps := fenceguard.DefaultBlockParsers()
 	for i, v := range bps {
 		if v.Value == parser.NewBlockquoteParser() || v.Value == parser.NewListParser() {
 			bps[i].Value = depthCappedParser{v.Value.(parser.BlockParser)}

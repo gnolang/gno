@@ -2044,6 +2044,13 @@ func (h *HTTPHandler) GetOverviewView(ctx context.Context, gnourl *weburl.GnoURL
 	g.Go(func() error {
 		// A missing or unrenderable README must not fail the whole overview;
 		// the error is intentionally dropped so the page degrades to no README.
+		// A render panic too: net/http's recovery does not reach this goroutine.
+		defer func() {
+			if p := recover(); p != nil {
+				h.Logger.Error("render README.md", "path", pkgPath, "panic", p)
+			}
+		}()
+
 		readme, _, readmeLen = h.renderReadme(gctx, gnourl, pkgPath, pr)
 		return nil
 	})

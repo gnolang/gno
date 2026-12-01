@@ -305,6 +305,29 @@ func TestRenderRealm_UnderSizeCapRendersNormally(t *testing.T) {
 	assert.NotContains(t, buf.String(), "gno-render-plaintext")
 }
 
+// goldmark v1.8.2 panics on a short line ending in a tab and a fence character
+// inside a container (yuin/goldmark#568); gnoweb renders it as text.
+func TestRender_TabBeforeFenceCharDoesNotPanic(t *testing.T) {
+	r := newTestRenderer()
+	cases := []struct{ name, src, want string }{
+		{"footnote, backtick", "a[^1]\n\n[^1]:\t`\n", "<p>`"},
+		{"blockquote in a list", "1. > \t`\n", "<p>`</p>"},
+		{"footnote inside a foreign block", "<gno-foreign>\na[^1]\n\n[^1]:\t`\n</gno-foreign>\n", "<p>`"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			_, err := r.RenderRealm(&out, &weburl.GnoURL{Path: "/r/test"}, []byte(tc.src), RealmRenderContext{})
+			require.NoError(t, err)
+			assert.Contains(t, out.String(), tc.want)
+		})
+	}
+
+	var out bytes.Buffer
+	require.NoError(t, r.RenderDocumentation(&out, []byte("1. > \t`\n")))
+	assert.Contains(t, out.String(), "<p>`</p>", "documentation")
+}
+
 // 4,000 empty forms are 132 KB of markdown and about 12 MB of HTML, since each
 // form renders its own command block.
 func TestRenderRealm_OverOutputCapServesPlainText(t *testing.T) {
