@@ -400,3 +400,22 @@ func Run() int {
 	requireEdge(t, nodes, "gno.land/r/demo/mexpr.Run", "(*gno.land/r/demo/mexpr.Tree).Insert")
 	requireEdge(t, nodes, "gno.land/r/demo/mexpr.Run", "gno.land/r/demo/mexpr.Count.Double")
 }
+
+// gasprof cannot import gnolang (gnolang imports gasprof), so it lists
+// gnolang's gas descriptors as string literals. Pin that they still match.
+func TestGasProf_gnolangDescriptorsClassified(t *testing.T) {
+	for desc, wantStore := range map[string]bool{
+		GasAminoEncodeDesc:   true,
+		GasAminoDecodeDesc:   true,
+		GasComputeMapKeyDesc: false, // cpu
+	} {
+		p := gasprof.New()
+		gasprof.WrapMeter(stypes.NewInfiniteGasMeter(), p).ConsumeGas(10, desc)
+		tot := p.Totals()
+		if wantStore {
+			require.Equal(t, int64(10), tot.Store, desc)
+		} else {
+			require.Equal(t, int64(10), tot.CPU, desc)
+		}
+	}
+}

@@ -250,6 +250,8 @@ func TestDimensionOf_classifiesKnownDescriptors(t *testing.T) {
 		"ReadFlat":                  dimStore,
 		"ReadPerByte":               dimStore,
 		"WriteFlat":                 dimStore,
+		"WritePerByte":              dimStore,
+		"Has":                       dimStore,
 		"Delete":                    dimStore,
 		"IterNextFlat":              dimStore,
 		"ValuePerByte":              dimStore,

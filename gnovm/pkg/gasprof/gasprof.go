@@ -25,6 +25,7 @@ import (
 	"io"
 
 	"github.com/gnolang/gno/tm2/pkg/store"
+	stypes "github.com/gnolang/gno/tm2/pkg/store/types"
 )
 
 // Gas dimensions. Order matters: it defines the pprof value indices.
@@ -50,8 +51,12 @@ func dimensionOf(descriptor string) int {
 	case "memory allocation":
 		return dimAlloc
 	case "DepthReadFlat", "DepthSet", "DepthDelete",
-		"ReadFlat", "ReadPerByte", "WriteFlat", "Delete",
-		"IterNextFlat", "ValuePerByte",
+		stypes.GasReadCostFlatDesc, stypes.GasReadPerByteDesc,
+		stypes.GasWriteCostFlatDesc, stypes.GasWritePerByteDesc,
+		stypes.GasHasDesc, stypes.GasDeleteDesc,
+		stypes.GasIterNextCostFlatDesc, stypes.GasValuePerByteDesc,
+		// gnolang's GasAminoEncodeDesc/GasAminoDecodeDesc; gnolang imports
+		// this package, so its constants cannot be referenced here.
 		"AminoEncodePerByte", "AminoDecodePerByte",
 		// bytes the block keeps with the tx, priced at a store write's
 		// per-byte rate: a message's result (gno.land/pkg/sdk/vm/keeper.go)
