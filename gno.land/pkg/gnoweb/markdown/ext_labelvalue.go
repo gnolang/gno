@@ -10,10 +10,24 @@ import (
 )
 
 // lineIndexedReader finds a span's first line by binary search, where
-// goldmark's block reader steps back one line at a time from the last line.
+// goldmark's block reader steps back one line at a time from the last line,
+// and shows goldmark no line where a rejected link destination starts.
 type lineIndexedReader struct {
 	text.Reader
 	lines *text.Segments
+	// badDest is where a rejected inline link destination starts, or -1; see
+	// badDestinationStart.
+	badDest int
+}
+
+// PeekLine returns no line where a rejected destination starts, so goldmark's
+// destination scan fails there instead of reading to the line's end.
+func (r lineIndexedReader) PeekLine() ([]byte, text.Segment) {
+	line, seg := r.Reader.PeekLine()
+	if seg.Start == r.badDest {
+		return nil, seg
+	}
+	return line, seg
 }
 
 // Value returns what goldmark's blockReader.Value returns, padding included.
@@ -46,7 +60,8 @@ type lineIndexedParser struct {
 }
 
 func (p lineIndexedParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
-	return p.InlineParser.Parse(parent, lineIndexedReader{Reader: block, lines: parent.Lines()}, pc)
+	r := lineIndexedReader{Reader: block, lines: parent.Lines(), badDest: badDestinationStart(block)}
+	return p.InlineParser.Parse(parent, r, pc)
 }
 
 // CloseBlock forwards to the link parser, which turns unclosed brackets
@@ -57,7 +72,8 @@ func (p lineIndexedParser) CloseBlock(parent ast.Node, block text.Reader, pc par
 	}
 }
 
-// lineIndexedOption wraps goldmark's link parser, which reads labels through Value.
+// lineIndexedOption wraps goldmark's link parser, which reads labels through
+// Value and destinations through PeekLine.
 type lineIndexedOption struct{}
 
 func (lineIndexedOption) SetParserOption(c *parser.Config) {
@@ -70,7 +86,9 @@ func (lineIndexedOption) SetParserOption(c *parser.Config) {
 
 type labelValueExtension struct{}
 
-// ExtLabelValue stops a link label read from walking every line of its paragraph.
+// ExtLabelValue stops a link label read from walking every line of its
+// paragraph, and a rejected link destination from being read to the end of
+// its line.
 var ExtLabelValue = &labelValueExtension{}
 
 func (*labelValueExtension) Extend(m goldmark.Markdown) {

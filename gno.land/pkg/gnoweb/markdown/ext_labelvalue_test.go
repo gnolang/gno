@@ -45,6 +45,8 @@ func TestExtLabelValueRendersAsGoldmark(t *testing.T) {
 		"[a]\n[b] [c\n[a\n\n[a]: /u\n",
 		"![a]\n[a][]\n[x][a]\n[a](/v \"t\nu\")\n\n[a]: /u\n",
 		"- [a\n\tb]\n\n[a b]: /u\n",
+		"[a](<b\\<c>)\n[a](<b)c>)\n[a](<b>)\n",
+		nestedLink(32),
 	} {
 		want := render(src)
 		assert.Contains(t, want, "<a href=", "%q renders no link", src)
