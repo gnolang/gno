@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 
+	cstypes "github.com/gnolang/gno/tm2/pkg/bft/consensus/types"
 	bft "github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/events"
 	"github.com/gnolang/gno/tm2/pkg/sdk"
@@ -28,8 +30,12 @@ const UpgradeInfoVersion = 1
 // version the next block needs.
 //
 // The file states a fact about block HaltHeight: the node never deletes it, and
-// rewrites it at startup only if it is missing while the committed height is
-// still HaltHeight. A supervisor tracks which handoffs it has acted on itself.
+// rewrites it at startup if it is missing or stale while the committed height is
+// still HaltHeight. A supervisor tracks which handoffs it has acted on itself;
+// deleting the file does not mark it consumed, since the node may write it again.
+//
+// HaltMinVersion is copied from chain state as governance set it. A supervisor
+// that builds a path or selects a binary from it validates it first.
 type UpgradeInfo struct {
 	// Version is the format version, [UpgradeInfoVersion].
 	Version int `json:"version"`
@@ -43,7 +49,8 @@ type UpgradeInfo struct {
 }
 
 // ReadUpgradeInfo reads the post-halt handoff file at path. It returns an error
-// for a format version it does not know.
+// for a format version it does not know, and for a file without a chain ID or a
+// positive halt height.
 func ReadUpgradeInfo(path string) (UpgradeInfo, error) {
 	var info UpgradeInfo
 	bz, err := os.ReadFile(path)
@@ -55,6 +62,9 @@ func ReadUpgradeInfo(path string) (UpgradeInfo, error) {
 	}
 	if info.Version != UpgradeInfoVersion {
 		return info, fmt.Errorf("%s: unsupported format version %d", path, info.Version)
+	}
+	if info.ChainID == "" || info.HaltHeight <= 0 {
+		return info, fmt.Errorf("%s: missing chain_id or halt_height", path)
 	}
 	return info, nil
 }
@@ -124,19 +134,40 @@ type upgradeInfoWriter struct {
 	app    haltParamsReader
 	prmk   sdkparams.ParamsKeeperI
 	logger *slog.Logger
+
+	written atomic.Int64 // halt height of the last file this process wrote
 }
 
-// listen registers the writer on the node's event switch. EventNewBlock for a
-// block fires only once the block's app state and the node's state record are
-// on disk, at the tip and in block sync (where FlushPoint writes them first).
+// listen registers the writer on the node's event switch. Both events fire on
+// the goroutine that runs the blocks.
+//
+//   - EventNewBlock for a block fires only once the block's app state and the
+//     node's state record are on disk, at the tip and in block sync (where
+//     FlushPoint writes them first).
+//   - EventNewRound covers a handshake that replayed the halt height without
+//     events: the app replayed it with ExecCommitBlock, after the node's state
+//     record for it was on disk, and consensus then starts a round above it.
 func (w *upgradeInfoWriter) listen(evsw events.EventSwitch) {
 	evsw.AddListener("gnoland-upgrade-info", func(ev events.Event) {
-		nb, ok := ev.(bft.EventNewBlock)
-		if !ok || nb.Block == nil {
-			return
+		switch ev := ev.(type) {
+		case bft.EventNewBlock:
+			if ev.Block != nil {
+				w.onCommitted(ev.Block.Height, ev.Block.ChainID)
+			}
+		case cstypes.EventNewRound:
+			w.onNewRound()
 		}
-		w.onCommitted(nb.Block.Height, nb.Block.ChainID)
 	})
+}
+
+// onNewRound writes the handoff if the app sits at the armed halt height and
+// this process has not written it yet.
+func (w *upgradeInfoWriter) onNewRound() {
+	armed := int64(w.app.HaltHeight())
+	if armed <= 0 || w.written.Load() == armed || w.app.LastBlockHeight() != armed {
+		return
+	}
+	w.onCommitted(armed, w.app.LastBlockChainID())
 }
 
 // onCommitted writes the handoff when height is the governance halt height that
@@ -158,29 +189,35 @@ func (w *upgradeInfoWriter) onCommitted(height int64, chainID string) {
 	})
 }
 
-// recoverMissing rewrites the handoff at startup when the committed height is
-// the governance halt height and the file is missing: the node may have stopped
-// between committing the halt height and writing the file, or replayed across
-// it in the handshake, which fires no events.
-func (w *upgradeInfoWriter) recoverMissing() {
+// recoverAtStartup writes the handoff at startup when the committed app height
+// is the governance halt height and the file does not already describe this
+// halt: the node may have stopped between committing the halt height and
+// writing the file, and a file left from an earlier halt is replaced.
+func (w *upgradeInfoWriter) recoverAtStartup() {
 	chainID := w.app.LastBlockChainID()
 	haltHeight, minVersion := w.haltParams(chainID)
 	// Equality, not >=: halt params stay set after the upgrade.
 	if haltHeight <= 0 || w.app.LastBlockHeight() != haltHeight {
 		return
 	}
-	if _, err := os.Stat(w.path); !errors.Is(err, fs.ErrNotExist) {
-		if err != nil {
-			w.logger.Error("Cannot check the upgrade info file", "path", w.path, "err", err)
-		}
-		return
-	}
-	w.write(UpgradeInfo{
+	want := UpgradeInfo{
 		Version:        UpgradeInfoVersion,
 		ChainID:        chainID,
 		HaltHeight:     haltHeight,
 		HaltMinVersion: minVersion,
-	})
+	}
+	got, err := ReadUpgradeInfo(w.path)
+	switch {
+	case err == nil && got == want:
+		w.written.Store(haltHeight)
+		return
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		w.logger.Info("Replacing an unreadable upgrade info file", "path", w.path, "err", err)
+	case err == nil:
+		w.logger.Info("Replacing the upgrade info file of another halt",
+			"path", w.path, "halt_height", got.HaltHeight)
+	}
+	w.write(want)
 }
 
 func (w *upgradeInfoWriter) haltParams(chainID string) (haltHeight int64, minVersion string) {
@@ -195,10 +232,11 @@ func (w *upgradeInfoWriter) haltParams(chainID string) (haltHeight int64, minVer
 
 func (w *upgradeInfoWriter) write(info UpgradeInfo) {
 	if err := writeUpgradeInfo(w.path, info); err != nil {
-		w.logger.Error("Cannot write the upgrade info file",
+		w.logger.Error("Cannot write or sync the upgrade info file",
 			"path", w.path, "halt_height", info.HaltHeight, "err", err)
 		return
 	}
+	w.written.Store(info.HaltHeight)
 	w.logger.Info("Wrote the upgrade info file",
 		"path", w.path, "halt_height", info.HaltHeight, "halt_min_version", info.HaltMinVersion)
 }

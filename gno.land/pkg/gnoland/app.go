@@ -314,7 +314,7 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 			prmk:   prmk,
 			logger: cfg.Logger,
 		}
-		upgradeInfo.recoverMissing()
+		upgradeInfo.recoverAtStartup()
 	}
 
 	// Verify node startup constraints set by governance halt proposals.
