@@ -494,6 +494,7 @@ func buildInnerForeignMarkdown(imgValidator ImageValidatorFunc) goldmark.Markdow
 	if imgValidator != nil {
 		ExtImageValidator.Extend(m, imgValidator)
 	}
+	ExtLabelValue.Extend(m)
 	return m
 }
 

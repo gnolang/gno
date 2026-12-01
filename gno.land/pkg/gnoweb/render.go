@@ -153,6 +153,7 @@ func NewHTMLRenderer(logger *slog.Logger, cfg RenderConfig, client ClientAdapter
 		markdown.NewHighlighting(
 			markdown.WithFormatOptions(cfg.ChromaOptions...), // force using chroma config
 		),
+		md.ExtLabelValue,
 	))
 
 	// Doc-context renderer. ExtDocHeadingIDs consumes the Pandoc-style
@@ -166,6 +167,7 @@ func NewHTMLRenderer(logger *slog.Logger, cfg RenderConfig, client ClientAdapter
 			md.ExtCodeExpand(docFormatter, cfg.ChromaStyle),
 			md.ExtEmphasis, // bound emphasis-parsing cost (yuin/goldmark#555)
 			md.ExtDocLinks,
+			md.ExtLabelValue,
 			md.ExtDocHeadingIDs, // not parser.WithAttribute, whose attribute step is quadratic
 		),
 	}
