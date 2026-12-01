@@ -127,6 +127,98 @@ func hasGnoTagPrefix(src, prefix []byte) bool {
 	return c == '/' || c == '>' || util.IsSpace(c)
 }
 
+// hasHTMLTagPrefix reports whether line starts with one of prefixes ("<name"
+// or "</name"), case-insensitively, followed by a byte that ends a tag name
+// for golang.org/x/net/html. ParseHTMLTokens reads no other line as that tag,
+// so the check spares its tokenizer, and the 4 KiB buffer it allocates, on
+// every other line.
+func hasHTMLTagPrefix(line []byte, prefixes ...[]byte) bool {
+	for _, prefix := range prefixes {
+		n := len(prefix)
+		if len(line) > n && bytes.EqualFold(line[:n], prefix) {
+			if c := line[n]; c == '/' || c == '>' || isHTMLSpace(c) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isHTMLSpace reports the bytes golang.org/x/net/html skips as space inside a
+// tag: util.IsSpace plus form feed.
+func isHTMLSpace(c byte) bool {
+	return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f'
+}
+
+// skipHTMLSpace returns the index of the first byte of line from i on that is
+// not isHTMLSpace.
+func skipHTMLSpace(line []byte, i int) int {
+	for i < len(line) && isHTMLSpace(line[i]) {
+		i++
+	}
+	return i
+}
+
+// readHTMLAttr reads the attribute whose name starts at line[start] inside a
+// tag, as golang.org/x/net/html's readTagAttrKey and readTagAttrVal do. It
+// returns where the name and the value end, and the index after the
+// attribute, which is len(line) when the line ends inside it.
+func readHTMLAttr(line []byte, start int) (keyEnd, valEnd, next int) {
+	n, i := len(line), start
+	for i < n && (i == start || line[i] != '=') && line[i] != '/' && line[i] != '>' && !isHTMLSpace(line[i]) {
+		i++ // a leading `=` belongs to the name
+	}
+	keyEnd, valEnd = i, i
+	if i = skipHTMLSpace(line, i); i < n && line[i] == '/' {
+		return keyEnd, valEnd, i + 1
+	}
+	if i == n || line[i] != '=' {
+		return keyEnd, valEnd, i
+	}
+	if i = skipHTMLSpace(line, i+1); i == n {
+		return keyEnd, valEnd, n
+	}
+	if q := line[i]; q == '"' || q == '\'' {
+		end := bytes.IndexByte(line[i+1:], q)
+		if end < 0 {
+			return keyEnd, valEnd, n
+		}
+		valEnd = i + 1 + end
+		return keyEnd, valEnd, valEnd + 1
+	}
+	for i < n && line[i] != '>' && !isHTMLSpace(line[i]) {
+		i++
+	}
+	return keyEnd, i, i
+}
+
+// isUnclosedHTMLTag reports whether golang.org/x/net/html reads no token in
+// rest: it is empty, or one tag the line ends inside of, which the tokenizer
+// drops at the end of its input.
+func isUnclosedHTMLTag(rest []byte) bool {
+	if len(rest) == 0 {
+		return true
+	}
+	i := 1
+	if len(rest) > 1 && rest[1] == '/' {
+		i = 2
+	}
+	if len(rest) <= i || rest[0] != '<' || !isASCIILetter(rest[i]) {
+		return false
+	}
+	for i < len(rest) && rest[i] != '/' && rest[i] != '>' && !isHTMLSpace(rest[i]) {
+		i++ // the tag name
+	}
+	for i = skipHTMLSpace(rest, i); i < len(rest) && rest[i] != '>'; i = skipHTMLSpace(rest, i) {
+		_, _, i = readHTMLAttr(rest, i)
+	}
+	return i == len(rest)
+}
+
+func isASCIILetter(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
 func isGnoTagAttrNameEnd(c byte) bool {
 	return c == '/' || c == '>' || c == '=' || util.IsSpace(c)
 }

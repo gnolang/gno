@@ -818,10 +818,18 @@ func (e *FormExtension) Extend(m goldmark.Markdown) {
 // ExtForms is the public form extension instance
 var ExtForms = &FormExtension{}
 
+// formTagPrefixes are the tags a form line may open, close or hold. A line
+// starting with none of them becomes an invalid-tag error inside a form,
+// whatever the tokenizer reads in it.
+var formTagPrefixes = [][]byte{
+	[]byte("<" + formTagName), []byte("</" + formTagName),
+	[]byte("<" + formInputTag), []byte("<" + formTextareaTag), []byte("<" + formSelectTag),
+}
+
 // Helper function for parsing form tags
 func parseFormTag(line []byte) (html.Token, bool) {
 	line = bytes.TrimSpace(line)
-	if len(line) == 0 {
+	if !hasHTMLTagPrefix(line, formTagPrefixes...) {
 		return html.Token{}, false
 	}
 	toks, err := ParseHTMLTokens(bytes.NewReader(line))
