@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func lazyDeployAdv(t *testing.T, env testEnv, addr crypto.Address) {
+func lazyDeploy(t *testing.T, env testEnv, addr crypto.Address, pkgs []struct{ path, name, src string }) {
 	t.Helper()
-	for _, p := range advPkgs {
+	for _, p := range pkgs {
 		ctx := env.vmk.MakeGnoTransactionStore(env.ctx.WithGasMeter(store.NewGasMeter(DefaultQueryMaxGas)))
 		require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, p.path, lazyPkg(p.path, p.name, p.src))))
 		env.vmk.CommitGnoTransactionStore(ctx)
@@ -25,7 +25,7 @@ func lazyDeployAdv(t *testing.T, env testEnv, addr crypto.Address) {
 func TestLazyBlockNodesGasCacheWarm(t *testing.T) {
 	run := func(lazy bool) []string {
 		env, addr := advSetup(t)
-		lazyDeployAdv(t, env, addr)
+		lazyDeploy(t, env, addr, advPkgs)
 		advRestart(env, lazy)
 		var out []string
 		advTx(env, &out, "use", func(ctx sdk.Context) (string, error) {
@@ -48,7 +48,7 @@ func TestLazyBlockNodesGasCacheWarm(t *testing.T) {
 func TestLazyBlockNodesGasCacheWarmOutOfGas(t *testing.T) {
 	run := func(lazy bool) ([]string, string) {
 		env, addr := advSetup(t)
-		lazyDeployAdv(t, env, addr)
+		lazyDeploy(t, env, addr, advPkgs)
 		advRestart(env, lazy)
 		var out []string
 		advTxGas(env, 8_000_000, &out, "use", func(ctx sdk.Context) (string, error) {
@@ -67,7 +67,7 @@ func TestLazyBlockNodesGasCacheWarmOutOfGas(t *testing.T) {
 func TestLazyBlockNodesWarmThenDeploy(t *testing.T) {
 	run := func(lazy bool) []string {
 		env, addr := advSetup(t)
-		lazyDeployAdv(t, env, addr)
+		lazyDeploy(t, env, addr, advPkgs)
 		advRestart(env, lazy)
 		var out []string
 		call := func(pkg, fn string, args ...string) func(sdk.Context) (string, error) {
@@ -126,7 +126,7 @@ func TestLazyBlockNodesHistoricalQueryBeforeDeploy(t *testing.T) {
 		cms := env.ctx.MultiStore().(store.CommitMultiStore)
 		cms.SetStoreOptions(storetypes.StoreOptions{PruningOptions: storetypes.NewPruningOptions(100, 0)})
 		h0 := cms.Commit().Version
-		lazyDeployAdv(t, env, addr)
+		lazyDeploy(t, env, addr, advPkgs)
 		cms.Commit()
 		advRestart(env, lazy)
 		hist, release, err := cms.MultiImmutableCacheWrapWithVersion(h0)

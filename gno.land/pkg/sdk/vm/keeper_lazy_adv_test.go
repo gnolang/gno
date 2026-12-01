@@ -83,11 +83,7 @@ func TestLazyBlockNodesHistoricalQuery(t *testing.T) {
 		cms.SetStoreOptions(storetypes.StoreOptions{PruningOptions: storetypes.NewPruningOptions(100, 0)})
 		var out []string
 		advTx(env, &out, "deploy v1", func(ctx sdk.Context) (string, error) {
-			return "", env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, path, advPriv(path, "pp", `
-var n int
-func Get(cur realm) int { n++; return 1000 + n }
-func Peek() int { return 1000 + n }
-`)))
+			return "", env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, path, advPriv(path, "pp", lazyPPV1)))
 		})
 		v1 := cms.Commit().Version
 		advTx(env, &out, "deploy v2", func(ctx sdk.Context) (string, error) {
@@ -242,11 +238,7 @@ func init() { panic("no " + v.Join()) }
 	}
 	run := func(lazy bool, seq []string) ([]string, string) {
 		env, addr := advSetup(t)
-		for _, p := range advPkgs {
-			ctx := env.vmk.MakeGnoTransactionStore(env.ctx.WithGasMeter(store.NewGasMeter(DefaultQueryMaxGas)))
-			require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, p.path, lazyPkg(p.path, p.name, p.src))))
-			env.vmk.CommitGnoTransactionStore(ctx)
-		}
+		lazyDeploy(t, env, addr, advPkgs)
 		var pre []string
 		advTx(env, &pre, "pre", ops["push"].f(env, addr))
 		advTx(env, &pre, "pre", ops["use"].f(env, addr))
@@ -280,11 +272,7 @@ func init() { panic("no " + v.Join()) }
 // redeploys it; the query's rebuild must never reach the shared map.
 func TestLazyBlockNodesQueryVsRedeployRace(t *testing.T) {
 	const path = "gno.land/r/lz/pp"
-	v1 := `
-var n int
-func Get(cur realm) int { n++; return 1000 + n }
-func Peek() int { return 1000 + n }
-`
+	v1 := lazyPPV1
 	v2 := `
 var n int
 var m int
@@ -333,11 +321,7 @@ func Peek() int { return 2000 + n + m }
 
 func TestLazyBlockNodesConcurrentQueries(t *testing.T) {
 	env, addr := advSetup(t)
-	for _, p := range advPkgs {
-		ctx := env.vmk.MakeGnoTransactionStore(env.ctx.WithGasMeter(store.NewGasMeter(DefaultQueryMaxGas)))
-		require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, p.path, lazyPkg(p.path, p.name, p.src))))
-		env.vmk.CommitGnoTransactionStore(ctx)
-	}
+	lazyDeploy(t, env, addr, advPkgs)
 	cms := env.ctx.MultiStore().(store.CommitMultiStore)
 	cms.SetStoreOptions(storetypes.StoreOptions{PruningOptions: storetypes.NewPruningOptions(100, 0)})
 	latest := cms.Commit().Version
@@ -384,11 +368,7 @@ func TestLazyBlockNodesConcurrentQueries(t *testing.T) {
 func TestLazyBlockNodesTxWaitsOnQueryRebuild(t *testing.T) {
 	run := func(lazy bool) []string {
 		env, addr := advSetup(t)
-		for _, p := range advPkgs {
-			ctx := env.vmk.MakeGnoTransactionStore(env.ctx.WithGasMeter(store.NewGasMeter(DefaultQueryMaxGas)))
-			require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, p.path, lazyPkg(p.path, p.name, p.src))))
-			env.vmk.CommitGnoTransactionStore(ctx)
-		}
+		lazyDeploy(t, env, addr, advPkgs)
 		advRestart(env, lazy)
 		var out []string
 		push := func() {

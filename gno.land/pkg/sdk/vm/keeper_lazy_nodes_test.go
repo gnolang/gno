@@ -3,10 +3,8 @@ package vm
 import (
 	"crypto/sha256"
 	"fmt"
-	"sort"
 	"testing"
 
-	"github.com/gnolang/gno/gno.land/pkg/gnoland/ugnot"
 	"github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/sdk"
@@ -20,7 +18,6 @@ func lazyPkg(path, name, src string) []*std.MemFile {
 		{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(path)},
 		{Name: "src.gno", Body: "package " + name + "\n\n" + src},
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 	return files
 }
 
@@ -101,17 +98,8 @@ func lazyStateHash(env testEnv) string {
 // that rebuilt them all at start computes: same gas, results and state.
 func TestLazyBlockNodesMatchEager(t *testing.T) {
 	run := func(lazy bool) ([]string, string) {
-		env := setupTestEnv()
-		addr := crypto.AddressFromPreimage([]byte("lazy"))
-		ctx := env.vmk.MakeGnoTransactionStore(env.ctx.WithGasMeter(store.NewGasMeter(DefaultQueryMaxGas)))
-		env.acck.SetAccount(ctx, env.acck.NewAccountWithAddress(ctx, addr))
-		env.bankk.SetCoins(ctx, addr, std.MustParseCoins(ugnot.ValueString(100_000_000_000)))
-		env.vmk.CommitGnoTransactionStore(ctx)
-		for _, p := range lazyPkgs {
-			ctx := env.vmk.MakeGnoTransactionStore(env.ctx.WithGasMeter(store.NewGasMeter(DefaultQueryMaxGas)))
-			require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, p.path, lazyPkg(p.path, p.name, p.src))))
-			env.vmk.CommitGnoTransactionStore(ctx)
-		}
+		env, addr := advSetup(t)
+		lazyDeploy(t, env, addr, lazyPkgs)
 		advRestart(env, lazy)
 		return lazyOps(t, env), lazyStateHash(env)
 	}

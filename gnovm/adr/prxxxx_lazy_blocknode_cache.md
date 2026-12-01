@@ -1,216 +1,100 @@
 # ADR: Lazy block-node rebuild with a node-local persisted AST cache
 
-Status: draft — for discussion, no implementation yet.
+Status: phase 1 proof of concept behind `VMKeeper.LazyBlockNodes` (off by
+default); phases 2–3 are proposals.
 
 ## Context
 
-GnoVM state has four kinds of code/data artifacts with different persistence
-strategies:
+Block nodes (the preprocessed AST) are derived and never persisted:
+`SetBlockNode` only fills the in-memory `cacheNodes`. So every start runs
+`PreprocessAllFilesAndSaveBlockNodes` over **every** stored package (a TODO
+the keeper calls temporary). Two costs grow with total deployed code, without bound:
 
-| Artifact | Backend key | Persisted? | Written |
-|----------|-------------|------------|---------|
-| Source (`MemPackage`) | `pkg:` / `pkgidx:` | yes | addpkg |
-| Objects (runtime state) | `oid:` | yes | realm finalization, every tx |
-| Declared types | `tid:` | yes | addpkg |
-| Block nodes (preprocessed AST) | `node:` (read path only) | **no** | — |
-
-Block nodes (`PackageNode`/`FileNode`) are derived data: `SetBlockNode`
-(store.go) only fills the in-memory `cacheNodes`; the backend write is a
-commented-out TODO ("implement copyValueWithRefs() for Nodes"), and the
-`node:` read path in `GetBlockNodeSafe` is dead because nothing writes those
-keys. Instead, at every node start the vm keeper runs
-`PreprocessAllFilesAndSaveBlockNodes` (machine.go): iterate **all** stored
-MemPackages, re-parse, re-predefine, re-preprocess, refill the cache. The
-keeper marks this as temporary: "for now, all mem packages must be re-run
-after reboot. TODO remove this, and generally solve for in-mem garbage
-collection and memory management across many objects/types/nodes/packages."
-
-Two costs grow with total deployed code, without bound:
-
-1. **Boot latency** — O(all packages) parse+preprocess at every restart
-   (validator downtime on upgrades and crash recovery).
-2. **Resident memory** — `cacheNodes` must hold every package's full AST in
-   RAM forever, because the only way to rematerialize a single node is to
-   re-preprocess its whole package. Nothing is evictable, so AST memory is
-   O(all deployed code) instead of O(working set).
-
-A third, smaller concern follows from any lazy scheme: rebuilding a cold
-package during block execution is an unmetered CPU spike (see Liveness
-below).
+1. **Boot latency**: O(all packages) work on every restart.
+2. **Resident memory**: every package's AST stays in RAM forever, since the
+   only way to rebuild one node is to re-preprocess its package.
 
 ## Decision
 
-Remove the boot-time full pass. Block nodes become **lazily rebuilt from
-source on first touch, backed by a node-local persisted AST cache**:
+Drop the boot-time pass; rebuild a package's nodes **from source on first
+lookup**, later backed by a node-local persisted cache.
 
-1. **Lazy rebuild (correctness backbone).** On a `cacheNodes` miss, re-parse
-   and re-preprocess the single missing package from its stored MemPackage —
-   the same derivation boot does today, moved to first use. This path is the
-   permanent fallback: the node must behave correctly with the cache absent,
-   corrupt, or deleted.
-2. **Node-local persisted cache (performance layer).** Preprocessed nodes are
-   serialized (`copyNodeWithRefs`/`fillNode`, the store.go TODO) into a local,
-   **non-consensus** store. Entry key: `(AST-format version, pkgPath,
-   MemPackage content hash)`. Write-through at the two points where
-   preprocessing naturally happens, always after commit, always async:
-   - **addpkg**: DeliverTx records "packages preprocessed this block";
-     Commit success flushes them to the cache. Never write mid-tx — a
-     rolled-back addpkg must not leave a cache entry for a package that does
-     not exist on chain.
-   - **lazy rebuild**: read-through fill; each package's rebuild cost is paid
-     at most once per cache lifetime.
-   - optional **background prewarm** after boot/upgrade for hot packages.
-3. **Bounded RAM.** `cacheNodes` becomes an LRU bounded by estimated bytes;
-   eviction is safe because the reload path (cache hit or source rebuild)
-   always exists. The bound is a target, not a hard cap: packages an
-   in-flight tx has touched stay pinned until it ends, so one tx may overshoot.
+1. **Lazy rebuild (correctness backbone).** On a `cacheNodes` miss,
+   preprocess just that package from its stored source: the boot derivation
+   moved to first use. It stays the permanent fallback.
+2. **Node-local cache (performance).** Serialize nodes into a local,
+   **non-consensus** store keyed by `(AST format version, pkgPath, source
+   content hash)`, written after commit: addpkg results on Commit (never
+   mid-tx), lazy rebuilds read-through, optional prewarm.
+3. **Bounded RAM.** `cacheNodes` becomes a byte-bounded LRU; eviction is
+   safe because a reload path always exists. Nodes an in-flight tx touched
+   stay pinned, so the bound is a target.
 
-The cache is regenerable and deletable at any time; deleting it degrades the
-node to pure lazy rebuild, never to incorrect behavior. Source (`pkg:`)
-remains the only canonical representation of code.
+Deleting the cache only slows the node; source (`pkg:`) stays canonical.
 
-### Consensus invariant: AST acquisition is invisible
+### Consensus invariant: how a node got its AST is invisible
 
-Whether a node's AST came from fresh addpkg preprocessing, lazy rebuild, or
-cache deserialization must be undetectable in consensus. Concretely:
+- **No gas, no allocator cap.** A rebuild charges nothing and never counts
+  against the tx's allocation limit, or a cold node would fail a tx a warm
+  node runs. Deploy-time preprocessing keeps charging the deployer.
+- **Source from the last committed height**, never the caller's view: an
+  uncharged read through a tx's cache would make its later reads free (a gas
+  split). A package missing from the shared map is unchanged since boot, so
+  that committed source is exactly what eager boot would have used.
+- **Private until commit.** Rebuilt nodes land in the caller's overlay and
+  reach the shared `cacheNodes` only when a delivered tx commits; queries
+  and failed txs never share them. Any sharing (singleflight, the cache)
+  must key on content hash, since a query may read an old height.
 
-- **Zero gas.** Lazy rebuild reads the MemPackage through
-  `baseStore.Get(gctx, ...)`, which charges ReadCostFlat + per-byte to the
-  *current tx's* meter. A cold node would charge a tx more than a warm node —
-  a consensus split. The rebuild path must run with a detached/nil
-  `GasContext` for all its store reads. (Deploy-time preprocessing at addpkg
-  keeps charging the deployer, as today; only *re*-derivation is free.)
-- **Zero allocator charge.** Rebuild allocations must not count against the
-  tx's `maxAllocTx` allocator, or a cold node aborts a tx a warm node
-  executes. Rebuild uses a node-level unmetered allocator.
-- **Identical results.** Enforced by the differential gate below, not by
-  care.
+### Serialization risks (phase 2)
 
-### Correctness of the serialization layer
+Type pointers inside nodes (`constTypeExpr.Type`, attributes) must re-link
+to the canonical `GetType(tid)` instances; parent-block pointers and
+recursive types collapse to `Location`/TypeID refs; static state
+(`StaticBlock` values, folded `ConstExpr`s, `ATTR_TYPEOF_VALUE`) must
+round-trip exactly. Any decode failure or hash mismatch is a miss.
 
-Lazy rebuild inherits its correctness from the existing boot path. The new
-risk is concentrated in node serialization:
+### Verification
 
-- **Type identity re-linking**: `constTypeExpr.Type` and attribute-held types
-  embed `*DeclaredType` pointers that must resolve to the same canonical
-  instances `GetType(tid)` returns — serialize as `RefType`, re-link on load
-  (the node analog of `fillTypesOfValue`).
-- **Cycles**: parent-block pointers, recursive types — collapse to
-  `Location`/TypeID refs, restore on load.
-- **Post-preprocess static state**: `StaticBlock` values, const-folded
-  `ConstExpr`s, `ATTR_TYPEOF_VALUE` and friends must round-trip exactly;
-  anything silently dropped changes execution.
+- Eager vs lazy differential tests (in this PR): same gas, errors, results
+  and state hash per tx, across restarts, redeploys, failed txs, old-height
+  queries, height 0, concurrent queries, and out-of-gas boundaries.
+- Phase 2 adds a round-trip gate (source vs deserialized, every stdlib,
+  example and fixture) and a cold-cache vs warm-cache app-hash gate.
+- Telemetry first: boot time per phase, cache counters, `cacheNodes` bytes.
 
-### Verification gates (CI)
+### Liveness (not consensus)
 
-- **Differential round-trip**: for every package in stdlibs, examples, and
-  test fixtures: preprocess-from-source vs cache-round-trip, compare deep
-  structure (or re-serialized bytes).
-- **Cold ≡ warm**: run the same tx sequence on a cold-cache node and a
-  warm-cache node; assert identical gas per tx and identical app hash per
-  block. This is the regression gate for the consensus invariant.
-- Full filetest/txtar suites in three modes — eager boot (today's behavior,
-  kept behind a flag), lazy-cold, lazy-warm — with identical outputs.
-- Restart txtars covering: genesis → restart (cache warm), cache deleted →
-  restart (pure lazy), corrupted cache entry → rebuild fallback.
-
-### Robustness
-
-- **Never trust the cache**: any decode failure, format-version mismatch, or
-  content-hash mismatch is a miss — delete the entry, rebuild from source.
-- **Gas and concurrency**: a rebuild reads source from the last committed
-  height, never the caller's view (an uncharged read would warm the tx's
-  cache and make its later reads free: a gas split). Nodes land in the
-  caller's overlay and reach the shared `cacheNodes` only when a delivered
-  tx commits. Any sharing (singleflight, the cache) must key on content hash.
-- **Liveness (not consensus)**: first-touch CPU spikes are gameable by txs
-  touching many large cold packages. Mitigations: the cache itself,
-  background prewarm, metrics. Gas does not bound this: one cheap call
-  rebuilds a whole package and its imports, so the cost of a first touch
-  is unpriced.
-- **Escape hatch**: the eager-boot path stays behind a config flag for at
-  least one release; "rm the cache dir" must always be a safe operation.
-- **Disk GC**: prune entries from stale format versions so upgrades don't
-  leak disk.
-- **Non-chain consumers**: `gno test`, txtar runners default to cache-off;
-  gnodev may opt in (content-hash keying makes hot-reload safe
-  automatically).
-
-### Observability (required, phase 0)
-
-Via the existing tm2 telemetry package:
-
-- Boot: time-to-ready plus per-phase breakdown (cache open, stdlib warmup,
-  stdlib typecheck).
-- Cache: hit / miss / rebuild / eviction / decode-failure counters; rebuild
-  duration histogram; first-touch tx latency.
-- Memory: `cacheNodes` resident-bytes gauge and entry count; cache disk size.
-- A measured **baseline before any work** (current boot time and AST memory
-  on a mainnet-like package count) so each phase's win is provable.
+One cheap call can rebuild a large cold package and its imports: an
+unpriced CPU spike that gas cannot bound without breaking the invariant.
+The cache and prewarm amortize it; eager boot stays the default until
+measured.
 
 ## Phasing
 
-Each phase is independently shippable:
+- **0, baseline and telemetry** (if stdlib type checking dominates boot,
+  the plan changes).
+- **1, lazy rebuild** behind a flag (this PoC); delivers the boot-time win.
+- **2, persisted cache**: the node serializer, most of the risk.
+- **3, bounded memory**: LRU eviction, prewarm, dashboards.
 
-- **Phase 0 — baseline + telemetry.** Also de-risks scoping: if boot is
-  dominated by the stdlib *typecheck* loop rather than preprocessing, the
-  plan changes.
-- **Phase 1 — lazy rebuild.** Remove the boot full pass behind a flag;
-  detached-gas/detached-allocator rebuild path; singleflight; cold≡warm CI
-  gate. No serialization yet — this alone delivers the boot-speed win.
-- **Phase 2 — persisted cache.** The `copyNodeWithRefs`/`fillNode` layer,
-  write-through at addpkg-commit and rebuild, differential round-trip tests.
-  Highest-risk item; gets its own design review.
-- **Phase 3 — bounded memory.** LRU eviction, background prewarm, dashboards.
-
-Phase 2 is roughly 80% of the engineering risk (the node serializer) for
-gains that only matter at scale (first-touch latency, memory eviction);
-Phase 1 is cheap and stands alone. Build 1, measure against the phase-0
-baseline, and let the numbers justify 2 and 3.
+Phase 1 stands alone; measurements must justify 2 and 3.
 
 ## Alternatives considered
 
-- **Persist block nodes as chain state** (the original `node:` design implied
-  by the commented-out `SetBlockNode` write): rejected. It stores code twice
-  (preprocessed ASTs are much larger than source, in every node and every
-  state snapshot, forever, for fully derivable data); and if node loads/writes
-  are gas-metered, the amino size of the AST becomes consensus-critical — any
-  change to preprocessing output or node layout changes gas across the
-  network, requiring coordinated migrations for internal representation
-  changes. Types earn their `tid:` records because value decoding must
-  resolve TypeIDs with no interpreter running; block nodes have no analogous
-  requirement — they are only loaded by location, and the location's source
-  is in the store.
-- **Keep eager boot, only add eviction**: eviction without a reload path is
-  unsound, and the reload path *is* the lazy rebuild — so this is a strict
-  subset of the decision that still pays O(all packages) at every boot.
-- **Lazy rebuild only, never persist (stop after phase 1)**: viable, and the
-  plan is deliberately structured so this is a legitimate stopping point if
-  phase-0/1 numbers show first-touch spikes and memory pressure don't bite at
-  realistic scale. The persisted cache is justified only by measurement.
-- **Prewarm-everything in background at boot (no laziness)**: hides the
-  latency but keeps O(all packages) CPU per restart and unbounded memory;
-  doesn't address resident memory at all.
-
-- **Chain-wide cap on total deployed code**: rejected. No principled value
-  exists (too small ends growth, too large protects nothing) and it is a
-  consensus change; stored code is priced by gas and storage deposit
-  instead. This ADR bounds resident memory by the working set, not the total
-  stored on chain.
+- **Persist nodes as chain state** (the original `node:` design): stores
+  code twice, in every snapshot, for derivable data, and makes AST size and
+  layout consensus-critical. Types need `tid:` records to decode values;
+  nodes have no such need.
+- **Eager boot plus eviction, or prewarm everything**: both still pay
+  O(all packages) per boot; eviction also needs the lazy reload path anyway.
+- **Chain-wide cap on total deployed code**: rejected; no principled value
+  exists and it is a consensus change. Code is priced by gas and storage
+  deposit; this ADR bounds memory by the working set instead.
 
 ## Consequences
 
-- Node boot becomes O(1) in deployed-code size (plus optional bounded stdlib
-  warmup); AST resident memory becomes O(working set) with a configurable
-  bound.
-- A new node-local artifact (the AST cache) exists outside consensus state:
-  operators can delete it freely; it never appears in state sync or
-  snapshots; disk cost is roughly the code footprint again, prunable.
-- The first tx to touch a cold, uncached package pays a latency (not gas)
-  spike; bounded by addpkg-time limits and amortized by write-through and
-  prewarm.
-- New invariants that must hold permanently: rebuild path charges no gas and
-  no tx allocation; cache never influences execution results. Both are
-  CI-gated (cold≡warm gate, differential round-trip gate).
-- The eager-boot flag and the pure-lazy degradation path must be maintained
-  until the cache has soaked in production.
+- Boot no longer scales with deployed code; AST memory follows the working
+  set (phase 3). The first tx touching a cold package pays latency, not gas.
+- The cache is a node-local artifact: never in state sync, safe to delete.
+- New tm2 API: `BaseApp.LatestCommittedMultiStore`.
