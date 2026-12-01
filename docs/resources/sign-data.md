@@ -82,7 +82,7 @@ it as a string:
 
 `https://gno.land`, `http://localhost:8888` and `http://[::1]:26657` are
 origins; `https://gno.land/`, `https://Gno.land` and `https://gno.land:443` are
-not, nor is `https://0x7f000001`, and they are refused rather than rewritten.
+not, and are refused rather than rewritten.
 
 **A wallet takes the origin from the requester, never from the request.** For a
 web page that is the page's origin as the browser reports it. A requester that
