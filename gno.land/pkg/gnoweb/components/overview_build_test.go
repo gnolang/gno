@@ -2,8 +2,10 @@ package components
 
 import (
 	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
@@ -452,6 +454,85 @@ func TestBuildOverview_BoundsSymbols(t *testing.T) {
 
 	require.Len(t, data.Funcs, maxOverviewSymbols)
 	require.True(t, data.SymbolsTruncated)
+}
+
+// slowRenderer stands in for a symbol the renderer takes a whole per-call
+// budget on.
+type slowRenderer struct {
+	noopRenderer
+	calls int
+}
+
+func (r *slowRenderer) tick() {
+	r.calls++
+	time.Sleep(overviewRenderBudget / 4)
+}
+
+func (r *slowRenderer) RenderSource(w io.Writer, name string, src []byte) error {
+	r.tick()
+	return r.noopRenderer.RenderSource(w, name, src)
+}
+
+func (r *slowRenderer) RenderDocumentation(w io.Writer, src []byte) error {
+	r.tick()
+	return r.noopRenderer.RenderDocumentation(w, src)
+}
+
+func TestBuildOverview_RenderBudgetCoversThePage(t *testing.T) {
+	t.Parallel()
+	u, err := weburl.Parse("/r/demo/foo")
+	require.NoError(t, err)
+
+	const n = 20
+	jdocs := map[string]*doc.JSONDocumentation{
+		"func signatures": {}, "func docs": {}, "types": {}, "values": {},
+	}
+	for range n {
+		jdocs["func signatures"].Funcs = append(jdocs["func signatures"].Funcs, &doc.JSONFunc{Name: "Hello", Signature: "func Hello()"})
+		jdocs["func docs"].Funcs = append(jdocs["func docs"].Funcs, &doc.JSONFunc{Name: "Hello", Doc: "Hello greets."})
+		jdocs["types"].Types = append(jdocs["types"].Types, &doc.JSONType{Name: "T", Type: "int"})
+		jdocs["values"].Values = append(jdocs["values"].Values, &doc.JSONValueDecl{Signature: "var X int", Values: []*doc.JSONValue{{Name: "X"}}})
+	}
+
+	for name, jdoc := range jdocs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := &slowRenderer{}
+			start := time.Now()
+			data := BuildOverview(OverviewInput{
+				URL:         u,
+				DocRenderer: r,
+				Domain:      "gno.land",
+				Doc:         jdoc,
+			})
+			// The template renders each symbol as it writes it.
+			require.NoError(t, OverviewView(data).Render(io.Discard))
+
+			require.Less(t, time.Since(start), 2*overviewRenderBudget)
+			require.Less(t, r.calls, n, "symbols past the budget must not reach the renderer")
+		})
+	}
+}
+
+// deadlineRenderer records the deadline RenderSourceBefore receives.
+type deadlineRenderer struct {
+	noopRenderer
+	got time.Time
+}
+
+func (r *deadlineRenderer) RenderSourceBefore(w io.Writer, name string, src []byte, deadline time.Time) error {
+	r.got = deadline
+	return r.noopRenderer.RenderSource(w, name, src)
+}
+
+// The call running when the page's budget passes stops with it, rather than
+// lexing for the renderer's own limit.
+func TestBudgetedRenderer_HandsItsDeadlineToRenderSource(t *testing.T) {
+	t.Parallel()
+	r := &deadlineRenderer{}
+	deadline := time.Now().Add(time.Hour)
+	require.NoError(t, budgetedRenderer{r, deadline}.RenderSource(io.Discard, "sig.gno", []byte("func F()")))
+	require.Equal(t, deadline, r.got)
 }
 
 // Methods count against the cap across types, the first types keeping theirs.

@@ -209,12 +209,14 @@ func TestRenderRealm_ContainerDepthCapped(t *testing.T) {
 		{
 			"blockquote inside a foreign block",
 			"<gno-foreign>\n" + strings.Repeat(">", deep) + " a\n</gno-foreign>\n",
-			[]string{"<blockquote>"}, []string{`class="gno-foreign"`, strings.Repeat("&gt;", extra) + " a"},
+			[]string{"<blockquote>"},
+			[]string{`class="gno-foreign"`, strings.Repeat("&gt;", extra) + " a"},
 		},
 		{
 			"footnote definition inside a foreign block",
 			"<gno-foreign>\n" + refs.String() + "\n\n" + defs.String() + "a\n</gno-foreign>\n",
-			[]string{`<li id="fn:`}, []string{`class="gno-foreign"`},
+			[]string{`<li id="fn:`},
+			[]string{`class="gno-foreign"`},
 		},
 	}
 	r := newTestRenderer()
@@ -367,11 +369,12 @@ func TestRenderRealm_TocSharesOutputCap(t *testing.T) {
 	assert.Empty(t, meta.Description, "the page's description comes from a document it shows as plain text")
 }
 
-// 40,000 code blocks are 440 KB of doc comment and about 11 MB of HTML, since
-// each block renders inside its own disclosure.
+// One code block of 60,000 empty lines is 60 KB of doc comment and more HTML
+// than the cap, since chroma writes a numbered span per line. A block the
+// highlight budget cuts short still formats its rest that way.
 func TestRenderDocumentation_OverOutputCapServesPlainText(t *testing.T) {
 	r := newTestRenderer()
-	src := []byte(strings.Repeat("```\nx\n```\n\n", 40000))
+	src := []byte("```\n" + strings.Repeat("\n", 60_000) + "```\n")
 	require.Less(t, len(src), maxMarkdownRenderBytes)
 
 	var buf bytes.Buffer
@@ -528,6 +531,34 @@ func TestRenderDocumentation_OverSizeCapServesEscapedPlainText(t *testing.T) {
 	assert.Contains(t, out, "&lt;script&gt;", "content is shown as escaped plain text")
 	assert.Contains(t, out, "gno-alert-warning", "the notice reuses the markdown warning-alert styling")
 	assert.Contains(t, out, "too large to render", "a notice explains why the page is unstyled")
+}
+
+func TestRenderSource_OverSizeCapServesEscapedPlainText(t *testing.T) {
+	r := newTestRenderer()
+	src := []byte(strings.Repeat("# Heading <script>\n\n", (maxMarkdownRenderBytes/20)+100))
+	require.Greater(t, len(src), maxMarkdownRenderBytes)
+
+	var buf bytes.Buffer
+	require.NoError(t, r.RenderSource(&buf, "big.gno", src))
+	out := buf.String()
+	assert.NotContains(t, out, "<script>", "raw content must be escaped")
+	assert.Contains(t, out, "&lt;script&gt;", "content is shown as escaped plain text")
+	assert.Contains(t, out, "gno-alert-warning", "the notice reuses the markdown warning-alert styling")
+	assert.Contains(t, out, "too large to render", "chroma must not run on oversize input")
+}
+
+func TestRenderSource_SlowLexerServesEscapedPlainText(t *testing.T) {
+	r := newTestRenderer()
+	// Under the size cap, but a deployable .gno file: the go lexer hands this
+	// raw string's body to a template sub-lexer quadratic on `{{/*`, tens of
+	// seconds at 64 KiB.
+	src := []byte("package p\n\nvar x = `<script>" + strings.Repeat("{{/*a}}", (64<<10)/7) + "`\n")
+	require.Less(t, len(src), maxMarkdownRenderBytes)
+
+	out := renderTimed(t, 10*maxSourceHighlightDuration, func(w io.Writer) error { return r.RenderSource(w, "slow.gno", src) })
+	assert.NotContains(t, out, "<script>", "raw content must be escaped")
+	assert.Contains(t, out, "&lt;script&gt;", "content is shown as escaped plain text")
+	assert.Contains(t, out, "too slow to highlight", "a slow lexer falls back to plain text")
 }
 
 // TestRenderer_LinkRefDefsLinear renders a paragraph of link reference
@@ -717,23 +748,142 @@ func TestRenderer_RenderSource_Gno(t *testing.T) {
 	assert.Contains(t, w.String(), "chroma-") // chroma CSS classes
 }
 
-func TestRenderer_RenderSource_Markdown(t *testing.T) {
-	r := newTestRenderer()
+// A caller's deadline earlier than maxSourceHighlightDuration stops chroma,
+// so the overview's budget also ends the signature lexed when it passes.
+func TestRenderSourceBefore_StopsAtTheCallersDeadline(t *testing.T) {
+	t.Parallel()
+	p := newDocPage(newTestRenderer(), "", 0)
+	src := []byte("package main\nfunc main() {}\n")
+
+	var buf bytes.Buffer
+	require.NoError(t, p.RenderSourceBefore(&buf, "foo.gno", src, time.Now().Add(-time.Second)))
+	assert.Contains(t, buf.String(), "too slow to highlight")
+	assert.NotContains(t, buf.String(), "chroma-")
+
+	buf.Reset()
+	require.NoError(t, p.RenderSourceBefore(&buf, "foo.gno", src, time.Now().Add(time.Hour)))
+	assert.Contains(t, buf.String(), "chroma-", "a later deadline leaves maxSourceHighlightDuration")
+}
+
+// renderTimed runs render and requires it to finish within limit.
+func renderTimed(t *testing.T, limit time.Duration, render func(io.Writer) error) string {
+	t.Helper()
 	w := &bytes.Buffer{}
-	src := []byte("# Title\nSome Text\n")
-	err := r.RenderSource(w, "foo.md", src)
-	require.NoError(t, err)
-	assert.Contains(t, w.String(), "chroma-")
-	assert.Contains(t, w.String(), "Some Text")
+	start := time.Now()
+	require.NoError(t, render(w))
+	require.Less(t, time.Since(start), limit)
+	return w.String()
+}
+
+func renderSourceTimed(t *testing.T, name, src string) string {
+	t.Helper()
+	out := renderTimed(t, 2*time.Second, func(w io.Writer) error { return newTestRenderer().RenderSource(w, name, []byte(src)) })
+	// The time budget would also cut a slow lexer short, so check none ran.
+	require.NotContains(t, out, "too slow to highlight", "%s must not reach a slow lexer", name)
+	return out
 }
 
 func TestRenderer_RenderSource_Mod(t *testing.T) {
-	r := newTestRenderer()
-	w := &bytes.Buffer{}
-	src := []byte("module foo\n")
-	err := r.RenderSource(w, "foo.mod", src)
-	require.NoError(t, err)
-	assert.Contains(t, w.String(), "chroma-")
+	// A module file line a regexp lexer would rescan at every slash.
+	assert.Contains(t, renderSourceTimed(t, "gno.mod", "a"+strings.Repeat("/a", 10_000)+"!"), "a/a/a")
+}
+
+func TestRenderer_RenderSource_MarkdownFenceIsPlain(t *testing.T) {
+	out := renderSourceTimed(t, "notes.md", "```apacheconf\n"+strings.Repeat("<", 20_000)+"\n```\n")
+	assert.Contains(t, out, "&lt;&lt;&lt;")
+}
+
+func renderRealmFences(t *testing.T, src string) string {
+	t.Helper()
+	return renderTimed(t, 2*time.Second, func(w io.Writer) error {
+		_, err := newTestRenderer().RenderRealm(w, &weburl.GnoURL{Path: "/r/test"}, []byte(src), RealmRenderContext{})
+		return err
+	})
+}
+
+// slowFenceBodies are shapes a highlighted lexer takes seconds on unbounded.
+var slowFenceBodies = map[string]string{
+	"go": strings.Repeat("/*a", 7_000),
+	// Each quote stops at chroma's per-match timeout.
+	"toml": strings.Repeat(`"`+strings.Repeat(`\`, 41), 8),
+}
+
+func TestRenderer_RenderRealm_SlowFencesStayBounded(t *testing.T) {
+	cases := map[string]string{
+		"apacheconf": "```apacheconf\n" + strings.Repeat("<", 20_000) + "\n```\n",
+		"empty":      strings.Repeat("```go\n```\n", 80_000),
+		// chroma would walk every hl_lines range on every line; ExtHighlight
+		// ignores the attributes after a tag.
+		"hl_lines": "```text {hl_lines=[" + strings.Repeat("1,", 100_000) + "1]}\n" + strings.Repeat("\n", 60_000) + "```\n",
+	}
+	for tag, body := range slowFenceBodies {
+		cases[tag] = "```" + tag + "\n" + body + "\n```\n"
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) { renderRealmFences(t, src) })
+	}
+}
+
+// A `~~~go` line in a doc comment reaches the doc renderer as a fence, its
+// tab-indented lines as the body.
+func TestRenderer_RenderDocumentation_SlowFencesStayBounded(t *testing.T) {
+	for tag, body := range slowFenceBodies {
+		t.Run(tag, func(t *testing.T) {
+			renderTimed(t, 2*time.Second, func(w io.Writer) error {
+				return newTestRenderer().RenderDocumentation(w, []byte("~~~"+tag+"\n\n\t"+body+"\n"))
+			})
+		})
+	}
+}
+
+func TestRenderer_GoFenceIsHighlighted(t *testing.T) {
+	out := renderRealmFences(t, "```go\nfunc F() {}\n```\n")
+	assert.Contains(t, out, `<span class="chroma-kd">func</span>`)
+
+	var doc bytes.Buffer
+	require.NoError(t, newTestRenderer().RenderDocumentation(&doc, []byte("~~~go\nfunc F() {}\n~~~\n")))
+	assert.Contains(t, doc.String(), `<span class="chroma-kd">func</span>`)
+}
+
+func TestRenderer_RenderRealm_FenceOutsideAllowlistIsPlain(t *testing.T) {
+	out := renderRealmFences(t, "```apacheconf\n<Directory>\n```\n")
+	assert.Contains(t, out, "<pre><code class=\"language-apacheconf\">&lt;Directory&gt;\n</code></pre>")
+	assert.NotContains(t, out, "chroma-")
+}
+
+func TestRenderer_RenderDocumentation_FenceOutsideAllowlistIsPlain(t *testing.T) {
+	var out bytes.Buffer
+	require.NoError(t, newTestRenderer().RenderDocumentation(&out, []byte("~~~rust\nfn main() {}\n~~~\n")))
+	// chroma-cl wraps one code line: the whole line in one span means the
+	// plain lexer ran, not rust's.
+	assert.Contains(t, out.String(), `<span class="chroma-cl">fn main() {}`)
+}
+
+// spendingFence is a toml fence whose first token outlasts the page budget,
+// its tail a <script> the unlexed rest must still escape.
+var spendingFence = "```toml\n" + slowFenceBodies["toml"] + "<script>\n```\n"
+
+const goFence = "```go\nx := 1\n```\n"
+
+func TestRenderer_RenderRealm_FencesPastBudgetArePlain(t *testing.T) {
+	out := renderRealmFences(t, spendingFence+"\n"+goFence)
+	// The first token, a quote, takes one match timeout, longer than the
+	// budget, so the rest of the fence is unlexed text.
+	assert.Contains(t, out, `<span class="chroma-err">&#34;</span>\`)
+	assert.Equal(t, strings.Count(slowFenceBodies["toml"], `\`), strings.Count(out, `\`), "every byte of the toml body is written once, the rest past the deadline included")
+	assert.Contains(t, out, "&lt;script&gt;")
+	assert.NotContains(t, out, "<script>")
+	assert.Contains(t, out, "<pre><code class=\"language-go\">x := 1\n</code></pre>", "the go fence is past the budget")
+}
+
+// A page's doc comments share one budget.
+func TestRenderer_DocPageSharesTheBudget(t *testing.T) {
+	page := newPageDocRenderer(newTestRenderer(), "/p/test", 0)
+	var out bytes.Buffer
+	require.NoError(t, page.RenderDocumentation(&out, []byte(spendingFence)))
+	out.Reset()
+	require.NoError(t, page.RenderDocumentation(&out, []byte(goFence)))
+	assert.Contains(t, out.String(), "<pre><code>x := 1\n</code></pre>")
 }
 
 func TestRenderer_RenderSource_Toml(t *testing.T) {
