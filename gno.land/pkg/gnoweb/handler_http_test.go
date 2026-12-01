@@ -1504,8 +1504,9 @@ func newRealRendererHandler(t *testing.T, client *stubClient, rendererLog io.Wri
 	return h
 }
 
-// bigDoc is 120 KB of code blocks, which render about 3 MB of HTML.
-var bigDoc = strings.Repeat("```\nx\n```\n\n", 11000)
+// bigDoc is 600 KB of empty list items, which render 3 MB of HTML. Unlike
+// code blocks, their size does not depend on the page's highlight budget.
+var bigDoc = strings.Repeat("-\n", 300_000)
 
 // docFuncs returns n functions documented by src.
 func docFuncs(n int, src string) []*doc.JSONFunc {

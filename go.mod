@@ -38,7 +38,6 @@ require (
 	github.com/syndtr/goleveldb v1.0.1-0.20210819022825-2ae1ddf74ef7
 	github.com/valyala/bytebufferpool v1.0.0
 	github.com/yuin/goldmark v1.8.2
-	github.com/yuin/goldmark-highlighting/v2 v2.0.0-20230729083705-37449abec8cc
 	github.com/zondax/hid v0.9.2
 	go.etcd.io/bbolt v1.5.0
 	go.opentelemetry.io/otel v1.44.0

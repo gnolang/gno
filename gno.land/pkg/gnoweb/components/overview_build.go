@@ -1,9 +1,12 @@
 package components
 
 import (
+	"errors"
 	"go/token"
+	"io"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
@@ -291,6 +294,51 @@ func packageTypeOf(gnourl *weburl.GnoURL) string {
 // the cap is hit so the template can signal truncation to the reader.
 const maxOverviewSymbols = 500
 
+// overviewRenderBudget bounds the time one overview page spends rendering
+// symbol signatures and doc strings, checked before each call, so the page
+// runs at most one call past it, and that call's RenderSource stops at it too
+// when the renderer takes a deadline. RenderSource budgets each call on its
+// own, and go/doc copies a promoted method's doc onto every embedding type, so
+// a small package would otherwise cost one budget per symbol. The package doc,
+// one call per page, is never refused, but it renders after the deadline is
+// taken, so its time comes out of the symbols' budget.
+const overviewRenderBudget = time.Second
+
+var errOverviewRenderBudget = errors.New("overview render budget spent")
+
+// budgetedRenderer refuses every call once the page's deadline has passed, so
+// renderSignature and renderDocString serve the remaining symbols as escaped
+// plain text.
+type budgetedRenderer struct {
+	DocRenderer
+	deadline time.Time
+}
+
+func (r budgetedRenderer) spent() bool { return time.Now().After(r.deadline) }
+
+// deadlineSourceRenderer is a DocRenderer whose RenderSource can stop at a
+// deadline earlier than its own.
+type deadlineSourceRenderer interface {
+	RenderSourceBefore(w io.Writer, name string, src []byte, deadline time.Time) error
+}
+
+func (r budgetedRenderer) RenderSource(w io.Writer, name string, src []byte) error {
+	if r.spent() {
+		return errOverviewRenderBudget
+	}
+	if d, ok := r.DocRenderer.(deadlineSourceRenderer); ok {
+		return d.RenderSourceBefore(w, name, src, r.deadline)
+	}
+	return r.DocRenderer.RenderSource(w, name, src)
+}
+
+func (r budgetedRenderer) RenderDocumentation(w io.Writer, src []byte) error {
+	if r.spent() {
+		return errOverviewRenderBudget
+	}
+	return r.DocRenderer.RenderDocumentation(w, src)
+}
+
 // capSymbols truncates s to at most limit items, reporting whether it was truncated.
 func capSymbols[S ~[]E, E any](s S, limit int) (S, bool) {
 	if len(s) > limit {
@@ -326,8 +374,9 @@ func BuildOverview(in OverviewInput) OverviewData {
 		importPaths = in.Doc.Imports
 	}
 	imports := ImportLinks(importPaths, in.Domain)
-	funcs, types := buildSymbols(in.Doc, in.DocRenderer, in.URL.Path)
-	values := buildValues(in.Doc, in.DocRenderer, in.URL.Path)
+	render := budgetedRenderer{in.DocRenderer, time.Now().Add(overviewRenderBudget)}
+	funcs, types := buildSymbols(in.Doc, render, in.URL.Path)
+	values := buildValues(in.Doc, render, in.URL.Path)
 	funcs, fTrunc := capSymbols(funcs, maxOverviewSymbols)
 	types, tTrunc := capSymbols(types, maxOverviewSymbols)
 	values, vTrunc := capSymbols(values, maxOverviewSymbols)

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	gopath "path"
 	"strings"
+	"time"
 
 	"github.com/alecthomas/chroma/v2"
 	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
@@ -17,7 +18,6 @@ import (
 	md "github.com/gnolang/gno/gno.land/pkg/gnoweb/markdown"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
 	"github.com/yuin/goldmark"
-	markdown "github.com/yuin/goldmark-highlighting/v2"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 )
@@ -26,33 +26,47 @@ import (
 // this size the residual super-linear goldmark vectors (reference-flood,
 // nested-lists) cost too much CPU (~8 s for 8 MiB), so the content is shown as
 // plain text rather than parsed. It equals the client's maxRPCResponseSize
-// today and holds on its own if that transport cap grows.
+// today and holds on its own if that transport cap grows. RenderSource applies
+// the same cap before chroma.
 const maxMarkdownRenderBytes = 1 << 20 // 1 MiB
 
-// markdownPlainTextNotice precedes the plain-text fallback so a visitor
-// understands why the page is unstyled. It mirrors the markup ExtAlerts emits
-// for a `[!WARNING]` block (markdown/ext_alert.go) so it inherits gnoweb's
-// alert styling and icon. Static, no attacker content. A copy button leaves it
-// out of what it copies.
-const markdownPlainTextNotice = `<details class="gno-alert gno-alert-warning" data-copy-exclude open>
+// maxSourceHighlightDuration is how long chroma may lex one source file before
+// RenderSource serves it as plain text; one slow token can run past it.
+const maxSourceHighlightDuration = time.Second
+
+// plainTextNotice precedes a plain-text fallback so a visitor understands why
+// the page is unstyled. It mirrors the markup ExtAlerts emits for a
+// `[!WARNING]` block (markdown/ext_alert.go) so it inherits gnoweb's alert
+// styling and icon. Static, no user-supplied content. A copy button leaves it out
+// of what it copies.
+func plainTextNotice(title, body string) string {
+	return `<details class="gno-alert gno-alert-warning" data-copy-exclude open>
 <summary>
-<svg><use href="#ico-warning"></use></svg>Content too large to render<svg><use href="#ico-arrow"></use></svg>
+<svg><use href="#ico-warning"></use></svg>` + title + `<svg><use href="#ico-arrow"></use></svg>
 </summary>
 <div>
-<p>This content exceeds the render limit and is shown as plain text below.</p>
+<p>` + body + `</p>
 </div>
 </details>
 `
+}
 
-// writePlainText writes src as HTML-escaped plain text, under
-// markdownPlainTextNotice when notice is set. html.EscapeString keeps the
-// (attacker-controlled) content from being reflected as live markup.
-func writePlainText(w io.Writer, src []byte, notice bool) error {
-	head := ""
-	if notice {
-		head = markdownPlainTextNotice
-	}
-	if _, err := io.WriteString(w, head+`<pre class="gno-render-plaintext">`+html.EscapeString(string(src))+`</pre>`); err != nil {
+var (
+	// oversizeNotice explains input over maxMarkdownRenderBytes, or a render
+	// past maxRenderOutputBytes.
+	oversizeNotice = plainTextNotice("Content too large to render",
+		"This content exceeds the render limit and is shown as plain text below.")
+	// slowHighlightNotice explains a source file under the size cap that
+	// chroma took longer than maxSourceHighlightDuration to lex.
+	slowHighlightNotice = plainTextNotice("Content too slow to highlight",
+		"Highlighting this file exceeded the time limit, so it is shown as plain text below.")
+)
+
+// writePlainText writes src as HTML-escaped plain text, under notice when it
+// is not empty. html.EscapeString keeps the (user-controlled) content from
+// being reflected as live markup.
+func writePlainText(w io.Writer, notice string, src []byte) error {
+	if _, err := io.WriteString(w, notice+`<pre class="gno-render-plaintext">`+html.EscapeString(string(src))+`</pre>`); err != nil {
 		return fmt.Errorf("write plain-text fallback: %w", err)
 	}
 	return nil
@@ -109,7 +123,8 @@ type Renderer interface {
 	RenderSource(w io.Writer, name string, src []byte) error
 	// RenderDocumentation renders doc-context markdown (from vm/qdoc) to HTML.
 	// Fenced and indented code blocks are wrapped in collapsible <details>
-	// with Chroma highlighting. HTML escaping is delegated to Goldmark.
+	// with Chroma highlighting while the page's highlight budget lasts. HTML
+	// escaping is delegated to Goldmark.
 	RenderDocumentation(w io.Writer, src []byte) error
 }
 
@@ -146,24 +161,21 @@ func NewHTMLRenderer(logger *slog.Logger, cfg RenderConfig, client ClientAdapter
 	}
 	cfg.IPFSGateway = gateway
 
+	formatter := chromahtml.New(cfg.ChromaOptions...)
 	// Each renderer gets its own parser: goldmark's cannot be reused once it has parsed.
 	gmOpts := append([]goldmark.Option{goldmark.WithParser(md.NewParser())}, cfg.GoldmarkOptions...)
 	gmOpts = append(gmOpts, goldmark.WithExtensions(
-		markdown.NewHighlighting(
-			markdown.WithFormatOptions(cfg.ChromaOptions...), // force using chroma config
-		),
+		md.ExtHighlight(formatter, cfg.ChromaStyle),
 		md.ExtLabelValue,
 	))
 
 	// Doc-context renderer. ExtDocHeadingIDs consumes the Pandoc-style
 	// `{#id}` heading suffixes emitted by gnovm/pkg/doc; ExtCodeExpand wraps
 	// fenced code blocks in collapsible <details>.
-	docFormatter := chromahtml.New(cfg.ChromaOptions...)
 	docOpts := []goldmark.Option{
 		goldmark.WithParser(md.NewParser()),
 		goldmark.WithExtensions(
-			markdown.NewHighlighting(markdown.WithFormatOptions(cfg.ChromaOptions...)),
-			md.ExtCodeExpand(docFormatter, cfg.ChromaStyle),
+			md.ExtCodeExpand(formatter, cfg.ChromaStyle),
 			md.ExtEmphasis, // bound emphasis-parsing cost (yuin/goldmark#555)
 			md.ExtLinkRefDefs,
 			md.ExtDocLinks,
@@ -178,7 +190,7 @@ func NewHTMLRenderer(logger *slog.Logger, cfg RenderConfig, client ClientAdapter
 		client:          client,
 		gm:              goldmark.New(gmOpts...),
 		documentationGM: goldmark.New(docOpts...),
-		ch:              chromahtml.New(cfg.ChromaOptions...),
+		ch:              formatter,
 	}
 }
 
@@ -188,7 +200,7 @@ func (r *HTMLRenderer) RenderRealm(w io.Writer, u *weburl.GnoURL, src []byte, ct
 	// Input past maxMarkdownRenderBytes never reaches goldmark, whose
 	// super-linear parse paths are the cost being avoided.
 	if len(src) > maxMarkdownRenderBytes {
-		return md.RealmMeta{}, writePlainText(w, src, true)
+		return md.RealmMeta{}, writePlainText(w, oversizeNotice, src)
 	}
 
 	var mdctx md.GnoContext
@@ -223,7 +235,7 @@ func (r *HTMLRenderer) RenderRealm(w io.Writer, u *weburl.GnoURL, src []byte, ct
 	}
 	if fellBack {
 		r.logCapped(gopath.Join(u.Path, ctx.File), src)
-		return md.RealmMeta{}, writePlainText(w, src, true)
+		return md.RealmMeta{}, writePlainText(w, oversizeNotice, src)
 	}
 
 	meta := md.RealmMeta{Toc: toc}
@@ -236,21 +248,21 @@ func (r *HTMLRenderer) RenderSource(w io.Writer, name string, src []byte) error 
 	return newDocPage(r, name, 0).RenderSource(w, name, src)
 }
 
-func (r *HTMLRenderer) formatSource(w io.Writer, name string, src []byte) error {
+// formatSource highlights src for at most maxSourceHighlightDuration, or until
+// before when that is set and comes first.
+func (r *HTMLRenderer) formatSource(w io.Writer, name string, src []byte, before time.Time) error {
 	var lexer chroma.Lexer
 
 	// Determine the lexer to be used based on the file extension.
 	switch strings.ToLower(gopath.Ext(name)) {
 	case ".gno":
 		lexer = lexers.Get("go")
-	case ".md":
-		lexer = lexers.Get("markdown")
-	case ".mod":
-		lexer = lexers.Get("gomod")
 	case ".toml":
 		lexer = lexers.Get("toml")
 	default:
-		lexer = lexers.Get("txt") // Unsupported file type, default to plain text.
+		// Plain text, .md included: chroma's markdown lexer highlights each
+		// fence with whatever lexer its tag names, most of them quadratic.
+		lexer = lexers.Get("txt")
 	}
 
 	if lexer == nil {
@@ -262,7 +274,21 @@ func (r *HTMLRenderer) formatSource(w io.Writer, name string, src []byte) error 
 		return fmt.Errorf("unable to tokenise %q: %w", name, err)
 	}
 
-	if err := r.ch.Format(w, r.cfg.ChromaStyle, iterator); err != nil {
+	// The iterator lexes lazily, so checking the clock between tokens stops a
+	// slow lexer one token past the deadline.
+	deadline := time.Now().Add(maxSourceHighlightDuration)
+	if !before.IsZero() && before.Before(deadline) {
+		deadline = before
+	}
+	var tokens []chroma.Token
+	for token := range iterator.Stdlib() {
+		if time.Now().After(deadline) {
+			return writePlainText(w, slowHighlightNotice, src)
+		}
+		tokens = append(tokens, token)
+	}
+
+	if err := r.ch.Format(w, r.cfg.ChromaStyle, chroma.Literator(tokens...)); err != nil {
 		return fmt.Errorf("unable to format source file %q: %w", name, err)
 	}
 
@@ -280,10 +306,11 @@ func (r *HTMLRenderer) RenderDocumentation(w io.Writer, src []byte) error {
 // sequentially.
 type pageDocRenderer struct {
 	*HTMLRenderer
-	path    string // logged when the budget runs out
-	left    int    // bytes the page may still write
-	spent   bool   // later doc comments and signatures are plain text
-	noticed bool
+	path            string // logged when the budget runs out
+	left            int    // bytes the page may still write
+	spent           bool   // later doc comments and signatures are plain text
+	noticed         bool
+	highlightBudget *md.HighlightBudget // shared by the page's code blocks
 }
 
 // newPageDocRenderer returns r with the page budget left after used bytes, or
@@ -297,7 +324,7 @@ func newPageDocRenderer(r Renderer, path string, used int) Renderer {
 }
 
 func newDocPage(r *HTMLRenderer, path string, used int) *pageDocRenderer {
-	return &pageDocRenderer{HTMLRenderer: r, path: path, left: maxRenderOutputBytes - used}
+	return &pageDocRenderer{HTMLRenderer: r, path: path, left: maxRenderOutputBytes - used, highlightBudget: md.NewHighlightBudget()}
 }
 
 func (p *pageDocRenderer) RenderDocumentation(w io.Writer, src []byte) error {
@@ -308,14 +335,25 @@ func (p *pageDocRenderer) RenderDocumentation(w io.Writer, src []byte) error {
 		return p.writePlain(w, src)
 	}
 	return p.render(w, src, func(out *cappedBuffer) error {
-		pctx := md.WithReferenceBudget(parser.NewContext())
+		pctx := md.WithReferenceBudget(md.WithHighlightBudget(parser.NewContext(), p.highlightBudget))
 		return p.documentationGM.Convert(src, out, parser.WithContext(pctx))
 	})
 }
 
 func (p *pageDocRenderer) RenderSource(w io.Writer, name string, src []byte) error {
+	return p.RenderSourceBefore(w, name, src, time.Time{})
+}
+
+// RenderSourceBefore is RenderSource stopping chroma at deadline when that
+// comes first, so the overview's shared budget also ends the call running
+// when it passes.
+func (p *pageDocRenderer) RenderSourceBefore(w io.Writer, name string, src []byte, deadline time.Time) error {
+	// Input past maxMarkdownRenderBytes never reaches chroma either.
+	if len(src) > maxMarkdownRenderBytes {
+		return p.writePlain(w, src)
+	}
 	return p.render(w, src, func(out *cappedBuffer) error {
-		return p.formatSource(out, name, src)
+		return p.formatSource(out, name, src, deadline)
 	})
 }
 
@@ -364,7 +402,11 @@ func renderPart(r Renderer, w io.Writer, held, beside int, fn func(io.Writer) er
 // first time the page's doc comments and signatures fall back.
 func (p *pageDocRenderer) writePlain(w io.Writer, src []byte) error {
 	cw := countingWriter{w: w}
-	err := writePlainText(&cw, src, !p.noticed)
+	notice := ""
+	if !p.noticed {
+		notice = oversizeNotice
+	}
+	err := writePlainText(&cw, notice, src)
 	p.noticed = true
 	p.left -= cw.n
 	return err
