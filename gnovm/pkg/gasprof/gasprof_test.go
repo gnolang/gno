@@ -163,20 +163,6 @@ func TestCursor_depthCap(t *testing.T) {
 	require.True(t, strings.HasPrefix(lines[0], "(root) 1"), "cursor is back at root")
 }
 
-// Reset must also clear frames entered beyond MaxDepth, or the next run's
-// first Pops would be swallowed.
-func TestCursor_resetClearsOverflow(t *testing.T) {
-	s := newSim()
-	for range MaxDepth + 3 {
-		s.enter("f")
-	}
-	s.p.Reset()
-	s.enter("g")
-	s.pop()
-	s.cpu(7)
-	require.Equal(t, "(root) 7\n", folded(s.p))
-}
-
 func parseInt(s string) (int64, error) {
 	var n int64
 	for _, c := range s {

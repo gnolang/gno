@@ -12,8 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A staging node's RPC is served to other users, so it must not expose the
-// dev-only .app/profiletx gas profiler query; a local node does.
+// Only a local node exposes the .app/profiletx gas profiler query.
 func TestSetupDevNodeConfigGasProfilerLocalOnly(t *testing.T) {
 	t.Parallel()
 

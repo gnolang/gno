@@ -64,10 +64,10 @@ type Machine struct {
 	// See gnovm/adr/pr5967_gas_profiler.md.
 	gasProfiler *gasprof.Profiler
 	// gasMeterWrapped records that AttachGasProfiler wrapped this machine's
-	// meter, so disableGasProfiler (test helper) only unwinds what it installed.
+	// meter, so the tests' disableGasProfiler only unwinds what it installed.
 	gasMeterWrapped bool
 	// savedAllocMeter holds m.Alloc's meter before profiling wrapped it, so
-	// disableGasProfiler (test helper) can restore it exactly.
+	// the tests' disableGasProfiler can restore it exactly.
 	savedAllocMeter store.GasMeter
 	// BoundedPanicRender gates makeUnhandledPanicError to use the
 	// bounded printer (see bounded_strings.go). True on validator-
@@ -1527,11 +1527,12 @@ func (m *Machine) AttachGasProfiler(p *gasprof.Profiler) {
 	m.GasMeter = w
 	m.gasMeterWrapped = true
 	if m.Alloc != nil {
-		// Route allocation gas through the wrapper too. The allocator holds its
-		// own meter reference (which may be nil, e.g. the gno-test allocator);
-		// save it so disableGasProfiler (test helper) can restore it exactly. When it was nil,
-		// this also begins charging alloc gas to the shared meter — deliberate:
-		// the profile can only reconcile if alloc gas lands in the same meter.
+		// Route allocation gas through the wrapper too. The allocator holds
+		// its own meter reference (which may be nil, e.g. the gno-test
+		// allocator); save it so the tests' disableGasProfiler can restore it.
+		// When it was nil, this also begins charging alloc gas to the shared
+		// meter — deliberate: the profile can only reconcile if alloc gas
+		// lands in the same meter.
 		m.savedAllocMeter = m.Alloc.GetGasMeter()
 		m.Alloc.SetGasMeter(w)
 	}

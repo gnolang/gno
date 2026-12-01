@@ -45,24 +45,11 @@ func TestGasProfileStoreMeters(t *testing.T) {
 // the wired GasContext (the unit test above only exercises the helper in
 // isolation). Store gas on the dev surface is dominated by package load.
 func TestGasProfile_realRunChargesStoreGas(t *testing.T) {
-	rootDir, err := filepath.Abs("../../../")
-	require.NoError(t, err)
-
-	dir := t.TempDir()
-	write := func(name, body string) {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644))
-	}
-	write("gnomod.toml", "module = \"gno.land/r/demo/counter\"\ngno = \"0.9\"\n")
-	write("counter.gno", "package counter\n\nvar count int\n\nfunc Inc() { count++ }\nfunc Get() int { return count }\n")
-	write("counter_test.gno", "package counter\n\nimport \"testing\"\n\nfunc TestInc(t *testing.T) {\n\tInc()\n\tif Get() != 1 {\n\t\tt.Fatal(\"bad\")\n\t}\n}\n")
-
-	mpkg := gno.MustReadMemPackage(dir, "gno.land/r/demo/counter", gno.MPUserAll)
-
-	var out bytes.Buffer
-	opts := NewTestOptions(rootDir, &out, &out, nil)
-	p := gasprof.New()
-	opts.GasProfiler = p
-	require.NoError(t, Test(mpkg, dir, opts), out.String())
+	p, out, err := testProfiledPackage(t, "gno.land/r/demo/counter", map[string]string{
+		"counter.gno":      "package counter\n\nvar count int\n\nfunc Inc() { count++ }\nfunc Get() int { return count }\n",
+		"counter_test.gno": "package counter\n\nimport \"testing\"\n\nfunc TestInc(t *testing.T) {\n\tInc()\n\tif Get() != 1 {\n\t\tt.Fatal(\"bad\")\n\t}\n}\n",
+	})
+	require.NoError(t, err, out)
 
 	// The store dimension is now non-zero (package load + realm persistence),
 	// proving store gas flows through gasProfileStoreMeters end to end. cpu is
@@ -118,24 +105,11 @@ func main() {
 // recovered by the testing harness, which unwinds the cursor itself; the
 // deferred Reset in runTestFiles also covers a panic that escapes a machine.)
 func TestGasProfile_panickingTestResetsCursor(t *testing.T) {
-	rootDir, err := filepath.Abs("../../../")
-	require.NoError(t, err)
-
-	dir := t.TempDir()
-	write := func(name, body string) {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644))
-	}
-	write("gnomod.toml", "module = \"gno.land/p/demo/boom\"\ngno = \"0.9\"\n")
-	write("boom.gno", "package boom\n\nfunc Deep(n int) {\n\tif n == 0 {\n\t\tpanic(\"boom\")\n\t}\n\tDeep(n - 1)\n}\n")
-	write("boom_test.gno", "package boom\n\nimport \"testing\"\n\nfunc TestBoom(t *testing.T) {\n\tDeep(3)\n}\n")
-
-	mpkg := gno.MustReadMemPackage(dir, "gno.land/p/demo/boom", gno.MPUserAll)
-
-	var out bytes.Buffer
-	opts := NewTestOptions(rootDir, &out, &out, nil)
-	p := gasprof.New()
-	opts.GasProfiler = p
-	require.Error(t, Test(mpkg, dir, opts), "the test panics")
+	p, _, err := testProfiledPackage(t, "gno.land/p/demo/boom", map[string]string{
+		"boom.gno":      "package boom\n\nfunc Deep(n int) {\n\tif n == 0 {\n\t\tpanic(\"boom\")\n\t}\n\tDeep(n - 1)\n}\n",
+		"boom_test.gno": "package boom\n\nimport \"testing\"\n\nfunc TestBoom(t *testing.T) {\n\tDeep(3)\n}\n",
+	})
+	require.Error(t, err, "the test panics")
 
 	// Whatever the profiler records next must land at the root.
 	before := p.Node("(root)").Other
@@ -192,4 +166,27 @@ func main(cur realm) {
 	require.NotNil(t, after)
 	require.Equal(t, main.Depth+1, after.Depth, "after() is a child of main, not of the revived frames")
 	require.Equal(t, main.Func, after.Parent)
+}
+
+// testProfiledPackage writes files (plus a gnomod.toml) for pkgPath to a temp
+// dir and runs Test on it with a fresh profiler, returning the profiler, the
+// test output and Test's error.
+func testProfiledPackage(t *testing.T, pkgPath string, files map[string]string) (*gasprof.Profiler, string, error) {
+	t.Helper()
+	rootDir, err := filepath.Abs("../../../")
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	files["gnomod.toml"] = "module = \"" + pkgPath + "\"\ngno = \"0.9\"\n"
+	for name, body := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644))
+	}
+	mpkg := gno.MustReadMemPackage(dir, pkgPath, gno.MPUserAll)
+
+	var out bytes.Buffer
+	opts := NewTestOptions(rootDir, &out, &out, nil)
+	p := gasprof.New()
+	opts.GasProfiler = p
+	err = Test(mpkg, dir, opts)
+	return p, out.String(), err
 }

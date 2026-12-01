@@ -106,10 +106,9 @@ func (n *node) child(f Frame) *node {
 	return c
 }
 
-// MaxDepth caps the call tree's depth. Calls nested deeper than MaxDepth are
-// not given their own nodes: their gas is booked to the node at MaxDepth, so a
-// deeply recursive call keeps the profile's size and the per-call cost of the
-// cursor bounded.
+// MaxDepth caps the call tree's depth. Calls nested deeper than MaxDepth get
+// no node of their own: their gas is booked to the node at MaxDepth, so deep
+// recursion keeps the profile's size bounded.
 const MaxDepth = 256
 
 // Profiler accumulates gas into a call tree. It is not safe for concurrent use;
@@ -117,9 +116,6 @@ const MaxDepth = 256
 type Profiler struct {
 	root  *node
 	stack []*node // cursor path; stack[0] is root, stack[i] is the i-th call frame
-	// overflow counts the call frames entered beyond MaxDepth, so that each
-	// of their Pops is absorbed without moving the cursor.
-	overflow int
 }
 
 // New returns an empty profiler with its cursor at the synthetic root. Gas
@@ -132,22 +128,20 @@ func New() *Profiler {
 
 // Enter descends the cursor into the called function. The machine calls this
 // once per pushed call frame (Func != nil, closures included).
+// Past MaxDepth it re-pushes the current node, so each stack entry still
+// matches one call frame and Pop/SyncDepth need no special case.
 func (p *Profiler) Enter(f Frame) {
+	parent := p.stack[len(p.stack)-1]
 	if len(p.stack) > MaxDepth {
-		p.overflow++
+		p.stack = append(p.stack, parent)
 		return
 	}
-	parent := p.stack[len(p.stack)-1]
 	p.stack = append(p.stack, parent.child(f))
 }
 
 // Pop ascends the cursor by one, the O(1) inverse of Enter. Called on a single
 // call-frame return. No-op at the root.
 func (p *Profiler) Pop() {
-	if p.overflow > 0 {
-		p.overflow--
-		return
-	}
 	if len(p.stack) > 1 {
 		p.stack = p.stack[:len(p.stack)-1]
 	}
@@ -158,24 +152,15 @@ func (p *Profiler) Pop() {
 // call frames at once), where a single Pop is insufficient. callFrames counts
 // frames with Func != nil (matching what Enter descends on).
 func (p *Profiler) SyncDepth(callFrames int) {
-	callFrames = max(callFrames, 0)
-	if callFrames > MaxDepth {
-		// Still below the cap: only the overflowed frames went away.
-		p.overflow = min(p.overflow, callFrames-MaxDepth)
-		return
-	}
-	p.overflow = 0
-	if target := callFrames + 1; target < len(p.stack) { // callFrames + root
+	target := max(callFrames+1, 1) // callFrames + root, clamped to >= 1
+	if target < len(p.stack) {
 		p.stack = p.stack[:target]
 	}
 }
 
 // Reset returns the cursor to the root. Called at machine teardown, where the
 // frame stack is discarded wholesale without per-frame pops.
-func (p *Profiler) Reset() {
-	p.stack = p.stack[:1]
-	p.overflow = 0
-}
+func (p *Profiler) Reset() { p.stack = p.stack[:1] }
 
 // Book records gas charged before the profiler was installed (e.g. ante-handler
 // txSize/signature gas, snapshotted at install time) as a synthetic root-child
