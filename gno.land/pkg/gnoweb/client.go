@@ -15,6 +15,7 @@ import (
 	"github.com/gnolang/gno/gnovm/pkg/doc"
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/bft/rpc/client"
+	rpchttp "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/client/http"
 	"github.com/gnolang/gno/tm2/pkg/std"
 )
 
@@ -30,11 +31,23 @@ var (
 	ErrClientResponseTooLarge  = errors.New("RPC node response too large")
 )
 
-// maxRPCResponseSize caps every per-query response from the RPC node.
-// A legit realm package + qobject_json response is well under 1 MB; 8 MB
-// is a generous headroom that still bounds memory amplification when a
-// misbehaving/compromised node ships a multi-MB amino blob.
+// maxRPCResponseSize caps the data of every per-query response from the RPC
+// node. A legit realm package + qobject_json response is well under 1 MB; 8 MB
+// is a generous headroom.
 const maxRPCResponseSize = 8 << 20 // 8 MiB
+
+// maxRPCResponseBodySize bounds the bytes read for one RPC response: the base64
+// of maxRPCResponseSize plus 1 MiB of JSON. Decoding can allocate far more.
+const maxRPCResponseBodySize = (maxRPCResponseSize+2)/3*4 + 1<<20
+
+// newNodeClient returns the RPC client gnoweb queries the node with.
+func newNodeClient(remote string, timeout time.Duration) (*client.RPCClient, error) {
+	caller, err := rpchttp.NewClient(remote, rpchttp.WithMaxResponseBytes(maxRPCResponseBodySize))
+	if err != nil {
+		return nil, err
+	}
+	return client.NewRPCClient(caller, client.WithRequestTimeout(timeout)), nil
+}
 
 // defaultMaxConcurrentRPC caps in-flight outbound RPCs per rpcClient
 // when AppConfig.MaxConcurrentRPC is left at zero. Under the lazy-
@@ -390,6 +403,9 @@ func (c *rpcClient) queryWith(ctx context.Context, qpath string, data []byte, he
 			// Don't leak transport URL / endpoint detail into the wrapped
 			// error — the typed sentinel + qpath via logger is enough.
 			return nil, ErrClientTimeout
+		}
+		if errors.Is(err, rpchttp.ErrResponseTooLarge) {
+			return nil, ErrClientResponseTooLarge
 		}
 
 		return nil, fmt.Errorf("%w: %s", ErrClientBadRequest, err.Error())

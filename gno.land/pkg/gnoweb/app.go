@@ -14,7 +14,6 @@ import (
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/components"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/indexer"
-	"github.com/gnolang/gno/tm2/pkg/bft/rpc/client"
 	"github.com/yuin/goldmark"
 	mdhtml "github.com/yuin/goldmark/renderer/html"
 )
@@ -170,9 +169,7 @@ func NewRouter(logger *slog.Logger, cfg *AppConfig) (http.Handler, error) {
 	cfg.RenderConfig.IPFSGateway = ipfsGateway
 
 	// Initialize RPC Client.
-	rpcclient, err := client.NewHTTPClient(cfg.NodeRemote,
-		client.WithRequestTimeout(cfg.NodeRequestTimeout),
-	)
+	rpcclient, err := newNodeClient(cfg.NodeRemote, cfg.NodeRequestTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("unable to create HTTP client: %w", err)
 	}
