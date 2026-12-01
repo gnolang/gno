@@ -574,6 +574,7 @@ func (vm *VMKeeper) callRealmBool(
 			Context:            msgCtx,
 			Alloc:              store.GetAllocator(),
 			GasMeter:           ctx.GasMeter(),
+			GasProfiler:        getGasProfiler(ctx),
 			BoundedPanicRender: true,
 		})
 	defer m.Release()

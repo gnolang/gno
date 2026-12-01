@@ -171,3 +171,42 @@ func main() {
 	require.True(t, found, "run.main present in the tree")
 	require.Positive(t, mainGross, "main() attributed with gas")
 }
+
+// MsgAddPackage runs the sys/cla (and sys/names) check on a machine of its
+// own. That machine must drive the profiler's cursor too, or the check's gas
+// is all booked to (root) with no frames.
+func TestVMKeeperGasProfile_addPackageChecks(t *testing.T) {
+	env := setupTestEnv()
+	base := env.ctx.WithGasMeter(store.NewInfiniteGasMeter())
+	pctx, prof := WithGasProfile(base)
+	ctx := env.vmk.MakeGnoTransactionStore(pctx)
+
+	addr := crypto.AddressFromPreimage([]byte("addr1"))
+	acc := env.acck.NewAccountWithAddress(ctx, addr)
+	env.acck.SetAccount(ctx, acc)
+	env.bankk.SetCoins(ctx, addr, initialBalance)
+
+	// Deploy a stub CLA realm at the default SysCLAPkgPath; while it does not
+	// exist the check is skipped (bootstrap), so this deploy itself runs no check.
+	claPath := env.vmk.GetParams(ctx).SysCLAPkgPath
+	require.NotEmpty(t, claPath)
+	require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, claPath, []*std.MemFile{
+		{Name: "cla.gno", Body: `package cla
+
+func HasValidSignature(addr string) bool { return true }`},
+		{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(claPath)},
+	})))
+	require.Nil(t, prof.Node(claPath+".HasValidSignature"))
+
+	const pkgPath = "gno.land/r/test/checked"
+	require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, pkgPath, []*std.MemFile{
+		{Name: "checked.gno", Body: `package checked
+
+func Hello(cur realm) string { return "hello" }`},
+		{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(pkgPath)},
+	})))
+
+	check := prof.Node(claPath + ".HasValidSignature")
+	require.NotNil(t, check, "the CLA check's call frame is in the tree")
+	require.Positive(t, check.Gross(), "the CLA check's gas is booked to it")
+}
