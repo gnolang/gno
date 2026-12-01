@@ -1,67 +1,46 @@
 package gnolang
 
-import "sync"
-
-// lazyNodes rebuilds a stored package's block nodes on first lookup instead
-// of at node start (PoC, off by default). The rebuild is detached from the
-// caller: no gas, its store writes are dropped, only its nodes are kept.
-type lazyNodes struct {
-	root     *defaultStore
-	mu       sync.Mutex // one rebuild at a time, process-wide
-	built    map[string]bool
-	building map[string]bool
-}
-
-// EnableLazyBlockNodes turns on lazy rebuild; call on the root store only,
-// before any transaction is forked from it.
+// EnableLazyBlockNodes makes a stored package's block nodes rebuild on first
+// lookup instead of at node start (PoC, off by default). Call on the root
+// store before forking any transaction from it.
 func (ds *defaultStore) EnableLazyBlockNodes() {
 	if !ds.publishesDirectly() {
 		panic("EnableLazyBlockNodes must be called on the root store")
 	}
-	ds.lazy = &lazyNodes{
-		root:     ds,
-		built:    make(map[string]bool),
-		building: make(map[string]bool),
-	}
+	ds.lazy = true
 }
 
-// lazyBuild rebuilds pkgPath's nodes into the root map if they were never
-// built; it reports whether a rebuild ran.
+// lazyBuild rebuilds pkgPath's nodes into the caller's own node overlay; it
+// reports whether a rebuild ran. Nodes reach the shared map only when the
+// caller's transaction is written, so a query or a failed tx never shares
+// them, and redeploys and rebuilds publish in block order.
 func (ds *defaultStore) lazyBuild(pkgPath string) bool {
-	lz := ds.lazy
-	if pkgPath == "" {
+	if pkgPath == "" || ds.lazyBuilding[pkgPath] {
 		return false
 	}
-	if !ds.lazyHeld {
-		lz.mu.Lock()
-		defer lz.mu.Unlock()
-	}
-	if lz.built[pkgPath] || lz.building[pkgPath] {
-		return false
-	}
-	// The caller already sees this package's node: it is (re)deploying it, so
-	// its view may hold source that is not committed yet. Never publish that.
+	// The caller already has this package's node: it is (re)deploying it and
+	// a missing node is a real miss, not an unbuilt package.
 	if _, ok := ds.cacheNodes.Get(PackageNodeLocation(pkgPath)); ok {
 		return false
 	}
-	// Built from the caller's view of state (cache-wrapped, never written),
-	// so a query sees its own snapshot and a tx sees what it has written.
-	root := lz.root
-	fork := root.BeginTransaction(ds.baseStore.CacheWrap(), ds.iavlStore.CacheWrap(), nil, nil).(transactionStore)
+	// No gas, no allocator cap; the fork's state writes are dropped.
+	fork := ds.BeginTransaction(ds.baseStore.CacheWrap(), ds.iavlStore.CacheWrap(), nil, nil).(transactionStore)
 	fork.preprocessAlloc = nil
-	fork.lazyHeld = true
 	mpkg := fork.getMemPackage(pkgPath, true)
 	if mpkg == nil {
 		return false
 	}
-	lz.building[pkgPath] = true
-	defer delete(lz.building, pkgPath)
+	// Per build chain, to stop import cycles; never shared across goroutines.
+	building := make(map[string]bool, len(ds.lazyBuilding)+1)
+	for k := range ds.lazyBuilding {
+		building[k] = true
+	}
+	building[pkgPath] = true
+	fork.lazyBuilding = building
 
 	m := NewMachineWithOptions(MachineOptions{Store: fork, BoundedPanicRender: true})
 	defer m.Release()
 	m.preprocessMemPackageNodes(mpkg)
-	// Seal and publish the nodes only; types and objects die with the fork.
-	fork.Write()
-	lz.built[pkgPath] = true
+	fork.Write() // nodes into ds.cacheNodes; types and objects die with fork
 	return true
 }

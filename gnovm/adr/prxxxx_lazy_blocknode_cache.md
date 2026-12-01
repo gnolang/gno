@@ -118,10 +118,11 @@ risk is concentrated in node serialization:
 
 - **Never trust the cache**: any decode failure, format-version mismatch, or
   content-hash mismatch is a miss — delete the entry, rebuild from source.
-- **Concurrency**: singleflight per package (RPC queries and block execution
-  can fault in the same cold package; don't rebuild a large package N times
-  concurrently); defined lock discipline for the now-shared, now-evictable
-  `cacheNodes`.
+- **Concurrency**: a rebuild lands in the caller's transaction overlay and
+  reaches the shared `cacheNodes` only when a delivered tx commits. A query
+  may read an old height or race a redeploy, so a per-path share would
+  publish the wrong source; until a tx warms a package, queries rebuild it
+  each time. Any sharing (singleflight, the cache) must key on content hash.
 - **Liveness (not consensus)**: first-touch CPU spikes are gameable by txs
   touching many large cold packages. Mitigations: the cache itself,
   background prewarm, metrics. Gas does not bound this: one cheap call
