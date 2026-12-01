@@ -83,10 +83,12 @@ type StringValue struct {
 Both #4885 hazard classes are unrepresentable for *identity*: toolchain
 backing sharing is irrelevant (two mints get two backings even if Go
 shares the bytes), and address recycling cannot misattribute (there are
-no addresses). `Extent` is still `len(s)` at mint, not Go's retained
-array: `NewString` does not copy, so a native that returns a substring of
-its input mints `Extent == len(sub)` while Go retains the whole input.
-Same as master, and a bounded undercount, not a misattribution.
+no addresses). `Extent` is `len(s)` at mint and `NewString` does not
+copy, so a minted view of a live VM string would hold its whole parent
+behind a small `Extent`. Sites that can receive such a view — native
+results (`Go2GnoValue`) and the `Sub()` subpath — use `NewStringCopy`,
+which charges the same and clones; fresh results (concat, conversions)
+keep the copy-free `NewString`.
 
 ### Struct-equality hazard
 

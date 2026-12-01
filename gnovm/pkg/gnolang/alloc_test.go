@@ -2,6 +2,7 @@ package gnolang
 
 import (
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"unsafe"
@@ -238,5 +239,24 @@ func TestBlockGetShallowSize_WithRefNodeSource(t *testing.T) {
 	if refNodeSize != expectedRefNodeSize {
 		t.Errorf("Block with RefNode source: GetShallowSize() = %d, want %d (normal %d + allocRefNode %d)",
 			refNodeSize, expectedRefNodeSize, normalSize, allocRefNode)
+	}
+}
+
+// TestStringViewsAreCopied: a native result or a Sub() subpath that is a
+// view of a big VM string is minted as a copy, so it cannot pin the parent
+// behind a small Extent.
+func TestStringViewsAreCopied(t *testing.T) {
+	alloc := NewAllocator(1_000_000_000)
+	parent := strings.Repeat("a", 1<<20)
+	view := parent[:4]
+	samePtr := func(s string) bool { return unsafe.StringData(s) == unsafe.StringData(parent) }
+
+	tv := Go2GnoValue(alloc, nil, reflect.ValueOf(view))
+	if got := tv.GetString(); got != view || samePtr(got) {
+		t.Errorf("Go2GnoValue: got %q, shares parent=%v", got, samePtr(got))
+	}
+	sub := newSubRealmHIVPointer(alloc, "g1addr", "gno.land/r/x#abcd", TypedValue{}, view, TypedValue{})
+	if got := derefRealmStruct(&sub).Fields[realmFieldSubpath].GetString(); got != view || samePtr(got) {
+		t.Errorf("Sub subpath: got %q, shares parent=%v", got, samePtr(got))
 	}
 }

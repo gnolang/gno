@@ -3,6 +3,7 @@ package gnolang
 import (
 	"fmt"
 	"math/bits"
+	"strings"
 	"unsafe"
 
 	"github.com/gnolang/gno/tm2/pkg/overflow"
@@ -597,6 +598,14 @@ func (alloc *Allocator) stampPkgID(oi *ObjectInfo, t Type) {
 func (alloc *Allocator) NewString(s string) StringValue {
 	alloc.AllocateString(int64(len(s)))
 	return mintString(s)
+}
+
+// NewStringCopy is NewString for s that may be a view of a live VM string
+// (a native's result, a caller's argument): the copy keeps the real bytes
+// held equal to the charged Extent, so a small view cannot pin a big parent.
+func (alloc *Allocator) NewStringCopy(s string) StringValue {
+	alloc.AllocateString(int64(len(s)))
+	return mintString(strings.Clone(s))
 }
 
 // mintString builds a tracked StringValue without charging. Only three

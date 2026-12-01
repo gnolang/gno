@@ -89,7 +89,9 @@ func Go2GnoValue(alloc *Allocator, store Store, rv reflect.Value) (tv TypedValue
 	case reflect.Bool:
 		tv.SetBool(rv.Bool())
 	case reflect.String:
-		tv.V = alloc.NewString(rv.String())
+		// A native may return a view of its argument (e.g. a fast path
+		// returning it unchanged); copy so it cannot pin the caller's buffer.
+		tv.V = alloc.NewStringCopy(rv.String())
 	case reflect.Int:
 		tv.SetInt(rv.Int())
 	case reflect.Int8:

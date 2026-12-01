@@ -286,7 +286,7 @@ func newSubRealmHIVPointer(alloc *Allocator, addr, pkgPath string, prevField Typ
 		{T: gAddressType, V: alloc.NewString(addr)},
 		{T: StringType, V: alloc.NewString(pkgPath)},
 		prevField,
-		{T: StringType, V: alloc.NewString(subpath)},
+		{T: StringType, V: alloc.NewStringCopy(subpath)}, // caller's string: may be a view
 		parentField,
 	})
 }
