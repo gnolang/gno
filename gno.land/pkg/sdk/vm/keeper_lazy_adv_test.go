@@ -23,7 +23,14 @@ func advPriv(path, name, src string) []*std.MemFile {
 }
 
 func advTx(env testEnv, out *[]string, label string, f func(ctx sdk.Context) (string, error)) {
-	ctx := env.vmk.MakeGnoTransactionStore(env.ctx.WithGasMeter(store.NewGasMeter(DefaultQueryMaxGas)))
+	advTxGas(env, DefaultQueryMaxGas, out, label, f)
+}
+
+// advTxGas runs f as baseapp.runTx does: on a per-tx cache of the block
+// state, written back only on success.
+func advTxGas(env testEnv, gas int64, out *[]string, label string, f func(ctx sdk.Context) (string, error)) {
+	msc := env.ctx.MultiStore().MultiCacheWrap()
+	ctx := env.vmk.MakeGnoTransactionStore(env.ctx.WithMultiStore(msc).WithGasMeter(store.NewGasMeter(gas)))
 	var res string
 	var err error
 	func() {
@@ -36,6 +43,7 @@ func advTx(env testEnv, out *[]string, label string, f func(ctx sdk.Context) (st
 	}()
 	if err == nil {
 		env.vmk.CommitGnoTransactionStore(ctx)
+		msc.MultiWrite()
 	}
 	*out = append(*out, fmt.Sprintf("%s gas=%d res=%q err=%v", label, ctx.GasMeter().GasConsumed(), res, err))
 }
@@ -50,7 +58,13 @@ func advSetup(t *testing.T) (testEnv, crypto.Address) {
 	return env, addr
 }
 
+// advRestart commits, as a node does before it stops, then restarts the keeper.
 func advRestart(env testEnv, lazy bool) {
+	cms := env.ctx.MultiStore().(store.CommitMultiStore)
+	cms.Commit()
+	env.vmk.LazySource = func() (store.MultiStore, func(), error) {
+		return cms.MultiImmutableCacheWrapWithVersion(cms.LastCommitID().Version)
+	}
 	env.vmk.gnoStore = nil
 	env.vmk.LazyBlockNodes = lazy
 	ms := env.ctx.MultiStore().MultiCacheWrap()
@@ -95,7 +109,7 @@ func Peek() int { return 2000 + n + m }
 			func() {
 				defer func() { recover() }()
 				res, err := env.vmk.QueryEval(qctx, path, "Peek()")
-				t.Logf("lazy=%v hist query: res=%q err=%v", lazy, res, err)
+				out = append(out, fmt.Sprintf("hist query res=%q err=%v", res, err))
 			}()
 			release()
 		}

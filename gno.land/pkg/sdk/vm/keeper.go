@@ -229,6 +229,9 @@ type VMKeeper struct {
 	// LazyBlockNodes skips the node-start rebuild of every package's block
 	// nodes; each is rebuilt on first lookup instead (PoC, off by default).
 	LazyBlockNodes bool
+	// LazySource opens a read-only view of the last committed height, which
+	// lazy rebuilds read so they never touch a tx's caches. Needed when lazy.
+	LazySource func() (store.MultiStore, func(), error)
 
 	baseKey store.StoreKey
 	iavlKey store.StoreKey
@@ -280,7 +283,16 @@ func (vm *VMKeeper) Initialize(
 	vm.gnoStore = gno.NewStore(alloc, baseStore, iavlStore)
 	vm.gnoStore.SetNativeResolver(stdlibs.NativeResolver)
 	if vm.LazyBlockNodes {
-		vm.gnoStore.(interface{ EnableLazyBlockNodes() }).EnableLazyBlockNodes()
+		baseKey, iavlKey, open := vm.baseKey, vm.iavlKey, vm.LazySource
+		vm.gnoStore.(interface {
+			EnableLazyBlockNodes(func() (base, iavl store.Store, release func()))
+		}).EnableLazyBlockNodes(func() (store.Store, store.Store, func()) {
+			ms, release, err := open()
+			if err != nil {
+				panic(fmt.Sprintf("lazy block nodes: open committed view: %v", err))
+			}
+			return ms.GetStore(baseKey), ms.GetStore(iavlKey), release
+		})
 	}
 
 	if vm.gnoStore.NumMemPackages() > 0 {

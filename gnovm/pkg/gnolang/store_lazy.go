@@ -1,43 +1,40 @@
 package gnolang
 
+import "github.com/gnolang/gno/tm2/pkg/store"
+
 // EnableLazyBlockNodes makes a stored package's block nodes rebuild on first
-// lookup instead of at node start (PoC, off by default). Call on the root
-// store before forking any transaction from it.
-func (ds *defaultStore) EnableLazyBlockNodes() {
+// lookup instead of at node start (PoC, off by default). source opens a
+// read-only view of the last committed height. Call on the root store before
+// forking any transaction from it.
+func (ds *defaultStore) EnableLazyBlockNodes(source func() (base, iavl store.Store, release func())) {
 	if !ds.publishesDirectly() {
 		panic("EnableLazyBlockNodes must be called on the root store")
 	}
-	ds.lazy = true
+	ds.lazy = source
 }
 
-// lazyBuild rebuilds pkgPath's nodes into the caller's own node overlay; it
-// reports whether a rebuild ran. Nodes reach the shared map only when the
-// caller's transaction is written, so a query or a failed tx never shares
-// them, and redeploys and rebuilds publish in block order.
+// lazyBuild rebuilds pkgPath's nodes into the caller's overlay; only a
+// delivered tx's commit shares them. Source comes from the last committed
+// height: reading via the caller's cache would make its later reads free, and
+// a package absent from the shared map is unchanged since boot.
 func (ds *defaultStore) lazyBuild(pkgPath string) bool {
-	if pkgPath == "" || ds.lazyBuilding[pkgPath] {
+	if pkgPath == "" {
 		return false
 	}
-	// The caller already has this package's node: it is (re)deploying it and
-	// a missing node is a real miss, not an unbuilt package.
+	// The caller already has this package's node: it is (re)deploying or
+	// rebuilding it (this also stops cycles), so the miss is real.
 	if _, ok := ds.cacheNodes.Get(PackageNodeLocation(pkgPath)); ok {
 		return false
 	}
 	// No gas, no allocator cap; the fork's state writes are dropped.
-	fork := ds.BeginTransaction(ds.baseStore.CacheWrap(), ds.iavlStore.CacheWrap(), nil, nil).(transactionStore)
+	base, iavl, release := ds.lazy()
+	defer release()
+	fork := ds.BeginTransaction(base.CacheWrap(), iavl.CacheWrap(), nil, nil).(transactionStore)
 	fork.preprocessAlloc = nil
 	mpkg := fork.getMemPackage(pkgPath, true)
 	if mpkg == nil {
 		return false
 	}
-	// Per build chain, to stop import cycles; never shared across goroutines.
-	building := make(map[string]bool, len(ds.lazyBuilding)+1)
-	for k := range ds.lazyBuilding {
-		building[k] = true
-	}
-	building[pkgPath] = true
-	fork.lazyBuilding = building
-
 	m := NewMachineWithOptions(MachineOptions{Store: fork, BoundedPanicRender: true})
 	defer m.Release()
 	m.preprocessMemPackageNodes(mpkg)

@@ -9,7 +9,6 @@ import (
 	"github.com/gnolang/gno/gno.land/pkg/gnoland/ugnot"
 	"github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
-	"github.com/gnolang/gno/tm2/pkg/log"
 	"github.com/gnolang/gno/tm2/pkg/sdk"
 	"github.com/gnolang/gno/tm2/pkg/std"
 	"github.com/gnolang/gno/tm2/pkg/store"
@@ -113,13 +112,7 @@ func TestLazyBlockNodesMatchEager(t *testing.T) {
 			require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, p.path, lazyPkg(p.path, p.name, p.src))))
 			env.vmk.CommitGnoTransactionStore(ctx)
 		}
-		// restart
-		env.vmk.gnoStore = nil
-		env.vmk.LazyBlockNodes = lazy
-		ms := env.ctx.MultiStore().MultiCacheWrap()
-		env.vmk.Initialize(log.NewNoopLogger(), ms)
-		ms.MultiWrite()
-		env.vmk.PopulateStdlibCache()
+		advRestart(env, lazy)
 		return lazyOps(t, env), lazyStateHash(env)
 	}
 	eager, eagerHash := run(false)

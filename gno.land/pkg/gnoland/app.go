@@ -293,6 +293,8 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 
 	baseApp.SetQueryTimeout(queryTimeout(cfg.QueryTimeout, vmk.QueryMaxGas))
 
+	vmk.LazySource = baseApp.LatestCommittedMultiStore
+
 	// Load latest version.
 	if err := baseApp.LoadLatestVersion(); err != nil {
 		return nil, err
