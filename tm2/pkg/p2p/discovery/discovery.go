@@ -22,7 +22,9 @@ const (
 	// discoveryInterval is the peer discovery interval, for random peers
 	discoveryInterval = time.Second * 3
 
-	// maxPeersShared is the maximum number of peers shared in the discovery request
+	// maxPeersShared is the maximum number of peers shared in the discovery request.
+	// The switch queues at most maxDialQueuePerSource dials from one source,
+	// so the two stay equal
 	maxPeersShared = 30
 
 	// maxAddressBytes is the longest address a Response carries, encoded as
@@ -278,7 +280,7 @@ func (r *Reactor) Receive(chID byte, peer p2p.PeerConn, msgBytes []byte) {
 		r.store.AddPeers(msg.Peers...)
 
 		// Make the peers available for dialing on the switch
-		r.Switch.DialPeers(msg.Peers...)
+		r.Switch.DialPeersSharedBy(peer, msg.Peers...)
 	}
 }
 

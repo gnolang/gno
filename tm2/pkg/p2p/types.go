@@ -90,6 +90,10 @@ type Switch interface {
 	// DialPeers marks the given peers as ready for async dialing.
 	// Persistent peers are left to the switch's redial loop
 	DialPeers(peerAddrs ...*types.NetAddress)
+
+	// DialPeersSharedBy marks the peers the given peer shared as ready for
+	// async dialing, like DialPeers, counted against the peer's dial source
+	DialPeersSharedBy(peer PeerConn, peerAddrs ...*types.NetAddress)
 }
 
 // PeerBehavior wraps the Reactor and MultiplexSwitch information a Transport would need when
