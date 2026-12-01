@@ -488,6 +488,10 @@ OUTER_LOOP:
 		// Send proposal Block parts?
 		if rs.ProposalBlockParts.HasHeader(prs.ProposalBlockPartsHeader) {
 			if index, ok := rs.ProposalBlockParts.BitArray().Sub(prs.ProposalBlockParts.Copy()).PickRandom(); ok {
+				if wait := conR.takeBlockPart(ps, &ps.proposalParts, prs.ProposalBlockPartsHeader); wait > 0 {
+					time.Sleep(wait)
+					continue OUTER_LOOP
+				}
 				part := rs.ProposalBlockParts.GetPart(index)
 				msg := &BlockPartMessage{
 					Height: rs.Height, // This tells peer that this part applies to us.
@@ -596,6 +600,10 @@ func (conR *ConsensusReactor) gossipDataForCatchup(logger *slog.Logger, rs *csty
 			time.Sleep(conR.conS.config.PeerGossipSleepDuration)
 			return
 		}
+		if wait := conR.takeBlockPart(ps, &ps.catchupParts, prs.ProposalBlockPartsHeader); wait > 0 {
+			time.Sleep(wait)
+			return
+		}
 		// Load the part
 		part := conR.conS.blockStore.LoadBlockPart(prs.Height, index)
 		if part == nil {
@@ -623,6 +631,12 @@ func (conR *ConsensusReactor) gossipDataForCatchup(logger *slog.Logger, rs *csty
 	}
 	// logger.Info("No parts to send in catch-up, sleeping")
 	time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+}
+
+// takeBlockPart takes one part of the block with this header from budget and
+// returns zero, or how long to wait for a free part.
+func (conR *ConsensusReactor) takeBlockPart(ps *PeerState, budget *partBudget, header types.PartSetHeader) time.Duration {
+	return ps.takeBlockPart(budget, header, conR.conS.config.PeerBlockPartResendInterval, time.Now())
 }
 
 func (conR *ConsensusReactor) gossipVotesRoutine(peer p2p.PeerConn, ps *PeerState) {
@@ -938,6 +952,19 @@ type PeerState struct {
 
 	mtx sync.Mutex // NOTE: Modify below using setters, never directly.
 	cstypes.PeerStateExposed
+
+	// Block parts sent from the current proposal and from the block store,
+	// counted by this node, so the peer cannot clear them as it clears PRS.
+	proposalParts partBudget
+	catchupParts  partBudget
+}
+
+// partBudget lets copiesPerBlock copies of a block go to a peer unpaced, then
+// one more part per PeerBlockPartResendInterval.
+type partBudget struct {
+	header types.PartSetHeader
+	used   int       // parts taken and not yet given back
+	refill time.Time // when the running interval started
 }
 
 // NewPeerState returns a new PeerState for the given Peer
@@ -1041,6 +1068,41 @@ func (ps *PeerState) SetHasProposalBlockPart(height int64, round int, index int)
 	}
 
 	ps.PRS.ProposalBlockParts.SetIndex(index, true)
+}
+
+// copiesPerBlock is how many full copies of a block go to a peer at full
+// speed: the first send, the parts in flight sent again each time the peer
+// announces a partial bit array, and one re-send after the peer clears it.
+// A peer still downloading at a polka announces on every later prevote.
+const copiesPerBlock = 4
+
+// takeBlockPart takes one part of the block with this header from budget and
+// returns zero, or how long to wait for a free part. A zero interval never waits.
+func (ps *PeerState) takeBlockPart(budget *partBudget, header types.PartSetHeader, interval time.Duration, now time.Time) time.Duration {
+	ps.mtx.Lock()
+	defer ps.mtx.Unlock()
+
+	// A new block starts a fresh budget.
+	if !budget.header.Equals(header) {
+		*budget = partBudget{header: header, refill: now}
+	}
+
+	// Give back one part for each whole interval since the last refill.
+	if interval > 0 {
+		if intervals := int(now.Sub(budget.refill) / interval); intervals > 0 {
+			budget.used = max(budget.used-intervals, 0)
+			budget.refill = budget.refill.Add(time.Duration(intervals) * interval)
+		}
+	}
+
+	// Budget spent: wait until the next part comes back.
+	if budget.used >= copiesPerBlock*header.Total {
+		sinceRefill := now.Sub(budget.refill)
+		return max(interval-sinceRefill, 0) // never negative, even with a zero interval
+	}
+
+	budget.used++
+	return 0
 }
 
 // PickSendVote picks a vote and sends it to the peer.
