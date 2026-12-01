@@ -210,8 +210,9 @@ also writes `upgrade-info.json` in the node's data directory (`--data-dir`):
 - **Lifetime.** The node never deletes the file; it states a fact about block
   `halt_height`. At a start while the committed height is `halt_height`, it
   replaces a file that is missing, unreadable or left from an earlier halt. A
-  supervisor records which handoffs it has acted on in its own state, and
-  compares `halt_height` with that record: deleting the file does not mark it
+  supervisor checks that `chain_id` is the chain it runs, records which
+  handoffs it has acted on in its own state, keyed by `chain_id` and
+  `halt_height`, and compares the file with that record: deleting the file does not mark it
   consumed, since a binary started at `halt_height` writes it again.
 - **Content.** `halt_min_version` is copied from chain state as governance set
   it; it is empty when the halt sets no version floor. A supervisor that builds a
@@ -221,7 +222,8 @@ also writes `upgrade-info.json` in the node's data directory (`--data-dir`):
   `schema_version` 1, so readers ignore fields they do not know. A change that
   breaks existing readers, or a new field a reader must understand to act
   safely (one that cancels or restricts the upgrade), raises it. A node does not
-  replace a file a newer binary wrote for the same halt in a newer schema.
+  replace a file a newer binary wrote for the same halt (same `chain_id`,
+  `halt_height` and `halt_min_version`) in a newer schema.
 
 `halt_min_version` is a floor: the restart gates accept any release at or
 above it. Release artifacts recorded in the halt proposal (proposed in

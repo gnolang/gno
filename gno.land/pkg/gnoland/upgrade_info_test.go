@@ -245,6 +245,8 @@ func TestUpgradeInfoWriterTempFilesInGlobDir(t *testing.T) {
 	require.NoError(t, os.Mkdir(dir, 0o755))
 	require.NoError(t, os.Mkdir(sibling, 0o755))
 	own := filepath.Join(dir, "."+UpgradeInfoFile+".1.tmp")
+	notTemp := filepath.Join(dir, "."+UpgradeInfoFile+".tmp") // os.CreateTemp never writes this name
+	require.NoError(t, os.WriteFile(notTemp, nil, 0o644))
 	theirs := filepath.Join(sibling, "."+UpgradeInfoFile+".1.tmp")
 	require.NoError(t, os.WriteFile(own, nil, 0o644))
 	require.NoError(t, os.WriteFile(theirs, nil, 0o644))
@@ -257,6 +259,8 @@ func TestUpgradeInfoWriterTempFilesInGlobDir(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 	_, err = os.Stat(theirs)
 	require.NoError(t, err, "a temporary file of another directory was removed")
+	_, err = os.Stat(notTemp)
+	require.NoError(t, err, "a file os.CreateTemp cannot have written was removed")
 }
 
 func TestUpgradeInfoWriterKeepsNewerSchema(t *testing.T) {
@@ -271,6 +275,7 @@ func TestUpgradeInfoWriterKeepsNewerSchema(t *testing.T) {
 		{name: "same halt", existing: newer, wantKept: true},
 		{name: "earlier halt", existing: `{"schema_version":2,"chain_id":"test-chain","halt_height":5}`},
 		{name: "other chain", existing: `{"schema_version":2,"chain_id":"other","halt_height":10}`},
+		{name: "other floor", existing: `{"schema_version":2,"chain_id":"test-chain","halt_height":10,"halt_min_version":"v9.0.0"}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
