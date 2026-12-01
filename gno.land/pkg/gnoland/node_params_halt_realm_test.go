@@ -12,8 +12,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/gnolang/gno/gnovm/pkg/gnoenv"
 )
 
 var updateHaltCases = flag.Bool("update-golden-tests", false, "rewrite the realm's copy of the halt artifact cases")
@@ -22,16 +20,18 @@ var updateHaltCases = flag.Bool("update-golden-tests", false, "rewrite the realm
 // r/sys/params checks the artifacts of NewSetHaltWithArtifactsRequest when
 // the proposal is created, with its own code: a release realm cannot import
 // the node's. Its test runs NewSetHaltWithArtifactsRequest on every case of
-// this file and expects the node's verdict, so the two checks cannot drift
-// apart without one of the test suites failing.
-const haltCasesFile = "examples/gno.land/r/sys/params/halt_cases_test.gno"
+// this file and expects the node's verdict, so on every case of these tables
+// the two checks give the same answer. A new node rule needs a case here.
+// The path is relative to this package, not GNOROOT, so that the test reads
+// the checkout it runs in.
+var haltCasesFile = filepath.Join("..", "..", "..", "examples", "gno.land", "r", "sys", "params", "halt_cases_test.gno")
 
 // TestHaltArtifactCasesMatchRealm fails when the realm's copy of the cases is
 // not the one these tables produce. Regenerate it with
 //
 //	go test ./gno.land/pkg/gnoland -run TestHaltArtifactCasesMatchRealm -update-golden-tests
 func TestHaltArtifactCasesMatchRealm(t *testing.T) {
-	path := filepath.Join(gnoenv.RootDir(), haltCasesFile)
+	path := haltCasesFile
 	want := renderHaltCases(t)
 
 	if *updateHaltCases {

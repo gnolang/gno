@@ -87,11 +87,14 @@ change to what a transaction can do.
 The node checks each key's format, and that the binaries name one version, when
 the proposal executes, and nothing else: it does not enforce the digests, and
 the [restart gates](#restart-gates) use `halt_min_version` only. It also does
-not check that the artifacts name `halt_min_version`, since the three generic
-proposals execute separately, in any order. `NewSetHaltWithArtifactsRequest`
-checks that when the proposal is created; with the generic factories, it is a
-check for voters to make before they vote: each value's version must be the
-`halt_min_version` voted for the same halt.
+not check that the artifacts name `halt_min_version`, since the three proposals
+execute separately, in any order. `NewSetHaltWithArtifactsRequest` checks that
+when the proposal is created; with the generic factories, it is a check for
+voters to make before they vote: each value's version must be the
+`halt_min_version` voted for the same halt, and all three proposals must
+execute before `halt_height`. An artifact proposal that executes after the
+halt, or whose halt proposal fails, leaves values that look current to a
+reader.
 
 `halt_min_version` is a floor: any release at or above it may run block
 `halt_height + 1`. Release artifacts recorded in the halt proposal name the

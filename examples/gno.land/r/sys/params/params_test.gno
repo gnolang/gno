@@ -132,18 +132,25 @@ func TestNewSetHaltWithArtifactsRequestRefuses(cur realm, t *testing.T) {
 }
 
 // The realm accepts a value exactly when the node does, on every case of the
-// node's own tests (halt_cases_test.gno, generated from them). minVersion is
-// the version the value names: the realm accepts an artifact only for that one.
+// node's own tests (halt_cases_test.gno, generated from them). The realm
+// accepts an artifact only for the minVersion it names, so the value is tried
+// with that version, and with v1.9.0 so that a value naming no usable version
+// still reaches the realm's checks of its platform and digest.
 func TestNewSetHaltWithArtifactsRequestAgreesWithNode(cur realm, t *testing.T) {
 	for _, tc := range haltArtifactCases {
 		ref := tc.image
 		if len(tc.binaries) > 0 {
 			_, ref, _ = strings.Cut(tc.binaries[0], "=")
 		}
-		minVersion, _, _ := strings.Cut(ref, "@")
-		accepted := !panics(func() {
-			NewSetHaltWithArtifactsRequest(cur, 100_000, minVersion, tc.image, tc.binaries)
-		})
+		named, _, _ := strings.Cut(ref, "@")
+		accepted := false
+		for _, minVersion := range []string{named, "v1.9.0"} {
+			if !panics(func() {
+				NewSetHaltWithArtifactsRequest(cur, 100_000, minVersion, tc.image, tc.binaries)
+			}) {
+				accepted = true
+			}
+		}
 		if accepted != tc.valid {
 			t.Errorf("%s: realm accepts %t, node accepts %t", tc.name, accepted, tc.valid)
 		}

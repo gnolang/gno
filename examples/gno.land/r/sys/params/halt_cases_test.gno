@@ -11,6 +11,16 @@ var haltArtifactCases = []haltArtifactCase{
 		valid: true,
 	},
 	{
+		name:  "image/valid/longest version",
+		image: "v1.9.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:abababababababababababababababababababababababababababababababab",
+		valid: true,
+	},
+	{
+		name:  "image/valid/pre-release identifiers",
+		image: "v0.0.0-0.a-b.RC1@sha256:abababababababababababababababababababababababababababababababab",
+		valid: true,
+	},
+	{
 		name:  "image/valid/rc",
 		image: "v1.9.0-rc.1@sha256:abababababababababababababababababababababababababababababababab",
 		valid: true,
@@ -36,6 +46,16 @@ var haltArtifactCases = []haltArtifactCase{
 		valid: false,
 	},
 	{
+		name:  "image/invalid/empty pre-release",
+		image: "v1.9.0-@sha256:abababababababababababababababababababababababababababababababab",
+		valid: false,
+	},
+	{
+		name:  "image/invalid/empty pre-release id",
+		image: "v1.9.0-rc..1@sha256:abababababababababababababababababababababababababababababababab",
+		valid: false,
+	},
+	{
 		name:  "image/invalid/empty version",
 		image: "@sha256:abababababababababababababababababababababababababababababababab",
 		valid: false,
@@ -48,6 +68,11 @@ var haltArtifactCases = []haltArtifactCase{
 	{
 		name:  "image/invalid/launch tag",
 		image: "chain/mainnet@sha256:abababababababababababababababababababababababababababababababab",
+		valid: false,
+	},
+	{
+		name:  "image/invalid/leading zero",
+		image: "v01.9.0@sha256:abababababababababababababababababababababababababababababababab",
 		valid: false,
 	},
 	{
@@ -81,6 +106,11 @@ var haltArtifactCases = []haltArtifactCase{
 		valid: false,
 	},
 	{
+		name:  "image/invalid/pre-release leading 0",
+		image: "v1.9.0-rc.01@sha256:abababababababababababababababababababababababababababababababab",
+		valid: false,
+	},
+	{
 		name:  "image/invalid/short hex",
 		image: "v1.9.0@sha256:ababababababababababababababababababababababababababababababab",
 		valid: false,
@@ -88,6 +118,11 @@ var haltArtifactCases = []haltArtifactCase{
 	{
 		name:  "image/invalid/two components",
 		image: "v1.9@sha256:abababababababababababababababababababababababababababababababab",
+		valid: false,
+	},
+	{
+		name:  "image/invalid/underscore",
+		image: "v1.9.0-rc_1@sha256:abababababababababababababababababababababababababababababababab",
 		valid: false,
 	},
 	{

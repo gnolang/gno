@@ -17,10 +17,12 @@ var testDigest = "sha256:" + strings.Repeat("ab", 32)
 // NewSetHaltWithArtifactsRequest accepts exactly the values the node accepts.
 
 var haltImageValid = map[string]string{
-	"empty clears": "",
-	"release":      "v1.9.0@" + testDigest,
-	"rc":           "v1.9.0-rc.1@" + testDigest,
-	"any hex":      "v10.0.12@sha256:" + strings.Repeat("0123456789abcdef", 4),
+	"empty clears":            "",
+	"release":                 "v1.9.0@" + testDigest,
+	"rc":                      "v1.9.0-rc.1@" + testDigest,
+	"any hex":                 "v10.0.12@sha256:" + strings.Repeat("0123456789abcdef", 4),
+	"longest version":         "v1.9.0-" + strings.Repeat("a", maxHaltVersionLen-len("v1.9.0-")) + "@" + testDigest,
+	"pre-release identifiers": "v0.0.0-0.a-b.RC1@" + testDigest,
 }
 
 // Each case names the rule that must refuse it.
@@ -29,6 +31,11 @@ var haltImageInvalid = map[string]struct{ value, reason string }{
 	"empty version":         {"@" + testDigest, "is not a release tag"},
 	"no v prefix":           {"1.9.0@" + testDigest, "is not a release tag"},
 	"two components":        {"v1.9@" + testDigest, "is not a release tag"},
+	"leading zero":          {"v01.9.0@" + testDigest, "is not a release tag"},
+	"pre-release leading 0": {"v1.9.0-rc.01@" + testDigest, "is not a release tag"},
+	"empty pre-release":     {"v1.9.0-@" + testDigest, "is not a release tag"},
+	"empty pre-release id":  {"v1.9.0-rc..1@" + testDigest, "is not a release tag"},
+	"underscore":            {"v1.9.0-rc_1@" + testDigest, "is not a release tag"},
 	"build metadata":        {"v1.9.0+abc@" + testDigest, "is not a release tag"},
 	"betanet tag":           {"chain/gnoland1.1@" + testDigest, "is not a release tag"},
 	"launch tag":            {"chain/mainnet@" + testDigest, "is not a release tag"},
