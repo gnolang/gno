@@ -217,14 +217,19 @@ also writes `upgrade-info.json` in the node's data directory (`--data-dir`):
   it; it is empty when the halt sets no version floor. A supervisor that builds a
   path or picks a binary from it validates it first.
 - **Schema.** `schema_version` numbers the file's format, not a release. A
-  later binary may add optional fields and keep `schema_version` 1, so readers
-  ignore fields they do not know; only a change that breaks existing readers
-  raises it.
+  later binary may add optional fields that a reader can safely ignore and keep
+  `schema_version` 1, so readers ignore fields they do not know. A change that
+  breaks existing readers, or a new field a reader must understand to act
+  safely (one that cancels or restricts the upgrade), raises it. A node does not
+  replace a file a newer binary wrote for the same halt in a newer schema.
 
-`halt_min_version` is a floor: any release at or above it may run block
-`halt_height + 1`. Release artifacts recorded in the halt proposal (proposed in
+`halt_min_version` is a floor: the restart gates accept any release at or
+above it. Release artifacts recorded in the halt proposal (proposed in
 gnolang/gno#6556) name the exact release governance voted for; they do not turn
-the floor into an exact pin.
+the floor into an exact pin. A node that catches up across several halts runs,
+for each range of blocks, the release named for the halt that opens it, not the
+newest release that meets the floor: a later release may compute those blocks
+differently.
 
 Go programs can read it with `gnoland.ReadUpgradeInfo`, which ignores unknown
 fields and refuses a `schema_version` it does not know and a file without

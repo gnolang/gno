@@ -202,6 +202,7 @@ func TestUpgradeInfoWriterRecoverAtStartup(t *testing.T) {
 		{name: "after the halt height", height: 11, haltHeight: 10},
 		{name: "after the halt height, earlier file kept", height: 11, haltHeight: 10, existing: current, wantFile: true, wantKept: true},
 		{name: "no halt", height: 10, haltHeight: 0},
+		{name: "same halt with an added field kept", height: 10, haltHeight: 10, existing: `{"schema_version":1,"chain_id":"test-chain","halt_height":10,"halt_min_version":"v1.2.0","halt_image":"x"}`, wantFile: true, wantKept: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -230,6 +231,66 @@ func TestUpgradeInfoWriterRecoverAtStartup(t *testing.T) {
 			fi, err := os.Stat(w.path)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantKept, fi.ModTime().Equal(old), "file kept untouched")
+		})
+	}
+}
+
+func TestUpgradeInfoWriterTempFilesInGlobDir(t *testing.T) {
+	t.Parallel()
+
+	// A data directory whose name is a glob pattern: only its own leftovers go.
+	root := t.TempDir()
+	dir := filepath.Join(root, "data*")
+	sibling := filepath.Join(root, "data-other")
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	require.NoError(t, os.Mkdir(sibling, 0o755))
+	own := filepath.Join(dir, "."+UpgradeInfoFile+".1.tmp")
+	theirs := filepath.Join(sibling, "."+UpgradeInfoFile+".1.tmp")
+	require.NoError(t, os.WriteFile(own, nil, 0o644))
+	require.NoError(t, os.WriteFile(theirs, nil, 0o644))
+
+	w := newTestUpgradeInfoWriter(t, fakeHaltApp{height: 5}, 0, "")
+	w.path = filepath.Join(dir, UpgradeInfoFile)
+	w.recoverAtStartup()
+
+	_, err := os.Stat(own)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = os.Stat(theirs)
+	require.NoError(t, err, "a temporary file of another directory was removed")
+}
+
+func TestUpgradeInfoWriterKeepsNewerSchema(t *testing.T) {
+	t.Parallel()
+
+	newer := `{"schema_version":2,"chain_id":"test-chain","halt_height":10,"halt_min_version":"v1.2.0"}`
+	tests := []struct {
+		name     string
+		existing string
+		wantKept bool
+	}{
+		{name: "same halt", existing: newer, wantKept: true},
+		{name: "earlier halt", existing: `{"schema_version":2,"chain_id":"test-chain","halt_height":5}`},
+		{name: "other chain", existing: `{"schema_version":2,"chain_id":"other","halt_height":10}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newTestUpgradeInfoWriter(t, fakeHaltApp{height: 10, chainID: "test-chain"}, 10, "v1.2.0")
+			require.NoError(t, os.WriteFile(w.path, []byte(tc.existing), 0o644))
+
+			w.recoverAtStartup()
+
+			bz, err := os.ReadFile(w.path)
+			require.NoError(t, err)
+			if tc.wantKept {
+				assert.Equal(t, tc.existing, string(bz))
+				return
+			}
+			got, err := ReadUpgradeInfo(w.path)
+			require.NoError(t, err)
+			assert.Equal(t, int64(10), got.HaltHeight)
+			assert.Equal(t, "test-chain", got.ChainID)
 		})
 	}
 }
