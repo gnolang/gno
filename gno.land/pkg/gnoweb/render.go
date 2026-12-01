@@ -24,10 +24,9 @@ import (
 
 // maxMarkdownRenderBytes caps the markdown fed to goldmark per render. Beyond
 // this size the residual super-linear goldmark vectors (reference-flood,
-// nested-lists) cost too much CPU (~8 s at the 8 MiB RPC ceiling), so the
-// content is shown as plain text rather than parsed. Legit realm output is
-// well under 1 MiB (see maxRPCResponseSize commentary in client.go); this cap
-// is distinct from and tighter than that transport guard.
+// nested-lists) cost too much CPU (~8 s for 8 MiB), so the content is shown as
+// plain text rather than parsed. It equals the client's maxRPCResponseSize
+// today and holds on its own if that transport cap grows.
 const maxMarkdownRenderBytes = 1 << 20 // 1 MiB
 
 // markdownPlainTextNotice precedes the plain-text fallback so a visitor

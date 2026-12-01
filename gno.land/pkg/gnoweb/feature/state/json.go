@@ -59,8 +59,8 @@ func (h *Handler) serveJSON(ctx context.Context, w http.ResponseWriter, u *webur
 }
 
 // serveJSONPassthrough writes the upstream amino JSON as-is for the
-// already-bounded oid/tid endpoints (single object / single type, capped
-// by maxRPCResponseSize on the fetch side).
+// already-bounded oid/tid endpoints: one object or one type, which the
+// client refuses past vm.MaxQueryOutputBytes.
 func (h *Handler) serveJSONPassthrough(ctx context.Context, w http.ResponseWriter, u *weburl.GnoURL, fetch func(context.Context) ([]byte, error)) int {
 	raw, err := fetch(ctx)
 	if err != nil {
