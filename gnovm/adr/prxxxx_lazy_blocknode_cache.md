@@ -62,7 +62,8 @@ source on first touch, backed by a node-local persisted AST cache**:
    - optional **background prewarm** after boot/upgrade for hot packages.
 3. **Bounded RAM.** `cacheNodes` becomes an LRU bounded by estimated bytes;
    eviction is safe because the reload path (cache hit or source rebuild)
-   always exists.
+   always exists. The bound is a target, not a hard cap: packages an
+   in-flight tx has touched stay pinned until it ends, so one tx may overshoot.
 
 The cache is regenerable and deletable at any time; deleting it degrades the
 node to pure lazy rebuild, never to incorrect behavior. Source (`pkg:`)
@@ -123,8 +124,9 @@ risk is concentrated in node serialization:
   `cacheNodes`.
 - **Liveness (not consensus)**: first-touch CPU spikes are gameable by txs
   touching many large cold packages. Mitigations: the cache itself,
-  background prewarm, metrics. The per-package bound is inherited from
-  deploy: anything on chain fit within addpkg-time preprocess limits.
+  background prewarm, metrics. Gas does not bound this: one cheap call
+  rebuilds a whole package and its imports, so the cost of a first touch
+  is unpriced.
 - **Escape hatch**: the eager-boot path stays behind a config flag for at
   least one release; "rm the cache dir" must always be a safe operation.
 - **Disk GC**: prune entries from stale format versions so upgrades don't
@@ -187,7 +189,13 @@ baseline, and let the numbers justify 2 and 3.
   realistic scale. The persisted cache is justified only by measurement.
 - **Prewarm-everything in background at boot (no laziness)**: hides the
   latency but keeps O(all packages) CPU per restart and unbounded memory;
-  doesn't address requirement 4 at all.
+  doesn't address resident memory at all.
+
+- **Chain-wide cap on total deployed code**: rejected. No principled value
+  exists (too small ends growth, too large protects nothing) and it is a
+  consensus change; stored code is priced by gas and storage deposit
+  instead. This ADR bounds resident memory by the working set, not the total
+  stored on chain.
 
 ## Consequences
 
