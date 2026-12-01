@@ -64,10 +64,10 @@ type Machine struct {
 	// See gnovm/adr/pr5967_gas_profiler.md.
 	gasProfiler *gasprof.Profiler
 	// gasMeterWrapped records that AttachGasProfiler wrapped this machine's
-	// meter, so DisableGasProfiler only unwinds what it installed.
+	// meter, so disableGasProfiler (test helper) only unwinds what it installed.
 	gasMeterWrapped bool
 	// savedAllocMeter holds m.Alloc's meter before profiling wrapped it, so
-	// DisableGasProfiler can restore it exactly.
+	// disableGasProfiler (test helper) can restore it exactly.
 	savedAllocMeter store.GasMeter
 	// BoundedPanicRender gates makeUnhandledPanicError to use the
 	// bounded printer (see bounded_strings.go). True on validator-
@@ -1486,21 +1486,6 @@ func (m *Machine) incrCPU(cycles int64) {
 	m.Cycles += cycles
 }
 
-// EnableGasProfiler turns on source-level gas profiling with a fresh profiler:
-// it installs a GasMeter decorator that attributes every charge (CPU, alloc,
-// and — once a surface charges it — store gas) to the current gno call frame,
-// and enables the frame-lifecycle cursor. Requires a GasMeter, and declines on a
-// machine whose meter is already profiled. Returns the profiler actually driving
-// this machine, or nil when none was installed.
-// See gnovm/adr/pr5967_gas_profiler.md.
-func (m *Machine) EnableGasProfiler() *gasprof.Profiler {
-	if m.GasMeter == nil {
-		return nil
-	}
-	m.AttachGasProfiler(gasprof.New())
-	return m.gasProfiler
-}
-
 // SetGasProfilerCursor enables cursor tracking with a profiler whose meter
 // decorator is ALREADY installed upstream (the on-chain path wraps
 // ctx.GasMeter() once at the tx boundary, so this machine's meter, alloc meter,
@@ -1544,35 +1529,11 @@ func (m *Machine) AttachGasProfiler(p *gasprof.Profiler) {
 	if m.Alloc != nil {
 		// Route allocation gas through the wrapper too. The allocator holds its
 		// own meter reference (which may be nil, e.g. the gno-test allocator);
-		// save it so DisableGasProfiler can restore it exactly. When it was nil,
+		// save it so disableGasProfiler (test helper) can restore it exactly. When it was nil,
 		// this also begins charging alloc gas to the shared meter — deliberate:
 		// the profile can only reconcile if alloc gas lands in the same meter.
 		m.savedAllocMeter = m.Alloc.GetGasMeter()
 		m.Alloc.SetGasMeter(w)
-	}
-}
-
-// DisableGasProfiler restores the original meters and stops cursor tracking,
-// leaving gas accounting identical to a never-profiled machine.
-func (m *Machine) DisableGasProfiler() {
-	if m.gasProfiler == nil {
-		return
-	}
-	m.gasProfiler = nil
-	// Only unwind what this machine installed. A cursor-only machine (the
-	// on-chain path) shares a meter wrapped upstream: unwrapping it here would
-	// drop the rest of the tx from the profile, and restoring a nil
-	// savedAllocMeter would stop alloc gas being charged altogether.
-	if !m.gasMeterWrapped {
-		return
-	}
-	m.gasMeterWrapped = false
-	if w, ok := m.GasMeter.(interface{ Unwrap() store.GasMeter }); ok {
-		m.GasMeter = w.Unwrap()
-		if m.Alloc != nil {
-			m.Alloc.SetGasMeter(m.savedAllocMeter)
-			m.savedAllocMeter = nil
-		}
 	}
 }
 
@@ -1588,6 +1549,12 @@ func (m *Machine) gasFrameEnter(fr *Frame) {
 		name = fr.Func.PkgPath + ".(anonymous)"
 	case !fr.Func.IsMethod:
 		name = fr.Func.PkgPath + "." + name
+	case !fr.Receiver.IsDefined():
+		// A method expression (T.M(x)) passes the receiver as the first
+		// parameter, so the frame has none: take it from the method's type.
+		if ft, ok := fr.Func.Type.(*FuncType); ok && len(ft.Params) > 0 {
+			name = receiverQualifiedName(ft.Params[0].Type, name)
+		}
 	}
 	f := gasprof.Frame{Func: name, File: fr.Func.FileName}
 	if fr.Func.Source != nil {

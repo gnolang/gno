@@ -82,10 +82,10 @@ func TestGasProf_attributionAndConservation(t *testing.T) {
 	defer m.Release()
 
 	gc0 := m.GasMeter.GasConsumed()
-	prof := m.EnableGasProfiler()
+	prof := m.enableGasProfiler()
 	require.NotNil(t, prof, "machine must have a meter to profile")
 	res := m.Eval(Call(X("Run")))
-	m.DisableGasProfiler()
+	m.disableGasProfiler()
 	gc1 := m.GasMeter.GasConsumed()
 
 	require.Len(t, res, 1)
@@ -155,10 +155,10 @@ func TestGasProf_deferAndRecoveredPanic(t *testing.T) {
 	defer m.Release()
 
 	gc0 := m.GasMeter.GasConsumed()
-	prof := m.EnableGasProfiler()
+	prof := m.enableGasProfiler()
 	require.NotNil(t, prof)
 	res := m.Eval(Call(X("Run")))
-	m.DisableGasProfiler()
+	m.disableGasProfiler()
 	gc1 := m.GasMeter.GasConsumed()
 	require.Len(t, res, 1)
 
@@ -181,7 +181,7 @@ func TestGasProf_outOfGasReconciles(t *testing.T) {
 
 	// Measure the full cost with an infinite meter.
 	m1 := newGasProfMachine(t, pkgPath, gasProfAttrSrc)
-	p1 := m1.EnableGasProfiler()
+	p1 := m1.enableGasProfiler()
 	require.NotNil(t, p1)
 	m1.Eval(Call(X("Run")))
 	total := m1.GasMeter.GasConsumed()
@@ -193,7 +193,7 @@ func TestGasProf_outOfGasReconciles(t *testing.T) {
 	defer m.Release()
 	m.GasMeter = stypes.NewGasMeter(total / 2)
 	gc0 := m.GasMeter.GasConsumed()
-	prof := m.EnableGasProfiler()
+	prof := m.enableGasProfiler()
 	require.NotNil(t, prof)
 	func() {
 		defer func() { _ = recover() }() // swallow OutOfGasError
@@ -237,10 +237,10 @@ func TestGasProf_dimensionAttribution(t *testing.T) {
 	}
 	m := newGasProfMachine(t, "gno.land/r/demo/allocp", gasProfAllocSrc)
 	defer m.Release()
-	prof := m.EnableGasProfiler()
+	prof := m.enableGasProfiler()
 	require.NotNil(t, prof)
 	m.Eval(Call(X("Run")))
-	m.DisableGasProfiler()
+	m.disableGasProfiler()
 	require.Positive(t, prof.Totals().Alloc)
 
 	dir := t.TempDir()
@@ -306,7 +306,7 @@ func TestGasProf_dimensionAttribution(t *testing.T) {
 	require.Greater(t, allocAllocCum, crunchAllocCum, "allocator's subtree must dominate the alloc dimension")
 }
 
-// DisableGasProfiler must restore both the machine meter and the allocator's
+// disableGasProfiler must restore both the machine meter and the allocator's
 // original meter, leaving accounting identical to a never-profiled machine.
 func TestGasProf_disableRestoresMeters(t *testing.T) {
 	m := newGasProfMachine(t, "gno.land/r/demo/attr", gasProfAttrSrc)
@@ -315,10 +315,10 @@ func TestGasProf_disableRestoresMeters(t *testing.T) {
 	origGasMeter := m.GasMeter
 	origAllocMeter := m.Alloc.GetGasMeter() // nil on the test surface
 
-	m.EnableGasProfiler()
+	m.enableGasProfiler()
 	require.NotSame(t, origGasMeter, m.GasMeter, "meter is wrapped while profiling")
 	m.Eval(Call(X("Run")))
-	m.DisableGasProfiler()
+	m.disableGasProfiler()
 
 	require.Same(t, origGasMeter, m.GasMeter, "machine meter restored exactly")
 	require.Equal(t, origAllocMeter, m.Alloc.GetGasMeter(), "alloc meter restored exactly")
@@ -353,7 +353,7 @@ func TestGasProf_attachIsIdempotent(t *testing.T) {
 	m := newGasProfMachine(t, pkgPath, gasProfAttrSrc)
 	defer m.Release()
 
-	prof := m.EnableGasProfiler()
+	prof := m.enableGasProfiler()
 	require.NotNil(t, prof)
 	gc0 := m.GasMeter.GasConsumed()
 
@@ -362,8 +362,41 @@ func TestGasProf_attachIsIdempotent(t *testing.T) {
 
 	res := m.Eval(Call(X("Run")))
 	require.Len(t, res, 1)
-	m.DisableGasProfiler()
+	m.disableGasProfiler()
 
 	require.Equal(t, m.GasMeter.GasConsumed()-gc0, netGas(prof.Totals()),
 		"gas recorded once, not once per attach")
+}
+
+// A method expression (T.M(x)) passes the receiver as the first argument, so
+// the frame has no Receiver; its name must still carry the receiver type and
+// package, and match the name the same method gets when called on a value.
+func TestGasProf_methodExpressionName(t *testing.T) {
+	const pkgPath = "gno.land/r/demo/mexpr"
+	m := newGasProfMachine(t, pkgPath, `package mexpr
+
+type Tree struct{ n int }
+
+func (t *Tree) Insert(v int) { t.n += v }
+
+type Count int
+
+func (c Count) Double() int { return int(c) * 2 }
+
+func Run() int {
+	t := &Tree{}
+	(*Tree).Insert(t, 3)
+	return Count.Double(Count(t.n))
+}
+`)
+	defer m.Release()
+
+	prof := m.enableGasProfiler()
+	require.NotNil(t, prof)
+	m.Eval(Call(X("Run")))
+	m.disableGasProfiler()
+
+	nodes := prof.Nodes()
+	requireEdge(t, nodes, "gno.land/r/demo/mexpr.Run", "(*gno.land/r/demo/mexpr.Tree).Insert")
+	requireEdge(t, nodes, "gno.land/r/demo/mexpr.Run", "gno.land/r/demo/mexpr.Count.Double")
 }
