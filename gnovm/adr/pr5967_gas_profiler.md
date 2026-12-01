@@ -238,6 +238,12 @@ exclusively, driven by two kinds of hook:
   cursor re-syncs absolutely: it ascends until its depth matches the
   machine's post-truncation call-frame count.
 
+The tree is capped at `MaxDepth` (256) call frames. Deeper frames get no
+node of their own: their gas goes to the node at depth 256, and the cursor
+counts them so that their `Pop`s (or a `SyncDepth` that stays above the cap)
+do not move it. This bounds the profile's size and the cursor's per-call
+cost under deep recursion.
+
 `GotoJump` and `PopUntilLastCallFrame` trim only non-call (loop/block)
 frames — the cursor does not track those, so they need no hook (see the
 comments at those call sites). At `Release()` the cursor resets to the

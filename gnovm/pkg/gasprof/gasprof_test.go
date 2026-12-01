@@ -126,6 +126,57 @@ func TestCursor_popEqualsSyncDepth(t *testing.T) {
 	require.NotEmpty(t, run(false))
 }
 
+// Recursion deeper than MaxDepth must not grow the tree past MaxDepth nodes;
+// the deeper frames' gas goes to the node at MaxDepth, and the cursor must
+// come back to the same places on the way out (by Pop or by SyncDepth).
+func TestCursor_depthCap(t *testing.T) {
+	const extra = 10
+	run := func(useSyncDepth bool) (*Profiler, string) {
+		s := newSim()
+		for range MaxDepth + extra {
+			s.enter("f")
+			s.cpu(1)
+		}
+		for depth := MaxDepth + extra - 1; depth >= 0; depth-- {
+			if useSyncDepth {
+				s.sync(depth)
+			} else {
+				s.pop()
+			}
+			s.cpu(1) // charged to the frame we returned to
+		}
+		return s.p, folded(s.p)
+	}
+
+	p, out := run(false)
+	_, outSync := run(true)
+	require.Equal(t, outSync, out, "Pop and SyncDepth must agree past MaxDepth")
+
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.Len(t, lines, MaxDepth+1) // root + MaxDepth nodes
+	deepest := lines[len(lines)-1]
+	require.Equal(t, MaxDepth+1, strings.Count(deepest, ";")+1, "tree is capped at MaxDepth")
+	// The capped node gets its own entry charge plus the extra frames' entry
+	// and return charges (frames MaxDepth+1..MaxDepth+extra return into it).
+	require.True(t, strings.HasSuffix(deepest, fmt.Sprintf(" %d", 1+2*extra)), deepest)
+	require.Equal(t, int64(2*(MaxDepth+extra)), p.Totals().CPU)
+	require.True(t, strings.HasPrefix(lines[0], "(root) 1"), "cursor is back at root")
+}
+
+// Reset must also clear frames entered beyond MaxDepth, or the next run's
+// first Pops would be swallowed.
+func TestCursor_resetClearsOverflow(t *testing.T) {
+	s := newSim()
+	for range MaxDepth + 3 {
+		s.enter("f")
+	}
+	s.p.Reset()
+	s.enter("g")
+	s.pop()
+	s.cpu(7)
+	require.Equal(t, "(root) 7\n", folded(s.p))
+}
+
 func parseInt(s string) (int64, error) {
 	var n int64
 	for _, c := range s {
