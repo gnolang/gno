@@ -346,6 +346,12 @@ func (m *Machine) doOpCall() {
 	m.incrCPU(OpCPUSlopeCallParam*int64(len(ft.Params)) +
 		OpCPUSlopeCallCapture*int64(len(fv.Captures)))
 	// Create new block scope.
+	if fle, ok := fs.(*FuncLitExpr); ok && len(fv.Captures) != len(fle.HeapCaptures) {
+		panic(fmt.Sprintf(
+			"closure capture count mismatch: have %d, want %d",
+			len(fv.Captures), len(fle.HeapCaptures),
+		))
+	}
 	pb := fr.Func.GetParent(m.Store)
 	b := m.acquireBlock(fs, pb)
 
@@ -993,8 +999,15 @@ func (m *Machine) doOpReturnCallDefers() {
 	m.PushOp(OpExec)
 	// Convert if variadic argument.
 	// Create new block scope for defer.
+	fs := fv.GetSource(m.Store)
+	if fle, ok := fs.(*FuncLitExpr); ok && len(fv.Captures) != len(fle.HeapCaptures) {
+		panic(fmt.Sprintf(
+			"closure capture count mismatch: have %d, want %d",
+			len(fv.Captures), len(fle.HeapCaptures),
+		))
+	}
 	pb := fv.GetParent(m.Store)
-	b := m.acquireBlock(fv.GetSource(m.Store), pb)
+	b := m.acquireBlock(fs, pb)
 	// Copy values from captures.
 	if len(fv.Captures) != 0 {
 		if len(fv.Captures) > len(b.Values) {
