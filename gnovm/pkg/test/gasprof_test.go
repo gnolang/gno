@@ -8,6 +8,7 @@ import (
 
 	"github.com/gnolang/gno/gnovm/pkg/gasprof"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
+	"github.com/gnolang/gno/tm2/pkg/store"
 	"github.com/stretchr/testify/require"
 )
 
@@ -110,4 +111,34 @@ func main() {
 	tot := p.Totals()
 	require.Positive(t, tot.CPU, "cpu gas captured")
 	require.Positive(t, tot.Store, "filetest store gas now captured (the gap fix)")
+}
+
+// The next package's load gas is charged to the same profiler, so the cursor
+// must be back at the root once a failing test run returns. (A gno panic is
+// recovered by the testing harness, which unwinds the cursor itself; the
+// deferred Reset in runTestFiles also covers a panic that escapes a machine.)
+func TestGasProfile_panickingTestResetsCursor(t *testing.T) {
+	rootDir, err := filepath.Abs("../../../")
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	write := func(name, body string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644))
+	}
+	write("gnomod.toml", "module = \"gno.land/p/demo/boom\"\ngno = \"0.9\"\n")
+	write("boom.gno", "package boom\n\nfunc Deep(n int) {\n\tif n == 0 {\n\t\tpanic(\"boom\")\n\t}\n\tDeep(n - 1)\n}\n")
+	write("boom_test.gno", "package boom\n\nimport \"testing\"\n\nfunc TestBoom(t *testing.T) {\n\tDeep(3)\n}\n")
+
+	mpkg := gno.MustReadMemPackage(dir, "gno.land/p/demo/boom", gno.MPUserAll)
+
+	var out bytes.Buffer
+	opts := NewTestOptions(rootDir, &out, &out, nil)
+	p := gasprof.New()
+	opts.GasProfiler = p
+	require.Error(t, Test(mpkg, dir, opts), "the test panics")
+
+	// Whatever the profiler records next must land at the root.
+	before := p.Node("(root)").Other
+	gasprof.WrapMeter(store.NewInfiniteGasMeter(), p).ConsumeGas(12345, "txSize")
+	require.Equal(t, before+12345, p.Node("(root)").Other, "cursor was not reset to the root")
 }

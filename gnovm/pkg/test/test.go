@@ -530,6 +530,12 @@ func (opts *TestOptions) runTestFiles(
 ) (errs error) {
 	var m *gno.Machine
 	defer func() {
+		// The test machines are never released, so put the shared profiler's
+		// cursor back at the root: if a panic escaped a machine, its call
+		// frames would otherwise receive the next package's load gas.
+		if opts.GasProfiler != nil {
+			opts.GasProfiler.Reset()
+		}
 		if r := recover(); r != nil {
 			if st := m.ExceptionStacktrace(); st != "" {
 				errs = multierr.Append(errors.New(st), errs)
