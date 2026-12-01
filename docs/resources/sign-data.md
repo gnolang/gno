@@ -73,14 +73,16 @@ it as a string:
 - the scheme in lowercase;
 - the host a lowercase DNS name in ASCII, an internationalized one in its
   `xn--` form, an IPv4 address in dotted decimal, or an IPv6 address in
-  brackets, in its shortest form;
-- the port only when it is not the scheme's default (443 for `https`, 80 for
-  `http`), without leading zeros;
+  brackets, in its shortest form; a name whose last label is a number, in
+  decimal or `0x` hex, is an IPv4 address to a browser, so it must be one in
+  dotted decimal;
+- the port only when it is not the scheme's default (443 for `https` and
+  `wss`, 80 for `http` and `ws`), without leading zeros;
 - at most 256 bytes.
 
 `https://gno.land`, `http://localhost:8888` and `http://[::1]:26657` are
 origins; `https://gno.land/`, `https://Gno.land` and `https://gno.land:443` are
-not, and are refused rather than rewritten.
+not, nor is `https://0x7f000001`, and they are refused rather than rewritten.
 
 **A wallet takes the origin from the requester, never from the request.** For a
 web page that is the page's origin as the browser reports it. A requester that
@@ -129,7 +131,8 @@ the signature over them, so that `signed` may reach it in any key order,
 spacing or string escaping. It then checks that:
 
 - `signed`, sorted and compacted, equals the rebuilt bytes, and no object in
-  the proof repeats a key: nothing but the canonical document passes for one;
+  the proof repeats a key, even in another case: nothing but the canonical
+  document passes for one;
 - the key is `signer`'s;
 - `chain_id`, `origin` and `purpose` are the ones it expects;
 - `data` is a challenge it handed out, has not expired and has not been used.

@@ -169,13 +169,16 @@ func checkSignDataOrigin(origin string) error {
 		switch {
 		case err != nil || port[0] == '0':
 			return invalid("the port must be a number from 1 to 65535, without leading zeros")
-		case (scheme == "http" && n == 80) || (scheme == "https" && n == 443):
+		case n == originDefaultPorts[scheme]: // 0 for a scheme with none
 			return invalid("the scheme's default port is left out")
 		}
 	}
 
 	return nil
 }
+
+// originDefaultPorts are the ports a browser leaves out of an origin.
+var originDefaultPorts = map[string]uint64{"http": 80, "https": 443, "ws": 80, "wss": 443}
 
 // isOriginScheme reports whether s is a URI scheme (RFC 3986) in lowercase.
 func isOriginScheme(s string) bool {
@@ -216,9 +219,10 @@ func isOriginHost(host string) bool {
 		}
 	}
 
-	// A browser reads a name whose last label is a number as an IPv4 address,
-	// and ParseAddr takes only its dotted-decimal form.
-	if strings.Trim(labels[len(labels)-1], "0123456789") == "" {
+	// A browser reads a name whose last label is a number, in decimal or 0x hex,
+	// as an IPv4 address, and ParseAddr takes only its dotted-decimal form.
+	last := labels[len(labels)-1]
+	if strings.Trim(last, "0123456789") == "" || strings.HasPrefix(last, "0x") && strings.Trim(last[2:], "0123456789abcdef") == "" {
 		_, err := netip.ParseAddr(host)
 		return err == nil
 	}

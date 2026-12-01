@@ -152,6 +152,9 @@ func TestSignDataPayload_Origin(t *testing.T) {
 		"http://[::1]:26657",
 		"https://[2001:db8::1]",
 		"com.example.game://callback",
+		"wss://gno.land",
+		"ws://localhost:8080",
+		"https://a.0xg",
 	}
 	invalid := []string{
 		"gno.land",
@@ -171,11 +174,16 @@ func TestSignDataPayload_Origin(t *testing.T) {
 		"https://gno_land.example",
 		"https://gno.land:443",
 		"http://gno.land:80",
+		"wss://gno.land:443",
+		"ws://gno.land:80",
 		"https://gno.land:",
 		"https://gno.land:0",
 		"https://gno.land:08443",
 		"https://gno.land:65536",
 		"https://127.1",
+		"https://0x7f000001",
+		"https://a.0x10",
+		"https://a.0x",
 		"https://[::ffff:127.0.0.1]",
 		"https://[2001:DB8::1]",
 		"https://[2001:db8:0:0:0:0:0:1]",
@@ -440,6 +448,9 @@ func TestVerifySignDataProof_RoundTrip(t *testing.T) {
 func TestVerifySignDataProof_Rejects(t *testing.T) {
 	t.Parallel()
 
+	// encoding/json folds U+017F to s and the Kelvin sign U+212A to k.
+	longS, kelvin := string(rune(0x17F)), string(rune(0x212A))
+
 	// replace returns the proof with one substring changed.
 	replace := func(from, to string) string {
 		require.Contains(t, signDataTestProof, from)
@@ -459,6 +470,15 @@ func TestVerifySignDataProof_Rejects(t *testing.T) {
 		{"tampered data", replace(`"data":"hello"`, `"data":"hellp"`), "invalid sign-data signature"},
 		{"not JSON", "hello", "unable to read sign-data proof"},
 		{"a repeated signed document", replace(`"signed": `, `"signed": {}, "signed": `), `duplicate key "signed"`},
+		// encoding/json matches a key to a field in any case, and keeps the last.
+		{"a signed document repeated in another case", replace(`"signed": `, `"signed": {}, "Signed": `), `duplicate key "Signed"`},
+		{"a signed document repeated in upper case", replace(`"signed": `, `"signed": {}, "SIGNED": `), `duplicate key "SIGNED"`},
+		{"a signed document repeated with a long s", replace(`"signed": `, `"signed": {}, "`+longS+`igned": `), "duplicate key"},
+		{"a repeated signature", replace(`"signature": {`, `"signature": {}, "Signature": {`), `duplicate key "Signature"`},
+		{"a repeated public key", replace(`"pubKey": `, `"pubKey": {}, "pub`+kelvin+`ey": `), "duplicate key"},
+		{"a repeated type URL", replace(`"typeUrl": `, `"typeUrl": "x", "TypeURL": `), `duplicate key "TypeURL"`},
+		{"a repeated key value", replace(`"value": `, `"value": "x", "Value": `), `duplicate key "Value"`},
+		{"a repeated signature value", replace(`"signature": "`, `"signature": "x", "SIGNATURE": "`), `duplicate key "SIGNATURE"`},
 	}
 
 	for _, testCase := range testTable {

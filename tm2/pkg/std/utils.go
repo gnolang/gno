@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"unicode"
 )
 
 // sortJSON takes any JSON and returns it sorted by keys. Also, all white-spaces
@@ -38,7 +40,8 @@ func MustSortJSON(toSortJSON []byte) []byte {
 }
 
 // unmarshalStrict is json.Unmarshal that also refuses a repeated key in any
-// object: Go keeps its last value, other parsers its first.
+// object, in any case: Go matches keys to fields case-insensitively and keeps
+// the last, other parsers match exactly or keep the first.
 func unmarshalStrict(data []byte, v any) error {
 	// Unmarshal first: it bounds the nesting depth rejectDuplicateKeys recurses
 	// into, and refuses data after the value.
@@ -49,7 +52,7 @@ func unmarshalStrict(data []byte, v any) error {
 }
 
 // rejectDuplicateKeys reads one JSON value from dec and fails if an object in it
-// repeats a key.
+// repeats a key, compared as encoding/json folds it.
 func rejectDuplicateKeys(dec *json.Decoder) error {
 	tok, err := dec.Token()
 	if err != nil {
@@ -71,11 +74,12 @@ func rejectDuplicateKeys(dec *json.Decoder) error {
 			if err != nil {
 				return err
 			}
-			key := tok.(string)
-			if seen[key] {
+			key := tok.(string) // an object's tokens alternate key, value
+			folded := foldKey(key)
+			if seen[folded] {
 				return fmt.Errorf("duplicate key %q", key)
 			}
-			seen[key] = true
+			seen[folded] = true
 		}
 		if err := rejectDuplicateKeys(dec); err != nil {
 			return err
@@ -84,4 +88,18 @@ func rejectDuplicateKeys(dec *json.Decoder) error {
 
 	_, err = dec.Token() // the closing delimiter
 	return err
+}
+
+// foldKey maps key to the smallest rune of each rune's case-folding orbit, as
+// encoding/json does to match a key to a field (so ſ is S and the Kelvin sign K).
+func foldKey(key string) string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
+		}
+	}, key)
 }

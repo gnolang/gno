@@ -112,9 +112,11 @@ Only the JSON rendering may differ: key order, spacing and string escapes. The
 document, re-encoded sorted by key and compacted as the payload is, must equal
 the rebuilt bytes, so a missing or extra field, a key in another case, a number
 for a string or a null for the empty fee is refused. No object in the
-document or in the proof around it may repeat a key either: Go keeps a repeated
-key's last value and other parsers its first, so a service reading the document
-with another parser would see other values than the ones verified.
+document or in the proof around it may repeat a key either, compared as
+`encoding/json` folds case (`ſ` is `s`, the Kelvin sign is `k`): Go matches a
+key to a field in any case and keeps the last value, other parsers match exactly
+or keep the first, so a service reading the proof with another parser would see
+other values than the ones verified.
 
 ### 6. The proof's JSON lives in std
 
