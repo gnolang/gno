@@ -2472,6 +2472,52 @@ func TestHTTPHandler_GetOverviewView_DegradedOnListPathsFailure(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), "foo.gno")
 }
 
+// readmePanicRenderer panics while rendering a README, as goldmark can on
+// input it does not expect.
+type readmePanicRenderer struct{ rawRenderer }
+
+func (r readmePanicRenderer) RenderRealm(w io.Writer, u *weburl.GnoURL, src []byte, ctx gnoweb.RealmRenderContext) (md.RealmMeta, error) {
+	if ctx.File == gnoweb.ReadmeFileName {
+		panic("README render")
+	}
+	return r.rawRenderer.RenderRealm(w, u, src, ctx)
+}
+
+// The overview renders its README off the request goroutine, where net/http's
+// recovery does not reach: a panic there must cost the README, not gnoweb.
+func TestHTTPHandler_GetOverviewView_DegradedOnReadmePanic(t *testing.T) {
+	t.Parallel()
+	client := &stubClient{
+		listFilesFunc: func(ctx context.Context, path string) ([]string, error) {
+			return []string{"foo.gno", "README.md"}, nil
+		},
+		docFunc: func(ctx context.Context, path string) (*doc.JSONDocumentation, error) {
+			return &doc.JSONDocumentation{}, nil
+		},
+		fileFunc: func(ctx context.Context, path, filename string) ([]byte, gnoweb.FileMeta, error) {
+			if filename == "README.md" {
+				return []byte("# Foo readme\n"), gnoweb.FileMeta{}, nil
+			}
+			return nil, gnoweb.FileMeta{}, gnoweb.ErrClientFileNotFound
+		},
+		listPathsFunc: func(ctx context.Context, prefix string, limit int) ([]string, error) {
+			return nil, nil
+		},
+	}
+
+	cfg := newTestHandlerConfig(t, client)
+	cfg.Renderer = readmePanicRenderer{}
+	handler, err := gnoweb.NewHTTPHandler(slog.New(slog.NewTextHandler(&testingLogger{t}, nil)), cfg)
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/r/demo/foo$source", nil))
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), "foo.gno")
+	assert.NotContains(t, rr.Body.String(), "Foo readme")
+}
+
 // TestHTTPHandler_UserView_ListPathsLimitBounded — a single GET /u/<name>
 // must not amplify into thousands of bech32-decode + url-parse iterations.
 // Asserts the limit passed to ListPaths equals the documented cap.
