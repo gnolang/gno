@@ -46,7 +46,14 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-const maxAllocTx = 500_000_000
+// maxAllocTx caps the allocator of every transaction, and of the store
+// Initialize builds, whose cap BeginTransaction copies into each transaction's.
+//
+// A var, not a const, only so tests can lower it instead of deploying hundreds
+// of MB of code. A test that lowers it must restore it with t.Cleanup and must
+// NOT call t.Parallel(): parallel tests run only after every sequential test
+// has finished, so they never see the lowered value.
+var maxAllocTx int64 = 500_000_000
 
 // Default budget of one query. Queries are not part of consensus, so a node may
 // override it (VMKeeper.QueryMaxGas, QueryMaxAlloc). Keep the former budgets

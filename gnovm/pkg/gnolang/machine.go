@@ -336,6 +336,14 @@ func assertBorrowedRealm(pkgPath string, r *Realm) {
 // NOTE: package paths not beginning with gno.land will be allowed to override,
 // to support cases of stdlibs processed through [RunMemPackagesWithOverrides].
 func (m *Machine) PreprocessAllFilesAndSaveBlockNodes() {
+	// Every stored package was admitted when it was deployed, and a cap here
+	// could only stop the node from starting: what preprocess charges stays
+	// in memory whether or not the node restarts. So the walk charges an
+	// uncapped allocator, and the store's own comes back unchanged, since
+	// BeginTransaction copies its cap into every transaction's allocator.
+	saved := m.Store.GetAllocator()
+	m.Store.SetAllocator(NewAllocator(math.MaxInt64))
+	defer m.Store.SetAllocator(saved)
 	ch := m.Store.IterMemPackage()
 	for mpkg := range ch {
 		// IterMemPackage never yields nil: its producer already skips

@@ -1386,6 +1386,49 @@ func Echo(cur realm, msg string) string {
 	assert.Equal(t, `("echo:hello world" string)`+"\n\n", res)
 }
 
+// A restarting node re-preprocesses every stored package, so packages each
+// admitted under maxAllocTx must still boot when together they are over it.
+// Not parallel: it lowers maxAllocTx.
+func TestVMKeeperReinitializeOverAllocCap(t *testing.T) {
+	prev := maxAllocTx
+	maxAllocTx = 2_000_000
+	t.Cleanup(func() { maxAllocTx = prev })
+
+	env := setupTestEnv()
+	addr := crypto.AddressFromPreimage([]byte("addr1"))
+	env.acck.SetAccount(env.ctx, env.acck.NewAccountWithAddress(env.ctx, addr))
+	env.bankk.SetCoins(env.ctx, addr, initialBalance)
+
+	// Preprocess charges 384 bytes per new(i) call site, so each package
+	// charges about 770 KB at boot: under the cap alone, over it together
+	// even without the stdlibs.
+	sites := strings.Repeat("new(i),", 2000)
+	var paths []string
+	for i := range 3 {
+		pkgPath := fmt.Sprintf("gno.land/r/test/p%d", i)
+		files := []*std.MemFile{
+			{Name: "a.gno", Body: fmt.Sprintf("package p%d\n\ntype i int\n\nfunc F(cur realm) int { return len([]*i{%s}) }\n", i, sites)},
+			{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(pkgPath)},
+		}
+		txCtx := env.vmk.MakeGnoTransactionStore(env.ctx)
+		require.NoError(t, env.vmk.AddPackage(txCtx, NewMsgAddPackage(addr, pkgPath, files)))
+		env.vmk.CommitGnoTransactionStore(txCtx)
+		paths = append(paths, pkgPath)
+	}
+
+	env.vmk.gnoStore = nil
+	mcw := env.ctx.MultiStore().MultiCacheWrap()
+	require.NotPanics(t, func() { env.vmk.Initialize(log.NewNoopLogger(), mcw) })
+	mcw.MultiWrite()
+
+	for _, pkgPath := range paths {
+		txCtx := env.vmk.MakeGnoTransactionStore(env.ctx)
+		res, err := env.vmk.Call(txCtx, NewMsgCall(addr, nil, pkgPath, "F", nil))
+		require.NoError(t, err)
+		assert.Equal(t, "(2000 int)\n\n", res)
+	}
+}
+
 func Test_loadStdlibPackage(t *testing.T) {
 	mdb := memdb.NewMemDB()
 	cs := dbadapter.StoreConstructor(mdb, types.StoreOptions{})
