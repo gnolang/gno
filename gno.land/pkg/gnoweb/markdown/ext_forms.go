@@ -40,6 +40,7 @@ var (
 	ErrFormInvalidAttribute = errors.New("invalid attribute for input type")
 	ErrFormMissingValue     = errors.New("missing 'value' attribute")
 	ErrFormInvalidExec      = errors.New("'exec' attribute is not an exported function name")
+	ErrFormNotAtLineStart   = errors.New("form tag must start its line")
 )
 
 var (
@@ -221,6 +222,10 @@ func (p *FormParser) Open(parent ast.Node, reader text.Reader, pc parser.Context
 	}
 
 	node := &FormNode{usedNames: make(map[string]bool)}
+	if !tagStartsSourceLine(reader) {
+		node.Error = ErrFormNotAtLineStart
+		return node, parser.Continue
+	}
 
 	// Extract path attribute and strip any query string
 	node.RenderPath, _ = ExtractAttr(tok.Attr, "path")
@@ -255,6 +260,20 @@ func (p *FormParser) Open(parent ast.Node, reader text.Reader, pc parser.Context
 	}
 
 	return node, parser.Continue
+}
+
+// tagStartsSourceLine reports whether only spaces and tabs separate the
+// reader's position, past any container marker, from the start of its line
+// in the source. A form opens only there: the markdown sanitizer
+// (gnovm/stdlibs/chain/markdown, isExtDelimiter) escapes a `<gno-…>` tag by
+// that same test and leaves a tag after a blockquote or list marker
+// (`> <gno-form>`, `- <gno-form>`) as it is, so a form opened there would
+// come from user text a realm sanitized.
+func tagStartsSourceLine(reader text.Reader) bool {
+	_, segment := reader.Position()
+	before := reader.Source()[:segment.Start]
+	lineStart := bytes.LastIndexByte(before, '\n') + 1
+	return len(bytes.Trim(before[lineStart:], " \t")) == 0
 }
 
 func (p *FormParser) Continue(node ast.Node, reader text.Reader, pc parser.Context) parser.State {
