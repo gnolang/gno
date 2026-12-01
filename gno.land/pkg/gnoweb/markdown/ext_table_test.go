@@ -92,7 +92,7 @@ func TestDelimiterColumns_MatchesGoldmark(t *testing.T) {
 // header wider than its delimiter row, which adds escaped pipes but no table.
 func TestExtTable_EscapedPipesLinear(t *testing.T) {
 	stale := "|`" + strings.Repeat(`\|`, 20) + "`|x|\n|-|\n\n"
-	assertLinear(t, func(n int) string {
+	assertLinear(t, newProductionLikeMarkdown(), func(n int) string {
 		return "|h|\n|-|\n" + strings.Repeat("|`\\|`|\n", n) + "\n" + strings.Repeat(stale, n)
 	}, 1000)
 }

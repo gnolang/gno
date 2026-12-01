@@ -100,27 +100,27 @@ func TestIconHeadingIDsLinear(t *testing.T) {
 	}
 }
 
-// assertLinear renders gen(n) and gen(4n) and fails when the larger input
-// takes more than 10 times as long: 4 times is linear, 16 quadratic. Comparing
-// two sizes on the same machine, rather than against a fixed budget, holds
-// under -race and on slow runners. Each size keeps its fastest of 5 runs,
-// each after a GC, so a collection or a scheduler pause in one run does not
-// skew the ratio (a CI runner hit 9x on a linear input with 3 runs).
-func assertLinear(t *testing.T, gen func(n int) string, n int) {
+// assertLinear renders gen(n) and gen(4n) through m and fails when the larger
+// input takes more than 10 times as long: 4 times is linear, 16 quadratic.
+// Comparing two sizes on the same machine, rather than against a fixed budget,
+// holds under -race and on slow runners. Each size keeps its fastest of 5 runs,
+// each after a GC, and the sizes alternate, so a burst of load on a shared CI
+// runner slows both rather than the larger alone.
+func assertLinear(t *testing.T, m goldmark.Markdown, gen func(n int) string, n int) {
 	t.Helper()
-	m := newProductionLikeMarkdown()
 	measure := func(src []byte) time.Duration {
-		best := time.Duration(1<<63 - 1)
-		for range 5 {
-			var buf bytes.Buffer
-			runtime.GC()
-			start := time.Now()
-			require.NoError(t, m.Convert(src, &buf, parser.WithContext(NewGnoParserContext(GnoContext{}))))
-			best = min(best, time.Since(start))
-		}
-		return best
+		var buf bytes.Buffer
+		runtime.GC()
+		start := time.Now()
+		require.NoError(t, m.Convert(src, &buf, parser.WithContext(NewGnoParserContext(GnoContext{}))))
+		return time.Since(start)
 	}
-	small, large := measure([]byte(gen(n))), measure([]byte(gen(4*n)))
+	smallSrc, largeSrc := []byte(gen(n)), []byte(gen(4*n))
+	small, large := time.Duration(1<<63-1), time.Duration(1<<63-1)
+	for range 5 {
+		small = min(small, measure(smallSrc))
+		large = min(large, measure(largeSrc))
+	}
 	// Below a few milliseconds the ratio is noise; nothing quadratic stays there.
 	if large < 20*time.Millisecond {
 		return
@@ -233,7 +233,7 @@ func TestIconParseLinear(t *testing.T) {
 			if strings.Contains(gen(1), icon) {
 				n = MaxIconsPerConvert / 8 // keep 4n under the cap, or a per-icon walk looks linear
 			}
-			assertLinear(t, gen, n)
+			assertLinear(t, newProductionLikeMarkdown(), gen, n)
 		})
 	}
 }
