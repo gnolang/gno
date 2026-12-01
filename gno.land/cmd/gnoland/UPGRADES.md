@@ -99,11 +99,13 @@ reader. Where the three are separate proposals, nothing on chain ties the
 artifacts to a given halt: treat them as advisory, and have a person confirm
 them, before a tool acts on them alone.
 
-`halt_min_version` is a floor: any release at or above it may run block
-`halt_height + 1`. Release artifacts recorded in the halt proposal name the
-exact release governance voted for; they do not turn the floor into an exact
-pin. (gnolang/gno#6562 proposes a post-halt handoff file that tells a supervisor
-which floor the node halted for; see its section "The post-halt handoff file".)
+`halt_min_version` is a floor: the restart gates accept any release at or
+above it. Release artifacts recorded in the halt proposal (see "The post-halt
+handoff file", proposed in gnolang/gno#6562) name the exact release governance
+voted for; they do not turn the floor into an exact pin. A node that catches up
+across several halts runs, for each range of blocks, the release named for the
+halt that opens it, not the newest release that meets the floor: a later
+release may compute those blocks differently.
 
 For tooling:
 
