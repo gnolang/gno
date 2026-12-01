@@ -79,7 +79,7 @@ func writeUpgradeInfo(path string, info UpgradeInfo) (err error) {
 	bz = append(bz, '\n')
 
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
+	tmp, err := os.CreateTemp(dir, tempPattern(path))
 	if err != nil {
 		return err
 	}
@@ -107,6 +107,12 @@ func writeUpgradeInfo(path string, info UpgradeInfo) (err error) {
 	}
 	// Sync the directory so the rename itself is on disk.
 	return syncDir(dir)
+}
+
+// tempPattern is the os.CreateTemp pattern of the temporary files that
+// writeUpgradeInfo renames to path.
+func tempPattern(path string) string {
+	return "." + filepath.Base(path) + ".*.tmp"
 }
 
 func syncDir(dir string) error {
@@ -194,6 +200,8 @@ func (w *upgradeInfoWriter) onCommitted(height int64, chainID string) {
 // halt: the node may have stopped between committing the halt height and
 // writing the file, and a file left from an earlier halt is replaced.
 func (w *upgradeInfoWriter) recoverAtStartup() {
+	w.removeTempFiles()
+
 	chainID := w.app.LastBlockChainID()
 	haltHeight, minVersion := w.haltParams(chainID)
 	// Equality, not >=: halt params stay set after the upgrade.
@@ -218,6 +226,16 @@ func (w *upgradeInfoWriter) recoverAtStartup() {
 			"path", w.path, "halt_height", got.HaltHeight)
 	}
 	w.write(want)
+}
+
+// removeTempFiles removes temporary files a stop during writeUpgradeInfo left.
+func (w *upgradeInfoWriter) removeTempFiles() {
+	leftovers, _ := filepath.Glob(filepath.Join(filepath.Dir(w.path), tempPattern(w.path)))
+	for _, f := range leftovers {
+		if err := os.Remove(f); err != nil {
+			w.logger.Error("Cannot remove a temporary upgrade info file", "path", f, "err", err)
+		}
+	}
 }
 
 func (w *upgradeInfoWriter) haltParams(chainID string) (haltHeight int64, minVersion string) {
