@@ -221,6 +221,24 @@ func TestUpgradeInfoWriterRecoverAtStartup(t *testing.T) {
 	}
 }
 
+func TestUpgradeInfoWriterRemovesTempFiles(t *testing.T) {
+	t.Parallel()
+
+	w := newTestUpgradeInfoWriter(t, fakeHaltApp{height: 5}, 0, "")
+	dir := filepath.Dir(w.path)
+	leftover := filepath.Join(dir, "."+UpgradeInfoFile+".123.tmp")
+	other := filepath.Join(dir, "other.tmp")
+	require.NoError(t, os.WriteFile(leftover, []byte("{"), 0o644))
+	require.NoError(t, os.WriteFile(other, nil, 0o644))
+
+	w.recoverAtStartup()
+
+	_, err := os.Stat(leftover)
+	require.ErrorIs(t, err, os.ErrNotExist, "a temporary file left by a stop was kept")
+	_, err = os.Stat(other)
+	require.NoError(t, err, "an unrelated file was removed")
+}
+
 func TestUpgradeInfoWriterOnNewRound(t *testing.T) {
 	t.Parallel()
 

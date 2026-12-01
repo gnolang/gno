@@ -196,9 +196,10 @@ also writes `upgrade-info.json` in the node's data directory (`--data-dir`):
   start, while the application's committed height is still `halt_height`, before
   the restart gates run: an old binary that the gates refuse still leaves the
   file. In that case the node's state record for `halt_height` may still be one
-  block behind; the next start rebuilds it from the saved block results. If the
-  start replays `halt_height` itself, the node writes the file when consensus
-  starts its first round.
+  block behind; the handshake of the first start the gates accept rebuilds it
+  from the saved block results. If a start replays `halt_height` itself, the
+  node writes the file when consensus starts its first round, or, if block sync
+  reaches the halt first and the process exits, at the start after that.
 - **How.** Atomically (temporary file, `fsync`, rename, `fsync` of the
   directory), so a reader sees no file or the whole file. A failed write is
   logged and changes nothing else: the halt goes on as described above.
