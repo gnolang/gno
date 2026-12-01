@@ -307,14 +307,20 @@ type transactionStore struct {
 
 func (t transactionStore) Write() {
 	committer := t.cacheNodes.(txlog.MapCommitter[Location, BlockNode])
-	// Seal before publishing, not after. These nodes are private to this
-	// transaction right up until Commit copies them into the parent map;
-	// from that instant every store forked from the parent — including
-	// every concurrent query — can reach them, and the first two readers to
-	// touch an unfilled lazy cache would race on it. Sealing here is the
-	// last moment a single goroutine owns them.
+	// Seal before Commit publishes the nodes: after that, concurrent queries
+	// can reach them and race on their unfilled lazy caches.
 	s := newSealer()
-	for _, bn := range committer.Dirty() {
+	ephemeral := map[string]bool{}
+	for loc, bn := range committer.Dirty() {
+		e, ok := ephemeral[loc.PkgPath]
+		if !ok {
+			e = IsEphemeralPath(loc.PkgPath)
+			ephemeral[loc.PkgPath] = e
+		}
+		if e {
+			committer.Delete(loc)
+			continue
+		}
 		s.sealBlockNode(bn)
 	}
 	committer.Commit()

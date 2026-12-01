@@ -1045,6 +1045,27 @@ func main() {
 	res, err := env.vmk.Run(ctx, msg2)
 	assert.NoError(t, err)
 	assert.Equal(t, "hello world!\n", res)
+	commitAndAssertRunNodesDropped(t, env, ctx, msg2.Package.Path)
+
+	addr2 := crypto.AddressFromPreimage([]byte("addr2"))
+	env.acck.SetAccount(env.ctx, env.acck.NewAccountWithAddress(env.ctx, addr2))
+	body := files[1].Body
+	for _, tc := range []struct {
+		caller crypto.Address
+		file   std.MemFile
+	}{
+		{addr, std.MemFile{Name: "script.gno", Body: body}},
+		{addr, std.MemFile{Name: "script.gno", Body: "\n\n" + body}},
+		{addr, std.MemFile{Name: "other.gno", Body: body}},
+		{addr2, std.MemFile{Name: "script.gno", Body: body}},
+	} {
+		ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
+		msg := NewMsgRun(tc.caller, coins, []*std.MemFile{&tc.file})
+		res, err := env.vmk.Run(ctx, msg)
+		require.NoError(t, err)
+		assert.Equal(t, "hello world!\n", res)
+		commitAndAssertRunNodesDropped(t, env, ctx, msg.Package.Path)
+	}
 }
 
 // Ephemeral (/e/) run realms cannot mint sub-realm identities.
@@ -1178,6 +1199,28 @@ func main(cur realm) {
 	res, err := env.vmk.Run(ctx, msg2)
 	assert.NoError(t, err)
 	assert.Equal(t, "hello world\n", res)
+
+	commitAndAssertRunNodesDropped(t, env, ctx, msg2.Package.Path)
+	assert.NotNil(t, env.vmk.gnoStore.GetBlockNodeSafe(gnolang.PackageNodeLocation(pkgPath)))
+
+	ctx = env.vmk.MakeGnoTransactionStore(env.ctx)
+	res, err = env.vmk.Run(ctx, NewMsgRun(addr, coins, files))
+	assert.NoError(t, err)
+	assert.Equal(t, "hello world\n", res)
+}
+
+func commitAndAssertRunNodesDropped(t *testing.T, env testEnv, ctx sdk.Context, runPath string) {
+	t.Helper()
+	pn := env.vmk.getGnoTransactionStore(ctx).GetBlockNodeSafe(gnolang.PackageNodeLocation(runPath))
+	require.NotNil(t, pn)
+	locs := []gnolang.Location{pn.GetLocation()}
+	for _, fn := range pn.(*gnolang.PackageNode).FileSet.Files {
+		locs = append(locs, fn.GetLocation())
+	}
+	env.vmk.CommitGnoTransactionStore(ctx)
+	for _, loc := range locs {
+		assert.True(t, env.vmk.gnoStore.GetBlockNodeSafe(loc) == nil, "ephemeral node published: %v", loc)
+	}
 }
 
 func TestVMKeeperRunImportPrivate(t *testing.T) {
