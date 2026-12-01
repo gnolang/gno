@@ -22,12 +22,15 @@ import (
 // node's data directory once a governance halt height is durably committed.
 const UpgradeInfoFile = "upgrade-info.json"
 
-// UpgradeInfoVersion is the format version of [UpgradeInfo] this binary writes.
-const UpgradeInfoVersion = 1
+// UpgradeInfoSchemaVersion is the schema version of [UpgradeInfo] this binary
+// writes. Adding an optional field keeps the same schema version, so a reader
+// ignores fields it does not know; only a change that breaks existing readers
+// (a field removed, renamed or given another meaning) raises it.
+const UpgradeInfoSchemaVersion = 1
 
 // UpgradeInfo is the post-halt handoff a process supervising gnoland reads to
-// learn that the chain halted at a governance halt height, and which binary
-// version the next block needs.
+// learn that the chain halted at a governance halt height, and the minimum
+// binary version governance set for the next block.
 //
 // The file states a fact about block HaltHeight: the node never deletes it, and
 // rewrites it at startup if it is missing or stale while the committed height is
@@ -37,20 +40,22 @@ const UpgradeInfoVersion = 1
 // HaltMinVersion is copied from chain state as governance set it. A supervisor
 // that builds a path or selects a binary from it validates it first.
 type UpgradeInfo struct {
-	// Version is the format version, [UpgradeInfoVersion].
-	Version int `json:"version"`
+	// SchemaVersion is the file's schema version, [UpgradeInfoSchemaVersion].
+	// It is not a binary or release version.
+	SchemaVersion int `json:"schema_version"`
 	// ChainID is the chain the halt belongs to.
 	ChainID string `json:"chain_id"`
 	// HaltHeight is the last block committed before the halt.
 	HaltHeight int64 `json:"halt_height"`
 	// HaltMinVersion is the minimum binary version governance set for block
-	// HaltHeight+1. It is empty for a halt that sets no floor.
+	// HaltHeight+1: a floor, so a later patch release also meets it. It is
+	// empty for a halt that sets no floor.
 	HaltMinVersion string `json:"halt_min_version"`
 }
 
-// ReadUpgradeInfo reads the post-halt handoff file at path. It returns an error
-// for a format version it does not know, and for a file without a chain ID or a
-// positive halt height.
+// ReadUpgradeInfo reads the post-halt handoff file at path. It ignores fields it
+// does not know, and returns an error for a schema version it does not know and
+// for a file without a chain ID or a positive halt height.
 func ReadUpgradeInfo(path string) (UpgradeInfo, error) {
 	var info UpgradeInfo
 	bz, err := os.ReadFile(path)
@@ -60,8 +65,8 @@ func ReadUpgradeInfo(path string) (UpgradeInfo, error) {
 	if err := json.Unmarshal(bz, &info); err != nil {
 		return info, fmt.Errorf("parsing %s: %w", path, err)
 	}
-	if info.Version != UpgradeInfoVersion {
-		return info, fmt.Errorf("%s: unsupported format version %d", path, info.Version)
+	if info.SchemaVersion != UpgradeInfoSchemaVersion {
+		return info, fmt.Errorf("%s: unsupported schema version %d", path, info.SchemaVersion)
 	}
 	if info.ChainID == "" || info.HaltHeight <= 0 {
 		return info, fmt.Errorf("%s: missing chain_id or halt_height", path)
@@ -188,7 +193,7 @@ func (w *upgradeInfoWriter) onCommitted(height int64, chainID string) {
 		return // halt_height from config.toml, not a governance halt
 	}
 	w.write(UpgradeInfo{
-		Version:        UpgradeInfoVersion,
+		SchemaVersion:  UpgradeInfoSchemaVersion,
 		ChainID:        chainID,
 		HaltHeight:     haltHeight,
 		HaltMinVersion: minVersion,
@@ -209,7 +214,7 @@ func (w *upgradeInfoWriter) recoverAtStartup() {
 		return
 	}
 	want := UpgradeInfo{
-		Version:        UpgradeInfoVersion,
+		SchemaVersion:  UpgradeInfoSchemaVersion,
 		ChainID:        chainID,
 		HaltHeight:     haltHeight,
 		HaltMinVersion: minVersion,
@@ -238,6 +243,10 @@ func (w *upgradeInfoWriter) removeTempFiles() {
 	}
 }
 
+// haltParams reads the governance halt params from committed state.
+//
+// TODO: gnolang/gno#6511 adds readHaltParams in node_params.go, which reads the
+// same two keys; whichever PR merges second reuses the other's helper.
 func (w *upgradeInfoWriter) haltParams(chainID string) (haltHeight int64, minVersion string) {
 	if chainID == "" {
 		chainID = "_" // sdk.Context needs one; reading params does not use it

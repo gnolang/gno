@@ -299,13 +299,10 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 		return nil, err
 	}
 
-	// Initialize the VMKeeper.
-	ms := baseApp.GetCacheMultiStore()
-	vmk.Initialize(cfg.Logger, ms)
-	ms.MultiWrite() // XXX why was't this needed?
-
-	// The post-halt handoff is recovered before the startup gates run: a binary
-	// that the gates refuse after a halt still leaves the file for its supervisor.
+	// The post-halt handoff is recovered right after loading the committed state,
+	// before anything at startup can fail: a binary that the startup gates refuse,
+	// or that panics while initializing the VM, still leaves the file for its
+	// supervisor.
 	var upgradeInfo *upgradeInfoWriter
 	if cfg.UpgradeInfoPath != "" {
 		upgradeInfo = &upgradeInfoWriter{
@@ -316,6 +313,11 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 		}
 		upgradeInfo.recoverAtStartup()
 	}
+
+	// Initialize the VMKeeper.
+	ms := baseApp.GetCacheMultiStore()
+	vmk.Initialize(cfg.Logger, ms)
+	ms.MultiWrite() // XXX why was't this needed?
 
 	// Verify node startup constraints set by governance halt proposals.
 	if err := checkNodeStartupParams(prmk, baseApp.GetCacheMultiStore(), baseApp.LastBlockHeight(), cfg.SkipUpgradeHeight); err != nil {

@@ -29,7 +29,7 @@ func TestWriteUpgradeInfo(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, UpgradeInfoFile)
-	info := UpgradeInfo{Version: UpgradeInfoVersion, ChainID: "test-chain", HaltHeight: 42, HaltMinVersion: "v1.2.0"}
+	info := UpgradeInfo{SchemaVersion: UpgradeInfoSchemaVersion, ChainID: "test-chain", HaltHeight: 42, HaltMinVersion: "v1.2.0"}
 
 	require.NoError(t, writeUpgradeInfo(path, info))
 	got, err := ReadUpgradeInfo(path)
@@ -59,7 +59,7 @@ func TestWriteUpgradeInfoMissingDir(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "missing", UpgradeInfoFile)
-	require.Error(t, writeUpgradeInfo(path, UpgradeInfo{Version: UpgradeInfoVersion}))
+	require.Error(t, writeUpgradeInfo(path, UpgradeInfo{SchemaVersion: UpgradeInfoSchemaVersion}))
 
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
@@ -75,17 +75,30 @@ func TestReadUpgradeInfo(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 
 	future := filepath.Join(dir, "future.json")
-	require.NoError(t, os.WriteFile(future, []byte(`{"version":2,"chain_id":"c","halt_height":1}`), 0o644))
+	require.NoError(t, os.WriteFile(future, []byte(`{"schema_version":2,"chain_id":"c","halt_height":1}`), 0o644))
 	_, err = ReadUpgradeInfo(future)
-	require.ErrorContains(t, err, "unsupported format version 2")
+	require.ErrorContains(t, err, "unsupported schema version 2")
+
+	// An optional field added later keeps schema version 1: a reader ignores it.
+	added := filepath.Join(dir, "added.json")
+	require.NoError(t, os.WriteFile(added, []byte(`{"schema_version":1,"chain_id":"c","halt_height":1,"halt_min_version":"v1.2.0","halt_image":"ghcr.io/x@sha256:00"}`), 0o644))
+	info, err := ReadUpgradeInfo(added)
+	require.NoError(t, err)
+	assert.Equal(t, UpgradeInfo{SchemaVersion: 1, ChainID: "c", HaltHeight: 1, HaltMinVersion: "v1.2.0"}, info)
+
+	// A file without schema_version, such as one using a "version" key, is refused.
+	unversioned := filepath.Join(dir, "unversioned.json")
+	require.NoError(t, os.WriteFile(unversioned, []byte(`{"version":1,"chain_id":"c","halt_height":1}`), 0o644))
+	_, err = ReadUpgradeInfo(unversioned)
+	require.ErrorContains(t, err, "unsupported schema version 0")
 
 	garbage := filepath.Join(dir, "garbage.json")
-	require.NoError(t, os.WriteFile(garbage, []byte(`{"version":`), 0o644))
+	require.NoError(t, os.WriteFile(garbage, []byte(`{"schema_version":`), 0o644))
 	_, err = ReadUpgradeInfo(garbage)
 	require.Error(t, err)
 
 	empty := filepath.Join(dir, "empty.json")
-	require.NoError(t, os.WriteFile(empty, []byte(`{"version":1}`), 0o644))
+	require.NoError(t, os.WriteFile(empty, []byte(`{"schema_version":1}`), 0o644))
 	_, err = ReadUpgradeInfo(empty)
 	require.ErrorContains(t, err, "missing chain_id or halt_height")
 }
@@ -147,7 +160,7 @@ func TestUpgradeInfoWriterOnCommitted(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, UpgradeInfo{
-				Version:        UpgradeInfoVersion,
+				SchemaVersion:  UpgradeInfoSchemaVersion,
 				ChainID:        "test-chain",
 				HaltHeight:     tc.haltHeight,
 				HaltMinVersion: "v1.2.0",
@@ -171,7 +184,7 @@ func TestUpgradeInfoWriterWriteFailure(t *testing.T) {
 func TestUpgradeInfoWriterRecoverAtStartup(t *testing.T) {
 	t.Parallel()
 
-	const current = `{"version":1,"chain_id":"test-chain","halt_height":10,"halt_min_version":"v1.2.0"}`
+	const current = `{"schema_version":1,"chain_id":"test-chain","halt_height":10,"halt_min_version":"v1.2.0"}`
 	tests := []struct {
 		name       string
 		height     int64 // committed app height at startup
@@ -182,9 +195,9 @@ func TestUpgradeInfoWriterRecoverAtStartup(t *testing.T) {
 	}{
 		{name: "missing at the halt height", height: 10, haltHeight: 10, wantFile: true},
 		{name: "current at the halt height", height: 10, haltHeight: 10, existing: current, wantFile: true, wantKept: true},
-		{name: "earlier halt at the halt height", height: 10, haltHeight: 10, existing: `{"version":1,"chain_id":"test-chain","halt_height":5,"halt_min_version":"v1.1.0"}`, wantFile: true},
-		{name: "other chain at the halt height", height: 10, haltHeight: 10, existing: `{"version":1,"chain_id":"other","halt_height":10,"halt_min_version":"v1.2.0"}`, wantFile: true},
-		{name: "unreadable at the halt height", height: 10, haltHeight: 10, existing: `{"version":`, wantFile: true},
+		{name: "earlier halt at the halt height", height: 10, haltHeight: 10, existing: `{"schema_version":1,"chain_id":"test-chain","halt_height":5,"halt_min_version":"v1.1.0"}`, wantFile: true},
+		{name: "other chain at the halt height", height: 10, haltHeight: 10, existing: `{"schema_version":1,"chain_id":"other","halt_height":10,"halt_min_version":"v1.2.0"}`, wantFile: true},
+		{name: "unreadable at the halt height", height: 10, haltHeight: 10, existing: `{"schema_version":`, wantFile: true},
 		{name: "before the halt height", height: 9, haltHeight: 10},
 		{name: "after the halt height", height: 11, haltHeight: 10},
 		{name: "after the halt height, earlier file kept", height: 11, haltHeight: 10, existing: current, wantFile: true, wantKept: true},
@@ -209,7 +222,7 @@ func TestUpgradeInfoWriterRecoverAtStartup(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, UpgradeInfo{
-				Version:        UpgradeInfoVersion,
+				SchemaVersion:  UpgradeInfoSchemaVersion,
 				ChainID:        "test-chain",
 				HaltHeight:     10,
 				HaltMinVersion: "v1.2.0",
@@ -390,7 +403,7 @@ func init() {
 	t.Cleanup(stop)
 
 	want := UpgradeInfo{
-		Version:        UpgradeInfoVersion,
+		SchemaVersion:  UpgradeInfoSchemaVersion,
 		ChainID:        genesis.ChainID,
 		HaltHeight:     haltHeight,
 		HaltMinVersion: minVersion,
