@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/feature/state"
+	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/bft/rpc/client"
@@ -70,6 +72,74 @@ func TestCheckResponseSizeRejectsOversized(t *testing.T) {
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want errors.Is(%v)", err, tc.wantErr)
 			}
+		})
+	}
+}
+
+// clientAnswering returns a client whose node answers every query with
+// listing as its data.
+func clientAnswering(listing string) ClientAdapter {
+	return NewRPCClientAdapter(newDiscardLogger(), client.NewRPCClient(&pathsCaller{listing: listing}), "gno.land", 0)
+}
+
+// TestRPCResponseSizeCap pins that a realm's Render output, which gnoweb does
+// not decode with amino, returns vm.MaxQueryOutputBytes bytes and refuses one
+// more, like every answer.
+func TestRPCResponseSizeCap(t *testing.T) {
+	t.Parallel()
+
+	realmAnswering := func(size int) error {
+		_, err := clientAnswering(strings.Repeat("x", size)).Realm(context.Background(), "/r/demo", "")
+		return err
+	}
+	require.NoError(t, realmAnswering(vm.MaxQueryOutputBytes))
+	require.ErrorIs(t, realmAnswering(vm.MaxQueryOutputBytes+1), ErrClientResponseTooLarge)
+}
+
+// TestClientErrorMessageTooLarge pins that a refused node answer shows as a
+// 502, as the state explorer shows it, rather than an internal error.
+func TestClientErrorMessageTooLarge(t *testing.T) {
+	t.Parallel()
+
+	err := fmt.Errorf("unable to query qdoc for /r/demo: %w", ErrClientResponseTooLarge)
+	status, msg := clientErrorMessage(err, 0)
+	require.Equal(t, http.StatusBadGateway, status)
+	require.Equal(t, "upstream response too large", msg)
+}
+
+// TestAminoJSONQuerySizeCap pins that every query gnoweb amino-decodes whole
+// returns an answer of exactly vm.MaxQueryOutputBytes and refuses one byte more.
+func TestAminoJSONQuerySizeCap(t *testing.T) {
+	t.Parallel()
+
+	// A qdoc answer, padded with spaces that amino skips.
+	const docJSON = `{"package_path":"gno.land/r/demo","package_line":"","package_doc":"","bugs":[],"values":[],"funcs":[],"types":[]}`
+	docAnswering := func(size int) ClientAdapter {
+		return clientAnswering(docJSON + strings.Repeat(" ", size-len(docJSON)))
+	}
+	queries := map[string]func(ClientAdapter) error{
+		"Doc": func(c ClientAdapter) error {
+			_, err := c.Doc(context.Background(), "/r/demo", 0)
+			return err
+		},
+		"StatePkg": func(c ClientAdapter) error {
+			_, err := c.StatePkg(context.Background(), "/r/demo", 0)
+			return err
+		},
+		"StateObject": func(c ClientAdapter) error {
+			_, err := c.StateObject(context.Background(), "ffffffffffffffffffffffffffffffffffffffff:1", 0)
+			return err
+		},
+		"StateType": func(c ClientAdapter) error {
+			_, err := c.StateType(context.Background(), "gno.land/r/demo.T", 0)
+			return err
+		},
+	}
+	for name, query := range queries {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, query(docAnswering(vm.MaxQueryOutputBytes)))
+			require.ErrorIs(t, query(docAnswering(vm.MaxQueryOutputBytes+1)), ErrClientResponseTooLarge)
 		})
 	}
 }
@@ -192,7 +262,7 @@ func TestStateErrorSentinelPact(t *testing.T) {
 }
 
 // pathsCaller is a JSON-RPC caller that records the abci_query path it is
-// sent and answers with a fixed listing.
+// sent and answers every query with listing as its data.
 type pathsCaller struct {
 	gotPath string
 	listing string

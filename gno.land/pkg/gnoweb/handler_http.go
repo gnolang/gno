@@ -1640,6 +1640,8 @@ func clientErrorMessage(err error, height int64) (int, string) {
 		return http.StatusRequestTimeout, err.Error()
 	case errors.Is(err, ErrClientBadRequest):
 		return http.StatusBadRequest, "bad request"
+	case errors.Is(err, ErrClientResponseTooLarge):
+		return http.StatusBadGateway, "upstream response too large"
 	default:
 		// ErrClientResponse + unknown errors. Hide internals.
 		return http.StatusInternalServerError, "internal error"
