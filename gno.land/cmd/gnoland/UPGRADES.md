@@ -193,20 +193,30 @@ also writes `upgrade-info.json` in the node's data directory (`--data-dir`):
   receives the event for that block, which fires only after the application's
   commit and the node's state record are written, at the tip and in block sync
   alike. If the node stops before writing the file, it writes it at its next
-  start, while the committed height is still `halt_height`, before the restart
-  gates run: an old binary that the gates refuse still leaves the file.
+  start, while the application's committed height is still `halt_height`, before
+  the restart gates run: an old binary that the gates refuse still leaves the
+  file. In that case the node's state record for `halt_height` may still be one
+  block behind; the next start rebuilds it from the saved block results. If the
+  start replays `halt_height` itself, the node writes the file when consensus
+  starts its first round.
 - **How.** Atomically (temporary file, `fsync`, rename, `fsync` of the
   directory), so a reader sees no file or the whole file. A failed write is
   logged and changes nothing else: the halt goes on as described above.
 - **What it does not change.** The node still idles at the tip and exits with
   code 2 in block sync. A halt set only in `config.toml` writes no file.
 - **Lifetime.** The node never deletes the file; it states a fact about block
-  `halt_height`. A supervisor records which handoffs it has acted on in its own
-  state, and compares `halt_height` with that record. An empty
-  `halt_min_version` means the halt sets no version floor.
+  `halt_height`. At a start while the committed height is `halt_height`, it
+  replaces a file that is missing, unreadable or left from an earlier halt. A
+  supervisor records which handoffs it has acted on in its own state, and
+  compares `halt_height` with that record: deleting the file does not mark it
+  consumed, since a binary started at `halt_height` writes it again.
+- **Content.** `halt_min_version` is copied from chain state as governance set
+  it; it is empty when the halt sets no version floor. A supervisor that builds a
+  path or picks a binary from it validates it first.
 
 Go programs can read it with `gnoland.ReadUpgradeInfo`, which refuses a format
-`version` it does not know.
+`version` it does not know and a file without `chain_id` or a positive
+`halt_height`.
 
 ### Restart gates
 

@@ -13,11 +13,13 @@ import (
 	"github.com/gnolang/gno/gnovm/pkg/gnoenv"
 	"github.com/gnolang/gno/gnovm/pkg/gnolang"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
+	cstypes "github.com/gnolang/gno/tm2/pkg/bft/consensus/types"
 	bft "github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/db/memdb"
 	"github.com/gnolang/gno/tm2/pkg/events"
 	"github.com/gnolang/gno/tm2/pkg/log"
+	"github.com/gnolang/gno/tm2/pkg/sdk"
 	"github.com/gnolang/gno/tm2/pkg/std"
 	"github.com/gnolang/gno/tm2/pkg/store"
 )
@@ -81,6 +83,11 @@ func TestReadUpgradeInfo(t *testing.T) {
 	require.NoError(t, os.WriteFile(garbage, []byte(`{"version":`), 0o644))
 	_, err = ReadUpgradeInfo(garbage)
 	require.Error(t, err)
+
+	empty := filepath.Join(dir, "empty.json")
+	require.NoError(t, os.WriteFile(empty, []byte(`{"version":1}`), 0o644))
+	_, err = ReadUpgradeInfo(empty)
+	require.ErrorContains(t, err, "missing chain_id or halt_height")
 }
 
 // fakeHaltApp stands in for the BaseApp the writer reads.
@@ -157,23 +164,30 @@ func TestUpgradeInfoWriterWriteFailure(t *testing.T) {
 
 	// A failed write is logged; it never stops the node.
 	require.NotPanics(t, func() { w.onCommitted(10, "test-chain") })
-	require.NotPanics(t, w.recoverMissing)
+	require.NotPanics(t, w.onNewRound)
+	require.NotPanics(t, w.recoverAtStartup)
 }
 
-func TestUpgradeInfoWriterRecoverMissing(t *testing.T) {
+func TestUpgradeInfoWriterRecoverAtStartup(t *testing.T) {
 	t.Parallel()
 
+	const current = `{"version":1,"chain_id":"test-chain","halt_height":10,"halt_min_version":"v1.2.0"}`
 	tests := []struct {
 		name       string
 		height     int64 // committed app height at startup
 		haltHeight int64
 		existing   string // file content before startup, "" for none
-		want       string // expected chain_id in the file, "" for no file
+		wantFile   bool   // a file describing the current halt is expected
+		wantKept   bool   // the existing file is expected untouched
 	}{
-		{name: "missing at the halt height", height: 10, haltHeight: 10, want: "test-chain"},
-		{name: "present at the halt height", height: 10, haltHeight: 10, existing: `{"version":1,"chain_id":"kept","halt_height":10}`, want: "kept"},
+		{name: "missing at the halt height", height: 10, haltHeight: 10, wantFile: true},
+		{name: "current at the halt height", height: 10, haltHeight: 10, existing: current, wantFile: true, wantKept: true},
+		{name: "earlier halt at the halt height", height: 10, haltHeight: 10, existing: `{"version":1,"chain_id":"test-chain","halt_height":5,"halt_min_version":"v1.1.0"}`, wantFile: true},
+		{name: "other chain at the halt height", height: 10, haltHeight: 10, existing: `{"version":1,"chain_id":"other","halt_height":10,"halt_min_version":"v1.2.0"}`, wantFile: true},
+		{name: "unreadable at the halt height", height: 10, haltHeight: 10, existing: `{"version":`, wantFile: true},
 		{name: "before the halt height", height: 9, haltHeight: 10},
 		{name: "after the halt height", height: 11, haltHeight: 10},
+		{name: "after the halt height, earlier file kept", height: 11, haltHeight: 10, existing: current, wantFile: true, wantKept: true},
 		{name: "no halt", height: 10, haltHeight: 0},
 	}
 	for _, tc := range tests {
@@ -181,19 +195,66 @@ func TestUpgradeInfoWriterRecoverMissing(t *testing.T) {
 			t.Parallel()
 
 			w := newTestUpgradeInfoWriter(t, fakeHaltApp{height: tc.height, chainID: "test-chain"}, tc.haltHeight, "v1.2.0")
+			old := time.Now().Add(-time.Hour).Truncate(time.Second)
 			if tc.existing != "" {
 				require.NoError(t, os.WriteFile(w.path, []byte(tc.existing), 0o644))
+				require.NoError(t, os.Chtimes(w.path, old, old))
 			}
-			w.recoverMissing()
+			w.recoverAtStartup()
 
 			got, err := ReadUpgradeInfo(w.path)
-			if tc.want == "" {
+			if !tc.wantFile {
 				require.ErrorIs(t, err, os.ErrNotExist)
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, got.ChainID)
-			assert.Equal(t, tc.haltHeight, got.HaltHeight)
+			assert.Equal(t, UpgradeInfo{
+				Version:        UpgradeInfoVersion,
+				ChainID:        "test-chain",
+				HaltHeight:     10,
+				HaltMinVersion: "v1.2.0",
+			}, got)
+			fi, err := os.Stat(w.path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantKept, fi.ModTime().Equal(old), "file kept untouched")
+		})
+	}
+}
+
+func TestUpgradeInfoWriterOnNewRound(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		armed  uint64
+		height int64 // committed app height when the round starts
+		want   bool
+	}{
+		{name: "app at the armed halt height", armed: 10, height: 10, want: true},
+		{name: "app below the armed halt height", armed: 10, height: 9},
+		{name: "nothing armed", armed: 0, height: 10},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newTestUpgradeInfoWriter(t, fakeHaltApp{armed: tc.armed, height: tc.height, chainID: "test-chain"}, 10, "v1.2.0")
+			w.onNewRound()
+
+			got, err := ReadUpgradeInfo(w.path)
+			if !tc.want {
+				require.ErrorIs(t, err, os.ErrNotExist)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "test-chain", got.ChainID)
+			assert.Equal(t, int64(10), got.HaltHeight)
+
+			// Later rounds do not write it again.
+			require.NoError(t, os.Remove(w.path))
+			w.onNewRound()
+			_, err = os.Stat(w.path)
+			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	}
 }
@@ -212,6 +273,22 @@ func TestUpgradeInfoWriterListen(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist, "an event other than a new block wrote the file")
 
 	evsw.FireEvent(bft.EventNewBlock{Block: &bft.Block{Header: header}})
+	got, err := ReadUpgradeInfo(w.path)
+	require.NoError(t, err)
+	assert.Equal(t, "test-chain", got.ChainID)
+	assert.Equal(t, int64(10), got.HaltHeight)
+}
+
+// TestUpgradeInfoWriterListenNewRound covers a handshake that replayed the halt
+// height without events: the first consensus round writes the file.
+func TestUpgradeInfoWriterListenNewRound(t *testing.T) {
+	t.Parallel()
+
+	w := newTestUpgradeInfoWriter(t, fakeHaltApp{armed: 10, height: 10, chainID: "test-chain"}, 10, "v1.2.0")
+	evsw := events.NewEventSwitch()
+	w.listen(evsw)
+
+	evsw.FireEvent(cstypes.EventNewRound{})
 	got, err := ReadUpgradeInfo(w.path)
 	require.NoError(t, err)
 	assert.Equal(t, "test-chain", got.ChainID)
@@ -310,6 +387,7 @@ func init() {
 	time.Sleep(time.Second)
 	assert.LessOrEqual(t, n.BlockStore().Height(), haltHeight+1)
 	stop()
+	assert.Equal(t, haltHeight, tmcfg.LocalApp.(*sdk.BaseApp).LastBlockHeight(), "the app committed past the halt height")
 
 	// Restart with the file gone, as after a crash between the commit and the
 	// write. The startup gates refuse this binary, but the file comes back.
