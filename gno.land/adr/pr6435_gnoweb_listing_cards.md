@@ -128,8 +128,10 @@ The week's activity is never waited on. The scan starts beside the packages,
 and once they are in, the cards show the aggregate the flight already holds,
 fresh or stale; the scan carries on for the next reader, and a card whose
 chain read missed the wait still shows it. An aggregate whose last refresh
-failed is left off the cards: the indexer has stopped answering,
-and "over the last 7 days" no longer ends now. The tip's age was considered
+failed is left off the cards: the indexer has stopped answering, and "over
+the last 7 days" no longer ends now. The scan logs its failure once, where it
+ends, since a warm flight serves the held aggregate over it and no reader
+would see it. The tip's age was considered
 instead, but nothing refreshes the aggregate between readers, and on a chain
 without empty blocks the tip is the last transaction: either leaves an old tip
 behind a scan that just succeeded. A listing of pure packages, which are

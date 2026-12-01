@@ -166,8 +166,6 @@ func (h *Handler) addActivity(ctx context.Context, data *MapData) {
 		data.Activity = ActivityUnavailable
 		if errors.Is(err, ErrPending) {
 			data.Activity = ActivityPending
-		} else if !errors.Is(err, errFetchPanicked) {
-			h.deps.Logger.Warn("map: activity unavailable", "error", err)
 		}
 		return
 	}

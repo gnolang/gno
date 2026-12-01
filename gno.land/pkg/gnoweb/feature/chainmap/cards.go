@@ -210,12 +210,10 @@ func (h *Handler) takeCardSlot() (release func(), err error) {
 }
 
 // startActivity starts the week's scan unless a fresh aggregate is held, or
-// joins the one running, and logs a failure. Cards read the aggregate from
-// the flight, so they never wait on the scan.
+// joins the one running; the scan logs its own failure. Cards read the
+// aggregate from the flight, so they never wait on the scan.
 func (h *Handler) startActivity(ctx context.Context) {
-	if _, err := h.weekActivity(ctx); err != nil && !errors.Is(err, ErrPending) && !errors.Is(err, errFetchPanicked) {
-		h.deps.Logger.Warn("cards: activity unavailable", "error", err)
-	}
+	_, _ = h.weekActivity(ctx)
 }
 
 // blockTime is when height was produced, or the zero time when the indexer
@@ -266,7 +264,7 @@ func describe(doc, name string) string {
 	clause := regexp.MustCompile(`^(?i)package\s+` + quoted + `\s+(?:(?:is|are)\s+)?(?:(?:an?|the)\s+)?`)
 	// go/doc joins the package comments of every file: the next one opens
 	// with the package's name again.
-	again := regexp.MustCompile(`^(?i)(?:package\s+)?` + quoted + `\b`)
+	again := regexp.MustCompile(`^(?:(?i:package)\s+)?` + quoted + `\b`)
 	paras := strings.Split(doc, "\n\n")
 	for i, p := range paras {
 		if clause.MatchString(p) {

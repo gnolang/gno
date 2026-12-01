@@ -156,7 +156,8 @@ func TestFlightServesStaleToAnExpiredReader(t *testing.T) {
 func TestFlightRecoversAPanickingFetch(t *testing.T) {
 	t.Parallel()
 
-	f := &flight[int]{ttl: time.Minute, errTTL: time.Minute, timeout: time.Second, max: 4}
+	var logs syncBuffer
+	f := &flight[int]{ttl: time.Minute, errTTL: time.Minute, timeout: time.Second, max: 4, logger: logs.logger()}
 	_, err := f.get(context.Background(), "k", func(context.Context) (int, error) { panic("boom") })
 	if !errors.Is(err, errFetchPanicked) {
 		t.Fatalf("err = %v, want errFetchPanicked", err)
