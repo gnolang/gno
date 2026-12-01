@@ -3,6 +3,7 @@ package gnolang
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
@@ -780,4 +781,87 @@ type MyErr = error
 		"uverse error's InterfaceType must NOT be inlined")
 	require.NotContains(t, out, `"Name":"Error"`,
 		"error's method set must NOT be inlined under the TypeValue")
+}
+
+func TestJSONStringLen(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"empty", ""},
+		{"ASCII", "hello / world\x7f"},
+		{"HTML", "<>&"},
+		{"short escapes", "\"\\\b\f\n\r\t"},
+		{"control bytes", "\x00\x01\x02\x03\x04\x05\x06\x07\x0b\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f"},
+		{"invalid UTF-8", "\xff\xc0\xaf\xe2\x82x\xed\xa0\x80"},
+		{"separators", "\u2028\u2029"},
+		{"multibyte", "한글é日本語😀�"},
+		{"mixed", "a<\n한\xff\u2028z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded, err := json.Marshal(tc.text)
+			require.NoError(t, err)
+			require.Equal(t, int64(len(encoded)), jsonStringLen(tc.text))
+		})
+	}
+}
+
+func TestExportChargesSourcePkgPath(t *testing.T) {
+	est := func(name string) int64 {
+		pkgPath := "gno.land/r/test/" + name
+		m := NewMachine(pkgPath, nil)
+		defer m.Release()
+		m.RunFiles(m.MustParseFile("a.gno", "package "+name+"\n\nfunc F() func() { return func() {} }\n"))
+		m.RunDeclaration(ImportD(name, pkgPath))
+		tvs := m.Eval(Call(Sel(Nx(name), "F")))
+		lim := &exportLimiter{max: 1 << 62, maxDepth: maxExportDepth}
+		for _, tv := range tvs {
+			exportValue(tv, map[Object]int{}, lim)
+		}
+		return lim.size
+	}
+	short, long := "p", strings.Repeat("p", 200)
+	// FuncValue.PkgPath and Source.Location.PkgPath are both emitted.
+	require.GreaterOrEqual(t, est(long)-est(short), int64(2*(len(long)-len(short))))
+}
+
+func TestExportChargesBlockSourceLocation(t *testing.T) {
+	est := func(fname string) int64 {
+		m := NewMachine("testdata", nil)
+		defer m.Release()
+		m.RunFiles(m.MustParseFile(fname, "package testdata\n\nfunc F() {}\n"))
+		m.RunDeclaration(ImportD("testdata", "testdata"))
+		tvs := m.Eval(Sel(Nx("testdata"), "F"))
+		_, ok := tvs[0].V.(*FuncValue).Parent.(*Block)
+		require.True(t, ok)
+		lim := &exportLimiter{max: 1 << 62, maxDepth: maxExportDepth}
+		exportValue(tvs[0], map[Object]int{}, lim)
+		return lim.size
+	}
+	short, long := "a.gno", strings.Repeat("a", 200)+".gno"
+	// FuncValue.FileName, its Source.Location.File, and the unreal parent
+	// Block's Source.Location.File are all emitted.
+	require.GreaterOrEqual(t, est(long)-est(short), int64(3*(len(long)-len(short))))
+}
+
+// A closure emits its ObjectInfo, its field names and a RefNode around its
+// source location. Charging only the strings let a slice of closures pass the
+// budget at a third of its JSON size.
+func TestExportEstimateCoversClosures(t *testing.T) {
+	src := "package funcsrc\n\nfunc MakeFns(n int) []func() {\n\tfns := make([]func(), n)\n\tfor i := range fns {\n\t\tfns[i] = func() {}\n\t}\n\treturn fns\n}\n"
+	for _, fname := range []string{"realm.gno", strings.Repeat("a", 250) + ".gno"} {
+		m := NewMachine("gno.land/r/test/funcsrc", nil)
+		m.RunFiles(m.MustParseFile(fname, src))
+		m.RunDeclaration(ImportD("funcsrc", "gno.land/r/test/funcsrc"))
+		tvs := m.Eval(Call(Sel(Nx("funcsrc"), "MakeFns"), 1000))
+		lim := &exportLimiter{max: 1 << 62, maxDepth: maxExportDepth}
+		exported := make([]TypedValue, len(tvs))
+		for i, tv := range tvs {
+			exported[i] = exportValue(tv, map[Object]int{}, lim)
+		}
+		bz, err := amino.MarshalJSON(exported)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, lim.size, int64(len(bz)), "file name %q", fname)
+		m.Release()
+	}
 }
