@@ -286,9 +286,12 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 	// Dev-only: the .app/profiletx query runs a tx through Simulate (no commit)
 	// with gas profiling on and returns a pprof profile. WithGasProfile marks
 	// the ctx; the beginTxHook wraps the tx meter and the tx machines drive the
-	// call-tree cursor. The tx executes under its declared GasWanted (as it
-	// would on-chain), so a failed/out-of-gas tx yields a PARTIAL profile — the
-	// status log says so; use .app/simulate for the plain pass/fail result.
+	// call-tree cursor. The tx executes under the gas meter the ante handler
+	// installs, as it would on-chain: past genesis that is its declared
+	// GasWanted, so a failed/out-of-gas tx yields a PARTIAL profile (the status
+	// log says so; use .app/simulate for the plain pass/fail result). At height
+	// 0 the ante handler installs an infinite meter, so the tx cannot run out
+	// of gas there.
 	// Off unless explicitly enabled.
 	if cfg.EnableGasProfiler {
 		baseApp.SetTxProfiler(func(txBytes []byte) ([]byte, string, error) {

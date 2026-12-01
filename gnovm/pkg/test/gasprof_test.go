@@ -142,3 +142,54 @@ func TestGasProfile_panickingTestResetsCursor(t *testing.T) {
 	gasprof.WrapMeter(store.NewInfiniteGasMeter(), p).ConsumeGas(12345, "txSize")
 	require.Equal(t, before+12345, p.Node("(root)").Other, "cursor was not reset to the root")
 }
+
+// A panic crossing a realm boundary inside revive() unwinds several call
+// frames at once (PopUntilLastReviveFrame), so the profiler's cursor resyncs
+// by depth. Gas charged after the revive must be booked under the caller
+// again, not under the frames the panic left behind.
+func TestGasProfile_reviveResyncsCursor(t *testing.T) {
+	rootDir, err := filepath.Abs("../../../")
+	require.NoError(t, err)
+
+	opts := NewTestOptions(rootDir, os.Stderr, os.Stderr, nil)
+	p := gasprof.New()
+	opts.GasProfiler = p
+
+	source := `// PKGPATH: gno.land/r/demo/reviveprof
+package reviveprof
+
+func deep(n int) {
+	if n == 0 {
+		panic("boom")
+	}
+	deep(n - 1)
+}
+
+func crossDeep(cur realm, n int) { deep(n) }
+
+func after() int {
+	s := 0
+	for i := 0; i < 20; i++ {
+		s += i
+	}
+	return s
+}
+
+func main(cur realm) {
+	r := revive(func() { crossDeep(cross(cur), 3) })
+	println(r, after())
+}
+
+// Output:
+// boom 190
+`
+	report, _, _, err := opts.RunFiletest("revive_filetest.gno", []byte(source), opts.TestStore)
+	require.NoError(t, err, report)
+
+	main := p.Node("gno.land/r/demo/reviveprof.main")
+	require.NotNil(t, main)
+	after := p.Node("gno.land/r/demo/reviveprof.after")
+	require.NotNil(t, after)
+	require.Equal(t, main.Depth+1, after.Depth, "after() is a child of main, not of the revived frames")
+	require.Equal(t, main.Func, after.Parent)
+}

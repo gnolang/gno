@@ -419,3 +419,26 @@ func TestGasProf_gnolangDescriptorsClassified(t *testing.T) {
 		}
 	}
 }
+
+// A machine aborted by an unrecovered panic keeps its frames; Release must put
+// the shared profiler's cursor back at the root for the next machine.
+func TestGasProf_releaseResetsCursor(t *testing.T) {
+	const pkgPath = "gno.land/r/demo/relp"
+	m := newGasProfMachine(t, pkgPath, `package relp
+
+func deep(n int) {
+	if n == 0 {
+		panic("boom")
+	}
+	deep(n - 1)
+}
+`)
+	prof := gasprof.New()
+	m.AttachGasProfiler(prof)
+	require.Panics(t, func() { m.Eval(Call(X("deep"), X("3"))) })
+	m.Release()
+
+	before := prof.Node("(root)").Other
+	gasprof.WrapMeter(stypes.NewInfiniteGasMeter(), prof).ConsumeGas(77, "txSize")
+	require.Equal(t, before+77, prof.Node("(root)").Other, "cursor is back at the root")
+}
