@@ -209,6 +209,10 @@ type defaultStore struct {
 
 	// realm storage changes on message level.
 	realmStorageDiffs StorageDiffs // maps realm path to size diff
+
+	// lazy block-node rebuild (PoC); nil when off. Shared by every fork.
+	lazy     *lazyNodes
+	lazyHeld bool // this fork runs inside a rebuild that holds lazy.mu
 }
 
 var globalAminoCache = sync.OnceValue[*ristretto.Cache[[]byte, Type]](func() *ristretto.Cache[[]byte, Type] {
@@ -295,6 +299,9 @@ func (ds *defaultStore) BeginTransaction(baseStore, iavlStore store.Store, gctx 
 		opslog:  nil,
 		// reset at the message level
 		realmStorageDiffs: make(StorageDiffs),
+
+		lazy:     ds.lazy,
+		lazyHeld: ds.lazyHeld,
 	}
 	InitStoreCaches(ds2)
 
@@ -936,6 +943,11 @@ func (ds *defaultStore) GetBlockNodeSafe(loc Location) BlockNode {
 	// check cache.
 	if bn, exists := ds.cacheNodes.Get(loc); exists {
 		return bn
+	}
+	if ds.lazy != nil && ds.lazyBuild(loc.PkgPath) {
+		if bn, exists := ds.cacheNodes.Get(loc); exists {
+			return bn
+		}
 	}
 	// check backend.
 	if ds.baseStore != nil {

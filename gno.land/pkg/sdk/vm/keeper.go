@@ -226,6 +226,10 @@ type VMKeeper struct {
 	QueryMaxGas   int64
 	QueryMaxAlloc int64
 
+	// LazyBlockNodes skips the node-start rebuild of every package's block
+	// nodes; each is rebuilt on first lookup instead (PoC, off by default).
+	LazyBlockNodes bool
+
 	baseKey store.StoreKey
 	iavlKey store.StoreKey
 	acck    AccountKeeperI
@@ -275,6 +279,9 @@ func (vm *VMKeeper) Initialize(
 	alloc := gno.NewAllocator(maxAllocTx)
 	vm.gnoStore = gno.NewStore(alloc, baseStore, iavlStore)
 	vm.gnoStore.SetNativeResolver(stdlibs.NativeResolver)
+	if vm.LazyBlockNodes {
+		vm.gnoStore.(interface{ EnableLazyBlockNodes() }).EnableLazyBlockNodes()
+	}
 
 	if vm.gnoStore.NumMemPackages() > 0 {
 		// for now, all mem packages must be re-run after reboot.
@@ -290,9 +297,11 @@ func (vm *VMKeeper) Initialize(
 				BoundedPanicRender: true,
 			})
 		defer m2.Release()
-		gno.DisableDebug()
-		m2.PreprocessAllFilesAndSaveBlockNodes()
-		gno.EnableDebug()
+		if !vm.LazyBlockNodes {
+			gno.DisableDebug()
+			m2.PreprocessAllFilesAndSaveBlockNodes()
+			gno.EnableDebug()
+		}
 
 		opts := gno.TypeCheckOptions{
 			Getter: vm.gnoStore,
