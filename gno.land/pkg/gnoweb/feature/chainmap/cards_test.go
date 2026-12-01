@@ -178,6 +178,30 @@ func TestCards_ActivityAfterAFailedRefreshIsLeftOff(t *testing.T) {
 	assert.True(t, cards[0].LastUsed.IsZero())
 }
 
+// A failed scan is logged once, where it ends: a warm flight serves its last
+// aggregate over the failure, so no reader would see it, and readers no
+// longer log what they read.
+func TestCards_FailedScanIsLoggedOnce(t *testing.T) {
+	t.Parallel()
+
+	var logs syncBuffer
+	idx := &fakeIndexer{tip: 1000, t0: time.Now().Add(-1000 * time.Second), failBands: true}
+	h := New(Deps{Indexer: idx, Imports: fakeImports{}, Packages: fakePackages{summaries: cardSummaries}, Domain: "gno.land", Logger: logs.logger()})
+	h.activity.entries = map[string]flightEntry[*Activity]{activityKey: {
+		val: &Activity{Callers: map[string]int{"gno.land/r/demo/blog": 2}, From: 1, To: 1000},
+		at:  time.Now().Add(-2 * activityTTL),
+	}}
+
+	h.Cards(context.Background(), []string{"/r/demo/blog"}) // starts the refresh
+	assert.Eventually(t, func() bool { _, ok := h.activity.current(activityKey); return !ok }, time.Second, 10*time.Millisecond, "the refresh failed")
+	for range 3 {
+		assert.Zero(t, h.Cards(context.Background(), []string{"/r/demo/blog"})[0].WeeklyUsers)
+	}
+	_, held := h.activity.held(activityKey)
+	assert.True(t, held, "a warm flight: the last week is still held")
+	assert.Equal(t, 1, strings.Count(logs.String(), "activity: scan failed"), logs.String())
+}
+
 // panickingPackages panics on every read, as a doc comment that trips the
 // markdown parser would.
 type panickingPackages struct{}
@@ -327,6 +351,8 @@ func TestDescribe(t *testing.T) {
 		{"fqname", "v0 - Unaudited.\n\nPackage fqname provides identifiers.\n\nPackage fqname provides utilities.", "provides identifiers."},
 		{"urequire", "v0 - Unaudited.\n\nPackage urequire provides assertions.\n\nurequire is a sister package.\nXXX: codegen the package.", "provides assertions."},
 		{"mux", "Package mux provides routing.\n\nThe mux package aims to be simple.", "provides routing. The mux package aims to be simple."},
+		// The name as an ordinary word is not another file's comment.
+		{"events", "Package events records what realms emit.\n\nEvents are kept for a week.", "records what realms emit. Events are kept for a week."},
 		// go/doc escapes an underscore in markdown.
 		{"my_token", "v0 - Unaudited.\n\nPackage my\\_token is a GRC20 token.", "GRC20 token."},
 		{"my_token", "Package my_token is a GRC20 token.", "GRC20 token."},

@@ -74,7 +74,13 @@ type Activity struct {
 // one indexer scan answers them all. It needs an indexer.
 func (h *Handler) weekActivity(ctx context.Context) (*Activity, error) {
 	return h.activity.get(ctx, activityKey, func(ctx context.Context) (*Activity, error) {
-		return computeActivity(ctx, h.deps.Indexer, h.closedBands)
+		a, err := computeActivity(ctx, h.deps.Indexer, h.closedBands)
+		// Logged here, once per scan: a warm flight serves its last aggregate
+		// over the failure, and a cold one hands it to every reader.
+		if err != nil && !errors.Is(err, errFetchPanicked) { // the flight logs a panic
+			h.deps.Logger.Warn("activity: scan failed", "error", err)
+		}
+		return a, err
 	})
 }
 
