@@ -197,10 +197,12 @@ func nodeText(src []byte, n ast.Node) []byte {
 // nodeTextWriter collects a node's text. An icon that renders adds its
 // decoded label, the name it gives the heading or link it sits in, set apart
 // from the text next to it by a space; an icon that renders nothing, or sits
-// in an image's alt text, adds nothing.
+// in an image's alt text, adds nothing. Only images under the walked node
+// count, so the walk must not start inside an image.
 type nodeTextWriter struct {
-	buf   bytes.Buffer
-	space bool // a label was just written: the next text needs a space
+	buf     bytes.Buffer
+	space   bool // a label was just written: the next text needs a space
+	inImage bool // the walk is inside an image's alt text
 }
 
 func (w *nodeTextWriter) walk(src []byte, n ast.Node) {
@@ -216,7 +218,7 @@ func (w *nodeTextWriter) walk(src []byte, n ast.Node) {
 		w.text(util.UnescapePunctuations(n.Value))
 	case *Icon:
 		label := n.accessibleName()
-		if label == nil || inImage(n) {
+		if label == nil || w.inImage {
 			return
 		}
 		if l := w.buf.Len(); l > 0 && !util.IsSpace(w.buf.Bytes()[l-1]) {
@@ -225,9 +227,12 @@ func (w *nodeTextWriter) walk(src []byte, n ast.Node) {
 		w.buf.Write(label)
 		w.space = true
 	default:
+		inImage := w.inImage
+		w.inImage = inImage || n.Kind() == ast.KindImage
 		for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 			w.walk(src, c)
 		}
+		w.inImage = inImage
 	}
 }
 
