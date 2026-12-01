@@ -1,11 +1,14 @@
 package gnoweb
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +18,7 @@ import (
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/bft/rpc/client"
 	ctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/core/types"
+	rpcserver "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/server"
 	rpctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/types"
 	"github.com/gnolang/gno/tm2/pkg/std"
 	"github.com/stretchr/testify/require"
@@ -32,10 +36,8 @@ func TestClassifyQueryErrorTimeout(t *testing.T) {
 	}
 }
 
-// TestCheckResponseSizeRejectsOversized — defense in depth against a
-// misbehaving or compromised RPC node returning a multi-MB amino blob:
-// gnoweb caps every per-query response so the decode pipeline cannot be
-// pressured into a memory amplification attack.
+// TestCheckResponseSizeRejectsOversized: checkResponseSize refuses query data
+// longer than maxRPCResponseSize and accepts data up to it.
 func TestCheckResponseSizeRejectsOversized(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -60,6 +62,56 @@ func TestCheckResponseSizeRejectsOversized(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The node client refuses a response once it passes maxRPCResponseBodySize,
+// without waiting for the rest of it, and still takes maxRPCResponseSize of data.
+func TestNodeClientResponseBodyCap(t *testing.T) {
+	query := func(t *testing.T, handler http.HandlerFunc) ([]byte, error) {
+		t.Helper()
+		srv := httptest.NewServer(handler)
+		t.Cleanup(srv.Close)
+		cli, err := newNodeClient(srv.URL, 5*time.Second)
+		require.NoError(t, err)
+		adapter := NewRPCClientAdapter(slog.New(slog.DiscardHandler), cli, "gno.land", 0)
+		return adapter.Realm(context.Background(), "/r/test", "")
+	}
+
+	t.Run("over the cap", func(t *testing.T) {
+		_, err := query(t, func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":"x","result":{"response":{"ResponseBase":{"Data":"`))
+			_, _ = w.Write(bytes.Repeat([]byte("A"), maxRPCResponseBodySize))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done() // the body never ends
+		})
+		require.ErrorIs(t, err, ErrClientResponseTooLarge)
+	})
+
+	t.Run("data at maxRPCResponseSize", func(t *testing.T) {
+		data := bytes.Repeat([]byte("a"), maxRPCResponseSize)
+		got, err := query(t, func(w http.ResponseWriter, r *http.Request) {
+			var req rpctypes.RPCRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil {
+				return
+			}
+			// Written as the node writes it, indented, with every field a
+			// vm query fills, so the test covers the JSON around the data.
+			res := rpctypes.NewRPCSuccessResponse(req.ID, &ctypes.ResultABCIQuery{
+				Response: abci.ResponseQuery{
+					ResponseBase: abci.ResponseBase{
+						Data: data,
+						Info: "vm.version=" + strings.Repeat("v", 64),
+						Log:  strings.Repeat("l", 256),
+					},
+					Key:    []byte("vm/qrender"),
+					Height: math.MaxInt64,
+				},
+			})
+			_ = rpcserver.WriteRPCResponseHTTP(w, res)
+		})
+		require.NoError(t, err)
+		require.Equal(t, data, got)
+	})
 }
 
 // TestAcquireRPCSlotBoundsConcurrency pins the semaphore contract:
