@@ -1,6 +1,7 @@
 package consensus
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"log/slog"
@@ -1047,7 +1048,15 @@ func (ps *PeerState) SetHasProposalBlockPart(height int64, round int, index int)
 func (ps *PeerState) PickSendVote(votes types.VoteSetReader) bool {
 	if vote, ok := ps.PickVoteToSend(votes); ok {
 		msg := &VoteMessage{vote}
-		ps.logger.Debug("Sending vote message", "ps", ps, "vote", vote)
+		// The peer's own messages size ProposalPOL and ProposalBlockParts, so
+		// log where the peer is and its votes, which the local validator set
+		// sizes, rather than its whole state.
+		if ps.logger.Enabled(context.Background(), slog.LevelDebug) { // GetRoundState locks and copies
+			prs := ps.GetRoundState()
+			ps.logger.Debug("Sending vote message", "peer", ps.peer.ID(),
+				"peerHeight", prs.Height, "peerRound", prs.Round, "peerStep", prs.Step,
+				"peerPrevotes", prs.Prevotes, "peerPrecommits", prs.Precommits, "vote", vote)
+		}
 		if ps.peer.Send(VoteChannel, amino.MustMarshalAny(msg)) {
 			ps.SetHasVote(vote)
 			return true
@@ -1234,8 +1243,11 @@ func (ps *PeerState) SetHasVote(vote *types.Vote) {
 }
 
 func (ps *PeerState) setHasVote(height int64, round int, type_ types.SignedMsgType, index int) {
-	logger := ps.logger.With("peerH/R", fmt.Sprintf("%d/%d", ps.PRS.Height, ps.PRS.Round), "H/R", fmt.Sprintf("%d/%d", height, round))
-	logger.Debug("setHasVote", "type", type_, "index", index)
+	// With and Sprintf allocate even when the logger drops the debug line.
+	if ps.logger.Enabled(context.Background(), slog.LevelDebug) {
+		logger := ps.logger.With("peerH/R", fmt.Sprintf("%d/%d", ps.PRS.Height, ps.PRS.Round), "H/R", fmt.Sprintf("%d/%d", height, round))
+		logger.Debug("setHasVote", "type", type_, "index", index)
+	}
 
 	// NOTE: some may be nil BitArrays -> no side effects.
 	psVotes := ps.getVoteBitArray(height, round, type_)

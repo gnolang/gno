@@ -430,7 +430,10 @@ func makeHTTPHandler(rpcFunc *RPCFunc, logger *slog.Logger) http.HandlerFunc {
 
 	// All other endpoints
 	return func(w http.ResponseWriter, r *http.Request) {
-		logger.Debug("HTTP HANDLER", "req", r)
+		if logger.Enabled(r.Context(), slog.LevelDebug) { // the clip allocates
+			// The mux sends here only the exact path "/<name>" of a route.
+			logger.Debug("HTTP HANDLER", "method", ClipForLog(r.Method), "path", r.URL.Path)
+		}
 		_, span := traces.Tracer().Start(r.Context(), traceMakeHTTPHandler)
 		defer span.End()
 
