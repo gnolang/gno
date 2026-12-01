@@ -189,7 +189,9 @@ func (k nodeParamsKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 // small enough for the set_halt event that NewSetHaltWithArtifactsRequest
 // emits: chain.Emit refuses an attribute longer than 4096 bytes, and 16
 // binaries at the longest entry (16+1+16+1+64+1+71 bytes) join to 2735.
-// Keep in sync with examples/gno.land/r/sys/params/halt.gno.
+// Keep in sync with examples/gno.land/r/sys/params/halt.gno, and give any rule
+// changed here or in parseHaltArtifact and validateHaltBinaries a case in
+// node_params_halt_artifacts_test.go, which the realm's tests share.
 const (
 	maxHaltBinaries        = 16
 	maxHaltVersionLen      = 64

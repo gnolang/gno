@@ -82,7 +82,8 @@ the transaction that created the proposal.
 a proposal that writes one, and a binary that has them accepts it, so a release
 that adds them must not be rolled out node by node: a proposal executing while
 both binaries run would split the network. Ship it behind a halt, like any
-change to what a transaction can do.
+change to what a transaction can do. That halt cannot carry artifacts itself:
+the first halt that can is the next one.
 
 The node checks each key's format, and that the binaries name one version, when
 the proposal executes, and nothing else: it does not enforce the digests, and
@@ -94,7 +95,9 @@ voters to make before they vote: each value's version must be the
 `halt_min_version` voted for the same halt, and all three proposals must
 execute before `halt_height`. An artifact proposal that executes after the
 halt, or whose halt proposal fails, leaves values that look current to a
-reader.
+reader. Where the three are separate proposals, nothing on chain ties the
+artifacts to a given halt: treat them as advisory, and have a person confirm
+them, before a tool acts on them alone.
 
 `halt_min_version` is a floor: any release at or above it may run block
 `halt_height + 1`. Release artifacts recorded in the halt proposal name the
