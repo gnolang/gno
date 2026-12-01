@@ -23,6 +23,9 @@ A process that runs `gnoland` as its child, such as GnoVisor or any similar supe
 - **Exit the process after writing.** This would change the halt path that review chose to keep deterministic (no `osm.Kill()`). The file already gives the supervisor an unambiguous signal to stop the child.
 - **Read the committed height from the state database at startup.** It would catch the case where the state record is at H and the app behind it (a crash inside block sync's `FlushPoint`, which writes the app last), but the app constructor has no handle on that database, and opening it a second time would mean a second open of the same Pebble database. The `EventNewRound` check (decision 5) covers that case after the handshake has replayed H instead.
 
+- **Cosmovisor's `upgrade-info.json` format** (`name`, `height`, `info`). gno has no upgrade names, and Cosmovisor's `height` is the first block the new binary runs, while `halt_height` here is the last block committed before the halt. The file keeps the name, which supervisors expect in the data directory, with its own versioned schema; Cosmovisor would refuse it (no `name`) rather than misread it.
+- **The EndBlocker hands the halt to the writer.** The listener instead reads the halt params from the committed state when the event arrives, so what it writes is what the next binary reads from disk, and the EndBlocker's signature stays unchanged.
+
 ## Consequences
 
 - A supervisor can wait for one file instead of polling the RPC, at the tip and in block sync, for any binary from this one on. Older binaries write nothing, so supervisors keep their RPC fallback for them.

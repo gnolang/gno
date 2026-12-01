@@ -204,7 +204,9 @@ also writes `upgrade-info.json` in the node's data directory (`--data-dir`):
   directory), so a reader sees no file or the whole file. A failed write is
   logged and changes nothing else: the halt goes on as described above.
 - **What it does not change.** The node still idles at the tip and exits with
-  code 2 in block sync. A halt set only in `config.toml` writes no file.
+  code 2 in block sync. A halt set only in `config.toml` writes no file, and
+  `skip_upgrade_height` changes only the restart gates: a node started at
+  `halt_height` with it still writes the file if it is missing.
 - **Lifetime.** The node never deletes the file; it states a fact about block
   `halt_height`. At a start while the committed height is `halt_height`, it
   replaces a file that is missing, unreadable or left from an earlier halt. A
