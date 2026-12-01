@@ -27,6 +27,7 @@ const (
 var (
 	ErrRequestResponseIDMismatch = errors.New("http request / response ID mismatch")
 	ErrInvalidBatchResponse      = errors.New("invalid http batch response size")
+	ErrNullResponse              = errors.New("http response is null")
 	ErrResponseTooLarge          = errors.New("http response body too large")
 )
 
@@ -78,6 +79,11 @@ func (c *Client) SendRequest(ctx context.Context, request types.RPCRequest) (*ty
 		return nil, err
 	}
 
+	// A `null` body decodes into a nil pointer with no error
+	if response == nil {
+		return nil, ErrNullResponse
+	}
+
 	// Make sure the ID matches
 	if request.ID != response.ID {
 		if (response.ID == nil || response.ID.String() == "") && response.Error != nil {
@@ -95,6 +101,11 @@ func (c *Client) SendBatch(ctx context.Context, requests types.RPCRequests) (typ
 	responses, err := sendRequestCommon[types.RPCRequests, types.RPCResponses](ctx, c.client, c.rpcURL, c.maxResponseBytes, requests)
 	if err != nil {
 		return nil, err
+	}
+
+	// A `null` body decodes into a nil slice with no error
+	if responses == nil {
+		return nil, ErrNullResponse
 	}
 
 	// Make sure the length matches

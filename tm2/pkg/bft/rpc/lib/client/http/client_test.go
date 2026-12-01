@@ -260,6 +260,32 @@ func TestClient_SendRequest(t *testing.T) {
 		require.ErrorAs(t, err, &rpcErr)
 		assert.Equal(t, -32600, rpcErr.Code)
 	})
+
+	t.Run("null response", func(t *testing.T) {
+		t.Parallel()
+
+		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, err := w.Write([]byte(`null`))
+			require.NoError(t, err)
+		})
+
+		server := createTestServer(t, handler)
+
+		c, err := NewClient(server.URL)
+		require.NoError(t, err)
+
+		ctx, cancelFn := context.WithTimeout(context.Background(), time.Second*5)
+		defer cancelFn()
+
+		request := types.RPCRequest{
+			JSONRPC: "2.0",
+			ID:      types.JSONRPCStringID("id"),
+		}
+
+		resp, err := c.SendRequest(ctx, request)
+		assert.Nil(t, resp)
+		assert.ErrorIs(t, err, ErrNullResponse)
+	})
 }
 
 func TestClient_SendBatchRequest(t *testing.T) {
@@ -330,6 +356,28 @@ func TestClient_SendBatchRequest(t *testing.T) {
 		assert.Nil(t, resp.Result)
 		assert.Nil(t, resp.Error)
 	}
+}
+
+func TestClient_SendBatchRequest_nullResponse(t *testing.T) {
+	t.Parallel()
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, err := w.Write([]byte(`null`))
+		require.NoError(t, err)
+	})
+
+	server := createTestServer(t, handler)
+
+	c, err := NewClient(server.URL)
+	require.NoError(t, err)
+
+	ctx, cancelFn := context.WithTimeout(context.Background(), time.Second*5)
+	defer cancelFn()
+
+	// An empty batch matches the zero responses `null` decodes to
+	resps, err := c.SendBatch(ctx, types.RPCRequests{})
+	assert.Nil(t, resps)
+	assert.ErrorIs(t, err, ErrNullResponse)
 }
 
 // A client with a response size limit takes a body of exactly that size and
