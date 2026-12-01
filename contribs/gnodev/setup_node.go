@@ -122,6 +122,9 @@ func setupDevNodeConfig(
 	config.ChainID = cfg.chainId
 	config.TMConfig.Consensus.CreateEmptyBlocks = cfg.emptyBlocks
 	config.TMConfig.Consensus.CreateEmptyBlocksInterval = time.Duration(cfg.emptyBlocksInterval) * time.Second
+	// The gas profiler query is for local development: a staging node's RPC
+	// is served to other users, so do not expose it there.
+	config.EnableGasProfiler = !cfg.staging
 
 	// other listeners
 	config.TMConfig.P2P.ListenAddress = defaultLocalAppConfig.nodeP2PListenerAddr

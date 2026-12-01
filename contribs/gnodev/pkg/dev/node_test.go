@@ -926,3 +926,15 @@ func TestNewNodeConfigEnablesGasProfiler(t *testing.T) {
 	require.True(t, cfg.EnableGasProfiler,
 		"gnodev must expose .app/profiletx so `gnokey maketx -gasprofile` works against it")
 }
+
+// A node config that turns the profiler off must not expose .app/profiletx
+// (gnodev staging does this).
+func TestNewNodeConfigHonoursDisabledGasProfiler(t *testing.T) {
+	t.Parallel()
+
+	nodeCfg := DefaultNodeConfig(gnoenv.RootDir(), "gno.land")
+	nodeCfg.TMConfig = integration.DefaultTestingTMConfig(gnoenv.RootDir())
+	nodeCfg.EnableGasProfiler = false
+	cfg := newNodeConfig(nodeCfg, gnoland.GnoGenesisState{})
+	require.False(t, cfg.EnableGasProfiler)
+}
