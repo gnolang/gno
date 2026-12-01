@@ -9,19 +9,21 @@ import (
 )
 
 type (
-	broadcastDelegate        func(byte, []byte)
-	peersDelegate            func() p2p.PeerSet
-	stopPeerForErrorDelegate func(p2p.PeerConn, error)
-	dialPeersDelegate        func(...*types.NetAddress)
-	subscribeDelegate        func(events.EventFilter) (<-chan events.Event, func())
+	broadcastDelegate         func(byte, []byte)
+	peersDelegate             func() p2p.PeerSet
+	stopPeerForErrorDelegate  func(p2p.PeerConn, error)
+	dialPeersDelegate         func(...*types.NetAddress)
+	dialPeersSharedByDelegate func(p2p.PeerConn, ...*types.NetAddress)
+	subscribeDelegate         func(events.EventFilter) (<-chan events.Event, func())
 )
 
 type mockSwitch struct {
-	broadcastFn        broadcastDelegate
-	peersFn            peersDelegate
-	stopPeerForErrorFn stopPeerForErrorDelegate
-	dialPeersFn        dialPeersDelegate
-	subscribeFn        subscribeDelegate
+	broadcastFn         broadcastDelegate
+	peersFn             peersDelegate
+	stopPeerForErrorFn  stopPeerForErrorDelegate
+	dialPeersFn         dialPeersDelegate
+	dialPeersSharedByFn dialPeersSharedByDelegate
+	subscribeFn         subscribeDelegate
 }
 
 func (m *mockSwitch) Broadcast(chID byte, data []byte) {
@@ -47,6 +49,12 @@ func (m *mockSwitch) StopPeerForError(peer p2p.PeerConn, err error) {
 func (m *mockSwitch) DialPeers(peerAddrs ...*types.NetAddress) {
 	if m.dialPeersFn != nil {
 		m.dialPeersFn(peerAddrs...)
+	}
+}
+
+func (m *mockSwitch) DialPeersSharedBy(peer p2p.PeerConn, peerAddrs ...*types.NetAddress) {
+	if m.dialPeersSharedByFn != nil {
+		m.dialPeersSharedByFn(peer, peerAddrs...)
 	}
 }
 

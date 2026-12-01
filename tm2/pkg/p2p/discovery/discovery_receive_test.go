@@ -55,6 +55,9 @@ func TestReceiveStopsPeerOnRefusedMessage(t *testing.T) {
 			dialPeersFn: func(addrs ...*types.NetAddress) {
 				dials = append(dials, addrs...)
 			},
+			dialPeersSharedByFn: func(_ p2p.PeerConn, addrs ...*types.NetAddress) {
+				dials = append(dials, addrs...)
+			},
 		})
 
 		r.Receive(Channel, &mock.Peer{}, tc.msg)

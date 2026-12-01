@@ -222,6 +222,10 @@ type Switch interface {
 	// DialPeers marks the given peers as ready for async dialing.
 	// Persistent peers are left to the switch's redial loop
 	DialPeers(peerAddrs ...*types.NetAddress)
+
+	// DialPeersSharedBy marks the peers the given peer shared as ready for
+	// async dialing, like DialPeers, counted against the peer's dial source
+	DialPeersSharedBy(peer PeerConn, peerAddrs ...*types.NetAddress)
 }
 
 ```
@@ -347,6 +351,7 @@ Peers are dialed asynchronously in the `Switch`, as is suggested by the `Switch`
 
 ```go
 DialPeers(peerAddrs ...*types.NetAddress)
+DialPeersSharedBy(peer PeerConn, peerAddrs ...*types.NetAddress)
 ```
 
 The `MultiplexSwitch` implementation utilizes a concept called a *dial queue*: a priority-based queue (sorted by dial time, ascending) from which dial requests are taken out of and executed in the form of peer dialing (through the `Transport`, of course). The queue needs to be sorted by the dial time, since some dial requests need to be executed as soon as possible, while others can wait up until a certain point in time.
@@ -356,7 +361,7 @@ The switch keeps two of them:
 - the *persistent dial queue* holds the dials of persistent peers. The redial service is the only one to fill it, always with the peer's configured address.
 - the *dial queue* holds every other dial: addresses learned through peer discovery, the address book replayed on start, and seeds.
 
-`DialPeers` feeds the second one only. It skips an address when it is the node's own, when it belongs to a persistent peer, when that peer is already connected, when the same address is already queued (peer discovery shares the same addresses over and over), or when the maximum number of outbound peers is reached.
+`DialPeers` and `DialPeersSharedBy` feed the second one only. They skip an address when it is the node's own, when it belongs to a persistent peer, when that peer is already connected, when the maximum number of outbound peers is reached, when the queue already holds 1000 dials, when the address came from a source already holding 30 queued dials, or when the same address is already queued (peer discovery shares the same addresses over and over). `tm2/adr/prxxxx_p2p_dial_queue_bounds.md` gives the reasons for both numbers, for what a source is, and for the order the address book is replayed in on start.
 
 A single dial loop drains both queues, one dial at a time. A persistent peer whose dial is due goes first, except that when both heads are due and the last dial was a persistent one, the discovered peer goes next. The persistent head therefore waits behind at most one discovered dial, and discovered dials are never starved by persistent peers that keep timing out. When nothing is due, the loop waits for whichever item is due first. An item whose peer connected in the meantime is dropped.
 
@@ -686,7 +691,7 @@ This background service works in the following (albeit primitive) way:
     - `node A` sends a request to peer `P` for his peer list (max 30 peers)
     - peer `P` responds to the request
 
-3. Once `node A` has the peer list from `P`, it passes the entire peer list to `DialPeers`, which queues the addresses it does not already know about, to establish outbound peer connections. Persistent peers in that list are left to the redial service.
+3. Once `node A` has the peer list from `P`, it stores it in the address book and passes it to `DialPeersSharedBy`, which queues the addresses it does not already know about, to establish outbound peer connections. Persistent peers in that list are left to the redial service.
 
 This process repeats at specific intervals. It is worth nothing that if the limit of outbound peers is reached, the peer
 dials have no effect.
