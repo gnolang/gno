@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"reflect"
 	"sync"
+	"sync/atomic"
 
 	bm "github.com/gnolang/gno/gnovm/pkg/benchops"
 	"github.com/gnolang/gno/tm2/pkg/store/types"
@@ -85,6 +86,15 @@ func (pid PkgID) Bytes() []byte {
 // https://github.com/gnolang/gno/pull/3424#issuecomment-2564571785
 var pkgIDFromPkgPathCache sync.Map
 
+type ephemeralPkgIDEntry struct {
+	path  string
+	pkgID PkgID
+}
+
+// Keep only the latest ephemeral path so distinct callers cannot grow the cache.
+// TODO: Move to LRU/Sieve
+var ephemeralPkgIDCache atomic.Pointer[ephemeralPkgIDEntry]
+
 // PkgIDFromPkgPath derives a PkgID from a package path.
 // The first nibble (4 bits) of the Hashlet is reserved for flags:
 //
@@ -95,6 +105,9 @@ var pkgIDFromPkgPathCache sync.Map
 //
 // The remaining 156 bits are the truncated SHA-256 hash.
 func PkgIDFromPkgPath(path string) PkgID {
+	if entry := ephemeralPkgIDCache.Load(); entry != nil && entry.path == path {
+		return entry.pkgID
+	}
 	if v, ok := pkgIDFromPkgPathCache.Load(path); ok {
 		return *v.(*PkgID)
 	}
@@ -113,6 +126,10 @@ func PkgIDFromPkgPath(path string) PkgID {
 	}
 	if _, isInternal := IsInternalPath(path); isInternal {
 		pkgID.Hashlet[0] |= 0x20
+	}
+	if IsEphemeralPath(path) {
+		ephemeralPkgIDCache.Store(&ephemeralPkgIDEntry{path: path, pkgID: *pkgID})
+		return *pkgID
 	}
 	actual, _ := pkgIDFromPkgPathCache.LoadOrStore(path, pkgID)
 	return *actual.(*PkgID)

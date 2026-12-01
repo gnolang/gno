@@ -14,6 +14,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPkgIDFromPkgPathEphemeralCache(t *testing.T) {
+	ephemeralPkgIDCache.Store(nil)
+	t.Cleanup(func() { ephemeralPkgIDCache.Store(nil) })
+
+	a := "gno.land/e/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/run"
+	b := "gno.land/e/g1us8428u2a5satrlxzagqqa5m6vch72net0ycz0/run"
+	idA := PkgIDFromPkgPath(a)
+	entry := ephemeralPkgIDCache.Load()
+	require.Equal(t, idA, PkgIDFromPkgPath(a))
+	require.Same(t, entry, ephemeralPkgIDCache.Load(), "repeat call should reuse the entry")
+	PkgIDFromPkgPath(b)
+	require.NotSame(t, entry, ephemeralPkgIDCache.Load(), "another path should replace the entry")
+	require.Equal(t, idA, PkgIDFromPkgPath(a))
+}
+
 // printOwnershipTree logs the ownership chain for the given object IDs,
 // showing each object's type, hash (first 8 bytes), and owner.
 // Run with `go test -v` to see the output.
