@@ -34,6 +34,9 @@ func (ci *codeInfo) DocURL() string {
 	return interrealmDoc + "#" + ci.Anchor
 }
 
+// Numbering: GNO1xxx general (Go type checker), GNO2xxx interrealm rules.
+// A new code takes the next free number in its group; a code is never
+// renumbered, reused or given a new meaning. See docs/resources/gno-diagnostics.md.
 var codeTable = []*codeInfo{
 	{
 		Code:    "GNO1001",
