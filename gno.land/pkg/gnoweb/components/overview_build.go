@@ -374,7 +374,8 @@ func BuildOverview(in OverviewInput) OverviewData {
 	}
 
 	stats := computeStats(in.Files, in.Doc, imports)
-	files := buildFileLinks(in.URL.Path, in.Files, in.Doc, in.URL.IsRealm())
+	listed, _ := listedFiles(in.Files, codeFirst)
+	files := buildFileLinks(in.URL.Path, listed, in.Doc, in.URL.IsRealm())
 	graph := DepGraph{Name: in.URL.Path, Imports: imports, LookupURL: in.DepsURL}
 	toc := buildOverviewTOC(quality, in.Readme != nil, funcs, types, values, graph, files, in.Subpackages)
 

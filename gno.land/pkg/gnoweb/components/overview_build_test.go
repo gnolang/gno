@@ -201,7 +201,7 @@ func TestBuildFileLinks(t *testing.T) {
 		{Name: "foo_test.gno", Link: link("foo_test.gno"), FileClass: FileClass{IsGno: true, IsTest: true}},
 		{Name: "README.md", Link: link("README.md"), FileClass: FileClass{IsReadme: true}, Summary: "Documentation"},
 		{Name: "LICENSE", Link: link("LICENSE"), FileClass: FileClass{IsLicense: true}},
-		{Name: "gnomod.toml", Link: link("gnomod.toml"), FileClass: FileClass{IsConfig: true}, Summary: "Module path and Gno version"},
+		{Name: "gnomod.toml", Link: link("gnomod.toml"), FileClass: FileClass{IsConfig: true, IsToml: true}, Summary: "Module path and Gno version"},
 	}, got)
 
 	// A pure package has no state and no rendered page, whatever it declares.
@@ -424,7 +424,8 @@ func TestClassifyFile(t *testing.T) {
 		{"readme", "README.md", FileClass{IsReadme: true}},
 		{"license", "LICENSE", FileClass{IsLicense: true}},
 		{"license md", "LICENSE.md", FileClass{IsLicense: true}},
-		{"config", "gnomod.toml", FileClass{IsConfig: true}},
+		{"config", "gnomod.toml", FileClass{IsConfig: true, IsToml: true}},
+		{"toml", "other.toml", FileClass{IsToml: true}},
 		{"plain", "notes.txt", FileClass{}},
 	}
 	for _, tc := range tests {

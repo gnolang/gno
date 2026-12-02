@@ -2082,13 +2082,7 @@ func (vm *VMKeeper) QueryFile(ctx sdk.Context, filepath string) (res string, err
 		if memPkg == nil {
 			return "", errors.Wrapf(&InvalidPackageError{}, "package %q is not available", dirpath)
 		}
-		for i, memfile := range memPkg.Files {
-			if i > 0 {
-				res += "\n"
-			}
-			res += memfile.Name
-		}
-		return res, nil
+		return strings.Join(memPkg.FileNames(), "\n"), nil
 	}
 }
 
