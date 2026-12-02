@@ -100,4 +100,6 @@ replayed result: no block before this change can hold an ML-DSA-65 key.
   ed25519.
 - While the activation switch `mldsa65_enabled` is off (the default, see the
   LAWS ADR), an ML-DSA-65 key is refused before this cost is charged and
-  before any verification runs; the transaction pays only its size gas.
+  before any verification runs. The ante handler aborts, so its state
+  writes, the fee deduction included, are discarded; the gas it reports
+  covers the size and the account reads, not `SigVerifyCostMLDSA65`.

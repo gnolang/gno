@@ -39,6 +39,18 @@ ML-DSA-65 and circl, then GovDAO passes that proposal. Turning it back off
 makes ML-DSA-65 accounts unable to sign again; their funds stay where they
 are until it is re-enabled.
 
+Limits of the gate, stated so nobody reads more into it:
+
+- It lives in `DefaultSigVerificationGasConsumer`, which gno.land wires
+  (`gno.land/pkg/gnoland/app.go`). A tm2 app passing its own consumer must
+  apply `auth.ContainsMLDSA65` itself.
+- A genesis whose signatures are not verified (`VerifyGenesisSignatures`
+  false, including hardfork replay) is trusted as a whole, as today: its txs
+  execute without any signature check, so the gate has nothing to refuse.
+  Replay does not store a disabled ML-DSA-65 key on an account.
+- `gnogenesis verify` does not yet apply the gate when it checks genesis tx
+  signatures offline.
+
 | LAWS.md | Clause | This PR |
 |---|---|---|
 | 98-104 | Quantum Recovery Commit: two Merkle commits of 64 or more Lamport keys, sha256 and a second hash family | Not implemented. Orthogonal: a recovery commit protects existing curve accounts, this PR offers a new key. See the migration ADR. |
