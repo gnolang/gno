@@ -16,6 +16,14 @@ export class ActionHeaderController extends BaseController {
 			this._restoreMode();
 			this._restoreAddress();
 		});
+		// An address entered elsewhere on the page, such as a call card's
+		// transaction block: kept and announced as if typed here.
+		this.on("address:set", (event: Event) => {
+			const input = this.getTarget("address") as HTMLInputElement | null;
+			if (!input) return;
+			input.value = (event as CustomEvent).detail.address;
+			this._debouncedAddressUpdate(input);
+		});
 	}
 
 	// restore a value from localStorage

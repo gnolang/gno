@@ -6,6 +6,7 @@ import {
 	argSlotText,
 	evalArgs,
 	gnoLiteral,
+	isAddress,
 	postEval,
 	shellQuote,
 	zeroLiteral,
@@ -412,4 +413,13 @@ test("postEval sends the expression and sorts the answers", async (t) => {
 		pkg_path: "gno.land/r/x",
 		expression: "F(1)",
 	});
+});
+
+test("isAddress tells a g1 address from a key name or a typo", () => {
+	assert.ok(isAddress("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"));
+	assert.ok(!isAddress("mykey"));
+	assert.ok(!isAddress("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf")); // short
+	assert.ok(!isAddress("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqfb")); // b is not bech32
+	assert.ok(!isAddress("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf6")); // checksum
+	assert.ok(!isAddress(" g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"));
 });

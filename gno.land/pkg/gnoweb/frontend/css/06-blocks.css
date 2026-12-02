@@ -2392,7 +2392,8 @@ main.is-dev-mode .b-toc a {
 
 /* An error result takes the caution alert colours; .b-code pre would
    otherwise override the u-color-danger set on it. */
-.b-result:has(.u-color-danger) .b-code {
+.b-result:has(.u-color-danger) .b-code,
+.b-tx-result-body:has(> .u-color-danger:not([hidden])) {
 	background-color: var(--s-color-bg-caution-weak);
 	border-inline-start: var(--g-space-1) solid var(--s-color-border-error);
 }
@@ -2423,10 +2424,12 @@ main.is-dev-mode .b-toc a {
 	flex: 1;
 }
 
-/* The Eval buttons and the evaluator's form, result and history are served
-   hidden until their controller shows them: they need JS. */
+/* The Eval buttons, the evaluator's form, result and history, and the
+   transaction block's states are served hidden until their controller shows
+   them: they need JS. */
 .b-action-function .b-btn[hidden],
-.b-action-eval > [hidden] {
+.b-action-eval > [hidden],
+.b-tx-result-body > [hidden] {
 	display: none;
 }
 
@@ -2475,6 +2478,21 @@ main.is-dev-mode .b-toc a {
 	font-size: var(--g-font-size-80);
 	color: var(--s-color-text-secondary);
 	white-space: pre-wrap;
+}
+
+/* ===== TRANSACTION RESULT =====
+   A call card's transaction (ui/tx_result): a .b-code box holding the
+   evaluator's form and reason, and the sidebar's facts. */
+.b-tx-result-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--g-space-3);
+	padding: var(--g-space-4);
+	color: var(--s-color-text-secondary);
+
+	& > .b-pkg-meta {
+		margin: 0;
+	}
 }
 
 /* ===== PACKAGES LIST COMPONENT ===== */
