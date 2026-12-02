@@ -2,13 +2,13 @@
 
 ## Network configurations
 
-| Network           | RPC Endpoint                            | Chain ID    | Deployment files                                                                                                           |
-|-------------------|-----------------------------------------|-------------|----------------------------------------------------------------------------------------------------------------------------|
-| Mainnet           | https://rpc.gno.land:443                | `gnoland-1` | [`misc/deployments/mainnet.gno.land`](https://github.com/gnolang/gno/tree/chain/mainnet/misc/deployments/mainnet.gno.land) |
-| Onyx / Test17     | https://rpc.onyx.testnets.gno.land:443  | `onyx-1`    | [`misc/deployments/onyx.gno.land`](https://github.com/gnolang/gno/tree/chain/mainnet/misc/deployments/onyx.gno.land)       |
-| Betanet (retired) | —                                       | `gnoland1`  | [`misc/deployments/gnoland1`](https://github.com/gnolang/gno/tree/chain/gnoland1/misc/deployments/gnoland1)                                                               |
-| Staging (down since 2026-07-10) | https://rpc.staging.gno.land:443 | `staging`   | [`misc/loop`](https://github.com/gnolang/gno/tree/master/misc/loop)                                                                                             |
-| Pearl / Test16 (retired) | — | `pearl-1` | [`misc/deployments/pearl.gno.land`](https://github.com/gnolang/gno/tree/chain/pearl/misc/deployments/pearl.gno.land)   |
+| Network           | RPC Endpoint                            | Chain ID    | Tx-indexer | Deployment files                                                                                                           |
+|-------------------|-----------------------------------------|-------------|------------|----------------------------------------------------------------------------------------------------------------------------|
+| Mainnet           | https://rpc.gno.land:443                | `gnoland-1` | https://indexer.gno.land/graphql | [`misc/deployments/mainnet.gno.land`](https://github.com/gnolang/gno/tree/chain/mainnet/misc/deployments/mainnet.gno.land) |
+| Onyx / Test17     | https://rpc.onyx.testnets.gno.land:443  | `onyx-1`    | https://indexer.onyx.testnets.gno.land/graphql | [`misc/deployments/onyx.gno.land`](https://github.com/gnolang/gno/tree/chain/mainnet/misc/deployments/onyx.gno.land)       |
+| Betanet (retired) | —                                       | `gnoland1`  |            | [`misc/deployments/gnoland1`](https://github.com/gnolang/gno/tree/chain/gnoland1/misc/deployments/gnoland1)                                                               |
+| Staging (down since 2026-07-10) | https://rpc.staging.gno.land:443 | `staging`   |            | [`misc/loop`](https://github.com/gnolang/gno/tree/master/misc/loop)                                                                                             |
+| Pearl / Test16 (retired) | — | `pearl-1` |            | [`misc/deployments/pearl.gno.land`](https://github.com/gnolang/gno/tree/chain/pearl/misc/deployments/pearl.gno.land)   |
 
 `https://rpc.latest.testnets.gno.land:443` always points at the current testnet,
 today Onyx (`onyx-1`).
