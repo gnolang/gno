@@ -1528,7 +1528,11 @@ func (tv *TypedValue) SetInt(n int64) {
 }
 
 func (tv *TypedValue) ConvertGetInt() int64 {
-	if is256Kind(tv.T.Kind()) {
+	if tv.T == IntType {
+		return tv.GetInt()
+	}
+	// A 256-bit zero has a nil V and converts to 0 below.
+	if tv.V != nil && is256Kind(tv.T.Kind()) {
 		return convertGetInt256(tv)
 	}
 	var store Store = nil // not used

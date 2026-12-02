@@ -65,11 +65,6 @@ func (m *Machine) doOpInc() {
 		lv.SetUint32(lv.GetUint32() + 1)
 	case Uint64Type:
 		lv.SetUint64(lv.GetUint64() + 1)
-	case Int256Type, Uint256Type:
-		m.incrCPU(OpCPUIncInt256 - OpCPUIncInt)
-		x := lv.GetBits256()
-		x.AddUint64(&x, 1)
-		lv.SetBits256(m.Alloc, &x)
 	case Float32Type:
 		lv.SetFloat32(softfloat.Fadd32(lv.GetFloat32(), softfloat.Fintto32(1)))
 	case Float64Type:
@@ -80,6 +75,11 @@ func (m *Machine) doOpInc() {
 		lv.V = BigintValue{V: lb}
 	case UntypedBigdecType:
 		lv.V = bigdecAdd(lv.GetBigDec(), BigdecValue{V: new(big.Rat).SetInt64(1)})
+	case Int256Type, Uint256Type:
+		m.incrCPU(OpCPUIncInt256 - OpCPUIncInt)
+		x := lv.GetBits256()
+		x.AddUint64(&x, 1)
+		lv.SetBits256(m.Alloc, &x)
 	default:
 		panic(fmt.Sprintf("unexpected type %s in inc/dec operation", lv.T))
 	}
@@ -144,11 +144,6 @@ func (m *Machine) doOpDec() {
 		lv.SetUint32(lv.GetUint32() - 1)
 	case Uint64Type:
 		lv.SetUint64(lv.GetUint64() - 1)
-	case Int256Type, Uint256Type:
-		m.incrCPU(OpCPUDecInt256 - OpCPUDecInt)
-		x := lv.GetBits256()
-		x.SubUint64(&x, 1)
-		lv.SetBits256(m.Alloc, &x)
 	case Float32Type:
 		lv.SetFloat32(softfloat.Fsub32(lv.GetFloat32(), softfloat.Fintto32(1)))
 	case Float64Type:
@@ -159,6 +154,11 @@ func (m *Machine) doOpDec() {
 		lv.V = BigintValue{V: lb}
 	case UntypedBigdecType:
 		lv.V = bigdecSub(lv.GetBigDec(), BigdecValue{V: new(big.Rat).SetInt64(1)})
+	case Int256Type, Uint256Type:
+		m.incrCPU(OpCPUDecInt256 - OpCPUDecInt)
+		x := lv.GetBits256()
+		x.SubUint64(&x, 1)
+		lv.SetBits256(m.Alloc, &x)
 	default:
 		panic(fmt.Sprintf("unexpected type %s in inc/dec operation", lv.T))
 	}

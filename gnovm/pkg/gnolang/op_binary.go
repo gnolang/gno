@@ -936,12 +936,6 @@ func addAssign(m *Machine, lv, rv *TypedValue) {
 		lv.SetUint32(lv.GetUint32() + rv.GetUint32())
 	case Uint64Type:
 		lv.SetUint64(lv.GetUint64() + rv.GetUint64())
-	case Int256Type, Uint256Type:
-		m.incrCPU(OpCPUAddInt256 - OpCPUAddInt)
-		x, y := lv.GetBits256(), rv.GetBits256()
-		var z uint256.Int
-		z.Add(&x, &y)
-		lv.SetBits256(m.Alloc, &z)
 	case Float32Type:
 		// NOTE: gno doesn't fuse *+.
 		lv.SetFloat32(softfloat.Fadd32(lv.GetFloat32(), rv.GetFloat32()))
@@ -954,6 +948,12 @@ func addAssign(m *Machine, lv, rv *TypedValue) {
 		lv.V = BigintValue{V: lb}
 	case UntypedBigdecType:
 		lv.V = bigdecAdd(lv.GetBigDec(), rv.GetBigDec())
+	case Int256Type, Uint256Type:
+		m.incrCPU(OpCPUAddInt256 - OpCPUAddInt)
+		x, y := lv.GetBits256(), rv.GetBits256()
+		var z uint256.Int
+		z.Add(&x, &y)
+		lv.SetBits256(m.Alloc, &z)
 	default:
 		panic(fmt.Sprintf(
 			"operators + and += not defined for %s",
@@ -989,12 +989,6 @@ func subAssign(m *Machine, lv, rv *TypedValue) {
 		lv.SetUint32(lv.GetUint32() - rv.GetUint32())
 	case Uint64Type:
 		lv.SetUint64(lv.GetUint64() - rv.GetUint64())
-	case Int256Type, Uint256Type:
-		m.incrCPU(OpCPUSubInt256 - OpCPUSubInt)
-		x, y := lv.GetBits256(), rv.GetBits256()
-		var z uint256.Int
-		z.Sub(&x, &y)
-		lv.SetBits256(m.Alloc, &z)
 	case Float32Type:
 		// NOTE: gno doesn't fuse *+.
 		lv.SetFloat32(softfloat.Fsub32(lv.GetFloat32(), rv.GetFloat32()))
@@ -1007,6 +1001,12 @@ func subAssign(m *Machine, lv, rv *TypedValue) {
 		lv.V = BigintValue{V: lb}
 	case UntypedBigdecType:
 		lv.V = bigdecSub(lv.GetBigDec(), rv.GetBigDec())
+	case Int256Type, Uint256Type:
+		m.incrCPU(OpCPUSubInt256 - OpCPUSubInt)
+		x, y := lv.GetBits256(), rv.GetBits256()
+		var z uint256.Int
+		z.Sub(&x, &y)
+		lv.SetBits256(m.Alloc, &z)
 	default:
 		panic(fmt.Sprintf(
 			"operators - and -= not defined for %s",
@@ -1042,12 +1042,6 @@ func mulAssign(m *Machine, lv, rv *TypedValue) {
 		lv.SetUint32(lv.GetUint32() * rv.GetUint32())
 	case Uint64Type:
 		lv.SetUint64(lv.GetUint64() * rv.GetUint64())
-	case Int256Type, Uint256Type:
-		m.incrCPU(OpCPUMulInt256 - OpCPUMulInt)
-		x, y := lv.GetBits256(), rv.GetBits256()
-		var z uint256.Int
-		z.Mul(&x, &y)
-		lv.SetBits256(m.Alloc, &z)
 	case Float32Type:
 		// NOTE: gno doesn't fuse *+.
 		lv.SetFloat32(softfloat.Fmul32(lv.GetFloat32(), rv.GetFloat32()))
@@ -1060,6 +1054,12 @@ func mulAssign(m *Machine, lv, rv *TypedValue) {
 		lv.V = BigintValue{V: lb}
 	case UntypedBigdecType:
 		lv.V = bigdecMul(lv.GetBigDec(), rv.GetBigDec())
+	case Int256Type, Uint256Type:
+		m.incrCPU(OpCPUMulInt256 - OpCPUMulInt)
+		x, y := lv.GetBits256(), rv.GetBits256()
+		var z uint256.Int
+		z.Mul(&x, &y)
+		lv.SetBits256(m.Alloc, &z)
 	default:
 		panic(fmt.Sprintf(
 			"operators * and *= not defined for %s",
@@ -1132,21 +1132,6 @@ func quoAssign(m *Machine, lv, rv *TypedValue) *Exception {
 			return expt
 		}
 		lv.SetUint64(lv.GetUint64() / rv.GetUint64())
-	case Int256Type, Uint256Type:
-		m.incrCPU(OpCPUQuoInt256 - OpCPUQuoInt)
-		if rv.V == nil {
-			return expt
-		}
-		x, y := lv.GetBits256(), rv.GetBits256()
-		var z uint256.Int
-		// Truncated toward zero as in Go; for int256, MinInt256 / -1
-		// wraps to MinInt256 and MinInt256 % -1 is 0. y is non-zero.
-		if lv.T.Kind() == Int256Kind {
-			z.SDiv(&x, &y)
-		} else {
-			z.Div(&x, &y)
-		}
-		lv.SetBits256(m.Alloc, &z)
 	case Float32Type:
 		// NOTE: gno doesn't fuse *+.
 		lv.SetFloat32(softfloat.Fdiv32(lv.GetFloat32(), rv.GetFloat32()))
@@ -1166,6 +1151,21 @@ func quoAssign(m *Machine, lv, rv *TypedValue) *Exception {
 			return expt
 		}
 		lv.V = bigdecQuo(lv.GetBigDec(), rb)
+	case Int256Type, Uint256Type:
+		m.incrCPU(OpCPUQuoInt256 - OpCPUQuoInt)
+		if rv.V == nil {
+			return expt
+		}
+		x, y := lv.GetBits256(), rv.GetBits256()
+		var z uint256.Int
+		// Truncated toward zero as in Go; for int256, MinInt256 / -1
+		// wraps to MinInt256 and MinInt256 % -1 is 0. y is non-zero.
+		if lv.T.Kind() == Int256Kind {
+			z.SDiv(&x, &y)
+		} else {
+			z.Div(&x, &y)
+		}
+		lv.SetBits256(m.Alloc, &z)
 	default:
 		panic(fmt.Sprintf(
 			"operators / and /= not defined for %s",
@@ -1240,6 +1240,14 @@ func remAssign(m *Machine, lv, rv *TypedValue) *Exception {
 			return expt
 		}
 		lv.SetUint64(lv.GetUint64() % rv.GetUint64())
+	case UntypedBigintType:
+		if rv.GetBigInt().Sign() == 0 {
+			return expt
+		}
+
+		lb := lv.GetBigInt()
+		lb = big.NewInt(0).Rem(lb, rv.GetBigInt())
+		lv.V = BigintValue{V: lb}
 	case Int256Type, Uint256Type:
 		m.incrCPU(OpCPURemInt256 - OpCPURem)
 		if rv.V == nil {
@@ -1253,14 +1261,6 @@ func remAssign(m *Machine, lv, rv *TypedValue) *Exception {
 			z.Mod(&x, &y)
 		}
 		lv.SetBits256(m.Alloc, &z)
-	case UntypedBigintType:
-		if rv.GetBigInt().Sign() == 0 {
-			return expt
-		}
-
-		lb := lv.GetBigInt()
-		lb = big.NewInt(0).Rem(lb, rv.GetBigInt())
-		lv.V = BigintValue{V: lb}
 	default:
 		panic(fmt.Sprintf(
 			"operators %% and %%= not defined for %s",
@@ -1298,16 +1298,16 @@ func bandAssign(m *Machine, lv, rv *TypedValue) {
 		lv.SetUint32(lv.GetUint32() & rv.GetUint32())
 	case Uint64Type:
 		lv.SetUint64(lv.GetUint64() & rv.GetUint64())
+	case UntypedBigintType:
+		lb := lv.GetBigInt()
+		lb = big.NewInt(0).And(lb, rv.GetBigInt())
+		lv.V = BigintValue{V: lb}
 	case Int256Type, Uint256Type:
 		m.incrCPU(OpCPUBandInt256 - OpCPUBand)
 		x, y := lv.GetBits256(), rv.GetBits256()
 		var z uint256.Int
 		z.And(&x, &y)
 		lv.SetBits256(m.Alloc, &z)
-	case UntypedBigintType:
-		lb := lv.GetBigInt()
-		lb = big.NewInt(0).And(lb, rv.GetBigInt())
-		lv.V = BigintValue{V: lb}
 	default:
 		panic(fmt.Sprintf(
 			"operators & and &= not defined for %s",
@@ -1343,6 +1343,10 @@ func bandnAssign(m *Machine, lv, rv *TypedValue) {
 		lv.SetUint32(lv.GetUint32() &^ rv.GetUint32())
 	case Uint64Type:
 		lv.SetUint64(lv.GetUint64() &^ rv.GetUint64())
+	case UntypedBigintType:
+		lb := lv.GetBigInt()
+		lb = big.NewInt(0).AndNot(lb, rv.GetBigInt())
+		lv.V = BigintValue{V: lb}
 	case Int256Type, Uint256Type:
 		m.incrCPU(OpCPUBandnInt256 - OpCPUBandn)
 		x, y := lv.GetBits256(), rv.GetBits256()
@@ -1350,10 +1354,6 @@ func bandnAssign(m *Machine, lv, rv *TypedValue) {
 		y.Not(&y)
 		z.And(&x, &y)
 		lv.SetBits256(m.Alloc, &z)
-	case UntypedBigintType:
-		lb := lv.GetBigInt()
-		lb = big.NewInt(0).AndNot(lb, rv.GetBigInt())
-		lv.V = BigintValue{V: lb}
 	default:
 		panic(fmt.Sprintf(
 			"operators &^ and &^= not defined for %s",
@@ -1389,16 +1389,16 @@ func borAssign(m *Machine, lv, rv *TypedValue) {
 		lv.SetUint32(lv.GetUint32() | rv.GetUint32())
 	case Uint64Type:
 		lv.SetUint64(lv.GetUint64() | rv.GetUint64())
+	case UntypedBigintType:
+		lb := lv.GetBigInt()
+		lb = big.NewInt(0).Or(lb, rv.GetBigInt())
+		lv.V = BigintValue{V: lb}
 	case Int256Type, Uint256Type:
 		m.incrCPU(OpCPUBorInt256 - OpCPUBor)
 		x, y := lv.GetBits256(), rv.GetBits256()
 		var z uint256.Int
 		z.Or(&x, &y)
 		lv.SetBits256(m.Alloc, &z)
-	case UntypedBigintType:
-		lb := lv.GetBigInt()
-		lb = big.NewInt(0).Or(lb, rv.GetBigInt())
-		lv.V = BigintValue{V: lb}
 	default:
 		panic(fmt.Sprintf(
 			"operators | and |= not defined for %s",
@@ -1434,16 +1434,16 @@ func xorAssign(m *Machine, lv, rv *TypedValue) {
 		lv.SetUint32(lv.GetUint32() ^ rv.GetUint32())
 	case Uint64Type:
 		lv.SetUint64(lv.GetUint64() ^ rv.GetUint64())
+	case UntypedBigintType:
+		lb := lv.GetBigInt()
+		lb = big.NewInt(0).Xor(lb, rv.GetBigInt())
+		lv.V = BigintValue{V: lb}
 	case Int256Type, Uint256Type:
 		m.incrCPU(OpCPUXorInt256 - OpCPUXor)
 		x, y := lv.GetBits256(), rv.GetBits256()
 		var z uint256.Int
 		z.Xor(&x, &y)
 		lv.SetBits256(m.Alloc, &z)
-	case UntypedBigintType:
-		lb := lv.GetBigInt()
-		lb = big.NewInt(0).Xor(lb, rv.GetBigInt())
-		lv.V = BigintValue{V: lb}
 	default:
 		panic(fmt.Sprintf(
 			"operators ^ and ^= not defined for %s",
@@ -1490,9 +1490,8 @@ func shlAssign(m *Machine, lv, rv *TypedValue) {
 	// doOpShlAssign keeps the count's own integer type, whose N may hold
 	// stale high bytes from a narrowing conversion: convert, don't read raw.
 	// Only after the sign check, as converting wraps a negative count.
-	// No allocation occurs, so pass a nil allocator. A 256-bit count lives
-	// in V, not N, and shiftCount saturates it instead.
-	if !is256Kind(rv.T.Kind()) {
+	// No allocation occurs, so pass a nil allocator.
+	if rv.T != UintType && !is256Kind(rv.T.Kind()) {
 		ConvertTo(nil, nil, rv, UintType, false)
 	}
 	shift := shiftCount(rv)
@@ -1555,12 +1554,6 @@ func shlAssign(m *Machine, lv, rv *TypedValue) {
 			shlCheckOverflow(new(big.Int).SetUint64(lv.GetUint64()), shift, new(big.Int).SetUint64(math.MaxUint64))
 		}
 		lv.SetUint64(lv.GetUint64() << shift)
-	case Int256Type, Uint256Type:
-		m.incrCPU(OpCPUShlInt256 - OpCPUShl)
-		if m.Stage == StagePre {
-			shl256CheckOverflow(lv, shift)
-		}
-		bits256Shl(m.Alloc, lv, shift)
 	case UntypedBigintType:
 		if shift > maxBigintShift {
 			panic(fmt.Sprintf(
@@ -1571,6 +1564,12 @@ func shlAssign(m *Machine, lv, rv *TypedValue) {
 		lb := lv.GetBigInt()
 		lb = new(big.Int).Lsh(lb, uint(shift))
 		lv.V = BigintValue{V: lb}
+	case Int256Type, Uint256Type:
+		m.incrCPU(OpCPUShlInt256 - OpCPUShl)
+		if m.Stage == StagePre {
+			shl256CheckOverflow(lv, shift)
+		}
+		bits256Shl(m.Alloc, lv, shift)
 	default:
 		panic(fmt.Sprintf(
 			"operators << and <<= not defined for %s",
@@ -1591,7 +1590,7 @@ func shrAssign(m *Machine, lv, rv *TypedValue) {
 	}
 
 	// See shlAssign: doOpShrAssign keeps the count's own integer type.
-	if !is256Kind(rv.T.Kind()) {
+	if rv.T != UintType && !is256Kind(rv.T.Kind()) {
 		ConvertTo(nil, nil, rv, UintType, false)
 	}
 	shift := shiftCount(rv)
@@ -1654,13 +1653,13 @@ func shrAssign(m *Machine, lv, rv *TypedValue) {
 			shrCheckOverflow(new(big.Int).SetUint64(lv.GetUint64()), shift, new(big.Int).SetUint64(math.MaxUint64))
 		}
 		lv.SetUint64(lv.GetUint64() >> shift)
-	case Int256Type, Uint256Type:
-		m.incrCPU(OpCPUShrInt256 - OpCPUShr)
-		bits256Shr(m.Alloc, lv, shift)
 	case UntypedBigintType:
 		lb := lv.GetBigInt()
 		lb = new(big.Int).Rsh(lb, uint(shift))
 		lv.V = BigintValue{V: lb}
+	case Int256Type, Uint256Type:
+		m.incrCPU(OpCPUShrInt256 - OpCPUShr)
+		bits256Shr(m.Alloc, lv, shift)
 	default:
 		panic(fmt.Sprintf(
 			"operators >> and >>= not defined for %s",

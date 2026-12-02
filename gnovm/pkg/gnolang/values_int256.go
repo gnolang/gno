@@ -600,6 +600,9 @@ func bits256Cmp(lv, rv *TypedValue) int {
 // 256-bit count, any non-negative 256-bit value. Counts that do not fit in a
 // uint64 saturate: every such shift moves all bits out.
 func shiftCount(rv *TypedValue) uint64 {
+	if rv.T == UintType {
+		return rv.GetUint()
+	}
 	if is256Kind(rv.T.Kind()) {
 		z := rv.GetBits256()
 		if !z.IsUint64() {

@@ -260,7 +260,6 @@ import (
 // strconv's ParseUint256 digit loop became a native (strconv/int256.gno) and
 // math/overflow gained checked 256-bit conversions (convert256.gno and its
 // tests): stdlib source bytes only, crossrealm38 uses neither.
-// Re-derived on merging master into the int256 branch.
 const expectedCrossrealm38Hash = "f76025cfbb751915d5419f144276dbf7a2cafee2b1ce765477e7b58321135ab6"
 
 func TestAppHashCrossrealm38(t *testing.T) {

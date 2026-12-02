@@ -126,7 +126,6 @@ func PrimitiveString(pt gno.PrimitiveType, tv gno.TypedValue) string {
 	case gno.Uint32Type:
 		return strconv.FormatUint(uint64(tv.GetUint32()), 10)
 	case gno.Int256Type, gno.Uint256Type:
-		// int256/uint256 live in V (Int256Value/Uint256Value); a nil V is zero.
 		return tv.GetBig256().String()
 	case gno.Float32Type:
 		return strconv.FormatFloat(float64(math.Float32frombits(tv.GetFloat32())), 'g', -1, 32)
