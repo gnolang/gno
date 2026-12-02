@@ -735,9 +735,10 @@ func (tv TypedValue) writeProtected(w *meteredWriter, seen *seenValues, typeText
 
 	w.WriteByte('(')
 
+	pt, _ := baseOf(tv.T).(PrimitiveType)
 	if tv.V == nil {
 		// Mirror ProtectedString's V-nil primitive switch.
-		switch baseOf(tv.T) {
+		switch pt {
 		case BoolType, UntypedBoolType:
 			w.WriteBool(tv.GetBool())
 		case StringType, UntypedStringType:
@@ -772,7 +773,7 @@ func (tv TypedValue) writeProtected(w *meteredWriter, seen *seenValues, typeText
 			// Complex types that require recursion protection.
 			w.WriteString(nilStr)
 		}
-	} else if base := baseOf(tv.T); base == StringType || base == UntypedStringType {
+	} else if pt == StringType || pt == UntypedStringType {
 		// V != nil string — quote it, matching ProtectedString's
 		// strconv.Quote(vs) post-step.
 		w.WriteQuote(tv.GetString())
