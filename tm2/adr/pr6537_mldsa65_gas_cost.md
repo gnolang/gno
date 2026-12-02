@@ -98,3 +98,6 @@ replayed result: no block before this change can hold an ML-DSA-65 key.
   verifications, about 0.4 ms on the slower machine above, for 1400 gas plus
   its 5 KB of size gas. 1400 does not price that in, as 590 does not for
   ed25519.
+- While the activation switch `mldsa65_enabled` is off (the default, see the
+  LAWS ADR), an ML-DSA-65 key is refused before this cost is charged and
+  before any verification runs; the transaction pays only its size gas.

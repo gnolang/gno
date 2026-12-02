@@ -44,9 +44,20 @@ ML-DSA-65 (FIPS 204, security category 3).
 - `DefaultSigVerificationGasConsumer` charges a new param,
   `SigVerifyCostMLDSA65`, per ML-DSA-65 signature, including each one inside
   a `PubKeyMultisigThreshold`.
+- **Activation.** The type ships disabled behind a second param,
+  `MLDSA65Enabled` (`auth:p:mldsa65_enabled`), false by default and appended
+  last in `auth.Params` (amino field 12). `ApplyLegacyDefaults` leaves it
+  alone: false is the intended value for params written before it. While it is
+  false, `DefaultSigVerificationGasConsumer` refuses, with
+  `std.ErrInvalidPubKey` and before charging verification gas, an ML-DSA-65
+  key and any multisig holding one at any depth, signed or not; and
+  `MsgCreateSession` refuses one as a session key. A chain enables it at
+  genesis or by a GovDAO param proposal. Why it is off by default: the LAWS
+  ADR, line 156.
 
-No other path changes: an ML-DSA-65 key works wherever a `crypto.PubKey` is
-accepted for an account, a session key or a multisig constituent.
+Once enabled, no other path changes: an ML-DSA-65 key works wherever a
+`crypto.PubKey` is accepted for an account, a session key or a multisig
+constituent.
 
 ## Alternatives considered
 
@@ -102,3 +113,13 @@ accepted for an account, a session key or a multisig constituent.
   of ed25519 and ML-DSA-65 through the ante handler (both signatures needed,
   both costs charged); the gas consumer's table, params validation and the
   legacy default for genesis and stored params.
+- Activation switch, `tm2/pkg/sdk/auth`: with the switch off, a single
+  ML-DSA-65 signer, a key already stored on the account (with and without the
+  key restated in the signature), a hybrid multisig whether or not its
+  ML-DSA-65 leaf signed, and an ML-DSA-65 session key at creation and at use
+  are all refused with no verification gas; the same cases pass once it is
+  on. `TestMLDSA65EnabledParam` covers the default, a genesis exported before
+  the field, a genesis that enables it, and a params-store write.
+- `gno.land/pkg/integration/testdata/governance_mldsa65_enabled.txtar`: a
+  GovDAO proposal through `r/sys/params` enables it and survives a restart; a
+  proposal carrying a string instead of a bool fails to execute.
