@@ -90,7 +90,7 @@ func execParamsSet(cfg *paramsCfg, io commands.IO, args []string) error {
 	case strings.HasPrefix(key, "vm."):
 		verr = appstate.VM.Params.ApplyLegacyDefaults().Validate()
 	case strings.HasPrefix(key, "auth."):
-		verr = appstate.Auth.Params.Validate()
+		verr = appstate.Auth.Params.ApplyLegacyDefaults().Validate()
 	case strings.HasPrefix(key, "bank."):
 		verr = appstate.Bank.Params.Validate()
 	}

@@ -47,8 +47,7 @@ type Params struct {
 	InitialGasPrice           std.GasPrice     `json:"initial_gasprice"`
 	UnrestrictedAddrs         []crypto.Address `json:"unrestricted_addrs" yaml:"unrestricted_addrs"`
 	FeeCollector              crypto.Address   `json:"fee_collector" yaml:"fee_collector"`
-	// Last on purpose: amino numbers fields by position, so appending keeps
-	// the field numbers of params already stored on a chain.
+	// Last on purpose: amino's binary encoding numbers fields by position.
 	SigVerifyCostMLDSA65 int64 `json:"sig_verify_cost_mldsa65" yaml:"sig_verify_cost_mldsa65"`
 }
 
@@ -226,13 +225,14 @@ func (ak AccountKeeper) GetParams(ctx sdk.Context) Params {
 	// caller (AnteHandler/handlers) hasn't necessarily applied the
 	// gas config that we'd be metering against yet.
 	ak.prmk.GetStruct(ctx.WithGasMeter(nil), "p", &params)
-	return params.withDefaults()
+	return params.ApplyLegacyDefaults()
 }
 
-// withDefaults fills fields added after chains were already running, so a
-// genesis or stored params written before them still validate and do not
-// make ML-DSA-65 verification free.
-func (p Params) withDefaults() Params {
+// ApplyLegacyDefaults fills fields added after chains were already running,
+// so a genesis or stored params written before them still validate and do
+// not make ML-DSA-65 verification free. Exported for tools that must judge a
+// genesis the way the node boots it.
+func (p Params) ApplyLegacyDefaults() Params {
 	if p.SigVerifyCostMLDSA65 == 0 {
 		p.SigVerifyCostMLDSA65 = DefaultSigVerifyCostMLDSA65
 	}

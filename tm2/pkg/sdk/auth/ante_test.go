@@ -740,6 +740,50 @@ func TestAnteHandlerMLDSA65(t *testing.T) {
 	checkInvalidTx(t, anteHandler, ctx, tx, false, std.UnauthorizedError{})
 }
 
+// A 2-of-2 of an ed25519 and an ML-DSA-65 key, the additive form
+// docs/LAWS.md asks for, signs through the ante handler and is charged both
+// verification costs. Either signature alone is refused.
+func TestAnteHandlerHybridMLDSA65Multisig(t *testing.T) {
+	t.Parallel()
+
+	env := setupTestEnv()
+	ctx := env.ctx
+	anteHandler := NewAnteHandler(env.acck, env.bankk, DefaultSigVerificationGasConsumer, defaultAnteOptions())
+
+	privs := []crypto.PrivKey{ed25519.GenPrivKey(), mldsa65.GenPrivKey()}
+	pubs := []crypto.PubKey{privs[0].PubKey(), privs[1].PubKey()}
+	key := multisig.NewPubKeyMultisigThreshold(2, pubs)
+	addr := key.Address()
+	acc := env.acck.NewAccountWithAddress(ctx, addr)
+	acc.SetCoins(tu.NewTestCoins())
+	env.acck.SetAccount(ctx, acc)
+
+	fee := std.NewFee(200000, std.NewCoin("atom", 150))
+	signed := func(seq uint64, signers ...int) std.Tx {
+		tx := std.NewTx([]std.Msg{tu.NewTestMsg(addr)}, fee, nil, "")
+		bz, err := tx.GetSignBytes(ctx.ChainID(), acc.GetAccountNumber(), seq)
+		require.NoError(t, err)
+		ms := multisig.NewMultisig(len(pubs))
+		for _, i := range signers {
+			sig, err := privs[i].Sign(bz)
+			require.NoError(t, err)
+			require.NoError(t, ms.AddSignatureFromPubKey(sig, pubs[i], pubs))
+		}
+		tx.Signatures = []std.Signature{{PubKey: key, Signature: ms.Marshal()}}
+		return tx
+	}
+
+	checkInvalidTx(t, anteHandler, ctx, signed(0, 0), false, std.UnauthorizedError{})
+	checkInvalidTx(t, anteHandler, ctx, signed(0, 1), false, std.UnauthorizedError{})
+
+	tx := signed(0, 0, 1)
+	meter := store.NewInfiniteGasMeter()
+	res := DefaultSigVerificationGasConsumer(meter, tx.Signatures[0].Signature, key, DefaultParams())
+	require.True(t, res.IsOK())
+	assert.Equal(t, DefaultSigVerifyCostED25519+DefaultSigVerifyCostMLDSA65, meter.GasConsumed())
+	checkValidTx(t, anteHandler, ctx, tx, false)
+}
+
 func TestConsumeSignatureVerificationGas(t *testing.T) {
 	t.Parallel()
 
