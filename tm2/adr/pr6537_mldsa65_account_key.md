@@ -1,67 +1,101 @@
-# ML-DSA-65 as an account key type
+# PR #6537: ML-DSA-65 as an account key type
 
 ## Context
 
 Every account key tm2 accepts, ed25519 and secp256k1, rests on the elliptic
-curve discrete logarithm problem. A break of ECDLP, classical or quantum,
-exposes the private key of every account whose public key is on chain, which
-is every account that has signed once. There is no fallback key type today.
+curve discrete logarithm problem. A break of ECDLP, by cryptanalysis or by a
+quantum computer running Shor's algorithm, exposes the private key behind
+every public key on chain, which is every account that has signed once. Since
+`ante.go` now requires the public key in every signature after height 0, that
+means every account that has ever sent a transaction. There is no key type a
+user can move funds to today that does not share that assumption.
+
+This ADR records the key type. The companion ADRs record the rest:
+
+- `pr6537_mldsa65_library.md`: why circl, and not the standard library.
+- `pr6537_mldsa65_gas_cost.md`: the new auth param, its value and its
+  compatibility with params already stored.
+- `pr6537_mldsa65_laws_relation.md`: what this does and does not do for
+  `docs/LAWS.md`'s quantum roadmap.
+- `pr6537_pq_account_migration.md`: how existing accounts and validator keys
+  could move, Proposed, not implemented.
 
 ## Decision
 
 Add `tm2/pkg/crypto/mldsa65`, a `crypto.PubKey` and `crypto.PrivKey` pair for
-ML-DSA-65 (FIPS 204, category 3), built on `github.com/cloudflare/circl`
-v1.6.1. That version is the newest that adds no transitive bump to
-`golang.org/x/*`; v1.6.5 would have raised five of them.
+ML-DSA-65 (FIPS 204, security category 3).
 
-- The private key is the 32-byte FIPS 204 seed, expanded on use. The public
-  key is the 1952-byte packed key, a fixed array like the ed25519 type, so
-  amino and genproto2 treat it the same way. Signatures are 3309 bytes.
-- The address is `tmhash.SumTruncated` of the raw public key, as for the other
-  keys.
-- Signing is deterministic with an empty context string. Hedged signing can be
-  adopted later without touching verification.
-- The amino package path is new (`github.com/gnolang/gno/tm2/pkg/crypto/mldsa65`)
-  and is registered in `misc/genproto2`, whose output is committed.
-- `auth.Params` gains `SigVerifyCostMLDSA65`, default 1400, and the ante
-  handler charges it per ML-DSA-65 signature. The figure scales the ed25519
-  cost by measured `VerifyBytes` time (ed25519 33 us, secp256k1 113 us,
-  ML-DSA-65 76 us, so 590 x 76 / 33 is about 1360). The size of signature and
-  key, 5261 bytes, is charged separately through `TxSizeCostPerByte`.
+- `PubKeyMLDSA65` is the 1952-byte packed public key as a fixed array, the
+  same shape as `PubKeyEd25519`, so amino and genproto2 encode it as one
+  `bytes` field. Any 1952 bytes unpack to a key, so decoding never fails on
+  content; a key nobody holds simply never verifies.
+- `PrivKeyMLDSA65` is the 32-byte FIPS 204 seed, expanded on each use. That is
+  the storage form FIPS 204 recommends and keeps keyring entries small.
+- The address is `tmhash.SumTruncated` of the raw public key, like the other
+  types, so it stays 20 bytes and every address-keyed path is untouched.
+- `Sign` is deterministic with an empty context string, like ed25519.
+  `VerifyBytes` rejects any signature that is not exactly 3309 bytes before
+  calling the verifier, and accepts hedged signatures too, so a client may
+  switch to hedged signing without a chain change.
+- The type registers under its own amino package path and is listed in
+  `misc/genproto2`, whose generated output is committed. The node picks the
+  type up through the `auth` ante handler's import.
+- `DefaultSigVerificationGasConsumer` charges a new param,
+  `SigVerifyCostMLDSA65`, per ML-DSA-65 signature, including each one inside
+  a `PubKeyMultisigThreshold`.
 
-### The new param on chains that already run
-
-The field is appended last in `Params`: amino numbers fields by position, so
-inserting it beside the other costs would have renumbered every later field
-of params already stored.
-
-A genesis file or a stored params struct written before the field existed
-reads back with a zero there. Left alone, that zero fails `Validate` at
-`InitGenesis`, panics every later auth param proposal (`WillSetParam`
-revalidates the whole struct), and would make ML-DSA-65 verification free.
-`Params.withDefaults` fills the default in `GetParams`, `ValidateGenesis` and
-`InitGenesis`. No block before this change can hold an ML-DSA-65 key, the
-type being unregistered, so the default changes no replayed result.
+No other path changes: an ML-DSA-65 key works wherever a `crypto.PubKey` is
+accepted for an account, a session key or a multisig constituent.
 
 ## Alternatives considered
 
-- Hybrid-only (a composite ed25519 plus ML-DSA key): stronger during the
-  transition, but a new composite type and verification rule. A 2-of-2
-  `PubKeyMultisigThreshold` of the two already expresses it.
-- SLH-DSA (SPHINCS+): more conservative assumptions, but signatures of 7 to
-  50 KB.
-- Falcon: smaller signatures, but floating point signing and no final FIPS yet.
-
-## Out of scope
-
-Validator keys (`ValidatorParams.PubKeyTypes`), the p2p handshake, a message
-that rotates an existing account to a new key, hybrid multisig guidance, and
-tx and block size limits sized for 5 KB signatures. Whether
-`multisig.ValidateStructure`'s size bounds admit ML-DSA-65 constituents is not
-checked here.
+- **ML-DSA-44** (category 2): 1312-byte keys and 2420-byte signatures, about
+  30% smaller, with a smaller security margin than the elliptic curve keys it
+  backs up are usually credited with.
+- **ML-DSA-87** (category 5): 2592-byte keys and 4627-byte signatures, about
+  40% larger. It is what the NSA's CNSA 2.0 suite mandates for US national
+  security systems; ML-DSA-65 is the middle parameter set most general
+  deployments pick. Adding a second type later is the same small package, so
+  this choice is reversible. Reviewers who weigh the NSA guidance more should
+  say so before merge.
+- **SLH-DSA (SPHINCS+)**: weaker assumptions (hash functions only), but
+  signatures of 7.8 to 49 KB and slow signing. It is the better fit for a
+  rarely used recovery key, see the migration ADR, not for every transaction.
+- **Falcon (FN-DSA)**: 897-byte keys and 666-byte signatures, but signing
+  needs constant-time floating point, which is hard on hardware wallets, and
+  FIPS 206 is not final.
+- **A composite key type** (ed25519 plus ML-DSA in one key, both required):
+  what `docs/LAWS.md` asks for during a testing period, see the LAWS ADR. A
+  2-of-2 `PubKeyMultisigThreshold` of the two already expresses it with no new
+  type and no new verification rule; the codec parity test covers that shape.
 
 ## Consequences
 
-A fresh account can hold its funds behind a lattice key. Each such signature
-costs about 52 600 gas in tx bytes at the default `TxSizeCostPerByte` of 10,
-plus 1400 for verification: roughly 25 times an ed25519 signature.
+- A fresh address derived from an ML-DSA-65 key can hold funds that stay safe
+  if ECDLP falls, as long as ML-DSA-65 itself holds.
+- An existing account cannot move to the new type in place: its address is the
+  hash of its curve key. It must send its funds to a new address. See the
+  migration ADR.
+- gnokey has no ML-DSA-65 keyring support in this PR. Signing needs a client
+  that builds the key with this package. Adding a keyring entry type is
+  follow-up work.
+- Validators, the p2p handshake and the remote signer stay ed25519.
+  `ValidatorParams.PubKeyTypeURLs` does not list the new type, and
+  `tm2/pkg/bft/types/params.go` would reject it if a genesis did.
+- Consensus: the type and the param are new, so this ships in a binary
+  upgrade. No earlier block can contain an ML-DSA-65 key, the type being
+  unregistered, so replay of history is unaffected.
+- Every node must produce and verify the same bytes. `TestGolden` pins the
+  derived key, the address and a deterministic signature as circl v1.6.1
+  produces them, so a dependency bump that changes them fails in CI.
+
+## Testing
+
+- `tm2/pkg/crypto/mldsa65`: sign and verify, tampered signature, wrong length,
+  wrong key, golden vector, address derivation, amino binary, JSON and bech32
+  round trips through the interfaces.
+- `tm2/pkg/crypto/parity_test.go`: genproto2 parity for both types and for a
+  hybrid 2-of-2 multisig of ed25519 and ML-DSA-65.
+- `tm2/pkg/sdk/auth`: an ML-DSA-65 tx through the ante handler (stores the
+  key, charges the param once, refuses a tampered signature), the gas
+  consumer's table, params validation and the stored-params default.
