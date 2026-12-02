@@ -152,7 +152,13 @@ func handlerTxResult(client ClientAdapter, idx txResultIndexer, limiter *state.I
 				return
 			}
 		} else {
-			res, err = idx.CallAfter(ctx, req.Caller, req.Path, req.Func, req.After)
+			// A watch kept open for long looks in the indexer's last window:
+			// a later start can only miss a call, never show an earlier one.
+			after := req.After
+			if tip, terr := idx.LatestBlockHeight(ctx); terr == nil {
+				after = max(after, tip-indexer.CallWindow)
+			}
+			res, err = idx.CallAfter(ctx, req.Caller, req.Path, req.Func, after)
 		}
 		switch {
 		case errors.Is(err, indexer.ErrNotFound):

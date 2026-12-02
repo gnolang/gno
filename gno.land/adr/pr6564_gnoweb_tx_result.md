@@ -42,7 +42,7 @@ logs.
 | Body | Answer |
 |---|---|
 | `{}` | `{height}`: the higher of the node's last committed block and the indexer's tip |
-| `caller`, `path`, `func`, `after` | the caller's first call to that function in the 1000 blocks above `after`, or `{}` |
+| `caller`, `path`, `func`, `after` | the caller's first call to that function in the 1000 blocks above `after`, or in the indexer's last 1000 for a watch kept open longer, or `{}` |
 | `hash`, `path`, `func` | that transaction, `{}`, or a 422 if it does not call that function |
 
 A found transaction is `{hash, height, success, gas_used, fee}`, plus
@@ -102,7 +102,8 @@ reader copied.
 - At most 4 of the endpoint's queries run at once, of the indexer client's
   16; a request finding none free gets a 503, which a watch takes as "not
   yet". A crowd watching a vote then waits a little longer, and search keeps
-  its slots.
+  its slots. One client polling at the edge's per-IP rate can fill them
+  too: that slows every watch, never search or pages.
 - The call query does not feed the indexer client's breaker: anyone can pack
   a failing transaction with matching messages to make the answer large, and
   that must not close the indexer to every reader.

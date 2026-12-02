@@ -2506,6 +2506,16 @@ main.is-dev-mode .b-toc a {
 	.b-pkg-meta {
 		margin: 0;
 	}
+
+	/* The hash link takes its alert's colour: the link green is too dark on
+	   a dark alert. */
+	.b-alert-success .b-pkg-meta dd.value a {
+		color: var(--s-color-text-success);
+	}
+
+	.b-alert-caution .b-pkg-meta dd.value a {
+		color: var(--s-color-text-caution);
+	}
 }
 
 .b-tx-result-body {

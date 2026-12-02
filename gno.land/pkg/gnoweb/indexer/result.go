@@ -50,11 +50,11 @@ func (r *Result) Calls(caller, pkgPath, fn string) bool {
 	})
 }
 
-// callWindow is how many blocks above its start CallAfter looks. It bounds
+// CallWindow is how many blocks above its start CallAfter looks. It bounds
 // the query whatever start a caller names.
-const callWindow = 1000
+const CallWindow = 1000
 
-// CallAfter returns caller's first call to pkgPath's fn in the callWindow
+// CallAfter returns caller's first call to pkgPath's fn in the CallWindow
 // blocks above after, or ErrNotFound.
 func (c *Client) CallAfter(ctx context.Context, caller, pkgPath, fn string, after int) (*Result, error) {
 	where := msgFilter("MsgCall", fmt.Sprintf(`caller: { eq: %s } pkg_path: { eq: %s } func: { eq: %s }`,
@@ -62,7 +62,7 @@ func (c *Client) CallAfter(ctx context.Context, caller, pkgPath, fn string, afte
 	q := fmt.Sprintf(`{ getTransactions(
 		where: { %s %s }
 		order: { heightAndIndex: ASC }
-	) { %s } }`, heightBand(after, after+callWindow), where, resultFields)
+	) { %s } }`, heightBand(after, after+CallWindow), where, resultFields)
 
 	var out struct {
 		Txs []Result `json:"getTransactions"`

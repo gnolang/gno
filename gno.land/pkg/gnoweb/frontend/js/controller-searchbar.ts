@@ -758,8 +758,10 @@ export class SearchbarController extends BaseController {
 		const at = token.indexOf(":");
 		// An object ID led by a hex letter has a bare-word key too.
 		if (at < 0 || OID_PATTERN.test(token)) return false;
-		if (token.slice(at + 1).startsWith("//")) return false;
-		return /^[a-z][a-z0-9_-]*$/.test(token.slice(0, at).toLowerCase());
+		const key = token.slice(0, at).toLowerCase();
+		// A pasted URL's tail, except a transaction hash, which can start so.
+		if (token.slice(at + 1).startsWith("//") && key !== "tx") return false;
+		return /^[a-z][a-z0-9_-]*$/.test(key);
 	}
 
 	// fetchSearch asks the server. A failure returns null and is not retried

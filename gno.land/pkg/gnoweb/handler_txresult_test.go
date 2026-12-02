@@ -123,6 +123,13 @@ func TestTxResult(t *testing.T) {
 		assert.EqualValues(t, 4990, idx.gotAfter.Load())
 	})
 
+	t.Run("a call watched for long looks in the indexer's last window", func(t *testing.T) {
+		t.Parallel()
+		idx := &txStub{tip: 7000}
+		postTxResult(t, newTxResultHandler(t, idx).TxResult, call)
+		assert.EqualValues(t, 7000-indexer.CallWindow, idx.gotAfter.Load())
+	})
+
 	t.Run("a failed call carries its reason, cut", func(t *testing.T) {
 		t.Parallel()
 		code, body := postTxResult(t, newTxResultHandler(t, &txStub{res: failedVote()}).TxResult, call)

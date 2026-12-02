@@ -436,6 +436,8 @@ export class ActionFunctionController extends BaseController {
 		const hadFocus = this.getTarget("tx-result")?.contains(
 			document.activeElement,
 		);
+		// The refused watch is over: a new address starts the next one.
+		this._txWatch = undefined;
 		this._showTx("ask");
 		const input = this.getTarget("tx-input") as HTMLInputElement;
 		input.setCustomValidity(reason);
