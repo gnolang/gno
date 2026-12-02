@@ -2273,7 +2273,7 @@ main.is-dev-mode .b-toc a {
 		background-color: var(--s-color-bg-warning-weak);
 		color: var(--s-color-text-warning);
 
-		& > :is(h1, h2, h3):first-child {
+		& > :is(h1, h2, h3, h4):first-child {
 			font-size: var(--g-font-size-200);
 			font-weight: var(--g-font-semibold);
 			margin-block-end: var(--g-space-2);
@@ -2289,6 +2289,20 @@ main.is-dev-mode .b-toc a {
 
 		.b-btn {
 			margin-block-start: var(--g-space-4);
+		}
+
+		/* A call's transaction result (ui/tx_result): the same alert, in its
+		   outcome's colours. */
+		&.b-alert-success {
+			border-inline-start-color: var(--s-color-border-success);
+			background-color: var(--s-color-bg-success-weak);
+			color: var(--s-color-text-success);
+		}
+
+		&.b-alert-caution {
+			border-inline-start-color: var(--s-color-border-error);
+			background-color: var(--s-color-bg-caution-weak);
+			color: var(--s-color-text-caution);
 		}
 	}
 }
@@ -2392,23 +2406,9 @@ main.is-dev-mode .b-toc a {
 
 /* An error result takes the caution alert colours; .b-code pre would
    otherwise override the u-color-danger set on it. */
-.b-result:has(.u-color-danger) .b-code,
-.b-tx-result-body:has(> .u-color-danger:not([hidden])) {
+.b-result:has(.u-color-danger) .b-code {
 	background-color: var(--s-color-bg-caution-weak);
 	border-inline-start: var(--g-space-1) solid var(--s-color-border-error);
-}
-
-/* A confirmed transaction takes the success colours, as a failed one takes
-   the caution ones: the outcome reads at a glance. */
-.b-tx-result-body:has(> .u-color-valid:not([hidden])) {
-	background-color: var(--s-color-bg-success-weak);
-	border-inline-start: var(--g-space-1) solid var(--s-color-border-success);
-
-	/* The success alert's text colour: the brand one is made for a light
-	   ground, not this tint. */
-	& > .u-color-valid {
-		color: var(--s-color-text-success);
-	}
 }
 
 .b-result .b-code .u-color-danger {
@@ -2442,7 +2442,7 @@ main.is-dev-mode .b-toc a {
    them: they need JS. */
 .b-action-function .b-btn[hidden],
 .b-action-eval > [hidden],
-.b-tx-result-body > [hidden] {
+.b-tx-result [hidden] {
 	display: none;
 }
 
@@ -2494,33 +2494,42 @@ main.is-dev-mode .b-toc a {
 }
 
 /* ===== TRANSACTION RESULT =====
-   A call card's transaction (ui/tx_result): a .b-code box holding the
-   evaluator's form and reason, and the sidebar's facts. */
+   A call card's transaction (ui/tx_result): while it is on its way, a .b-code
+   box with the alert's padding, holding the evaluator's form; once in a
+   block, the card's alert. Both sit under the section title like the card's
+   other boxes. */
+.b-tx-result {
+	.b-alert {
+		margin-block: 0;
+	}
+
+	.b-pkg-meta {
+		margin: 0;
+	}
+}
+
 .b-tx-result-body {
 	display: flex;
 	flex-direction: column;
 	gap: var(--g-space-3);
-	padding: var(--g-space-4);
+	padding: var(--g-space-3) var(--g-space-4);
 	color: var(--s-color-text-secondary);
 
-	/* A state's words take the line; on a narrow card its button goes
-	   under them, at the end. */
+	/* A state's words take the line and share the button's baseline; on a
+	   narrow card the button goes under them, at the end. */
 	& > p {
 		flex-wrap: wrap;
 		align-items: baseline;
-		gap: var(--g-space-2) var(--g-space-3);
+		row-gap: var(--g-space-2);
 
 		& > span {
 			flex: 1 1 15rem;
+			margin-inline-end: var(--g-space-3);
 		}
 
 		& > .b-btn {
 			margin-inline-start: auto;
 		}
-	}
-
-	& > .b-pkg-meta {
-		margin: 0;
 	}
 }
 

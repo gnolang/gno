@@ -236,9 +236,9 @@ outside the hidden block, says each state to assistive tech.
 =================================================================================== */}}
 {{ define "ui/tx_result" }}
 <p class="u-sr-only" role="status" data-action-function-target="tx-status"></p>
-<section data-action-function-target="tx-result" hidden>
+<section class="b-tx-result" data-action-function-target="tx-result" hidden>
   <h3 class="title">Transaction</h3>
-  <div class="b-code b-tx-result-body">
+  <div class="b-code b-tx-result-body" data-action-function-target="tx-state" data-action-function-state-value="waiting ask lost unreachable" hidden>
     <p class="c-with-icon" data-action-function-target="tx-state" data-action-function-state-value="waiting" hidden>
       <svg class="c-icon" aria-hidden="true"><use href="#ico-clock"></use></svg>
       <span>Watching <code data-action-function-target="tx-watched"></code>: the result shows here once it is in a block.</span>
@@ -258,20 +258,6 @@ outside the hidden block, says each state to assistive tech.
       <span>The result cannot be checked right now.</span>
       <button type="button" class="b-btn b-btn--secondary" data-action="click->action-function#watchAgain">Try again</button>
     </p>
-    <p class="c-with-icon u-color-valid" data-action-function-target="tx-state" data-action-function-state-value="success" hidden>
-      <svg class="c-icon" aria-hidden="true"><use href="#ico-check"></use></svg>
-      <span><strong>Confirmed</strong> in block <span data-action-function-target="tx-height"></span></span>
-    </p>
-    <p class="c-with-icon u-color-danger" data-action-function-target="tx-state" data-action-function-state-value="failure" hidden>
-      <svg class="c-icon" aria-hidden="true"><use href="#ico-warning"></use></svg>
-      <span><strong>Failed</strong> in block <span data-action-function-target="tx-height"></span></span>
-    </p>
-    <p class="b-action-eval-history-result u-color-danger" data-action-function-target="tx-state" data-action-function-state-value="failure" hidden><span data-action-function-target="tx-error"></span></p>
-    <dl class="b-pkg-meta" data-action-function-target="tx-state" data-action-function-state-value="success failure" hidden>
-      <div class="row mono"><dt class="label">Gas used</dt><dd class="value" data-action-function-target="tx-gas"></dd></div>
-      <div class="row mono"><dt class="label">Gas fee</dt><dd class="value" data-action-function-target="tx-fee"></dd></div>
-      <div class="row mono"><dt class="label">Hash</dt><dd class="value"><a data-action-function-target="tx-link"></a></dd></div>
-    </dl>
     <form class="b-action-eval-form" data-action="submit->action-function#follow" novalidate
       data-action-function-target="tx-state" data-action-function-state-value="ask lost unreachable" hidden>
       <div class="b-input b-input--full">
@@ -281,7 +267,30 @@ outside the hidden block, says each state to assistive tech.
       <button type="submit" class="b-btn b-btn--secondary">Check</button>
     </form>
   </div>
+  <div class="b-alert b-alert-success" data-action-function-target="tx-state" data-action-function-state-value="success" hidden>
+    <h4 class="alert-title c-with-icon">
+      <svg class="c-icon" aria-hidden="true"><use href="#ico-check"></use></svg>
+      <span>Confirmed in block <span data-action-function-target="tx-height"></span></span>
+    </h4>
+    {{ template "ui/tx_facts" }}
+  </div>
+  <div class="b-alert b-alert-caution" data-action-function-target="tx-state" data-action-function-state-value="failure" hidden>
+    <h4 class="alert-title c-with-icon">
+      <svg class="c-icon" aria-hidden="true"><use href="#ico-warning"></use></svg>
+      <span>Failed in block <span data-action-function-target="tx-height"></span></span>
+    </h4>
+    <p class="b-action-eval-history-result"><span data-action-function-target="tx-error"></span></p>
+    {{ template "ui/tx_facts" }}
+  </div>
 </section>
+{{ end }}
+
+{{ define "ui/tx_facts" }}
+<dl class="b-pkg-meta">
+  <div class="row mono"><dt class="label">Gas used</dt><dd class="value" data-action-function-target="tx-gas"></dd></div>
+  <div class="row mono"><dt class="label">Gas fee</dt><dd class="value" data-action-function-target="tx-fee"></dd></div>
+  <div class="row mono"><dt class="label">Hash</dt><dd class="value"><a data-action-function-target="tx-link"></a></dd></div>
+</dl>
 {{ end }}
 
 

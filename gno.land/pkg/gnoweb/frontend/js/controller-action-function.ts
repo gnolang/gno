@@ -375,8 +375,9 @@ export class ActionFunctionController extends BaseController {
 		this._fillTx("tx-fee", tx.fee);
 		this._fillTx("tx-error", tx.error ?? "");
 		this._fillTx("tx-link", tx.hash);
-		const link = this.getTarget("tx-link") as HTMLAnchorElement;
-		link.href = `/$search?q=${encodeURIComponent(`tx:${tx.hash}`)}`;
+		for (const link of this.getTargets("tx-link") as HTMLAnchorElement[]) {
+			link.href = `/$search?q=${encodeURIComponent(`tx:${tx.hash}`)}`;
+		}
 		this._showTx(tx.success ? "success" : "failure");
 	}
 
@@ -400,16 +401,19 @@ export class ActionFunctionController extends BaseController {
 		const hadFocus = block.contains(document.activeElement);
 		this._txState = state ?? undefined;
 		block.hidden = state === null;
-		const shown = this.getTargets("tx-state").filter((el) => {
+		for (const el of this.getTargets("tx-state")) {
 			el.hidden = !this.getValue("state", el)
 				.split(" ")
 				.includes(state ?? "");
-			return !el.hidden;
-		});
+		}
+		// The status line says the shown lines: a state's words, an outcome's
+		// title and reason.
 		const status = this.getTarget("tx-status");
 		if (status) {
-			status.textContent = shown
-				.filter((el) => el.matches("p"))
+			const lines = block.querySelectorAll(
+				":is(p, h4):not([hidden], [hidden] *)",
+			);
+			status.textContent = [...lines]
 				.map((el) => (el.querySelector("span") ?? el).textContent)
 				.join(" ");
 		}

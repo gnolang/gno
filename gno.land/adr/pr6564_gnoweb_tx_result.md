@@ -78,9 +78,10 @@ be checked right now, so a reader is never told nothing was sent when
 nothing could be asked. Either way it offers to check again from the same
 start, for the address in Key / Address at that moment.
 
-A confirmed result takes the colours of gnoweb's success alert and a failed
-one those of the evaluator's error, so the outcome reads at a glance; the
-states before it stay neutral.
+Once in a block, the result is the card's own alert, the one a link asking
+for coins shows, with the same classes, title and padding, in the success
+or the caution colours, so the outcome reads at a glance. The states before
+it stay in a neutral box.
 
 ### The caller is the Key / Address field
 
