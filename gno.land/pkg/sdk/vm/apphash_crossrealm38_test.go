@@ -247,7 +247,19 @@ import (
 // Re-derived for the mainnet release line, which keeps markdown.gno identical
 // to the source gnoland-1 holds in state, so the CodeFence comment is not in
 // it. With develop's markdown.gno, develop's value above still holds.
-const expectedCrossrealm38Hash = "91649bb8181ca02d61f2880ddb7b5c9f59359d14d8e5a4c2cb429ab7893937b4"
+//
+// Bumped by the crypto/bls12381 stdlib, and again by its
+// FastAggregateVerifyExcluding: its .gno sources (and its _test.gno, see above)
+// are committed into genesis state like every stdlib's, so the root moves.
+// crossrealm38 does not import it.
+//
+// Bumped again by the bls12381 review fixes: the caller-obligation doc text in
+// bls12381.gno and the identity-aggregate test in bls12381_test.gno are source
+// bytes in the root; the identity check itself is in bls12381.go, which is not.
+//
+// Re-derived on the merge of master into the IBC branch, which carries both
+// sets of stdlib source changes.
+const expectedCrossrealm38Hash = "8d9b82ae7890652909960db234a93e1b49bf05c650d0e6e459bc984dad1c83d8"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()
