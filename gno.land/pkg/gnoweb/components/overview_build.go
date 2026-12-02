@@ -395,7 +395,8 @@ func BuildOverview(in OverviewInput) OverviewData {
 	}
 
 	stats := computeStats(in.Files, in.Doc, imports)
-	files := buildFileLinks(in.URL.Path, in.Files)
+	listed, _ := listedFiles(in.Files, codeFirst)
+	files := buildFileLinks(in.URL.Path, listed)
 	subpacks := buildSubpackages(in.URL.Path, in.Subpaths)
 	graph := DepGraph{Name: in.URL.Path, Imports: imports, LookupURL: in.DepsURL}
 	toc := buildOverviewTOC(quality, in.Readme != nil, funcs, types, values, graph, files, subpacks)

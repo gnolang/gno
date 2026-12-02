@@ -17,7 +17,7 @@
     </div>
   </header>
 
-  {{ template "ui/dir_list" . }}
+  {{ template "ui/dir_list" . }}{{ template "ui/files_truncated" (dict "Listed" (len .FilesLinks) "Total" .FileCounter) }}
 
   {{ if .Readme }}
   <div class="b-content-header">

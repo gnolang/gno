@@ -321,7 +321,8 @@ func TestClassifyFile(t *testing.T) {
 		{"readme", "README.md", FileClass{IsReadme: true}},
 		{"license", "LICENSE", FileClass{IsLicense: true}},
 		{"license md", "LICENSE.md", FileClass{IsLicense: true}},
-		{"plain", "gnomod.toml", FileClass{}},
+		{"toml", "gnomod.toml", FileClass{IsToml: true}},
+		{"plain", "notes.txt", FileClass{}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

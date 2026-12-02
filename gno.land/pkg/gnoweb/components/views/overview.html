@@ -107,7 +107,7 @@ UI - Section nav: sticky anchor links (with count pills) + client-side symbol se
     {{ with .Funcs }}<a href="#functions">Funcs <span class="b-tag--tertiary">{{ len . }}</span></a>{{ end }}
     {{ with .Types }}<a href="#types">Types <span class="b-tag--tertiary">{{ len . }}</span></a>{{ end }}
     {{ if .Graph.Shown }}<a href="#imports">Dependencies <span class="b-tag--tertiary">{{ len .Graph.Imports }}</span></a>{{ end }}
-    <a href="#files">Files <span class="b-tag--tertiary">{{ len .Files }}</span></a>
+    <a href="#files">Files <span class="b-tag--tertiary">{{ .Stats.FileCount }}</span></a>
     {{ with .Subpackages }}<a href="#subpackages">Subdirs <span class="b-tag--tertiary">{{ len . }}</span></a>{{ end }}
   </div>
   <div class="state-search b-input" role="search">
@@ -228,8 +228,8 @@ UI - Overview body
 <section class="b-pkg-section" id="files">
   <h2 class="b-pkg-section__header">
     <a href="{{ .PkgPath }}/" class="c-with-icon b-pkg-section__link" title="Open the file directory"><svg class="c-icon" aria-hidden="true"><use href="#ico-file"></use></svg><span>Source Files</span></a>
-    <span class="count">{{ len .Files }}</span>
-  </h2>
+    <span class="count">{{ .Stats.FileCount }}</span>
+  </h2>{{ template "ui/files_truncated" (dict "Listed" (len .Files) "Total" .Stats.FileCount) }}
   <ul class="b-pkg-list b-pkg-section__body">
     {{ range .Files }}
     <li class="b-pkg-list__item">

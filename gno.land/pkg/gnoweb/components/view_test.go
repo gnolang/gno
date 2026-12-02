@@ -2,11 +2,13 @@ package components
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -521,4 +523,79 @@ func TestUserData_LongName(t *testing.T) {
 	assert.True(t, UserData{Username: strings.Repeat("a", 17)}.LongName())
 	// Counted in runes, not bytes.
 	assert.False(t, UserData{Username: strings.Repeat("é", 16)}.LongName())
+}
+
+func TestListedFileLimit(t *testing.T) {
+	u, err := weburl.Parse("/r/demo/foo")
+	require.NoError(t, err)
+	files := []string{"first.toml", "second.toml", "third.toml", "fourth.toml"}
+	for i := len(files); i < maxListedFiles-4; i++ {
+		files = append(files, fmt.Sprintf("f%d.gno", i))
+	}
+	files = append(files, "last_filetest.gno", "README.md", "LICENSE", "open.toml", "last.gno")
+	for _, n := range []int{maxListedFiles, maxListedFiles + 1} {
+		names := files[:n]
+		views := map[string]*View{
+			"directory": DirectoryView(u.Path, names, n, DirLinkTypeSource, ViewModeRealm),
+			"overview":  OverviewView(BuildOverview(OverviewInput{URL: u, Files: names, DocRenderer: noopRenderer{}})),
+			"source":    SourceView(SourceData{PkgPath: u.Path, Files: names, FileName: "open.toml", FileSource: rawHTMLComponent("text")}),
+		}
+		for name, view := range views {
+			t.Run(fmt.Sprintf("%s/%d", name, n), func(t *testing.T) {
+				var buf bytes.Buffer
+				require.NoError(t, view.Render(&buf))
+				body := buf.String()
+				link := `href="/r/demo/foo$source&amp;file=`
+				count := strings.Count(body, link)
+				if n == maxListedFiles {
+					require.NotContains(t, body, "Showing ")
+					if name == "source" {
+						require.Equal(t, n, count)
+					} else {
+						require.Less(t, strings.Index(body, link+"first.toml"), strings.Index(body, link+"f4.gno"))
+					}
+					return
+				}
+				require.Contains(t, body, fmt.Sprintf("Showing %d of %d files", maxListedFiles, n))
+				for _, file := range []string{"last_filetest.gno", "last.gno"} {
+					require.Contains(t, body, link+file+`"`)
+				}
+				if name == "overview" {
+					require.Equal(t, 2*maxListedFiles, count) // Files section and sidebar.
+					require.Contains(t, body, fmt.Sprintf(`Files <span class="b-tag--tertiary">%d</span>`, n))
+					require.Contains(t, body, fmt.Sprintf(`<span class="count">%d</span>`, n))
+				} else {
+					require.Equal(t, maxListedFiles, count)
+				}
+				if name == "source" {
+					for _, file := range []string{"README.md", "LICENSE", "open.toml"} {
+						require.Contains(t, body, link+file+`"`)
+					}
+					require.NotContains(t, body, link+"fourth.toml")
+					require.Less(t, strings.Index(body, "Showing "), strings.Index(body, link)) // atop the sidebar
+				} else {
+					require.NotContains(t, body, link+"open.toml")
+				}
+			})
+		}
+	}
+}
+
+// Names the source TOC never shows must not take the cap's slots.
+func TestSourceViewCapSkipsHiddenFiles(t *testing.T) {
+	var files []string
+	for i := range 100 {
+		files = append(files, fmt.Sprintf("a_%d.txt", i))
+	}
+	for i := range 450 {
+		files = append(files, fmt.Sprintf("f%d.gno", i))
+	}
+	files = append(files, "gnomod.toml")
+
+	var buf bytes.Buffer
+	view := SourceView(SourceData{PkgPath: "/r/demo/foo", Files: files, FileName: "f0.gno", FileSource: rawHTMLComponent("text")})
+	require.NoError(t, view.Render(&buf))
+	body := buf.String()
+	assert.Contains(t, body, `file=gnomod.toml"`)
+	assert.NotContains(t, body, "Showing ")
 }

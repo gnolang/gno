@@ -80,11 +80,12 @@ func buildFilesLinks(files []string, linkType DirLinkType, pkgPath string) Files
 	return result
 }
 
-// DirectoryView creates a directory view
+// DirectoryView renders the files of the package at pkgPath.
 func DirectoryView(pkgPath string, files []string, fileCounter int, linkType DirLinkType, mode ViewMode, readme ...Component) *View {
+	listed, _ := listedFiles(files, codeFirst)
 	viewData := DirData{
 		PkgPath:     pkgPath,
-		FilesLinks:  buildFilesLinks(files, linkType, pkgPath),
+		FilesLinks:  buildFilesLinks(listed, linkType, pkgPath),
 		FileCounter: fileCounter,
 		Mode:        mode,
 	}
