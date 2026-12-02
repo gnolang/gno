@@ -71,11 +71,16 @@ standing for the new call.
 
 The card asks every 5 seconds for two minutes, then every 30 seconds up to
 ten: Full Security's steps (query, edit, sign, broadcast) can take longer
-than two minutes. After that it says the call is not in a block yet, or, if
-no request was answered at all, that the result cannot be checked right now,
-so a reader is never told nothing was sent when nothing could be asked.
-Either way it offers to check again from the same start, for the address in
-Key / Address at that moment.
+than two minutes. After that it says the call is not in a block yet, and
+that a transaction gnokey reported as refused never reaches one. If no
+request was answered for two minutes, it says at once that the result cannot
+be checked right now, so a reader is never told nothing was sent when
+nothing could be asked. Either way it offers to check again from the same
+start, for the address in Key / Address at that moment.
+
+A confirmed result takes the colours of gnoweb's success alert and a failed
+one those of the evaluator's error, so the outcome reads at a glance; the
+states before it stay neutral.
 
 ### The caller is the Key / Address field
 
