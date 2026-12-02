@@ -2398,6 +2398,19 @@ main.is-dev-mode .b-toc a {
 	border-inline-start: var(--g-space-1) solid var(--s-color-border-error);
 }
 
+/* A confirmed transaction takes the success colours, as a failed one takes
+   the caution ones: the outcome reads at a glance. */
+.b-tx-result-body:has(> .u-color-valid:not([hidden])) {
+	background-color: var(--s-color-bg-success-weak);
+	border-inline-start: var(--g-space-1) solid var(--s-color-border-success);
+
+	/* The success alert's text colour: the brand one is made for a light
+	   ground, not this tint. */
+	& > .u-color-valid {
+		color: var(--s-color-text-success);
+	}
+}
+
 .b-result .b-code .u-color-danger {
 	color: var(--s-color-text-caution);
 }

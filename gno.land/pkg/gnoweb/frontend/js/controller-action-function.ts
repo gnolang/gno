@@ -360,6 +360,8 @@ export class ActionFunctionController extends BaseController {
 			if (res?.error) return this._askAgain(res.error);
 			answered ||= res !== null;
 			const fast = Date.now() - begin < TX_FAST_MS;
+			// Two minutes with no answer at all: say so, rather than wait ten.
+			if (!fast && !answered) break;
 			await new Promise((r) =>
 				setTimeout(r, fast ? TX_POLL_MS : TX_SLOW_POLL_MS),
 			);
