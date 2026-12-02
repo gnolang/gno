@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Output formats for issues. "text" is the historic one-line form.
@@ -117,8 +118,8 @@ func crossArgFix(sp issueSpan, missing bool) []issueFix {
 		if open >= 0 {
 			open += sp.Col - 1
 		}
-	} else { // type checker points at ")": last "(" before it
-		open = strings.LastIndexByte(line[:sp.Col-1], '(')
+	} else { // type checker points at the call's ")": its matching "("
+		open = matchingOpen(line, sp.Col-1)
 	}
 	if open < 0 {
 		return nil
@@ -139,6 +140,42 @@ func crossArgFix(sp issueSpan, missing bool) []issueFix {
 		edit.NewText = "cross(cur)"
 	}
 	return []issueFix{{Title: title, Applicability: maybeIncorrect, Edits: []issueEdit{edit}}}
+}
+
+// matchingOpen returns the index of the "(" matching the ")" at line[close],
+// skipping string and rune literals, or -1 (not ")", or opened on another line).
+func matchingOpen(line string, close int) int {
+	if close < 0 || close >= len(line) || line[close] != ')' {
+		return -1
+	}
+	var stack []int
+	for i := 0; i < close; i++ {
+		switch c := line[i]; c {
+		case '"', '\'', '`':
+			for i++; i < close && line[i] != c; i++ {
+				if line[i] == '\\' && c != '`' {
+					i++
+				}
+			}
+			if i >= close {
+				return -1 // ")" sits inside a literal
+			}
+		case '/':
+			if i+1 < close && line[i+1] == '/' {
+				return -1
+			}
+		case '(':
+			stack = append(stack, i)
+		case ')':
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+	if len(stack) == 0 {
+		return -1
+	}
+	return stack[len(stack)-1]
 }
 
 var reImportLine = regexp.MustCompile(`^(import\s+)?(\w+\s+|\.\s+|_\s+)?"[^"]+"\s*(//.*)?$`)
@@ -239,17 +276,14 @@ func (i gnoIssue) human() string {
 		pad := strings.Repeat(" ", len(num))
 		fmt.Fprintf(&b, "%s |\n%s | %s\n", pad, num, src)
 		if i.Span.Col > 0 {
+			// Columns are bytes; carets count runes. Keep tabs so they line up.
+			start := min(i.Span.Col-1, len(src))
 			width := 1
 			if i.Span.EndLine == i.Span.Line && i.Span.EndCol > i.Span.Col {
-				width = i.Span.EndCol - i.Span.Col
-			}
-			// Keep tabs so the carets line up under the source.
-			lead := []rune(src)
-			if i.Span.Col-1 < len(lead) {
-				lead = lead[:i.Span.Col-1]
+				width = max(1, utf8.RuneCountInString(src[start:min(i.Span.EndCol-1, len(src))]))
 			}
 			var ind strings.Builder
-			for _, r := range lead {
+			for _, r := range src[:start] {
 				if r == '\t' {
 					ind.WriteRune('\t')
 				} else {

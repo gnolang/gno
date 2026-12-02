@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -61,3 +62,26 @@ func TestUnusedImportFixOnlyAlone(t *testing.T) {
 type nopCloser struct{ *bytes.Buffer }
 
 func (nopCloser) Close() error { return nil }
+
+// The type checker points at the call's ")"; an inner call must not take the fix.
+func TestCrossArgFixNestedCall(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "a.gno")
+	line := "\tbeta.Set(len(\"a)b\"))"
+	require.NoError(t, os.WriteFile(f, []byte("package a\n\n"+line+"\n"), 0o644))
+	fixes := crossArgFix(issueSpan{File: f, Line: 3, Col: len(line)}, true)
+	require.Len(t, fixes, 1)
+	assert.Equal(t, 11, fixes[0].Edits[0].Span.Col) // just after "beta.Set("
+}
+
+// Columns are bytes; carets must line up after non-ASCII text.
+func TestHumanCaretNonASCII(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "a.gno")
+	src := "\t_ = \"日本語\"; beta.Set(cur, 1)"
+	require.NoError(t, os.WriteFile(f, []byte("package a\n\n"+src+"\n"), 0o644))
+	col := len("\t_ = \"日本語\"; ") + 1
+	issue := gnoIssue{Code: gnoPreprocessError, Msg: "x", Span: issueSpan{File: f, Line: 3, Col: col, EndLine: 3, EndCol: col + len("beta.Set")}}
+	want := "  | \t" + strings.Repeat(" ", len([]rune("_ = \"日本語\"; "))) + "^^^^^^^^\n"
+	assert.Contains(t, issue.human(), want)
+}

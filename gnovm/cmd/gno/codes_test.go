@@ -51,8 +51,11 @@ var refusalSamples = map[string]string{
 	"cannot persist bound method from the private realm gno.land/r/p":                                      "GNO2022",
 	"cannot persist package from the private realm gno.land/r/p":                                           "GNO2022",
 	"cannot persist object of type defined in the private realm gno.land/r/p":                              "GNO2022",
-	`"strings" imported and not used`:                                                                      "GNO1001",
-	"undefined: foo":                                                                                       "",
+	// Realm argument present, a later one missing: not GNO2007.
+	"not enough arguments in call to beta.Set\n\thave (realm)\n\twant (beta.realm, int)":      "",
+	"not enough arguments in call to beta.Set\n\thave (beta.realm)\n\twant (beta.realm, int)": "",
+	`"strings" imported and not used`: "GNO1001",
+	"undefined: foo":                  "",
 }
 
 func TestClassifyMsg(t *testing.T) {

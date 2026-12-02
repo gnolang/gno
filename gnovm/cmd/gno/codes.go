@@ -19,6 +19,8 @@ type codeInfo struct {
 	// match classifies a message to this code. It is matched against the
 	// message only, so the VM's refusal text is not changed.
 	match *regexp.Regexp
+	// skip, if set, vetoes a match (Go regexp has no negative lookahead).
+	skip *regexp.Regexp
 	// Literal is a fixed part of the message that must exist in the VM
 	// source; a test keeps the table in step with the code that panics.
 	Literal string
@@ -123,7 +125,9 @@ var codeTable = []*codeInfo{
 		Help:   "pass `cur` (stay) or `cross(cur)` (enter the callee's realm) as the first argument",
 		Anchor: "realm-context-rules",
 		// The second form is the type checker's view of the same mistake.
-		match:   regexp.MustCompile(`^missing realm argument in calling crossing function call|^not enough arguments in call to (?s:.*)\bwant \((\w+\.)?realm[,)]`),
+		match: regexp.MustCompile(`^missing realm argument in calling crossing function call|^not enough arguments in call to (?s:.*)\bwant \((\w+\.)?realm[,)]`),
+		// A realm already passed means a later argument is missing.
+		skip:    regexp.MustCompile(`\bhave \((\w+\.)?realm[,)]`),
 		Literal: "missing realm argument in calling crossing function call",
 	},
 	{
@@ -307,7 +311,7 @@ var codeIndex = func() map[string]*codeInfo {
 // classifyMsg returns the code that matches msg, or nil.
 func classifyMsg(msg string) *codeInfo {
 	for _, ci := range codeTable {
-		if ci.match.MatchString(msg) {
+		if ci.match.MatchString(msg) && (ci.skip == nil || !ci.skip.MatchString(msg)) {
 			return ci
 		}
 	}
