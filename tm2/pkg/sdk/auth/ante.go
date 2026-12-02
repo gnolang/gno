@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/big"
+	"slices"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
@@ -517,10 +518,8 @@ func ContainsMLDSA65(pubkey crypto.PubKey) bool {
 	case mldsa65.PubKeyMLDSA65:
 		return true
 	case multisig.PubKeyMultisigThreshold:
-		for _, sub := range pk.PubKeys {
-			if ContainsMLDSA65(sub) {
-				return true
-			}
+		if slices.ContainsFunc(pk.PubKeys, ContainsMLDSA65) {
+			return true
 		}
 	}
 	return false
