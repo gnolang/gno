@@ -49,6 +49,16 @@ type Params struct {
 	FeeCollector              crypto.Address   `json:"fee_collector" yaml:"fee_collector"`
 	// Last on purpose: amino's binary encoding numbers fields by position.
 	SigVerifyCostMLDSA65 int64 `json:"sig_verify_cost_mldsa65" yaml:"sig_verify_cost_mldsa65"`
+	// MLDSA65Enabled gates the ML-DSA-65 account key type. While false, the
+	// ante handler rejects any transaction whose signer key is, or contains as
+	// a multisig constituent, an ML-DSA-65 key, and MsgCreateSession refuses
+	// one as a session key. Off by default: docs/LAWS.md requires a
+	// GovDAO-approved Cryptography Committee review before a new primitive is
+	// used, so a chain turns it on at genesis or through a GovDAO proposal on
+	// auth:p:mldsa65_enabled. The zero value is false, so params stored before
+	// the field existed read as disabled. See
+	// tm2/adr/pr6537_mldsa65_laws_relation.md.
+	MLDSA65Enabled bool `json:"mldsa65_enabled" yaml:"mldsa65_enabled"`
 }
 
 // NewParams creates a new Params object
@@ -100,6 +110,7 @@ func (p Params) String() string {
 	fmt.Fprintf(sb, "SigVerifyCostED25519: %d\n", p.SigVerifyCostED25519)
 	fmt.Fprintf(sb, "SigVerifyCostSecp256k1: %d\n", p.SigVerifyCostSecp256k1)
 	fmt.Fprintf(sb, "SigVerifyCostMLDSA65: %d\n", p.SigVerifyCostMLDSA65)
+	fmt.Fprintf(sb, "MLDSA65Enabled: %t\n", p.MLDSA65Enabled)
 	fmt.Fprintf(sb, "GasPricesChangeCompressor: %d\n", p.GasPricesChangeCompressor)
 	fmt.Fprintf(sb, "TargetGasRatio: %d\n", p.TargetGasRatio)
 	fmt.Fprintf(sb, "FeeCollector: %s\n", p.FeeCollector.String())
@@ -232,6 +243,9 @@ func (ak AccountKeeper) GetParams(ctx sdk.Context) Params {
 // so a genesis or stored params written before them still validate and do
 // not make ML-DSA-65 verification free. Exported for tools that must judge a
 // genesis the way the node boots it.
+//
+// MLDSA65Enabled is deliberately not filled: its zero value, false, is the
+// intended default for params written before it existed.
 func (p Params) ApplyLegacyDefaults() Params {
 	if p.SigVerifyCostMLDSA65 == 0 {
 		p.SigVerifyCostMLDSA65 = DefaultSigVerifyCostMLDSA65
@@ -259,6 +273,8 @@ func (ak AccountKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 		params.SigVerifyCostSecp256k1 = sdkparams.MustParamInt64("sig_verify_cost_secp256k1", value)
 	case "p:sig_verify_cost_mldsa65":
 		params.SigVerifyCostMLDSA65 = sdkparams.MustParamInt64("sig_verify_cost_mldsa65", value)
+	case "p:mldsa65_enabled":
+		params.MLDSA65Enabled = sdkparams.MustParamBool("mldsa65_enabled", value)
 	case "p:gas_price_change_compressor":
 		params.GasPricesChangeCompressor = sdkparams.MustParamInt64("gas_price_change_compressor", value)
 	case "p:target_gas_ratio":

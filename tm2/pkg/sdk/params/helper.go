@@ -22,6 +22,16 @@ func MustParamInt64(key string, value any) int64 {
 	return i
 }
 
+// MustParamBool asserts value is a bool and returns it.
+// Panics with a descriptive message if the type assertion fails.
+func MustParamBool(key string, value any) bool {
+	b, ok := value.(bool)
+	if !ok {
+		panic(fmt.Sprintf("invalid type for %s param: expected bool, got %T", key, value))
+	}
+	return b
+}
+
 // MustParamStrings asserts value is a []string and returns it.
 // Panics with a descriptive message if the type assertion fails.
 func MustParamStrings(key string, value any) []string {

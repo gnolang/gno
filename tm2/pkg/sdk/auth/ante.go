@@ -459,6 +459,13 @@ func DefaultSigVerificationGasConsumer(
 		return sdk.Result{}
 
 	case mldsa65.PubKeyMLDSA65:
+		// The activation gate, checked before any gas is charged. Every
+		// signer key reaches this function on its way to VerifyBytes: the key
+		// carried in the signature, the one stored on the account, a session
+		// key, and each signed multisig leaf through the recursion below.
+		if !params.MLDSA65Enabled {
+			return abciResult(errMLDSA65Disabled())
+		}
 		meter.ConsumeGas(params.SigVerifyCostMLDSA65, "ante verify: mldsa65")
 		return sdk.Result{}
 
@@ -471,6 +478,13 @@ func DefaultSigVerificationGasConsumer(
 		// no keys at all has none however many of them are listed.
 		if err := pubkey.ValidateStructure(); err != nil {
 			return abciResult(std.ErrInvalidPubKey(err.Error()))
+		}
+		// Unsigned leaves never reach the recursion below, so a key holding a
+		// disabled ML-DSA-65 constituent is refused as a whole here, whether
+		// or not that constituent signed. ValidateStructure above bounds the
+		// walk.
+		if !params.MLDSA65Enabled && ContainsMLDSA65(pubkey) {
+			return abciResult(errMLDSA65Disabled())
 		}
 
 		var multisignature multisig.Multisignature
@@ -491,6 +505,27 @@ func DefaultSigVerificationGasConsumer(
 	default:
 		return abciResult(std.ErrInvalidPubKey(fmt.Sprintf("unrecognized public key type: %T", pubkey)))
 	}
+}
+
+// ContainsMLDSA65 reports whether pubkey is an ML-DSA-65 key or holds one as a
+// multisig constituent at any depth.
+func ContainsMLDSA65(pubkey crypto.PubKey) bool {
+	switch pk := pubkey.(type) {
+	case mldsa65.PubKeyMLDSA65:
+		return true
+	case multisig.PubKeyMultisigThreshold:
+		for _, sub := range pk.PubKeys {
+			if ContainsMLDSA65(sub) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func errMLDSA65Disabled() error {
+	return std.ErrInvalidPubKey(
+		"ML-DSA-65 keys are disabled on this chain: auth param mldsa65_enabled is false")
 }
 
 // consumeMultisignatureVerificationGas consumes gas for each signed subkey of
