@@ -2503,6 +2503,22 @@ main.is-dev-mode .b-toc a {
 	padding: var(--g-space-4);
 	color: var(--s-color-text-secondary);
 
+	/* A state's words take the line; on a narrow card its button goes
+	   under them, at the end. */
+	& > p {
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: var(--g-space-2) var(--g-space-3);
+
+		& > span {
+			flex: 1 1 15rem;
+		}
+
+		& > .b-btn {
+			margin-inline-start: auto;
+		}
+	}
+
 	& > .b-pkg-meta {
 		margin: 0;
 	}

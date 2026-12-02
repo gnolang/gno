@@ -323,8 +323,7 @@ export class ActionFunctionController extends BaseController {
 		// Stop, a hash or a newer copy while the height is read abort it.
 		const abort = new AbortController();
 		this._txAbort = abort;
-		this._fillTx("tx-watched", caller);
-		this._showTx("waiting");
+		this._showWatching(caller);
 		// Read late, the height can only make the watch miss the call, never
 		// show an earlier one.
 		const height =
@@ -346,8 +345,7 @@ export class ActionFunctionController extends BaseController {
 			path: this._pkgPath ?? "",
 			func: this._funcName ?? "",
 		};
-		this._fillTx("tx-watched", "hash" in watch ? watch.hash : watch.caller);
-		this._showTx("waiting");
+		this._showWatching("hash" in watch ? watch.hash : watch.caller);
 
 		// Whether any request was answered: a watch nobody answered says so,
 		// rather than that nothing was sent.
@@ -380,6 +378,14 @@ export class ActionFunctionController extends BaseController {
 		const link = this.getTarget("tx-link") as HTMLAnchorElement;
 		link.href = `/$search?q=${encodeURIComponent(`tx:${tx.hash}`)}`;
 		this._showTx(tx.success ? "success" : "failure");
+	}
+
+	// Shows the waiting state for an address or a hash: its ends tell it
+	// apart, and the whole is in the title.
+	private _showWatching(id: string): void {
+		this._fillTx("tx-watched", `${id.slice(0, 10)}…${id.slice(-6)}`);
+		for (const el of this.getTargets("tx-watched")) el.title = id;
+		this._showTx("waiting");
 	}
 
 	private _fillTx(target: string, text: string): void {

@@ -239,30 +239,30 @@ outside the hidden block, says each state to assistive tech.
 <section data-action-function-target="tx-result" hidden>
   <h3 class="title">Transaction</h3>
   <div class="b-code b-tx-result-body">
-    <p class="c-inline" data-action-function-target="tx-state" data-action-function-state-value="waiting" hidden>
+    <p class="c-with-icon" data-action-function-target="tx-state" data-action-function-state-value="waiting" hidden>
       <svg class="c-icon" aria-hidden="true"><use href="#ico-clock"></use></svg>
       <span>Watching <code data-action-function-target="tx-watched"></code>: the result shows here once it is in a block.</span>
       <button type="button" class="b-btn b-btn--secondary" data-action="click->action-function#stopWatch">Stop</button>
     </p>
-    <p class="c-inline" data-action-function-target="tx-state" data-action-function-state-value="ask" hidden>
+    <p class="c-with-icon" data-action-function-target="tx-state" data-action-function-state-value="ask" hidden>
       <svg class="c-icon" aria-hidden="true"><use href="#ico-info-circle"></use></svg>
       <span>To see the result here, enter your g1 address (gnokey takes it instead of a key name), or the TX HASH gnokey printed.</span>
     </p>
-    <p class="c-inline" data-action-function-target="tx-state" data-action-function-state-value="lost" hidden>
+    <p class="c-with-icon" data-action-function-target="tx-state" data-action-function-state-value="lost" hidden>
       <svg class="c-icon" aria-hidden="true"><use href="#ico-info-circle"></use></svg>
       <span>Not in a block yet. Sent it? If gnokey printed an error, the chain refused it before any block.</span>
       <button type="button" class="b-btn b-btn--secondary" data-action="click->action-function#watchAgain">Keep watching</button>
     </p>
-    <p class="c-inline" data-action-function-target="tx-state" data-action-function-state-value="unreachable" hidden>
+    <p class="c-with-icon" data-action-function-target="tx-state" data-action-function-state-value="unreachable" hidden>
       <svg class="c-icon" aria-hidden="true"><use href="#ico-warning"></use></svg>
       <span>The result cannot be checked right now.</span>
       <button type="button" class="b-btn b-btn--secondary" data-action="click->action-function#watchAgain">Try again</button>
     </p>
-    <p class="c-inline u-color-valid" data-action-function-target="tx-state" data-action-function-state-value="success" hidden>
+    <p class="c-with-icon u-color-valid" data-action-function-target="tx-state" data-action-function-state-value="success" hidden>
       <svg class="c-icon" aria-hidden="true"><use href="#ico-check"></use></svg>
       <span><strong>Confirmed</strong> in block <span data-action-function-target="tx-height"></span></span>
     </p>
-    <p class="c-inline u-color-danger" data-action-function-target="tx-state" data-action-function-state-value="failure" hidden>
+    <p class="c-with-icon u-color-danger" data-action-function-target="tx-state" data-action-function-state-value="failure" hidden>
       <svg class="c-icon" aria-hidden="true"><use href="#ico-warning"></use></svg>
       <span><strong>Failed</strong> in block <span data-action-function-target="tx-height"></span></span>
     </p>
