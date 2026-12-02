@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
@@ -146,10 +145,9 @@ type rpcClient struct {
 	gasPrice std.GasPrice
 	gasRead  time.Time // last successful query, zero before the first
 	gasAt    time.Time // last query, failed or not
-	// gasBusy is set while a background refresh of the gas price is in
-	// flight; gasFirst joins the callers of a read with no usable price.
-	gasBusy  atomic.Bool
-	gasFirst singleflight.Group
+	// gasQuery runs one query at a time, which callers with no usable
+	// price wait for and the others leave to refresh in the background.
+	gasQuery singleflight.Group
 
 	// evalSlots caps PublicEval's queries among rpcSlots' at a quarter: a
 	// public eval takes one of each, so it counts against the cap like any
@@ -229,7 +227,7 @@ func (c *rpcClient) GasPrice(ctx context.Context) (std.GasPrice, error) {
 	if !usable && stale {
 		// No usable price: every caller waits for the one read, rather
 		// than getting none while the node is answering.
-		ch := c.gasFirst.DoChan("", func() (any, error) { return c.queryGasPrice(ctx) })
+		ch := c.gasQuery.DoChan("", func() (any, error) { return c.queryGasPrice(ctx) })
 		select {
 		case res := <-ch:
 			if res.Err != nil {
@@ -240,11 +238,8 @@ func (c *rpcClient) GasPrice(ctx context.Context) (std.GasPrice, error) {
 			return std.GasPrice{}, ctx.Err()
 		}
 	}
-	if stale && c.gasBusy.CompareAndSwap(false, true) {
-		go func() {
-			defer c.gasBusy.Store(false)
-			c.queryGasPrice(ctx)
-		}()
+	if stale {
+		c.gasQuery.DoChan("", func() (any, error) { return c.queryGasPrice(ctx) })
 	}
 	if !usable {
 		return std.GasPrice{}, errors.New("gas price unavailable")

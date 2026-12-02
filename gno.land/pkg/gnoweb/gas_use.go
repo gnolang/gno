@@ -29,6 +29,9 @@ const (
 	// gasUseRetry is how long a failed read is kept: the indexer client's
 	// breaker reopens after 30s.
 	gasUseRetry = 30 * time.Second
+	// gasUseMaxAge is how long a measure stands in for reads that fail or
+	// stop short of it; past it, the commands go back to TxGasWanted.
+	gasUseMaxAge = 3 * gasUseTTL
 	// gasUseTimeout bounds the read, long enough for the indexer to walk
 	// back past a quiet stretch of blocks.
 	gasUseTimeout = 10 * time.Second
@@ -85,8 +88,9 @@ type gasUseCache struct {
 }
 
 type gasUseEntry struct {
-	uses    map[string]components.GasUse // the last read's, nil until one succeeds
-	expires time.Time
+	uses     map[string]components.GasUse // the last read's, nil until one succeeds
+	measured time.Time                    // when the oldest of uses was read
+	expires  time.Time
 }
 
 // get returns pkgPath's gas use by function, or nil when there is none yet,
@@ -123,29 +127,29 @@ func (c *gasUseCache) read(ctx context.Context, pkgPath string) {
 	ctx, cancel := context.WithTimeout(ctx, gasUseTimeout)
 	defer cancel()
 	txs, err := c.recent(ctx, pkgPath, gasUseTxs)
+	now := c.clock()
 	last, _ := c.lookup(pkgPath)
-	var e gasUseEntry
-	switch {
-	case err == nil:
-		e = gasUseEntry{uses: gasUses(txs, pkgPath), expires: c.clock().Add(gasUseTTL)}
-	case errors.Is(err, indexer.ErrPartial):
-		// The newest rows, which is what is measured, but a slow read may
-		// stop short of calls the last read saw: a function it saw fewer
-		// calls of keeps its last measure. A quiet package's reads are all
-		// partial, so this one is kept as long as a full one.
-		uses := gasUses(txs, pkgPath)
+	if now.Sub(last.measured) >= gasUseMaxAge {
+		last = gasUseEntry{}
+	}
+	if err != nil && !errors.Is(err, indexer.ErrPartial) {
+		// The last measure is kept: one timeout would otherwise send the
+		// fast-mode gas back to TxGasWanted.
+		c.logger.Debug("gas use unavailable", "pkgpath", pkgPath, "error", err)
+		c.entries.Add(pkgPath, gasUseEntry{uses: last.uses, measured: last.measured, expires: now.Add(gasUseRetry)})
+		return
+	}
+	e := gasUseEntry{uses: gasUses(txs, pkgPath), measured: now, expires: now.Add(gasUseTTL)}
+	if err != nil {
+		// Partial: the newest rows, which is what is measured, but a slow
+		// read may stop short of calls the last read saw, so a function it
+		// saw fewer calls of keeps its last measure. A quiet package's reads
+		// are all partial, so one is kept as long as a full one.
 		for fn, u := range last.uses {
-			if uses[fn].Calls < u.Calls {
-				uses[fn] = u
+			if e.uses[fn].Calls < u.Calls {
+				e.uses[fn], e.measured = u, last.measured
 			}
 		}
-		e = gasUseEntry{uses: uses, expires: c.clock().Add(gasUseTTL)}
-	default:
-		// Kept until a read succeeds, as GasPrice keeps its last good price:
-		// one timeout would otherwise send the fast-mode gas back to
-		// TxGasWanted.
-		c.logger.Debug("gas use unavailable", "pkgpath", pkgPath, "error", err)
-		e = gasUseEntry{uses: last.uses, expires: c.clock().Add(gasUseRetry)}
 	}
 	c.entries.Add(pkgPath, e)
 }

@@ -388,13 +388,14 @@ func (c *rpcClient) age(d time.Duration) {
 	c.gasAt, c.gasRead = c.gasAt.Add(-d), c.gasRead.Add(-d)
 }
 
-// waitRefresh waits for a background gas price refresh to finish.
+// waitRefresh waits for a background gas price refresh to finish, by
+// joining it.
 func waitRefresh(t *testing.T, c *rpcClient) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); c.gasBusy.Load(); time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("refresh did not finish")
-		}
+	select {
+	case <-c.gasQuery.DoChan("", func() (any, error) { return nil, nil }):
+	case <-time.After(5 * time.Second):
+		t.Fatal("refresh did not finish")
 	}
 }
 

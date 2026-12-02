@@ -90,8 +90,8 @@ func getRemoteFromContext(ctx parser.Context) (remote string, ok bool) {
 }
 
 // getGasFromContext prices the command calling fn in pkgPath with the
-// context's gas lookup, or at
-// components.FallbackGasPrice when the context carries none.
+// context's gas lookup, or at components.FallbackGasPrice when the context
+// carries none.
 func getGasFromContext(ctx parser.Context, pkgPath, fn string) components.TxGas {
 	if gas, _ := ctx.Get(gGasContextKey).(func(string, string) components.TxGas); gas != nil {
 		return gas(pkgPath, fn)

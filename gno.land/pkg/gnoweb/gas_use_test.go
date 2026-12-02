@@ -192,20 +192,25 @@ func TestGasUsePartialReadKeepsTheLastMeasure(t *testing.T) {
 	c.read(ctx, testPkg)
 	last := c.get(ctx, testPkg)
 
-	for _, txs := range [][]indexer.Tx{nil, deposits(1_000_000)} {
-		clock.add(gasUseTTL)
-		idx.set(txs, indexer.ErrPartial, nil)
-		c.read(ctx, testPkg)
-		require.Equal(t, last, c.get(ctx, testPkg), "partial read of %d rows", len(txs))
-	}
-
-	// A function it saw at least as many calls of takes the new measure.
 	clock.add(gasUseTTL)
-	idx.set([]indexer.Tx{withdraw, callTx(900_000, true, call("Withdraw"))}, indexer.ErrPartial, nil)
+	idx.set(nil, indexer.ErrPartial, nil)
+	c.read(ctx, testPkg)
+	require.Equal(t, last, c.get(ctx, testPkg), "partial read of no rows")
+
+	// A function it saw fewer calls of keeps its measure; one it saw at
+	// least as many calls of takes the new one.
+	clock.add(gasUseTTL)
+	idx.set([]indexer.Tx{withdraw, callTx(900_000, true, call("Withdraw")), deposits(1_000_000)[0]}, indexer.ErrPartial, nil)
 	c.read(ctx, testPkg)
 	got := c.get(ctx, testPkg)
 	require.Equal(t, last["Deposit"], got["Deposit"])
 	require.Equal(t, components.GasUse{Max: 1_300_000, Median: 900_000, Calls: 2}, got["Withdraw"])
+
+	// Past gasUseMaxAge, a measure no read saw again is dropped.
+	clock.add(gasUseMaxAge - 2*gasUseTTL)
+	idx.set(nil, indexer.ErrPartial, nil)
+	c.read(ctx, testPkg)
+	require.Empty(t, c.get(ctx, testPkg))
 }
 
 // A failed read is kept, as nothing, for gasUseRetry, then read again.
@@ -291,8 +296,9 @@ func TestGasUseCacheBounds(t *testing.T) {
 	require.False(t, c.entries.Contains(testPkg+"1"), "the least recently viewed is dropped")
 }
 
-// A failed refresh keeps the last measure: one indexer timeout must not send
-// the fast-mode gas back to TxGasWanted.
+// A failed refresh keeps the last measure, for up to gasUseMaxAge: one
+// indexer timeout must not send the fast-mode gas back to TxGasWanted, nor a
+// dead indexer keep a measure forever.
 func TestGasUseKeepsTheLastMeasure(t *testing.T) {
 	t.Parallel()
 
@@ -308,4 +314,8 @@ func TestGasUseKeepsTheLastMeasure(t *testing.T) {
 	idx.set(nil, errors.New("indexer down"), nil)
 	c.read(context.Background(), testPkg)
 	require.Equal(t, first, c.get(context.Background(), testPkg)["Deposit"], "kept after a failed read")
+
+	clock.add(gasUseMaxAge - gasUseTTL)
+	c.read(context.Background(), testPkg)
+	require.Nil(t, c.get(context.Background(), testPkg), "dropped past gasUseMaxAge")
 }

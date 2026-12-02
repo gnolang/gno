@@ -83,12 +83,12 @@ func TestNewTxGas(t *testing.T) {
 	}
 }
 
-// Recent calls size the gas at twice the most one used, rounded up to 100 k,
-// at least 1 M and at most what 1 GNOT pays for, up to 1,000 M: the fast-mode
-// gas below or above TxGasWanted, the secure-mode gas above it only, as
-// running short there means signing again. Too few calls keep the gas, and
-// so does a raise the median call does not need; a size of TxGasWanted keeps
-// it and says nothing about them.
+// Three recent calls or more size the gas at twice a call's, rounded up to
+// 100 k, at least 1 M and at most what 1 GNOT pays for, up to 1,000 M: the
+// fast-mode gas lowered from the most one used, both modes raised from the
+// median one's, as running short in secure mode means signing again and a
+// raise costs real fees. A size of TxGasWanted keeps it and says nothing
+// about the calls.
 func TestNewTxGasFromUse(t *testing.T) {
 	t.Parallel()
 
@@ -111,17 +111,17 @@ func TestNewTxGasFromUse(t *testing.T) {
 		"below the ceiling":     {use(4_950_000, 4_000_000, 5), base, ugnot(9_900_000, 29_700), true},
 		"rounds to the ceiling": {use(4_950_001, 4_000_000, 5), base, base, false},
 		// A GovDAO vote on mainnet, valopers.Register on onyx.
-		"raises both":    {use(18_800_000, 17_000_000, 13), ugnot(37_600_000, 112_800), ugnot(37_600_000, 112_800), true},
-		"raises further": {use(83_000_000, 80_000_000, 20), ugnot(166_000_000, 498_000), ugnot(166_000_000, 498_000), true},
+		"raises both":    {use(18_800_000, 17_000_000, 13), ugnot(34_000_000, 102_000), ugnot(34_000_000, 102_000), true},
+		"raises further": {use(83_000_000, 80_000_000, 20), ugnot(160_000_000, 480_000), ugnot(160_000_000, 480_000), true},
 		// Two GovDAO votes on onyx: too few to size either way.
 		"too few to raise": {use(16_920_000, 16_000_000, 2), base, base, false},
 		// One costly call among cheap ones raises no one's fee (#6425 review).
 		"one costly call":   {use(400_000_000, 1_000_000, 3), base, base, false},
 		"light median":      {use(18_800_000, 5_000_000, 13), base, base, false},
-		"just heavy enough": {use(18_800_000, 5_000_001, 13), ugnot(37_600_000, 112_800), ugnot(37_600_000, 112_800), true},
+		"just heavy enough": {use(18_800_000, 5_000_001, 13), ugnot(10_100_000, 30_300), ugnot(10_100_000, 30_300), true},
 		// At most the old hardcoded gas and fee, whatever the indexer says.
 		"at the old gas": {use(math.MaxInt64, math.MaxInt64, 20), capped(1_000_000_000), capped(1_000_000_000), true},
-		"capped":         {use(200_000_000, 190_000_000, 20), capped(400_000_000), capped(400_000_000), true},
+		"capped":         {use(400_000_000, 200_000_000, 20), capped(400_000_000), capped(400_000_000), true},
 	} {
 		want := TxGas{Secure: tc.secure, Fast: tc.fast, Price: FallbackGasPrice, PerKGas: std.NewCoin("ugnot", 3)}
 		if tc.used {
@@ -173,6 +173,8 @@ func TestTxGasText(t *testing.T) {
 		{"wanted, the old gas", GasFee{Wanted: 1_000_000_000}.WantedText(), "1000 M"},
 		{"max, rounded up", GasUse{Max: 18_812_345}.MaxText(), "18.9 M"},
 		{"max, small", GasUse{Max: 4_000}.MaxText(), "0.1 M"},
+		{"max, from a hostile indexer", GasUse{Max: math.MaxInt64}.MaxText(), "9223372036854.8 M"},
+		{"median", GasUse{Median: 17_000_000}.MedianText(), "17 M"},
 		{"zero", fee(std.NewCoin("ugnot", 0)), "0 GNOT"},
 		{"one ugnot", fee(std.NewCoin("ugnot", 1)), "0.000001 GNOT"},
 		{"one GNOT", fee(std.NewCoin("ugnot", 1_000_000)), "1 GNOT"},

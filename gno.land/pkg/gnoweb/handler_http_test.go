@@ -1230,6 +1230,13 @@ func TestHTTPHandler_ContextCancellation(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), "internal error")
 }
 
+// gasCall is a successful call of fn in gno.land/r/test/path that used gas.
+func gasCall(fn string, gas int) indexer.Tx {
+	tx := indexer.Tx{Success: true, GasUsed: gas, Messages: make([]indexer.Message, 1)}
+	tx.Messages[0].Value.Type, tx.Messages[0].Value.PkgPath, tx.Messages[0].Value.Func = "MsgCall", "gno.land/r/test/path", fn
+	return tx
+}
+
 // gasIndexer answers RecentByPackage with txs or err, recording the paths
 // it was asked about.
 type gasIndexer struct {
@@ -1261,13 +1268,7 @@ func (g *gasIndexer) askedPaths() []string {
 func TestHTTPHandler_CommandGas(t *testing.T) {
 	t.Parallel()
 
-	const pkg = "gno.land/r/test/path"
-	bump := func(gas int) indexer.Tx {
-		tx := indexer.Tx{Success: true, GasUsed: gas, Messages: make([]indexer.Message, 1)}
-		tx.Messages[0].Value.Type, tx.Messages[0].Value.PkgPath, tx.Messages[0].Value.Func = "MsgCall", pkg, "Bump"
-		return tx
-	}
-	calls := []indexer.Tx{bump(1_380_000), bump(1_360_000), bump(1_370_000)}
+	calls := []indexer.Tx{gasCall("Bump", 1_380_000), gasCall("Bump", 1_360_000), gasCall("Bump", 1_370_000)}
 	measured := []string{
 		"Fee <strong>0.0168 GNOT</strong> for up to 2.8 M gas (its last 3 successful calls used at most 1.4 M, per the indexer)",
 		"Fee <strong>0.06 GNOT</strong> for up to 10 M gas, at",
@@ -1355,7 +1356,7 @@ func TestHTTPHandler_CommandGas(t *testing.T) {
 				body = serve()
 				return strings.Contains(body, tc.measured[0])
 			}, 5*time.Second, 5*time.Millisecond)
-			assert.Equal(t, []string{pkg}, idx.askedPaths())
+			assert.Equal(t, []string{"gno.land/r/test/path"}, idx.askedPaths())
 			fast, secure, ok := strings.Cut(body, `data-action-function-mode-value="secure"`)
 			require.True(t, ok)
 			assert.Contains(t, fast, "-gas-fee 16800ugnot -gas-wanted 2_800_000")
@@ -5118,17 +5119,11 @@ func TestHTTPHandler_RunPageNodeError(t *testing.T) {
 	assert.NotContains(t, rr.Body.String(), `$run"`)
 }
 
-// A measure above 5 M raises both modes, and the secure note says where the
-// gas comes from, as the fast one does.
+// A median call above 5 M raises both modes to twice its gas, and the secure
+// note says where the gas comes from, as the fast one does.
 func TestHTTPHandler_CommandGasRaised(t *testing.T) {
 	t.Parallel()
 
-	const pkg = "gno.land/r/test/path"
-	vote := func(gas int) indexer.Tx {
-		tx := indexer.Tx{Success: true, GasUsed: gas, Messages: make([]indexer.Message, 1)}
-		tx.Messages[0].Value.Type, tx.Messages[0].Value.PkgPath, tx.Messages[0].Value.Func = "MsgCall", pkg, "Vote"
-		return tx
-	}
 	cl := &stubClient{
 		docFunc: func(context.Context, string) (*doc.JSONDocumentation, error) {
 			return &doc.JSONDocumentation{Funcs: []*doc.JSONFunc{{Name: "Vote", Crossing: true, Params: []*doc.JSONField{{Name: "cur", Type: "realm"}}}}}, nil
@@ -5137,7 +5132,7 @@ func TestHTTPHandler_CommandGasRaised(t *testing.T) {
 	}
 	cfg := newTestHandlerConfig(t, cl)
 	cfg.Meta.Domain = "gno.land"
-	cfg.Indexer = &gasIndexer{txs: []indexer.Tx{vote(16_600_000), vote(18_800_000), vote(17_000_000)}}
+	cfg.Indexer = &gasIndexer{txs: []indexer.Tx{gasCall("Vote", 16_600_000), gasCall("Vote", 18_800_000), gasCall("Vote", 17_000_000)}}
 	handler, err := gnoweb.NewHTTPHandler(slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
 	require.NoError(t, err)
 
@@ -5146,14 +5141,14 @@ func TestHTTPHandler_CommandGasRaised(t *testing.T) {
 		rr := httptest.NewRecorder()
 		handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/r/test/path$help", nil))
 		body = rr.Body.String()
-		return strings.Contains(body, "37_600_000")
+		return strings.Contains(body, "34_000_000")
 	}, 5*time.Second, 5*time.Millisecond)
 	fast, secure, ok := strings.Cut(body, `data-action-function-mode-value="secure"`)
 	require.True(t, ok)
-	assert.Contains(t, fast, "-gas-fee 112800ugnot -gas-wanted 37_600_000")
-	assert.Contains(t, secure, "-gas-fee 112800ugnot -gas-wanted 37_600_000")
+	assert.Contains(t, fast, "-gas-fee 102000ugnot -gas-wanted 34_000_000")
+	assert.Contains(t, secure, "-gas-fee 102000ugnot -gas-wanted 34_000_000")
 	assert.NotContains(t, body, "10_000_000")
-	assert.Equal(t, 2, strings.Count(body, "(its last 3 successful calls used at most 18.8 M, per the indexer)"), "both notes say where the gas comes from")
+	assert.Equal(t, 2, strings.Count(body, "(half of its last 3 successful calls used at most 17 M, per the indexer)"), "both notes say where the gas comes from")
 }
 
 // TestHTTPHandler_DirectoryView pins the Content tab of a package with no

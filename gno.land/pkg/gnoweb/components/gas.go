@@ -61,8 +61,7 @@ const minTxGasWanted = 1_000_000
 const gasWantedStep = 100_000
 
 // minGasUseCalls is how many recent calls it takes to size the gas from
-// them. A raise also needs their median call to need more than TxGasWanted,
-// so one costly call does not raise every viewer's fee.
+// them.
 const minGasUseCalls = 3
 
 // GasUse is what a function's recent successful calls used, as an indexer
@@ -75,6 +74,9 @@ type GasUse struct {
 
 // MaxText is Max for a reader, rounded up so "at most" holds: 18.9 M.
 func (u GasUse) MaxText() string { return millionGas(u.Max) }
+
+// MedianText is Median for a reader, rounded up like MaxText.
+func (u GasUse) MedianText() string { return millionGas(u.Median) }
 
 // GasFee is the gas a gnokey command asks for and the fee it offers.
 type GasFee struct {
@@ -110,11 +112,11 @@ type TxGas struct {
 // NewTxGas prices TxGasWanted at price times txFeeHeadroom, rounded up and
 // capped at maxUgnotFee; a zero, invalid or overflowing price, or one whose
 // gas alone costs more than maxUgnotFee, falls back to FallbackGasPrice.
-// Recent calls size the commands at twice the most gas one used, rounded up
-// to gasWantedStep, at least minTxGasWanted and at most what maxUgnotFee pays
-// for, up to maxTxGasWanted, once minGasUseCalls calls are measured: the
-// fast-mode one for less than TxGasWanted, both for more when the median
-// call needs more too.
+// Once minGasUseCalls recent calls are measured, they size the commands at
+// twice a call's gas, rounded up to gasWantedStep, at least minTxGasWanted
+// and at most what maxUgnotFee pays for, up to maxTxGasWanted: the fast-mode
+// one lowered below TxGasWanted from the most gas one used, or both raised
+// above it from the median one's.
 func NewTxGas(price std.GasPrice, use GasUse) TxGas {
 	g := TxGas{Price: price}
 	fee, ok := txFee(price, TxGasWanted)
@@ -126,26 +128,28 @@ func NewTxGas(price std.GasPrice, use GasUse) TxGas {
 		g.Price, g.Estimated = FallbackGasPrice, true
 	}
 	g.Secure, g.Fast = fee, fee
-	if k, ok := txFee(g.Price, 1_000); ok {
-		g.PerKGas = k.Fee
-	}
+	k, _ := txFee(g.Price, 1_000) // g.Price is usable
+	g.PerKGas = k.Fee
 	if use.Calls < minGasUseCalls {
 		return g
 	}
 	// Indexer data is not consensus data. Lowering the gas costs nothing to
-	// get wrong, as gnokey simulates; raising it costs at worst the old
-	// hardcoded fee, which every call paid before.
+	// get wrong, as gnokey simulates, so it covers every recent call. Raising
+	// it costs real fees, at worst the old hardcoded one, so it follows the
+	// typical call: one costly call among cheap ones raises no one's fee.
 	most := maxWanted(g.Price)
-	w := most
-	if use.Max < most/2 {
-		w = min(max((2*use.Max+gasWantedStep-1)/gasWantedStep*gasWantedStep, minTxGasWanted), most)
+	size := func(gas int64) int64 {
+		if gas >= most/2 {
+			return most
+		}
+		return max((2*gas+gasWantedStep-1)/gasWantedStep*gasWantedStep, minTxGasWanted)
 	}
-	fee, _ = txFee(g.Price, w) // w is within what maxUgnotFee pays for
-	switch {
-	case w < TxGasWanted:
-		g.Fast, g.Used = fee, use
-	case w > TxGasWanted && use.Median > TxGasWanted/2:
-		g.Secure, g.Fast, g.Used = fee, fee, use
+	if w := size(use.Max); w < TxGasWanted {
+		g.Fast, _ = txFee(g.Price, w)
+		g.Used = use
+	} else if w := size(use.Median); w > TxGasWanted {
+		g.Secure, _ = txFee(g.Price, w) // w is within what maxUgnotFee pays for
+		g.Fast, g.Used = g.Secure, use
 	}
 	return g
 }
@@ -200,7 +204,7 @@ func (g GasFee) WantedText() string { return millionGas(g.Wanted) }
 
 // millionGas writes gas in millions, rounded up to 0.1 M.
 func millionGas(g int64) string {
-	return strconv.FormatFloat(float64((g+99_999)/100_000)/10, 'f', -1, 64) + " M"
+	return strconv.FormatFloat(math.Ceil(float64(g)/1e5)/10, 'f', -1, 64) + " M"
 }
 
 // WantedFlag is the -gas-wanted value, grouped like Go literals: 10_000_000.
