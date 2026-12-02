@@ -3,6 +3,7 @@ package gnolang
 import (
 	"fmt"
 	"math"
+	"math/big"
 	rtdebug "runtime/debug"
 	"testing"
 
@@ -27,6 +28,44 @@ func (m *mockTypedValueStruct) String() string {
 
 func (m *mockTypedValueStruct) DeepFill(store Store) Value {
 	return m
+}
+
+func TestConvertGetInt(t *testing.T) {
+	r := typedInt32(-17)
+	r.T = UntypedRuneType
+	u := typedUint16(42)
+	u.N[7] = 0xff // narrow writes can leave stale upper bytes
+	for _, tc := range []struct {
+		tv   TypedValue
+		want int64
+	}{
+		{typedInt(-1), -1}, {typedInt8(-2), -2}, {typedInt16(-3), -3},
+		{typedInt32(-4), -4}, {typedInt64(math.MinInt64), math.MinInt64},
+		{typedUint(5), 5}, {typedUint8(250), 250}, {u, 42},
+		{typedUint32(math.MaxUint32), math.MaxUint32}, {typedUint64(math.MaxUint64), -1},
+		{typedFloat32(-2.75), -2}, {typedFloat64(3.75), 3},
+	} {
+		for _, typ := range []Type{tc.tv.T, &DeclaredType{Name: "Named", Base: tc.tv.T}} {
+			tv := tc.tv
+			tv.T = typ
+			before := tv
+			require.Equal(t, tc.want, tv.ConvertGetInt(), "%v", typ)
+			require.Equal(t, before, tv)
+		}
+	}
+	require.Equal(t, int64(-17), r.ConvertGetInt())
+	require.Panics(t, func() { (&TypedValue{}).ConvertGetInt() })
+	require.Panics(t, func() { (&TypedValue{T: UntypedBigintType, V: BigintValue{V: big.NewInt(3)}}).ConvertGetInt() })
+
+	// ConvertTo rejects internal data-byte references in debug builds.
+	db := TypedValue{T: DataByteType, V: DataByteValue{Base: &ArrayValue{Data: []byte{42}}, ElemType: Uint8Type}}
+	if debug {
+		require.Panics(t, func() { db.ConvertGetInt() })
+	} else {
+		expected := db
+		ConvertTo(nil, nil, &expected, IntType, false)
+		require.Equal(t, expected.GetInt(), db.ConvertGetInt())
+	}
 }
 
 func TestSignStaleUpperBytes(t *testing.T) {

@@ -455,6 +455,8 @@ func TestBits256ConvertGetInt(t *testing.T) {
 		typ  Type
 		want int64
 	}{
+		{big.NewInt(0), Uint256Type, 0},
+		{big.NewInt(0), Int256Type, 0},
 		{big.NewInt(5), Uint256Type, 5},
 		{big.NewInt(-5), Int256Type, -5},
 		{new(big.Int).Lsh(big.NewInt(1), 64), Uint256Type, math.MaxInt64}, // saturates, not truncates to 0
@@ -462,7 +464,10 @@ func TestBits256ConvertGetInt(t *testing.T) {
 		{bigMinInt256, Int256Type, -1},
 	} {
 		tv := tv256(c.typ, c.v)
-		assert.Equal(t, c.want, tv.ConvertGetInt(), "%s", c.v)
+		for _, typ := range []Type{c.typ, &DeclaredType{Name: "Named", Base: c.typ}} {
+			tv.T = typ
+			assert.Equal(t, c.want, tv.ConvertGetInt(), "%s", c.v)
+		}
 	}
 }
 

@@ -1527,19 +1527,31 @@ func (tv *TypedValue) SetInt(n int64) {
 	*(*int64)(unsafe.Pointer(&tv.N)) = n
 }
 
+// ConvertGetInt returns the value as an index without changing its type.
 func (tv *TypedValue) ConvertGetInt() int64 {
-	if tv.T == IntType {
+	pt, _ := tv.T.(PrimitiveType)
+	if pt == IntType {
 		return tv.GetInt()
 	}
-	// A 256-bit zero has a nil V and converts to 0 below.
-	if tv.V != nil && is256Kind(tv.T.Kind()) {
-		return convertGetInt256(tv)
+	return convertGetIntSlow(tv)
+}
+
+func convertGetIntSlow(tv *TypedValue) int64 {
+	if tv.T != nil {
+		switch tv.T.Kind() {
+		case Int64Kind:
+			return tv.GetInt64()
+		case UintKind:
+			return int64(tv.GetUint())
+		case Uint64Kind:
+			return int64(tv.GetUint64())
+		case Int256Kind, Uint256Kind:
+			return convertGetInt256(tv)
+		}
 	}
-	var store Store = nil // not used
-	// IntType-only conversion: no allocation occurs, so pass a nil
-	// (no-op) allocator.
-	ConvertTo(nil, store, tv, IntType, false)
-	return tv.GetInt()
+	v := *tv
+	ConvertTo(nil, nil, &v, IntType, false)
+	return v.GetInt()
 }
 
 func (tv *TypedValue) GetInt() int64 {

@@ -2003,9 +2003,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 								lcx, lOk := n.Args[1].(*ConstExpr)
 								ccx, cOk := n.Args[2].(*ConstExpr)
 								if lOk && cOk {
-									// Copies: ConvertGetInt converts in place.
-									l, c := lcx.TypedValue, ccx.TypedValue
-									if l.ConvertGetInt() > c.ConvertGetInt() {
+									if lcx.ConvertGetInt() > ccx.ConvertGetInt() {
 										panic(fmt.Sprintf(
 											"invalid argument: len larger than cap in make(%s)", tt))
 									}
