@@ -100,6 +100,7 @@ func newGnocliCmd(io commands.IO) (*commands.Command, *rootConfig) {
 		newCleanCmd(io),
 		newDocCmd(io),
 		newEnvCmd(io),
+		newExplainCmd(io),
 		newFixCmd(io),
 		newFmtCmd(io),
 		// generate
