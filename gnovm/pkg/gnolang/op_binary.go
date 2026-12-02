@@ -1487,6 +1487,14 @@ func shlAssign(m *Machine, lv, rv *TypedValue) {
 		m.Panic(typedRuntimeError(fmt.Sprintf("runtime error: negative shift amount: %v", rv)))
 	}
 
+	// doOpShlAssign keeps the count's own integer type, whose N may hold
+	// stale high bytes from a narrowing conversion: convert, don't read raw.
+	// Only after the sign check, as converting wraps a negative count.
+	// No allocation occurs, so pass a nil allocator. A 256-bit count lives
+	// in V, not N, and shiftCount saturates it instead.
+	if !is256Kind(rv.T.Kind()) {
+		ConvertTo(nil, nil, rv, UintType, false)
+	}
 	shift := shiftCount(rv)
 
 	// set the result in lv.
@@ -1582,6 +1590,10 @@ func shrAssign(m *Machine, lv, rv *TypedValue) {
 		m.Panic(typedRuntimeError(fmt.Sprintf("runtime error: negative shift amount: %v", rv)))
 	}
 
+	// See shlAssign: doOpShrAssign keeps the count's own integer type.
+	if !is256Kind(rv.T.Kind()) {
+		ConvertTo(nil, nil, rv, UintType, false)
+	}
 	shift := shiftCount(rv)
 
 	// set the result in lv.

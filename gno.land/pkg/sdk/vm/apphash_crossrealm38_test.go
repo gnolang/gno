@@ -229,6 +229,25 @@ import (
 // after merging develop, whose own changes moved the root too, so neither
 // side's value survives.
 //
+// Bumped by the small-order ed25519 fix: crypto/ed25519/ed25519_test.gno gained
+// TestVerifyRejectsSmallOrderKey, and _test.gno files are inside the stdlib
+// MemPackage committed into genesis (same class as the modexp_test.gno bump
+// above). The native change is not in the Merkle root, and crossrealm38 does
+// not use ed25519. Attributed by bisection: reverting only that test file
+// restores the previous value.
+//
+// Bumped by the CodeFence minCount cap. The cap itself lives in the injected
+// Go implementation; markdown.gno only documents it, so the shift is that
+// comment alone, as with PercentEncodeURL above. With markdown.gno restored to
+// develop's bytes and the Go cap kept, the previous value still holds.
+//
+// Re-derived on the merge of the two, whose stdlib source changes both sit
+// inside the same MemPackage root.
+//
+// Re-derived for the mainnet release line, which keeps markdown.gno identical
+// to the source gnoland-1 holds in state, so the CodeFence comment is not in
+// it. With develop's markdown.gno, develop's value above still holds.
+//
 // Bumped by native int256/uint256 (gnovm/adr/pr6387_native_int256.md): the
 // stdlib gained strconv/int256.gno and its test, 256-bit functions in
 // math/overflow (and overflow256_test.gno), and the math.MaxInt256,
@@ -241,7 +260,8 @@ import (
 // strconv's ParseUint256 digit loop became a native (strconv/int256.gno) and
 // math/overflow gained checked 256-bit conversions (convert256.gno and its
 // tests): stdlib source bytes only, crossrealm38 uses neither.
-const expectedCrossrealm38Hash = "7cff1aab0e8de2b943f688d30f24c5830b943a2e0ff1545cd739ad8ad72ecf8d"
+// Re-derived on merging master into the int256 branch.
+const expectedCrossrealm38Hash = "f76025cfbb751915d5419f144276dbf7a2cafee2b1ce765477e7b58321135ab6"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()

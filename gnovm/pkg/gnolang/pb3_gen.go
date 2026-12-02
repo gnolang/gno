@@ -297,7 +297,7 @@ func (goo *StringValue) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth i
 		repr = StringValue(v)
 	}
 	if len(bz) != 0 {
-		return fmt.Errorf("trailing bytes after primitive repr: %X", bz)
+		return fmt.Errorf("%d trailing bytes after primitive repr", len(bz))
 	}
 	*goo = StringValue(repr)
 	return nil
@@ -353,7 +353,7 @@ func (goo *BigintValue) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth i
 		repr = string(v)
 	}
 	if len(bz) != 0 {
-		return fmt.Errorf("trailing bytes after primitive repr: %X", bz)
+		return fmt.Errorf("%d trailing bytes after primitive repr", len(bz))
 	}
 	return goo.UnmarshalAmino(repr)
 }
@@ -408,7 +408,7 @@ func (goo *BigdecValue) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth i
 		repr = string(v)
 	}
 	if len(bz) != 0 {
-		return fmt.Errorf("trailing bytes after primitive repr: %X", bz)
+		return fmt.Errorf("%d trailing bytes after primitive repr", len(bz))
 	}
 	return goo.UnmarshalAmino(repr)
 }
@@ -3062,7 +3062,7 @@ func (goo *ObjectID) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int)
 		repr = string(v)
 	}
 	if len(bz) != 0 {
-		return fmt.Errorf("trailing bytes after primitive repr: %X", bz)
+		return fmt.Errorf("%d trailing bytes after primitive repr", len(bz))
 	}
 	return goo.UnmarshalAmino(repr)
 }
@@ -3372,7 +3372,7 @@ func (goo *ValueHash) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int
 		repr = string(v)
 	}
 	if len(bz) != 0 {
-		return fmt.Errorf("trailing bytes after primitive repr: %X", bz)
+		return fmt.Errorf("%d trailing bytes after primitive repr", len(bz))
 	}
 	return goo.UnmarshalAmino(repr)
 }
@@ -12516,15 +12516,6 @@ func (goo StaticBlock) MarshalBinary2(cdc *amino.Codec, buf []byte, offset int) 
 		}
 		offset = amino.PrependFieldNumberAndTyp3(buf, offset, 9, amino.Typ3ByteLength)
 	}
-	for i := len(goo.UnassignableNames) - 1; i >= 0; i-- {
-		elem := goo.UnassignableNames[i]
-		if elem != "" {
-			offset = amino.PrependString(buf, offset, string(elem))
-		} else {
-			offset = amino.PrependByte(buf, offset, 0x00)
-		}
-		offset = amino.PrependFieldNumberAndTyp3(buf, offset, 8, amino.Typ3ByteLength)
-	}
 	if len(goo.HeapItems) != 0 {
 		{
 			before := offset
@@ -12666,10 +12657,6 @@ func (goo StaticBlock) SizeBinary2(cdc *amino.Codec) (int, error) {
 			cs = len(goo.HeapItems) * (1)
 			s += 1 + amino.UvarintSize(uint64(cs)) + cs
 		}
-	}
-	for _, elem := range goo.UnassignableNames {
-		vs := amino.UvarintSize(uint64(len(elem))) + len(elem)
-		s += 1 + vs
 	}
 	for _, elem := range goo.Consts {
 		vs := amino.UvarintSize(uint64(len(elem))) + len(elem)
@@ -12876,41 +12863,6 @@ func (goo *StaticBlock) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth i
 				ev = bool(v)
 				goo.HeapItems = append(goo.HeapItems, ev)
 			}
-		case 8:
-			if typ3 != amino.Typ3ByteLength {
-				return fmt.Errorf("field 8: expected typ3 %v, got %v", amino.Typ3ByteLength, typ3)
-			}
-			var ev Name
-			v, n, err := amino.DecodeString(bz)
-			if err != nil {
-				return err
-			}
-			bz = bz[n:]
-			ev = Name(v)
-			goo.UnassignableNames = append(goo.UnassignableNames, ev)
-			for len(bz) > 0 {
-				var nextFnum uint32
-				var nextTyp3 amino.Typ3
-				nextFnum, nextTyp3, n, err = amino.DecodeFieldNumberAndTyp3(bz)
-				if err != nil {
-					return err
-				}
-				if nextFnum != 8 {
-					break
-				}
-				if nextTyp3 != amino.Typ3ByteLength {
-					return fmt.Errorf("field 8: expected typ3 %v, got %v", amino.Typ3ByteLength, nextTyp3)
-				}
-				bz = bz[n:]
-				var ev Name
-				v, n, err := amino.DecodeString(bz)
-				if err != nil {
-					return err
-				}
-				bz = bz[n:]
-				ev = Name(v)
-				goo.UnassignableNames = append(goo.UnassignableNames, ev)
-			}
 		case 9:
 			if typ3 != amino.Typ3ByteLength {
 				return fmt.Errorf("field 9: expected typ3 %v, got %v", amino.Typ3ByteLength, typ3)
@@ -12959,6 +12911,35 @@ func (goo *StaticBlock) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth i
 				if err := cdc.UnmarshalAnyBinary2(fbz, &goo.Parent, anyDepth); err != nil {
 					return err
 				}
+			}
+		case 8:
+			switch typ3 {
+			case amino.Typ3Varint:
+				_, n, err := amino.DecodeVarint(bz)
+				if err != nil {
+					return err
+				}
+				bz = bz[n:]
+			case amino.Typ38Byte:
+				_, n, err := amino.DecodeInt64(bz)
+				if err != nil {
+					return err
+				}
+				bz = bz[n:]
+			case amino.Typ3ByteLength:
+				_, n, err := amino.DecodeByteSlice(bz)
+				if err != nil {
+					return err
+				}
+				bz = bz[n:]
+			case amino.Typ34Byte:
+				_, n, err := amino.DecodeInt32(bz)
+				if err != nil {
+					return err
+				}
+				bz = bz[n:]
+			default:
+				return fmt.Errorf("invalid typ3 %v for reserved field 8", typ3)
 			}
 		case 10:
 			switch typ3 {
@@ -14016,7 +13997,7 @@ func (goo *PrimitiveType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth
 		repr = PrimitiveType(v)
 	}
 	if len(bz) != 0 {
-		return fmt.Errorf("trailing bytes after primitive repr: %X", bz)
+		return fmt.Errorf("%d trailing bytes after primitive repr", len(bz))
 	}
 	*goo = PrimitiveType(repr)
 	return nil
@@ -15601,7 +15582,7 @@ func (goo *MemPackageType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDept
 		repr = MemPackageType(v)
 	}
 	if len(bz) != 0 {
-		return fmt.Errorf("trailing bytes after primitive repr: %X", bz)
+		return fmt.Errorf("%d trailing bytes after primitive repr", len(bz))
 	}
 	*goo = MemPackageType(repr)
 	return nil
@@ -15651,7 +15632,7 @@ func (goo *MemPackageFilter) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDe
 		repr = MemPackageFilter(v)
 	}
 	if len(bz) != 0 {
-		return fmt.Errorf("trailing bytes after primitive repr: %X", bz)
+		return fmt.Errorf("%d trailing bytes after primitive repr", len(bz))
 	}
 	*goo = MemPackageFilter(repr)
 	return nil

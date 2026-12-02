@@ -147,8 +147,8 @@ func (h *Handler) Map(ctx context.Context, l Listing) components.MapParts {
 		data.Busiest = busiest(data, busiestCount)
 	}
 	return components.MapParts{
-		Figure: &pageComponent{name: "chainmap/figure", data: data},
-		Key:    &pageComponent{name: "chainmap/key", data: data},
+		Figure: page("chainmap/figure", data),
+		Key:    page("chainmap/key", data),
 	}
 }
 
@@ -161,21 +161,17 @@ func (h *Handler) addActivity(ctx context.Context, data *MapData) {
 	}
 	wctx, cancel := context.WithTimeout(ctx, activityWait)
 	defer cancel()
-	a, err := h.activity.get(wctx, "activity", func(ctx context.Context) (*Activity, error) {
-		return computeActivity(ctx, h.deps.Indexer, h.closedBands)
-	})
+	a, err := h.weekActivity(wctx)
 	if err != nil {
 		data.Activity = ActivityUnavailable
 		if errors.Is(err, ErrPending) {
 			data.Activity = ActivityPending
-		} else {
-			h.deps.Logger.Warn("map: activity unavailable", "error", err)
 		}
 		return
 	}
 
 	data.Window = a
-	data.Indexer = &components.IndexerStatus{URL: h.deps.Indexer.URL(), LastBlock: a.To}
+	data.Indexer = &components.IndexerStatus{LastBlock: a.To}
 
 	// The scale is the busiest realm on this map, so a zoomed-in map still
 	// tells its own realms apart.

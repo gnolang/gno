@@ -52,11 +52,11 @@ func (h *Handler) DepsView(r *http.Request, pkgPath, title string) (int, *compon
 		importers, err := h.Importers(wctx, r, full)
 		data.Graph.Importers, status = h.importersSide(pkgPath, importers, err)
 		if err == nil {
-			data.Indexer = &components.IndexerStatus{URL: h.deps.Indexer.URL(), LastBlock: importers.AsOf}
+			data.Indexer = &components.IndexerStatus{LastBlock: importers.AsOf}
 		}
 	}
 
-	view := &components.View{Type: components.DepsViewType, Component: &pageComponent{name: "renderDeps", data: data}}
+	view := &components.View{Type: components.DepsViewType, Component: page("renderDeps", data)}
 	view.SkipTargetInBody = true // on the content header
 	return status, view, nil
 }
@@ -78,7 +78,9 @@ func (h *Handler) importersSide(pkgPath string, imp *Importers, err error) (*com
 	case errors.Is(err, ErrBusy):
 		return &components.Importers{Unavailable: "Other lookups are running. Reload in a moment."}, http.StatusServiceUnavailable
 	default:
-		h.deps.Logger.Warn("deps: importers unavailable", "path", pkgPath, "error", err)
+		if !errors.Is(err, errFetchPanicked) { // the flight logged the panic
+			h.deps.Logger.Warn("deps: importers unavailable", "path", pkgPath, "error", err)
+		}
 		return &components.Importers{Unavailable: "The indexer could not be read."}, http.StatusOK
 	}
 }
