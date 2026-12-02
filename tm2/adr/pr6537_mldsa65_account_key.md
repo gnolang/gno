@@ -38,8 +38,9 @@ ML-DSA-65 (FIPS 204, security category 3).
   calling the verifier, and accepts hedged signatures too, so a client may
   switch to hedged signing without a chain change.
 - The type registers under its own amino package path and is listed in
-  `misc/genproto2`, whose generated output is committed. The node picks the
-  type up through the `auth` ante handler's import.
+  `misc/genproto2`, whose generated output is committed. `tm2/pkg/std`
+  blank-imports it beside ed25519 and secp256k1, so any binary that decodes a
+  `std.Tx` or a `BaseAccount` (indexers, archive tools) can decode the key.
 - `DefaultSigVerificationGasConsumer` charges a new param,
   `SigVerifyCostMLDSA65`, per ML-DSA-65 signature, including each one inside
   a `PubKeyMultisigThreshold`.
@@ -97,5 +98,7 @@ accepted for an account, a session key or a multisig constituent.
 - `tm2/pkg/crypto/parity_test.go`: genproto2 parity for both types and for a
   hybrid 2-of-2 multisig of ed25519 and ML-DSA-65.
 - `tm2/pkg/sdk/auth`: an ML-DSA-65 tx through the ante handler (stores the
-  key, charges the param once, refuses a tampered signature), the gas
-  consumer's table, params validation and the stored-params default.
+  key, charges the param once, refuses a tampered signature); a hybrid 2-of-2
+  of ed25519 and ML-DSA-65 through the ante handler (both signatures needed,
+  both costs charged); the gas consumer's table, params validation and the
+  legacy default for genesis and stored params.

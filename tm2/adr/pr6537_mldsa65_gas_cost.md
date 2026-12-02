@@ -56,17 +56,22 @@ a gas meter. This PR changes no metering rule.
 
 ### Params stored before the field
 
-`SigVerifyCostMLDSA65` is appended last in `Params`, field 11: amino numbers
-fields by position, so inserting it beside the other costs would renumber
-every later field of params already stored.
+The params keeper stores one key per field, named by its JSON name
+(`params.SetStruct`, `p:sig_verify_cost_mldsa65`), so the field's position
+does not matter to the store, and an older binary reading the store ignores
+the extra key. Position matters only to amino's binary encoding of `Params`
+(`pb3_gen.go`), where the field is appended last as number 11 so the existing
+numbers stay put.
 
-A genesis file or a stored params struct written before the field existed
-reads back with a zero there. Left alone, that zero fails `Validate` at
+A genesis file or a store written before the field existed has no value for
+it and reads back a zero. Left alone, that zero fails `Validate` at
 `InitGenesis`, makes every later auth param proposal panic (`WillSetParam`
 revalidates the whole struct), and would make ML-DSA-65 verification free.
-`Params.withDefaults` fills the default in `GetParams`, `ValidateGenesis` and
-`InitGenesis`. It can change no replayed result: no block before this change
-can hold an ML-DSA-65 key.
+`Params.ApplyLegacyDefaults` fills the default in `GetParams`,
+`ValidateGenesis` and `InitGenesis`, and the genesis tools that validate
+auth params (`gnogenesis params set`, gnoe2e's genesis overrides) call it
+too, so they accept the genesis files the node accepts. It can change no
+replayed result: no block before this change can hold an ML-DSA-65 key.
 
 ## Alternatives considered
 
@@ -75,8 +80,8 @@ can hold an ML-DSA-65 key.
 - **A cost proportional to message length.** Verification hashes the message
   once with SHAKE256, which is a small part of the work at transaction sizes,
   and the size term already grows with length.
-- **Insert the field beside the other costs.** Renumbers fields 6 to 10 of
-  every stored `Params`; refused above.
+- **Insert the field beside the other costs.** Harmless to the store, but it
+  renumbers fields 6 to 10 of the binary `Params` encoding for no gain.
 
 ## Consequences
 
@@ -84,9 +89,12 @@ can hold an ML-DSA-65 key.
   almost all of it bytes. Wallets must raise `gas-wanted` accordingly.
 - A 7-of-7 multisig of ML-DSA-65 keys, the most the default `TxSigLimit`
   allows, carries about 37 KB of keys and signatures, about 370 000 gas of
-  size, well inside the default 1 MB `MaxTxBytes`. `MaxTotalKeys` (14) bounds
-  key count, not bytes, so a chain lowering `MaxTxBytes` should check this
-  shape.
-- Old binaries cannot decode params containing field 11 (`UnmarshalBinary2`
-  rejects unknown field numbers). The field is written only after the
-  upgrade, so this matters only for a downgrade after a param write.
+  size, well inside the default `Block.MaxTxBytes` of 1 MB
+  (`MaxBlockTxBytes`). `MaxTotalKeys` (14) bounds key count, not bytes, so a
+  chain lowering `Block.MaxTxBytes` should check this shape.
+- When a signature fails, the ante handler verifies it a second time against
+  the legacy sign payload, for one charge. That predates this PR and holds for
+  every key type; for ML-DSA-65 it means a refused signature costs two
+  verifications, about 0.4 ms on the slower machine above, for 1400 gas plus
+  its 5 KB of size gas. 1400 does not price that in, as 590 does not for
+  ed25519.

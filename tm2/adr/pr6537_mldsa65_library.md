@@ -23,7 +23,7 @@ dependency of the root module.
 - **Version.** v1.6.1 is the newest circl release that raises no
   `golang.org/x/*` module the repository already pins; the previous round
   found that v1.6.5 would raise five of them. Bumping `golang.org/x/*` across
-  the repository's thirteen modules is a separate change with its own review.
+  the repository's Go modules is a separate change with its own review.
   `make tidy` added circl as an indirect requirement to the `go.mod` or
   `go.sum` of the contrib and misc modules and changed nothing else there.
 - **What circl brings.** Go, no cgo. It is maintained by Cloudflare's
