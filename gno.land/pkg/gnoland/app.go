@@ -275,6 +275,12 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 		}
 	})
 
+	// Trim lazily rebuilt block nodes between blocks, never mid-block.
+	baseApp.SetBeginBlocker(func(sdk.Context, abci.RequestBeginBlock) abci.ResponseBeginBlock {
+		vmk.TrimBlockNodes()
+		return abci.ResponseBeginBlock{}
+	})
+
 	// Set EndBlocker
 	baseApp.SetEndBlocker(
 		EndBlocker(

@@ -232,6 +232,9 @@ type VMKeeper struct {
 	// LazySource opens a read-only view of the last committed height, which
 	// lazy rebuilds read so they never touch a tx's caches. Needed when lazy.
 	LazySource func() (store.MultiStore, func(), error)
+	// MaxCachedPackages caps the packages whose nodes stay cached when lazy;
+	// TrimBlockNodes drops the least recently used. 0 = no cap.
+	MaxCachedPackages int
 
 	baseKey store.StoreKey
 	iavlKey store.StoreKey
@@ -293,7 +296,7 @@ func (vm *VMKeeper) Initialize(
 				panic(fmt.Sprintf("lazy block nodes: open committed view: %v", err))
 			}
 			return ms.GetStore(baseKey), ms.GetStore(iavlKey), release
-		})
+		}, vm.MaxCachedPackages)
 	}
 	vm.gnoStore = gs
 
@@ -503,6 +506,14 @@ func (vm *VMKeeper) MakeGnoTransactionStore(ctx sdk.Context) sdk.Context {
 	return ctx.
 		WithValue(vmkContextKeyTypeCheckCache, maps.Clone(vm.typeCheckCache)).
 		WithValue(vmkContextKeyStore, vm.newGnoTransactionStore(ctx))
+}
+
+// TrimBlockNodes applies MaxCachedPackages; call at block start only.
+func (vm *VMKeeper) TrimBlockNodes() int {
+	if t, ok := vm.gnoStore.(interface{ TrimBlockNodes() int }); ok {
+		return t.TrimBlockNodes()
+	}
+	return 0
 }
 
 func (vm *VMKeeper) CommitGnoTransactionStore(ctx sdk.Context) {
