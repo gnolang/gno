@@ -247,7 +247,13 @@ import (
 // Re-derived for the mainnet release line, which keeps markdown.gno identical
 // to the source gnoland-1 holds in state, so the CodeFence comment is not in
 // it. With develop's markdown.gno, develop's value above still holds.
-const expectedCrossrealm38Hash = "91649bb8181ca02d61f2880ddb7b5c9f59359d14d8e5a4c2cb429ab7893937b4"
+//
+// Bumped by the ML-DSA-65 account key (#6537): the test env stores
+// authm.DefaultParams() (common_test.go), which gains the appended
+// sig_verify_cost_mldsa65 field, so the "auth:p" bytes in the Merkle root
+// change. No realm or ownership logic moved; master 67e7dbf08 still
+// produces the previous value.
+const expectedCrossrealm38Hash = "4c1210edf3a5b7e2f4a248cbce6253af1e7f36d266a0f3866b1cd485a48fd367"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()
