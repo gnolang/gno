@@ -41,7 +41,7 @@ export class ActionFunctionController extends BaseController {
 	// Execute, and the last result shown: their transaction lands above both.
 	declare _txStart?: Promise<number | undefined>;
 	declare _txShown?: number;
-	// The state shown, the last watch, which Check again runs again, and the
+	// The state shown, the last watch, which Keep watching runs again, and the
 	// abort of what is running.
 	declare _txState?: string;
 	declare _txWatch?: TxWatch;
