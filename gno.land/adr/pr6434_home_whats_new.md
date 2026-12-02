@@ -83,6 +83,14 @@ without the script.
   would have to push them in transactions with a permanent key, and any template
   change would need a new version of the realm.
 - **Republishing the file.** It would need a deployment for every post.
+- **A Go tool rendering through `text/template`**, as #6437 does for the
+  devnet home. It would reuse gnoweb's indexer client instead of a copy of the
+  chain-map scan, and its tests would run in CI. The escaping would not move,
+  since `text/template` does not escape markdown, and a templated home would
+  show raw `{{ }}` wherever the tool does not run, where the markers render as
+  nothing. Which form fits depends on how operations runs it: a job from the
+  gno image suits a Go binary, a sh sidecar this script. It is worth porting
+  once that is settled.
 
 ## Consequences
 
