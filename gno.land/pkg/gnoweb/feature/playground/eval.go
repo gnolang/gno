@@ -79,7 +79,7 @@ func (h *Handler) EvalHandler() http.Handler {
 type evalRequest struct {
 	PkgPath    string `json:"pkg_path"`
 	Expression string `json:"expression"`
-	Format string `json:"format,omitempty"`
+	Format     string `json:"format,omitempty"`
 }
 
 // evalResponse is the JSON response for the eval endpoint.
