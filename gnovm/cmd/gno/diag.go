@@ -142,26 +142,26 @@ func crossArgFix(sp issueSpan, missing bool) []issueFix {
 	return []issueFix{{Title: title, Applicability: maybeIncorrect, Edits: []issueEdit{edit}}}
 }
 
-// matchingOpen returns the index of the "(" matching the ")" at line[close],
+// matchingOpen returns the index of the "(" matching the ")" at line[end],
 // skipping string and rune literals, or -1 (not ")", or opened on another line).
-func matchingOpen(line string, close int) int {
-	if close < 0 || close >= len(line) || line[close] != ')' {
+func matchingOpen(line string, end int) int {
+	if end < 0 || end >= len(line) || line[end] != ')' {
 		return -1
 	}
 	var stack []int
-	for i := 0; i < close; i++ {
+	for i := 0; i < end; i++ {
 		switch c := line[i]; c {
 		case '"', '\'', '`':
-			for i++; i < close && line[i] != c; i++ {
+			for i++; i < end && line[i] != c; i++ {
 				if line[i] == '\\' && c != '`' {
 					i++
 				}
 			}
-			if i >= close {
+			if i >= end {
 				return -1 // ")" sits inside a literal
 			}
 		case '/':
-			if i+1 < close && line[i+1] == '/' {
+			if i+1 < end && line[i+1] == '/' {
 				return -1
 			}
 		case '(':
