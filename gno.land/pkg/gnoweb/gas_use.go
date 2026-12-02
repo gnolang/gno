@@ -5,11 +5,13 @@ import (
 	"errors"
 	"go/token"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/components"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/indexer"
+	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"golang.org/x/sync/singleflight"
 )
@@ -40,12 +42,12 @@ const (
 	maxGasUseFunc = 64
 )
 
-// gasUses returns, per function of pkgPath, the most gas any of its last
-// gasUseCalls successful calls used. txs are newest first. Only a
+// gasUses returns, per function of pkgPath, the most and the median gas its
+// last gasUseCalls successful calls used. txs are newest first. Only a
 // transaction made of a single call is measured, and each is checked again:
 // the indexer's filter has let unrelated transactions through (#6411).
 func gasUses(txs []indexer.Tx, pkgPath string) map[string]components.GasUse {
-	uses := make(map[string]components.GasUse)
+	gas := make(map[string][]int64)
 	for _, tx := range txs {
 		if !tx.Success || tx.GasUsed <= 0 || len(tx.Messages) != 1 {
 			continue
@@ -55,12 +57,14 @@ func gasUses(txs []indexer.Tx, pkgPath string) map[string]components.GasUse {
 			len(m.Func) > maxGasUseFunc || !token.IsIdentifier(m.Func) {
 			continue
 		}
-		u := uses[m.Func]
-		if u.Calls < gasUseCalls {
-			u.Calls++
-			u.Max = max(u.Max, int64(tx.GasUsed))
-			uses[m.Func] = u
+		if len(gas[m.Func]) < gasUseCalls {
+			gas[m.Func] = append(gas[m.Func], int64(tx.GasUsed))
 		}
+	}
+	uses := make(map[string]components.GasUse, len(gas))
+	for fn, g := range gas {
+		slices.Sort(g)
+		uses[fn] = components.GasUse{Max: g[len(g)-1], Median: g[(len(g)-1)/2], Calls: len(g)}
 	}
 	return uses
 }
@@ -86,9 +90,10 @@ type gasUseEntry struct {
 }
 
 // get returns pkgPath's gas use by function, or nil when there is none yet,
-// and starts a read when the cached one is missing or expired.
+// and starts a read when the cached one is missing or expired. Only a realm
+// is read: no MsgCall targets another path, such as a form's on a /u/ page.
 func (c *gasUseCache) get(ctx context.Context, pkgPath string) map[string]components.GasUse {
-	if c.recent == nil {
+	if c.recent == nil || !gno.IsRealmPath(pkgPath) {
 		return nil
 	}
 	e, ok := c.lookup(pkgPath)
@@ -118,15 +123,28 @@ func (c *gasUseCache) read(ctx context.Context, pkgPath string) {
 	ctx, cancel := context.WithTimeout(ctx, gasUseTimeout)
 	defer cancel()
 	txs, err := c.recent(ctx, pkgPath, gasUseTxs)
+	last, _ := c.lookup(pkgPath)
 	var e gasUseEntry
-	if err == nil || errors.Is(err, indexer.ErrPartial) { // the newest rows, which is what is measured
+	switch {
+	case err == nil:
 		e = gasUseEntry{uses: gasUses(txs, pkgPath), expires: c.clock().Add(gasUseTTL)}
-	} else {
+	case errors.Is(err, indexer.ErrPartial):
+		// The newest rows, which is what is measured, but a slow read may
+		// stop short of calls the last read saw: a function it saw fewer
+		// calls of keeps its last measure. A quiet package's reads are all
+		// partial, so this one is kept as long as a full one.
+		uses := gasUses(txs, pkgPath)
+		for fn, u := range last.uses {
+			if uses[fn].Calls < u.Calls {
+				uses[fn] = u
+			}
+		}
+		e = gasUseEntry{uses: uses, expires: c.clock().Add(gasUseTTL)}
+	default:
 		// Kept until a read succeeds, as GasPrice keeps its last good price:
 		// one timeout would otherwise send the fast-mode gas back to
 		// TxGasWanted.
 		c.logger.Debug("gas use unavailable", "pkgpath", pkgPath, "error", err)
-		last, _ := c.lookup(pkgPath)
 		e = gasUseEntry{uses: last.uses, expires: c.clock().Add(gasUseRetry)}
 	}
 	c.entries.Add(pkgPath, e)

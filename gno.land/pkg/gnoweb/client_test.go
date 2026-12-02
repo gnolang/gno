@@ -381,6 +381,13 @@ func (c *rpcClient) expire() {
 	c.gasAt = c.gasAt.Add(-gasPriceTTL)
 }
 
+// age moves the last gas price query, and the last good one, d back.
+func (c *rpcClient) age(d time.Duration) {
+	c.gasMu.Lock()
+	defer c.gasMu.Unlock()
+	c.gasAt, c.gasRead = c.gasAt.Add(-d), c.gasRead.Add(-d)
+}
+
 // waitRefresh waits for a background gas price refresh to finish.
 func waitRefresh(t *testing.T, c *rpcClient) {
 	t.Helper()
@@ -440,6 +447,34 @@ func TestGasPriceStaleWhileRevalidate(t *testing.T) {
 	if gp, err = c.GasPrice(ctx); err != nil || gp.Price.Amount != 2 || caller.count() != 3 {
 		t.Fatalf("after a failed refresh: %v, %v, %d queries; want 2ugnot, 3 queries", gp, err, caller.count())
 	}
+}
+
+// A price older than gasPriceMaxAge is not served as the chain's: the
+// caller waits for a fresh one, and gets an error, so the page says the fee
+// is estimated, while the node keeps failing.
+func TestGasPriceTooOld(t *testing.T) {
+	t.Parallel()
+
+	caller := &gasCaller{price: `{"gas":"1000","price":"2ugnot"}`}
+	c := newGasClient(caller)
+	ctx := context.Background()
+	_, err := c.GasPrice(ctx)
+	require.NoError(t, err)
+
+	caller.set("", nil)
+	c.age(gasPriceMaxAge)
+	for range 2 {
+		gp, err := c.GasPrice(ctx)
+		require.Error(t, err, "a price past gasPriceMaxAge, the node down")
+		require.Zero(t, gp)
+	}
+	require.Equal(t, 2, caller.count(), "the failed read is retried after gasPriceTTL, not on every call")
+
+	caller.set(`{"gas":"1000","price":"3ugnot"}`, nil)
+	c.age(gasPriceTTL)
+	gp, err := c.GasPrice(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(3), gp.Price.Amount, "waits for the fresh price")
 }
 
 // With no price read yet, the first caller waits for the query; a failure

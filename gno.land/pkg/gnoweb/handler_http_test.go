@@ -5153,7 +5153,7 @@ func TestHTTPHandler_CommandGasRaised(t *testing.T) {
 	assert.Contains(t, fast, "-gas-fee 112800ugnot -gas-wanted 37_600_000")
 	assert.Contains(t, secure, "-gas-fee 112800ugnot -gas-wanted 37_600_000")
 	assert.NotContains(t, body, "10_000_000")
-	assert.Equal(t, 2, strings.Count(body, "(its last 3 successful calls used at most 19 M, per the indexer)"), "both notes say where the gas comes from")
+	assert.Equal(t, 2, strings.Count(body, "(its last 3 successful calls used at most 18.8 M, per the indexer)"), "both notes say where the gas comes from")
 }
 
 // TestHTTPHandler_DirectoryView pins the Content tab of a package with no

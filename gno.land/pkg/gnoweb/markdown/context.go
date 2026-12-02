@@ -50,16 +50,16 @@ func NewGnoParserContext(mdctx GnoContext) parser.Context {
 // getGnoContext reconstructs the GnoContext set by NewGnoParserContext.
 // Used to carry the render context across the <gno-foreign> inner-
 // instance boundary so links/extensions inside a sandbox get the same
-// (URL-aware, dangerous-URL-guarded) treatment as top-level content.
+// (URL-aware, dangerous-URL-guarded) treatment as top-level content. Gas is
+// left out: only forms read it, and a sandbox loads none.
 func getGnoContext(ctx parser.Context) GnoContext {
 	url, _ := getUrlFromContext(ctx)
 	chainId, _ := getChainIdFromContext(ctx)
 	remote, _ := getRemoteFromContext(ctx)
 	domain, _ := getDomainFromContext(ctx)
 	gateway, _ := getIPFSGatewayFromContext(ctx)
-	gas, _ := ctx.Get(gGasContextKey).(func(string, string) components.TxGas)
 	return GnoContext{
-		GnoURL: url, ChainId: chainId, Remote: remote, Gas: gas, Domain: domain,
+		GnoURL: url, ChainId: chainId, Remote: remote, Domain: domain,
 		IPFSGateway: gateway, Links: getLinkPolicyFromContext(ctx),
 	}
 }

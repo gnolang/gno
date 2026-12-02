@@ -33,7 +33,7 @@ func call(fn string) [3]string { return [3]string{"MsgCall", testPkg, fn} }
 
 // Only successful single-call transactions into the package, with a gas
 // use and a Go identifier for a function, are measured, at most gasUseCalls
-// per function, newest first.
+// per function, newest first, for their most and lower median gas.
 func TestGasUses(t *testing.T) {
 	t.Parallel()
 
@@ -61,10 +61,10 @@ func TestGasUses(t *testing.T) {
 	txs = append(txs, callTx(5_000_000, true, call("Transfer"))) // the 21st: too old
 
 	require.Equal(t, map[string]components.GasUse{
-		"Deposit":                          {Max: 1_400_000, Calls: 2},
-		"Withdraw":                         {Max: 1_300_000, Calls: 1},
-		"Transfer":                         {Max: 1_000_000 + gasUseCalls - 1, Calls: gasUseCalls},
-		strings.Repeat("D", maxGasUseFunc): {Max: 1_000, Calls: 1},
+		"Deposit":                          {Max: 1_400_000, Median: 1_380_000, Calls: 2},
+		"Withdraw":                         {Max: 1_300_000, Median: 1_300_000, Calls: 1},
+		"Transfer":                         {Max: 1_000_000 + gasUseCalls - 1, Median: 1_000_000 + (gasUseCalls-1)/2, Calls: gasUseCalls},
+		strings.Repeat("D", maxGasUseFunc): {Max: 1_000, Median: 1_000, Calls: 1},
 	}, gasUses(txs, testPkg))
 }
 
@@ -134,7 +134,8 @@ func (c *gasUseCache) settle(t *testing.T, pkgPath string) {
 
 // A page never waits: the first gets nothing while the read runs, the next
 // get its answer, reused within gasUseTTL; past it, callers get the stale
-// answer at once while one read refreshes it. A partial read is used.
+// answer at once while one read refreshes it. A partial read is used for the
+// functions it saw as many calls of as the last read.
 func TestGasUseCache(t *testing.T) {
 	t.Parallel()
 
@@ -143,7 +144,7 @@ func TestGasUseCache(t *testing.T) {
 	clock := &fakeClock{}
 	c := newGasUseCache(idx, clock)
 	ctx := context.Background()
-	first := components.GasUse{Max: 1_400_000, Calls: 3}
+	first := components.GasUse{Max: 1_400_000, Median: 1_380_000, Calls: 3}
 
 	require.Nil(t, c.get(ctx, testPkg), "first read in flight")
 	close(gate)
@@ -169,11 +170,42 @@ func TestGasUseCache(t *testing.T) {
 	require.Equal(t, 2, idx.count(), "one refresh for all stale callers")
 	require.Equal(t, int64(2_000_000), c.get(ctx, testPkg)["Deposit"].Max)
 
-	idx.set(deposits(1_000_000), indexer.ErrPartial, nil)
+	idx.set(deposits(1_000_000, 1_000_000, 1_000_000), indexer.ErrPartial, nil)
 	clock.add(gasUseTTL)
 	c.get(ctx, testPkg)
 	c.settle(t, testPkg)
-	require.Equal(t, components.GasUse{Max: 1_000_000, Calls: 1}, c.get(ctx, testPkg)["Deposit"])
+	require.Equal(t, components.GasUse{Max: 1_000_000, Median: 1_000_000, Calls: 3}, c.get(ctx, testPkg)["Deposit"])
+}
+
+// A partial read that stopped short of calls the last read saw keeps the
+// last measure of those functions: one slow read with no rows must not send
+// a package's commands back to TxGasWanted (#6425 review).
+func TestGasUsePartialReadKeepsTheLastMeasure(t *testing.T) {
+	t.Parallel()
+
+	clock := &fakeClock{}
+	idx := &stubRecent{}
+	c := newGasUseCache(idx, clock)
+	ctx := context.Background()
+	withdraw := callTx(1_300_000, true, call("Withdraw"))
+	idx.set(append(deposits(1_400_000, 1_400_000, 1_400_000), withdraw), nil, nil)
+	c.read(ctx, testPkg)
+	last := c.get(ctx, testPkg)
+
+	for _, txs := range [][]indexer.Tx{nil, deposits(1_000_000)} {
+		clock.add(gasUseTTL)
+		idx.set(txs, indexer.ErrPartial, nil)
+		c.read(ctx, testPkg)
+		require.Equal(t, last, c.get(ctx, testPkg), "partial read of %d rows", len(txs))
+	}
+
+	// A function it saw at least as many calls of takes the new measure.
+	clock.add(gasUseTTL)
+	idx.set([]indexer.Tx{withdraw, callTx(900_000, true, call("Withdraw"))}, indexer.ErrPartial, nil)
+	c.read(ctx, testPkg)
+	got := c.get(ctx, testPkg)
+	require.Equal(t, last["Deposit"], got["Deposit"])
+	require.Equal(t, components.GasUse{Max: 1_300_000, Median: 900_000, Calls: 2}, got["Withdraw"])
 }
 
 // A failed read is kept, as nothing, for gasUseRetry, then read again.
@@ -196,7 +228,7 @@ func TestGasUseCacheRetry(t *testing.T) {
 	c.get(ctx, testPkg)
 	c.settle(t, testPkg)
 	require.Equal(t, 2, idx.count())
-	require.Equal(t, components.GasUse{Max: 1_400_000, Calls: 3}, c.get(ctx, testPkg)["Deposit"])
+	require.Equal(t, components.GasUse{Max: 1_400_000, Median: 1_400_000, Calls: 3}, c.get(ctx, testPkg)["Deposit"])
 }
 
 // At most maxGasUseReads run at once; a page past the cap skips its read
@@ -229,9 +261,10 @@ func TestGasUseCacheReadCap(t *testing.T) {
 	require.Equal(t, maxGasUseReads+1, idx.count())
 }
 
-// Without an indexer nothing is read; with one, a full cache makes room for
-// a new package by dropping the least recently viewed one, so a new package
-// is kept after one read instead of being read again on every view.
+// Without an indexer nothing is read, nor with one for a path no call
+// targets; a full cache makes room for a new package by dropping the least
+// recently viewed one, so a new package is kept after one read instead of
+// being read again on every view.
 func TestGasUseCacheBounds(t *testing.T) {
 	t.Parallel()
 
@@ -240,6 +273,10 @@ func TestGasUseCacheBounds(t *testing.T) {
 	clock := &fakeClock{}
 	idx := &stubRecent{}
 	c := newGasUseCache(idx, clock)
+	for _, p := range []string{"gno.land/u/alice", "gno.land/p/nt/avl", "gno.land/r/demo/x_test"} {
+		require.Nil(t, c.get(context.Background(), p), p)
+	}
+	require.Zero(t, idx.count(), "a path no call targets is not read")
 	for i := range maxGasUsePkgs {
 		c.entries.Add(testPkg+strconv.Itoa(i), gasUseEntry{expires: clock.now().Add(time.Hour)})
 	}

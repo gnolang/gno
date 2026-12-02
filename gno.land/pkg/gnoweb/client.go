@@ -144,10 +144,10 @@ type rpcClient struct {
 	// gasMu guards the cached gas price; it is never held across the query.
 	gasMu    sync.Mutex
 	gasPrice std.GasPrice
-	gasOK    bool      // gasPrice was read at least once
+	gasRead  time.Time // last successful query, zero before the first
 	gasAt    time.Time // last query, failed or not
 	// gasBusy is set while a background refresh of the gas price is in
-	// flight; gasFirst joins the callers of a read with no price yet.
+	// flight; gasFirst joins the callers of a read with no usable price.
 	gasBusy  atomic.Bool
 	gasFirst singleflight.Group
 
@@ -161,6 +161,11 @@ type rpcClient struct {
 // gasPriceTTL is how long a gas price is served before it is refreshed. The
 // price moves per block and the fee carries a margin, so a stale one is fine.
 const gasPriceTTL = 30 * time.Second
+
+// gasPriceMaxAge is how old a price may be and still be served as the
+// chain's; past it, failed refreshes leave no price, and the page says the
+// fee is estimated.
+const gasPriceMaxAge = 3 * gasPriceTTL
 
 // gasPriceTimeout bounds the query.
 const gasPriceTimeout = 2 * time.Second
@@ -211,17 +216,19 @@ func (c *rpcClient) evalData(pkgPath, expr string) []byte {
 
 // GasPrice answers the last price read from auth/gasprice. Once one exists
 // it is returned at once, and a stale one is refreshed in the background;
-// a read waits, bounded by gasPriceTimeout, only while none exists. A
-// failed query keeps the last price and is retried after gasPriceTTL.
+// a read waits, bounded by gasPriceTimeout, only while none is usable: none
+// read yet, or the last one older than gasPriceMaxAge. A failed query keeps
+// the last price and is retried after gasPriceTTL.
 func (c *rpcClient) GasPrice(ctx context.Context) (std.GasPrice, error) {
 	c.gasMu.Lock()
-	gp, ok, at := c.gasPrice, c.gasOK, c.gasAt
+	gp, read, at := c.gasPrice, c.gasRead, c.gasAt
 	c.gasMu.Unlock()
 
+	usable := !read.IsZero() && time.Since(read) < gasPriceMaxAge
 	stale := time.Since(at) >= gasPriceTTL
-	if !ok && stale {
-		// No price yet: every caller waits for the one read, rather than
-		// getting no price while the node is answering.
+	if !usable && stale {
+		// No usable price: every caller waits for the one read, rather
+		// than getting none while the node is answering.
 		ch := c.gasFirst.DoChan("", func() (any, error) { return c.queryGasPrice(ctx) })
 		select {
 		case res := <-ch:
@@ -239,7 +246,7 @@ func (c *rpcClient) GasPrice(ctx context.Context) (std.GasPrice, error) {
 			c.queryGasPrice(ctx)
 		}()
 	}
-	if !ok {
+	if !usable {
 		return std.GasPrice{}, errors.New("gas price unavailable")
 	}
 	return gp, nil
@@ -264,7 +271,7 @@ func (c *rpcClient) queryGasPrice(ctx context.Context) (std.GasPrice, error) {
 		c.logger.Warn("gas price unavailable", "error", err)
 		return std.GasPrice{}, fmt.Errorf("unable to query gas price: %w", err)
 	}
-	c.gasPrice, c.gasOK = gp, true
+	c.gasPrice, c.gasRead = gp, c.gasAt
 	return gp, nil
 }
 

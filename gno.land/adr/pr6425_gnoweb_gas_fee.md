@@ -20,11 +20,16 @@ An optional indexer (#6231) knows what recent calls used.
   an indexer, the commands ask for twice the most gas any of the function's
   last 20 successful calls used, rounded up to 100 k, at least 1 M and at
   most what 1 GNOT pays for at the price, up to 1,000 M (the old hardcoded
-  gas). The fast-mode command takes it above 10 M, or below with at least 3
-  calls; the secure-mode commands (`-broadcast=false`, sign, a dry run,
-  `gnokey broadcast`) only above, as a measure too low there means signing
-  again. A raise needs one call: a costly call among 20 sets the max anyway.
-  No indexer or no read yet keep 10 M; a failed read keeps the last measure.
+  gas). It takes at least 3 calls. The fast-mode command takes it below or
+  above 10 M; the secure-mode commands (`-broadcast=false`, sign, then
+  `gnokey broadcast -dry-run … && gnokey broadcast …`) only above, as a
+  measure too low there means signing again. A raise also needs the median
+  call to use more than 5 M, so one costly call among cheap ones raises no
+  one's fee; once the median does, the max sizes the command so it covers
+  every recent call. No indexer or no read yet keep 10 M; a failed read
+  keeps the last measure, and a partial one (the indexer stopped short of
+  older blocks) keeps it for each function it saw fewer calls of. Only a
+  realm path is read: a form on a `/u/` page names a path no call targets.
 - **Fee.** `ceil(gas × price.Amount × 3 / price.Gas)` in the price's denom:
   30,000 ugnot (0.03 GNOT) for 10 M today. tm2 moves the price by at least
   one unit per busy block, so at 1 ugnot per 1,000 gas the first busy block
@@ -50,8 +55,10 @@ An optional indexer (#6231) knows what recent calls used.
   render context, called only by a `<gno-form exec>` or an Actions page with
   a crossing function, the only kind that renders a command) and cached
   stale-while-revalidate for 30 s; a read waits only while no price is
-  cached, at most 2 s, on one shared query each caller can leave, and a
-  failed query keeps the last good price. Indexer reads never block a page:
+  usable, at most 2 s, on one shared query each caller can leave. A failed
+  query keeps the last good price for up to 90 s; past that the note says
+  the fee is estimated rather than label an old price the chain's. Indexer
+  reads never block a page:
   the first view shows 10 M while one background read of the package's last
   100 transactions fills a cache kept 5 minutes (30 s after a failure), with
   at most 4 reads in flight and 1,024 packages. A full cache drops the least
@@ -60,7 +67,10 @@ An optional indexer (#6231) knows what recent calls used.
 - **Note.** Each mode has its own two-line note under the command, which
   follows the mode switch and is never copied: the fee, the gas (and where
   a measured gas comes from), the price, the ×3 or the 1 GNOT cap, no
-  refund, and how the mode simulates.
+  refund, how the mode simulates, and, unless the fee is capped or the
+  price too high, the `-gas-fee` to add per 1,000 gas when the call needs
+  more than it asks for. Gas there reads in millions rounded up to 0.1 M,
+  so the cap matches `-gas-wanted` and "at most" holds.
 
 ## Trust model
 
@@ -70,7 +80,9 @@ wrong indexer, or a few cheap calls made to drag the measure down, cannot
 make a secure-mode transaction fail and still pay. Raising it touches both
 modes, but costs at most what the old hardcoded gas and fee charged on
 every call (1,000 M gas for 1 GNOT): a measure inflated on purpose cannot
-make a command cost more than master did.
+make a command cost more than master did. It takes more than one call: the
+median of the last 20 must need a raise, so inflating a cheap function's
+fee means outnumbering its real calls with costly ones, each paid for.
 
 ## Alternatives considered
 
@@ -89,9 +101,9 @@ make a command cost more than master did.
 
 - A copied call costs 0.03 GNOT at today's price instead of 1 GNOT, less in
   fast mode when the function's recent calls are cheaper, and more, up to
-  1 GNOT, in both modes when they need more than 5 M gas. A gas raised from
-  the indexer says so in both notes. A price in another denom than ugnot
-  is never raised, as no 1 GNOT cap bounds it.
+  1 GNOT, in both modes when their median call needs more than 5 M gas. A
+  gas raised from the indexer says so in both notes. A price in another
+  denom than ugnot is never raised, as no 1 GNOT cap bounds it.
 - At most one `auth/gasprice` query per 30 s and one indexer read per
   package per 5 minutes while it is among the 1,024 most recently viewed;
   none for pages without a command.
@@ -101,10 +113,13 @@ make a command cost more than master did.
   rejects at CheckTx.
 - `gnokey broadcast` does not simulate, so the secure-mode commands run
   `gnokey broadcast -dry-run` (a flag every gnokey has) on the signed tx
-  first. Without an indexer, on a package's first view, or for a call that
-  needs more than its measure, a call that would run out of gas (a GovDAO
-  vote at 10 M) stops there, for free, and the reader raises `-gas-wanted`
-  and signs again; the fast-mode command fails at simulation, for free.
+  first, chained with `&&`: a failed dry run exits non-zero, so pasting the
+  block never broadcasts it. Without an indexer, on a package's first view,
+  or for a call that needs more than its measure, a call that would run out
+  of gas (a GovDAO vote at 10 M) stops there, for free, and the reader
+  raises `-gas-wanted` and signs again; the fast-mode command fails at
+  simulation, for free. Both print the gas used, and the note gives the
+  `-gas-fee` to add per 1,000 gas.
   The dry run skips the price check (`ante.go`, `!simulate`): a fee the
   price has outgrown since it was read (a rise past ×3, or past what a
   capped fee covers) passes it and is rejected at CheckTx, also for free.
