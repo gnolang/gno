@@ -1988,10 +1988,18 @@ type playgroundClientAdapter struct {
 	client ClientAdapter
 }
 
-// Eval keeps the chain's answer about the expression and hides why the node
-// could not be reached: pages answer the same errors with a generic message.
 func (a *playgroundClientAdapter) Eval(ctx context.Context, pkgPath, expr string) ([]byte, error) {
-	res, err := a.client.PublicEval(ctx, pkgPath, expr)
+	return playgroundEvalAnswer(a.client.PublicEval(ctx, pkgPath, expr))
+}
+
+func (a *playgroundClientAdapter) EvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error) {
+	return playgroundEvalAnswer(a.client.PublicEvalJSON(ctx, pkgPath, expr))
+}
+
+// playgroundEvalAnswer keeps the chain's answer about the expression and hides
+// why the node could not be reached: pages answer the same errors with a
+// generic message.
+func playgroundEvalAnswer(res []byte, err error) ([]byte, error) {
 	switch {
 	case err == nil:
 		return res, nil

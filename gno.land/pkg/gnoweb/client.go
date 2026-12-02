@@ -126,6 +126,12 @@ type ClientAdapter interface {
 	// queries within its own, smaller pool, so readers' evals cannot starve
 	// the pages, and its failures log at Debug, without the expression.
 	PublicEval(ctx context.Context, pkgPath, expr string) ([]byte, error)
+
+	// PublicEvalJSON evaluates a read-only Gno expression a reader wrote
+	// (/_/api/eval) through vm/qeval_json and returns the result as JSON.
+	// It queries within its own, smaller pool, so readers' evals cannot
+	// starve the pages, and its failures log at Debug, without the expression.
+	PublicEvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error)
 }
 
 type rpcClient struct {
@@ -178,6 +184,11 @@ func (c *rpcClient) Eval(ctx context.Context, pkgPath, expr string) ([]byte, err
 // PublicEval evaluates a reader's expr inside pkgPath through vm/qeval.
 func (c *rpcClient) PublicEval(ctx context.Context, pkgPath, expr string) ([]byte, error) {
 	return c.queryWith(ctx, "vm/qeval", c.evalData(pkgPath, expr), 0, true)
+}
+
+// PublicEvalJSON evaluates a reader's expr inside pkgPath through vm/qeval_json.
+func (c *rpcClient) PublicEvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error) {
+	return c.queryWith(ctx, "vm/qeval_json", c.evalData(pkgPath, expr), 0, true)
 }
 
 func (c *rpcClient) evalData(pkgPath, expr string) []byte {

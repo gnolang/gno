@@ -10,6 +10,8 @@ export class ActionEvalController extends BaseController {
 	private declare draft: string;
 	private declare inputEl: HTMLInputElement;
 	private declare resultEl: HTMLElement;
+	// Holds a result shown as a tree, in place of resultEl.
+	private declare treeEl: HTMLElement;
 	private declare historyListEl: HTMLElement | null;
 	private declare historySection: HTMLElement | null;
 	// The template's placeholder, shown again when a new expression arrives.
@@ -25,18 +27,25 @@ export class ActionEvalController extends BaseController {
 		this.draft = "";
 		this.inputEl = this.getTarget("input") as HTMLInputElement;
 		this.resultEl = this.getTarget("result") as HTMLElement;
+		this.treeEl = this.getTarget("tree") as HTMLElement;
 		this.historyListEl = this.getTarget("history-list") as HTMLElement | null;
 		this.historySection = this.getTarget("history") as HTMLElement | null;
 		this.placeholder = this.resultEl?.textContent ?? "";
 		this.evalSeq = 0;
 		this.evalAbort = null;
 
-		if (!this.inputEl || !this.resultEl) return;
+		if (!this.inputEl || !this.resultEl || !this.treeEl) return;
 
 		// Served hidden: the form and its result only work from here on.
 		for (const el of this.getTargets("js-only")) el.hidden = false;
 		this._setupKeyboardShortcuts();
 		this._listenForEvents();
+		// toggle does not bubble: catch it on its way down.
+		this.element.addEventListener(
+			"toggle",
+			(e: Event) => this._expand(e.target),
+			true,
+		);
 	}
 
 	private _listenForEvents(): void {
@@ -83,30 +92,60 @@ export class ActionEvalController extends BaseController {
 		const abort = new AbortController();
 		this.evalAbort = abort;
 		this._show("Evaluating...", false);
-		const { text, isError, unavailable } = await postEval(
+		const { text, html, isError, unavailable } = await postEval(
 			this.getValue("pkg-path"),
 			expression,
 			abort.signal,
+			"tree",
 		);
 		if (seq !== this.evalSeq) return;
 		this.evalAbort = null;
 		const shown = text || "(empty result)";
-		this._show(shown, isError);
+		this._show(shown, isError, html);
 		// A rate limit or an outage says nothing about the expression: keep
 		// it out of history.
-		if (!unavailable) this._addToHistory(expression, shown, isError);
+		if (!unavailable) this._addToHistory(expression, shown, isError, html);
 		this.historyIndex = this.history.length;
 	}
 
-	private _show(text: string, isError: boolean): void {
-		this.resultEl.textContent = text;
+	// _show shows html, the result as a tree, if set, else text.
+	private _show(text: string, isError: boolean, html?: string): void {
+		if (html) this.treeEl.innerHTML = html;
+		else this.resultEl.textContent = text;
 		this.resultEl.classList.toggle("u-color-danger", isError);
+		this.resultEl.hidden = !!html;
+		this.treeEl.hidden = !html;
+	}
+
+	// A stored value's row loads, on its first open, the state explorer's
+	// fragment for it, which the explorer itself loads through htmx.
+	private async _expand(target: EventTarget | null): Promise<void> {
+		if (!(target instanceof HTMLDetailsElement) || !target.open) return;
+		const href = target.getAttribute("hx-get");
+		if (!href || target.hasAttribute("data-loaded")) return;
+		const body = target.querySelector<HTMLElement>(
+			":scope > .b-state-node-body, :scope > .b-state-source-body",
+		);
+		if (!body) return;
+		if (new URL(href, window.location.href).origin !== window.location.origin)
+			return;
+		target.setAttribute("data-loaded", "");
+		body.setAttribute("aria-busy", "true");
+		try {
+			const res = await fetch(href, { headers: { "HX-Request": "true" } });
+			body.innerHTML = await res.text();
+		} catch {
+			target.removeAttribute("data-loaded");
+			body.textContent = "gnoweb could not be reached, try again shortly";
+		}
+		body.setAttribute("aria-busy", "false");
 	}
 
 	private _addToHistory(
 		expression: string,
 		result: string,
 		isError: boolean,
+		html?: string,
 	): void {
 		this.history.push(expression);
 		if (!this.historyListEl) return;
@@ -136,13 +175,20 @@ export class ActionEvalController extends BaseController {
 		});
 		exprDiv.appendChild(rerunBtn);
 
-		const resultPre = document.createElement("pre");
-		resultPre.className = `b-action-eval-history-result${isError ? " u-color-danger" : ""}`;
-		resultPre.textContent =
-			result.length > 200 ? `${result.substring(0, 200)}...` : result;
-
 		entry.appendChild(exprDiv);
-		entry.appendChild(resultPre);
+		if (html) {
+			const tree = document.createElement("div");
+			tree.className = "b-state-explorer";
+			tree.innerHTML = html;
+			for (const d of tree.querySelectorAll("details[open]")) d.open = false;
+			entry.appendChild(tree);
+		} else {
+			const resultPre = document.createElement("pre");
+			resultPre.className = `b-action-eval-history-result${isError ? " u-color-danger" : ""}`;
+			resultPre.textContent =
+				result.length > 200 ? `${result.substring(0, 200)}...` : result;
+			entry.appendChild(resultPre);
+		}
 		this.historyListEl.prepend(entry);
 	}
 
