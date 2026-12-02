@@ -24,12 +24,15 @@ import (
 // txStub is an indexer that can also answer the tx-result endpoint.
 type txStub struct {
 	stubIndexer
+	tip      int
 	res      *indexer.Result // what a call or a hash finds; nil is not found
 	err      error
 	gotAfter atomic.Int64
 	// block, when set, holds each query until it is closed.
 	block chan struct{}
 }
+
+func (s *txStub) LatestBlockHeight(context.Context) (int, error) { return s.tip, nil }
 
 func (s *txStub) CallAfter(_ context.Context, _, _, _ string, after int) (*indexer.Result, error) {
 	s.gotAfter.Store(int64(after))
@@ -93,7 +96,7 @@ func failedVote() *indexer.Result {
 	r.Messages[0].Value.Type = "MsgCall"
 	r.Messages[0].Value.PkgPath, r.Messages[0].Value.Func = "gno.land/r/demo/dao", "Vote"
 	r.GasFee.Amount, r.GasFee.Denom = 1000000, "ugnot"
-	r.Response.Error = strings.Repeat("é", 400) // 800 bytes, cut on a rune
+	r.Response.Error = "a" + strings.Repeat("é", 400) // 801 bytes, cut inside a rune
 	return r
 }
 
@@ -103,11 +106,12 @@ func TestTxResult(t *testing.T) {
 	call := `{"caller":"` + testCaller + `","path":"gno.land/r/demo/dao","func":"Vote","after":4990}`
 	hash := `{"hash":"` + testHash + `","path":"gno.land/r/demo/dao","func":"Vote"}`
 
-	t.Run("an empty body answers the node's height", func(t *testing.T) {
+	t.Run("an empty body answers the higher of the node's and the indexer's heights", func(t *testing.T) {
 		t.Parallel()
-		code, body := postTxResult(t, newTxResultHandler(t, &txStub{}).TxResult, `{}`)
-		assert.Equal(t, http.StatusOK, code)
+		_, body := postTxResult(t, newTxResultHandler(t, &txStub{tip: 4990}).TxResult, `{}`)
 		assert.EqualValues(t, 5000, body["height"])
+		_, body = postTxResult(t, newTxResultHandler(t, &txStub{tip: 5010}).TxResult, `{}`)
+		assert.EqualValues(t, 5010, body["height"])
 	})
 
 	t.Run("a call not in the indexer yet", func(t *testing.T) {
@@ -127,7 +131,7 @@ func TestTxResult(t *testing.T) {
 		assert.Equal(t, false, tx["success"])
 		assert.EqualValues(t, 5001, tx["height"])
 		assert.Equal(t, "1 GNOT", tx["fee"])
-		assert.Equal(t, strings.Repeat("é", 256)+"…", tx["error"])
+		assert.Equal(t, "a"+strings.Repeat("é", 255)+"…", tx["error"])
 	})
 
 	t.Run("a success carries no reason", func(t *testing.T) {
@@ -162,7 +166,7 @@ func TestTxResult(t *testing.T) {
 		"no path":        `{"caller":"` + testCaller + `","func":"Vote"}`,
 		"no func":        `{"hash":"` + testHash + `","path":"gno.land/r/demo/dao"}`,
 		"a negative one": `{"caller":"` + testCaller + `","path":"gno.land/r/demo/dao","func":"Vote","after":-1}`,
-		"a long path":    `{"caller":"` + testCaller + `","path":"` + strings.Repeat("a", 257) + `","func":"Vote"}`,
+		"a long body":    `{"caller":"` + testCaller + `","path":"` + strings.Repeat("a", 2000) + `","func":"Vote"}`,
 		"a short hash":   `{"hash":"abc","path":"gno.land/r/demo/dao","func":"Vote"}`,
 		"a hex hash":     `{"hash":"` + strings.Repeat("ab", 32) + `","path":"gno.land/r/demo/dao","func":"Vote"}`,
 		"not JSON":       `caller=` + testCaller,

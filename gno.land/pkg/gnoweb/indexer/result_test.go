@@ -67,6 +67,27 @@ func TestCallAfterDoesNotFeedTheBreaker(t *testing.T) {
 	}
 }
 
+// A busy caller can fill the indexer's element cap: the capped page holds the
+// band's first rows, so a match there is the answer.
+func TestCallAfterReadsACappedPage(t *testing.T) {
+	row := `{"hash":"mine","block_height":12,"messages":[{"value":{"__typename":"MsgCall","caller":"g1me","pkg_path":"gno.land/r/gov/dao","func":"Vote"}}]}`
+	capped := func(rows string) *Client {
+		c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			respond(w, `{"data":{"getTransactions":[`+rows+`]},"errors":[{"message":"max elements per query reached (10000)"}]}`)
+		})
+		return c
+	}
+	res, err := capped(row).CallAfter(context.Background(), "g1me", "gno.land/r/gov/dao", "Vote", 10)
+	if err != nil || res.Hash != "mine" {
+		t.Fatalf("CallAfter = %+v, %v, want the match in the capped page", res, err)
+	}
+	_, err = capped(`{"hash":"session","messages":[{"value":{"__typename":"UnexpectedMessage"}}]}`).
+		CallAfter(context.Background(), "g1me", "gno.land/r/gov/dao", "Vote", 10)
+	if !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err = %v, want ErrTooLarge when the capped page holds no match", err)
+	}
+}
+
 func TestCallAfterReportsNotFound(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		// tx-indexer answers null, not [], when nothing matches.

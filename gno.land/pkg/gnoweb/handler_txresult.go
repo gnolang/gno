@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/feature/state"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/indexer"
@@ -19,6 +20,7 @@ import (
 // txResultIndexer is the subset of *indexer.Client the tx-result endpoint
 // consumes.
 type txResultIndexer interface {
+	LatestBlockHeight(ctx context.Context) (int, error)
 	CallAfter(ctx context.Context, caller, pkgPath, fn string, after int) (*indexer.Result, error)
 	ResultByHash(ctx context.Context, hash string) (*indexer.Result, error)
 }
@@ -30,16 +32,18 @@ const (
 	// which a watch does anyway.
 	txResultSlots = 4
 
+	// txResultTimeout bounds a request: a watch asks again, and a reader
+	// waiting on a start height must not wait on the node's own timeout.
+	txResultTimeout = 5 * time.Second
+
 	maxTxResultBody  = 1 << 10
-	maxTxResultPath  = 256
-	maxTxResultFunc  = 128
 	maxTxResultError = 512
 )
 
 // txResultRequest is the body of POST /_/api/tx-result. Caller, Path, Func
 // and After name caller's first call to Path's Func above block After. Hash
 // names a transaction, which must call Path's Func. A body naming neither
-// asks for the node's height, which a watch starts from: the reader has not
+// asks for the chain's height, which a watch starts from: the reader has not
 // sent anything yet, so their transaction lands above it.
 type txResultRequest struct {
 	Caller string `json:"caller"`
@@ -102,15 +106,28 @@ func handlerTxResult(client ClientAdapter, idx txResultIndexer, limiter *state.I
 			return
 		}
 
-		ctx := r.Context()
+		ctx, cancel := context.WithTimeout(r.Context(), txResultTimeout)
+		defer cancel()
+		// A reader who stopped the watch or left says nothing about the node
+		// or the indexer.
+		gone := func() bool { return r.Context().Err() != nil }
+
 		if req.Caller == "" && req.Hash == "" {
+			// The higher of gnoweb's node and the indexer: the reader's wallet
+			// may broadcast through a node ahead of gnoweb's, and both are
+			// below the block their call will land in.
 			height, err := client.LatestHeight(ctx)
-			if err != nil {
-				logger.Warn("tx-result: node height unavailable", "error", err)
-				writeJSONErrorResponse(w, http.StatusBadGateway, "the node is unavailable")
-				return
+			if tip, terr := idx.LatestBlockHeight(ctx); terr == nil {
+				height, err = max(height, int64(tip)), nil
 			}
-			writeJSON(w, http.StatusOK, txResultResponse{Height: height})
+			switch {
+			case gone():
+			case err != nil:
+				logger.Warn("tx-result: chain height unavailable", "error", err)
+				writeJSONErrorResponse(w, http.StatusBadGateway, "the chain height is unavailable")
+			default:
+				writeJSON(w, http.StatusOK, txResultResponse{Height: height})
+			}
 			return
 		}
 
@@ -140,6 +157,7 @@ func handlerTxResult(client ClientAdapter, idx txResultIndexer, limiter *state.I
 		switch {
 		case errors.Is(err, indexer.ErrNotFound):
 			writeJSON(w, http.StatusOK, txResultResponse{})
+		case gone():
 		case err != nil:
 			logger.Warn("tx-result: indexer query failed", "error", err)
 			writeJSONErrorResponse(w, http.StatusBadGateway, "the indexer is unavailable")
@@ -163,7 +181,7 @@ func handlerTxResult(client ClientAdapter, idx txResultIndexer, limiter *state.I
 // the indexer is asked about it.
 func (req txResultRequest) problem() string {
 	switch {
-	case req.Path == "" || len(req.Path) > maxTxResultPath || req.Func == "" || len(req.Func) > maxTxResultFunc:
+	case req.Path == "" || req.Func == "":
 		return "path and func are required"
 	case req.Hash != "":
 		// A tm2 transaction hash is a SHA-256, printed by gnokey in base64.
@@ -189,7 +207,7 @@ func gasFee(amount int64, denom string) string {
 	return strconv.FormatFloat(float64(amount)/1e6, 'f', -1, 64) + " GNOT"
 }
 
-// truncateUTF8 cuts s to at most n bytes without splitting a rune.
+// truncateUTF8 cuts s to n bytes without splitting a rune, and marks the cut.
 func truncateUTF8(s string, n int) string {
 	if len(s) <= n {
 		return s

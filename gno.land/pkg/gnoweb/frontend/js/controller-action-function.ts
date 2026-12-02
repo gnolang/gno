@@ -12,10 +12,18 @@ import {
 } from "./controller.js";
 import type { ActionMode } from "./controller-action-header.js";
 
+// A watch asks every 5 seconds for two minutes, then every 30 seconds up
+// to ten: Full Security's steps can take a while to send.
 const TX_POLL_MS = 5000;
-const TX_WATCH_MS = 120_000;
+const TX_SLOW_POLL_MS = 30_000;
+const TX_FAST_MS = 120_000;
+const TX_WATCH_MS = 600_000;
+// A start height that does not come in this long counts as unreadable.
+const TX_START_MS = 10_000;
 // A transaction hash as gnokey prints it, after "TX HASH:".
 const TX_HASH = /^[A-Za-z0-9+/]{43}=$/;
+// The states with no result yet, which a new address can still follow.
+const TX_OPEN = ["ask", "waiting", "lost", "unreachable"];
 
 type TxWatch = { caller: string; after: number } | { hash: string };
 
@@ -29,10 +37,13 @@ export class ActionFunctionController extends BaseController {
 	declare _qevalAbort?: AbortController;
 	// The Key / Address field's value, whose g1 address a watch follows.
 	declare _address?: string;
-	// The node's height when the reader last copied the command or clicked
-	// Execute: their transaction lands above it.
+	// The chain's height when the reader last copied the command or clicked
+	// Execute, and the last result shown: their transaction lands above both.
 	declare _txStart?: Promise<number | undefined>;
-	// The last watch, which Check again runs again, and its abort.
+	declare _txShown?: number;
+	// The state shown, the last watch, which Check again runs again, and the
+	// abort of what is running.
+	declare _txState?: string;
 	declare _txWatch?: TxWatch;
 	declare _txAbort?: AbortController;
 
@@ -90,8 +101,16 @@ export class ActionFunctionController extends BaseController {
 			const address = customEvent.detail.address;
 			this._updateAllFunctionsAddress(address);
 			this._address = address.trim();
-			// The address the card asked for: follow the call sent meanwhile.
-			if (this._asking() && isAddress(this._address)) this._watchCall();
+			// A new address while the card has no result: follow its call from
+			// the same start. A hash the reader chose stays followed.
+			const watch = this._txWatch;
+			if (
+				isAddress(this._address) &&
+				TX_OPEN.includes(this._txState ?? "") &&
+				!(watch && ("hash" in watch || watch.caller === this._address))
+			) {
+				this._watchCall();
+			}
 		});
 	}
 
@@ -288,8 +307,9 @@ export class ActionFunctionController extends BaseController {
 
 	// A copy or an Execute: a new transaction, above the height read now.
 	private _onSend(): void {
-		this._txStart = postTxResult({}).then((res) => res?.height);
-		this._txWatch = undefined;
+		this._txStart = postTxResult({}, AbortSignal.timeout(TX_START_MS)).then(
+			(res) => res?.height,
+		);
 		this._watchCall();
 	}
 
@@ -297,15 +317,22 @@ export class ActionFunctionController extends BaseController {
 	// or Execute, or asks for the address that names it.
 	private async _watchCall(): Promise<void> {
 		this._txAbort?.abort();
+		this._txWatch = undefined;
 		const caller = this._address ?? "";
 		if (!isAddress(caller)) return this._showTx("ask");
-		const start = this._txStart;
+		// Stop, a hash or a newer copy while the height is read abort it.
+		const abort = new AbortController();
+		this._txAbort = abort;
+		this._fillTx("tx-watched", caller);
+		this._showTx("waiting");
 		// Read late, the height can only make the watch miss the call, never
 		// show an earlier one.
-		const after = (await start) ?? (await postTxResult({}))?.height;
-		if (start !== this._txStart) return; // a newer copy or Execute took over
-		if (after === undefined) return this._showTx("unreachable");
-		this._watch({ caller, after });
+		const height =
+			(await this._txStart) ??
+			(await postTxResult({}, AbortSignal.timeout(TX_START_MS)))?.height;
+		if (abort.signal.aborted) return;
+		if (height === undefined) return this._showTx("unreachable");
+		this._watch({ caller, after: Math.max(height, this._txShown ?? 0) });
 	}
 
 	// Asks until the transaction is in the indexer, then shows it.
@@ -325,19 +352,24 @@ export class ActionFunctionController extends BaseController {
 		// Whether any request was answered: a watch nobody answered says so,
 		// rather than that nothing was sent.
 		let answered = false;
-		for (const end = Date.now() + TX_WATCH_MS; Date.now() < end; ) {
+		const begin = Date.now();
+		while (Date.now() - begin < TX_WATCH_MS) {
 			const res = await postTxResult(query, abort.signal);
 			if (abort.signal.aborted) return;
 			if (res?.tx) return this._showTxResult(res.tx);
 			if (res?.error) return this._askAgain(res.error);
 			answered ||= res !== null;
-			await new Promise((resolve) => setTimeout(resolve, TX_POLL_MS));
+			const fast = Date.now() - begin < TX_FAST_MS;
+			await new Promise((r) =>
+				setTimeout(r, fast ? TX_POLL_MS : TX_SLOW_POLL_MS),
+			);
 			if (abort.signal.aborted) return;
 		}
 		this._showTx(answered ? "lost" : "unreachable");
 	}
 
 	private _showTxResult(tx: TxResult): void {
+		this._txShown = Math.max(tx.height, this._txShown ?? 0);
 		this._fillTx("tx-height", String(tx.height));
 		this._fillTx("tx-gas", tx.gas_used.toLocaleString("en-US"));
 		this._fillTx("tx-fee", tx.fee);
@@ -352,17 +384,13 @@ export class ActionFunctionController extends BaseController {
 		for (const el of this.getTargets(target)) el.textContent = text;
 	}
 
-	// Whether the card asks for an address or a hash.
-	private _asking(): boolean {
-		return this.getTarget("tx-input")?.closest("form")?.hidden === false;
-	}
-
 	// Shows the elements of one state, or hides the block for none, and
 	// says it to assistive tech.
 	private _showTx(state: string | null): void {
 		const block = this.getTarget("tx-result");
 		if (!block) return;
 		const hadFocus = block.contains(document.activeElement);
+		this._txState = state ?? undefined;
 		block.hidden = state === null;
 		const shown = this.getTargets("tx-state").filter((el) => {
 			el.hidden = !this.getValue("state", el)
@@ -389,12 +417,19 @@ export class ActionFunctionController extends BaseController {
 		next?.focus();
 	}
 
-	// Shows why the request was refused, on the field that made it.
+	// Shows why the server refused the watch, on the field that can fix it,
+	// and says it; the field takes the focus only if the reader is in the
+	// block, never from elsewhere on the page.
 	private _askAgain(reason: string): void {
+		const hadFocus = this.getTarget("tx-result")?.contains(
+			document.activeElement,
+		);
 		this._showTx("ask");
 		const input = this.getTarget("tx-input") as HTMLInputElement;
 		input.setCustomValidity(reason);
-		input.reportValidity();
+		if (hadFocus) input.reportValidity();
+		const status = this.getTarget("tx-status");
+		if (status) status.textContent = reason;
 	}
 
 	// DOM ACTIONS
@@ -407,14 +442,25 @@ export class ActionFunctionController extends BaseController {
 		const input = this.getTarget("tx-input") as HTMLInputElement;
 		const value = input.value.trim().replace(/^TX HASH:\s*/i, "");
 		input.setCustomValidity("");
-		if (isAddress(value)) this.dispatch("address:set", { address: value });
-		else if (TX_HASH.test(value)) this._watch({ hash: value });
-		else this._askAgain("Enter a g1 address, or the TX HASH gnokey printed.");
+		if (isAddress(value)) {
+			// The card's own choice replaces a hash it followed.
+			this._txWatch = undefined;
+			this.dispatch("address:set", { address: value });
+		} else if (TX_HASH.test(value)) {
+			this._watch({ hash: value });
+		} else {
+			input.setCustomValidity(
+				"Enter a g1 address, or the TX HASH gnokey printed.",
+			);
+			input.reportValidity();
+		}
 	}
 
-	// Runs the last watch again (DOM action).
+	// Runs the last watch again (DOM action): a hash as it was, a call for the
+	// address in Key / Address now.
 	public watchAgain(): void {
-		if (this._txWatch) this._watch(this._txWatch);
+		const watch = this._txWatch;
+		if (watch && "hash" in watch) this._watch(watch);
 		else this._watchCall();
 	}
 

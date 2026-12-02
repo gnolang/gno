@@ -2,6 +2,7 @@ package indexer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -69,16 +70,21 @@ func (c *Client) CallAfter(ctx context.Context, caller, pkgPath, fn string, afte
 	// Unrecorded, like the band walks: the size of the answer is the
 	// caller's choice, since anyone can pack a failing transaction with
 	// matching messages, and must not close the indexer to every reader.
-	if err := c.query(ctx, q, &out, false); err != nil {
+	err := c.query(ctx, q, &out, false)
+	if err != nil && !errors.Is(err, ErrTooLarge) {
 		return nil, err
 	}
 	// Re-checked: tx-indexer lets a message it could not decode through a
-	// filter on value (see recent).
+	// filter on value (see recent). A capped page holds the band's first
+	// rows, so its first match is still the answer.
 	i := slices.IndexFunc(out.Txs, func(tx Result) bool { return tx.Calls(caller, pkgPath, fn) })
-	if i < 0 {
-		return nil, fmt.Errorf("call %w", ErrNotFound)
+	switch {
+	case i >= 0:
+		return &out.Txs[i], nil
+	case err != nil:
+		return nil, err
 	}
-	return &out.Txs[i], nil
+	return nil, fmt.Errorf("call %w", ErrNotFound)
 }
 
 // ResultByHash looks up a single transaction, with its cost and outcome.

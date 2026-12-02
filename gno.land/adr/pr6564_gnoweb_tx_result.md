@@ -41,7 +41,7 @@ logs.
 
 | Body | Answer |
 |---|---|
-| `{}` | `{height}`: the node's last committed block |
+| `{}` | `{height}`: the higher of the node's last committed block and the indexer's tip |
 | `caller`, `path`, `func`, `after` | the caller's first call to that function in the 1000 blocks above `after`, or `{}` |
 | `hash`, `path`, `func` | that transaction, `{}`, or a 422 if it does not call that function |
 
@@ -52,22 +52,30 @@ argument that does not parse, that is only "internal error", and the reason
 is the first line of `response.log` instead. The rest of the log, a stack
 trace naming the node's file paths, never leaves gnoweb.
 
-### A watch starts at the node's height when the reader acts
+### A watch starts at the chain's height when the reader acts
 
-Copying the command or clicking Execute reads the node's last committed
-block. Every call committed before the click is at or below it, and the one
-the reader is about to send lands above it. The indexer's tip would not do:
-it lags the node and is cached, so a call made a moment before could sit
-above it and be shown as the answer to the next one.
+Copying the command or clicking Execute reads the chain's height: the higher
+of gnoweb's node and the indexer, and of the last result the card showed.
+Each is at or below the block the reader's next call lands in, and the
+highest leaves out the most of the calls made before. The indexer's tip
+alone would not do: it lags and is cached, so a call made a moment before
+could sit above it and be shown as the answer to the next one. gnoweb's node
+alone would not either: the reader's wallet may broadcast through a node
+ahead of it.
 
 If that read fails, it is made again when the watch starts. Read late, the
 height can only make the watch miss the call, never show an earlier one.
+Both reads give up after a few seconds, and the card shows that it is
+waiting from the click on, so a slow node never leaves the previous result
+standing for the new call.
 
-The card then asks every 5 seconds for two minutes. After that it says the
-call is not in a block yet, or, if no request was answered at all, that the
-result cannot be checked right now, so a reader is never told nothing was
-sent when nothing could be asked. Either way it offers to check again from
-the same start.
+The card asks every 5 seconds for two minutes, then every 30 seconds up to
+ten: Full Security's steps (query, edit, sign, broadcast) can take longer
+than two minutes. After that it says the call is not in a block yet, or, if
+no request was answered at all, that the result cannot be checked right now,
+so a reader is never told nothing was sent when nothing could be asked.
+Either way it offers to check again from the same start, for the address in
+Key / Address at that moment.
 
 ### The caller is the Key / Address field
 
@@ -83,7 +91,8 @@ reader copied.
 
 - The call query is narrow: one message type, caller, package, function,
   and a 1000-block band above the start, which is what bounds a tx-indexer
-  query whatever start a request names.
+  query whatever start a request names. A band past the indexer's element
+  cap still answers from its first page, which holds the earliest calls.
 - At most 4 of the endpoint's queries run at once, of the indexer client's
   16; a request finding none free gets a 503, which a watch takes as "not
   yet". A crowd watching a vote then waits a little longer, and search keeps
@@ -92,9 +101,11 @@ reader copied.
   a failing transaction with matching messages to make the answer large, and
   that must not close the indexer to every reader.
 - A rate-limit bucket of its own, at the search rate.
-- Inputs are checked before the indexer is asked: a bech32 address, a base64
-  SHA-256 hash, bounded path and function lengths. Values reach GraphQL only
-  through `gqlString`.
+- Inputs are checked before the indexer is asked: a bech32 address and a
+  base64 SHA-256 hash; the 1 KiB body bounds the rest. Values reach GraphQL
+  only through `gqlString`.
+- A request the reader dropped (Stop, a new copy, a closed tab) is not
+  logged as an outage.
 - The page writes every value with `textContent` and builds the one link
   from an encoded hash.
 
@@ -129,6 +140,10 @@ command's copy button on Stop.
   card with a Transaction block listens to; the `<gno-form exec>` goldens
   change by that attribute.
 - The omnibar's address check moved to `utils.ts`, shared with the card.
+- The omnibar takes `tx:` values starting with `//`: one base64 hash in
+  4096 does, and the card links to `tx:<hash>`.
+- The Key / Address field keeps working when site storage is blocked, and
+  analytics no longer counts the card's own field as an execution.
 - The `[hidden]` rule of `03-generic.css` does not survive the CSS build
   (purgecss drops it), so the block's states hide through their own rule, as
   the evaluator's do.

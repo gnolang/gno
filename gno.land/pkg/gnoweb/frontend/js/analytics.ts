@@ -56,7 +56,12 @@ document.addEventListener(
 	(ev) => {
 		if (!(ev.target instanceof Element)) return;
 		const article = ev.target.closest("[data-action-function-name-value]");
-		if (!article) return;
+		// A call card's transaction field follows a call, it sends none.
+		if (
+			!article ||
+			ev.target.closest('[data-action-function-target="tx-result"]')
+		)
+			return;
 		const name = article.getAttribute("data-action-function-name-value") ?? "";
 		const pkg =
 			article.getAttribute("data-action-function-pkgpath-value") ?? "";
