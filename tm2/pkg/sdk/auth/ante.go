@@ -264,8 +264,11 @@ func NewAnteHandler(ak AccountKeeper, bank BankKeeperI, sigGasConsumer Signature
 			if !opts.VerifyGenesisSignatures {
 				if IsGenesisReplay(ctx) {
 					// The signer's address commits to this key, and the VM
-					// banker tells a user account by it.
-					if acc := signerAccs[i]; acc.GetPubKey() == nil && sig.PubKey != nil && sig.PubKey.Address() == acc.GetAddress() {
+					// banker tells a user account by it. A disabled ML-DSA-65
+					// key is not stored: it could not sign later anyway, and
+					// the switch keeps the type out of state.
+					if acc := signerAccs[i]; acc.GetPubKey() == nil && sig.PubKey != nil && sig.PubKey.Address() == acc.GetAddress() &&
+						(params.MLDSA65Enabled || !ContainsMLDSA65(sig.PubKey)) {
 						acc.SetPubKey(sig.PubKey)
 						ak.SetAccount(newCtx, acc)
 					}
