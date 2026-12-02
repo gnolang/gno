@@ -32,6 +32,16 @@ func TestClassifyQueryErrorTimeout(t *testing.T) {
 	}
 }
 
+// A node without an endpoint answers UnknownRequestError, which callers that
+// can do without the query tell apart from a failing node.
+func TestClassifyQueryErrorUnknownQuery(t *testing.T) {
+	for _, qerr := range []error{std.UnknownRequestError{}, std.ErrUnknownRequest("unknown vm query endpoint qpkgmeta_json")} {
+		_, level, err := classifyQueryError(qerr)
+		require.ErrorIs(t, err, ErrClientUnknownQuery)
+		require.Equal(t, slog.LevelDebug, level)
+	}
+}
+
 // TestCheckResponseSizeRejectsOversized — defense in depth against a
 // misbehaving or compromised RPC node returning a multi-MB amino blob:
 // gnoweb caps every per-query response so the decode pipeline cannot be
