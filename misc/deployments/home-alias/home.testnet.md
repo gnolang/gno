@@ -1,6 +1,6 @@
 # Onyx, the Gno.land testnet
 
-Onyx runs mainnet's code with free test tokens. Try your packages here before you deploy them to [mainnet](https://gno.land).
+Onyx follows mainnet's releases, with free test tokens. Try your packages here before you deploy them to [mainnet](https://gno.land).
 
 > [!NOTE]
 > Testnet GNOT has no value, and package names here are not reserved for production. State carries over from one upgrade to the next.
@@ -55,17 +55,16 @@ Let your agent deploy Gno.
 
 ## <gno-icon name="rocket" /> Deploy from your terminal
 
-Add a key (`gnokey list` prints its g1 address), and fund that address at the [faucet](https://faucet.gno.land), picking Onyx. Then write a realm:
+Add a key with `gnokey add alice` (`gnokey list` prints its g1 address), and fund that address at the [faucet](https://faucet.gno.land), picking Onyx. Then write a realm:
 
 ```sh
-gnokey add alice
-mkdir -p myrealm && cd myrealm
-cat > myrealm.gno <<'EOF'
+mkdir -p myrealm
+cat > myrealm/myrealm.gno <<'EOF'
 package myrealm
 
 func Render(_ string) string { return "Hello from myrealm" }
 EOF
-gno mod init "gno.land/r/<your-g1-addr>/myrealm"
+gno mod init -C myrealm "gno.land/r/<your-g1-addr>/myrealm"
 ```
 
 Then deploy it:
@@ -73,13 +72,13 @@ Then deploy it:
 ```sh
 gnokey maketx addpkg \
   -pkgpath "gno.land/r/<your-g1-addr>/myrealm" \
-  -pkgdir . \
+  -pkgdir myrealm \
   -gas-fee 40000ugnot -gas-wanted 20000000 \
   -chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443 \
   alice
 ```
 
-A new package is enabled a few seconds after `addpkg`. If it is not, `https://gpao.onyx.testnets.gno.land/status/gno.land/r/<your-g1-addr>/myrealm` says why. Still `unknown` after a minute? [Ask on Discord](https://discord.com/invite/gnoland).
+A new package is enabled a few seconds after `addpkg`. If it is not, look up `gno.land/r/<your-g1-addr>/myrealm` on [the package status page](https://gpas.onyx.testnets.gno.land) to see why. Not known there after a minute? [Ask on Discord](https://discord.com/invite/gnoland).
 
 ---
 

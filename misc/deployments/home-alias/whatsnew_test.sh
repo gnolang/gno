@@ -81,6 +81,31 @@ load() {
   exit "$failed"
 ) || failed=1
 
+# A week without a realm call zeroes the totals and the ranking.
+(
+  load
+  printf '1\t1\n' >"$STATE_DIR/activity"
+  printf '1\tdemo/foo\t/r/demo/foo\n' >"$STATE_DIR/used"
+  scan_week() { :; }
+  out=$(source_used)
+  rc=$?
+  check "an empty week is no failure" '[ "$rc" = 0 ] && [ -z "$out" ]'
+  check "and zeroes the totals" '[ "$(cat "$STATE_DIR/activity")" = "$(printf "0\t0")" ]'
+  check "and the ranking" '[ ! -s "$STATE_DIR/used" ] && [ -z "$(render_used)" ]'
+  scan_week() { printf 'gno.land/r/gnoland/home\tg1a\ngno.land/r/gnoland/home\tg1b\ngno.land/r/other/x\tg1c\n'; }
+  out=$(source_used)
+  check "a busy week ranks by addresses, within the namespaces" '[ "$out" = "$(printf "2\tgnoland/home\t/r/gnoland/home")" ]'
+  exit "$failed"
+) || failed=1
+
+# X glues a link to the word before it; the text keeps them apart.
+(
+  load
+  out=$(printf '<a href="https://t.co/s">https://t.co/s</a> Upgrade: Complete<a href="https://t.co/a">https://t.co/a</a> mainnet (<a href="https://t.co/b">https://t.co/b</a>) \xf0\x9f\x9a\x80<a href="https://t.co/c">https://t.co/c</a>' | html_to_text)
+  check "a glued link gets a space" '[ "$out" = "https://t.co/s Upgrade: Complete https://t.co/a mainnet (https://t.co/b) 🚀 https://t.co/c" ]'
+  exit "$failed"
+) || failed=1
+
 # A newer deploy that is parked or refused does not hide an older live one.
 (
   load
@@ -220,7 +245,7 @@ load() {
 (
   mkdir -p "$work/deploy/bin"
   printf '#!/bin/sh\nexit 0\n' >"$work/deploy/bin/gnokey"
-  printf '#!/bin/sh\n[ "$1 $2" = "mod init" ] && printf "module = \\"%%s\\"\\n" "$3" >gnomod.toml\n' >"$work/deploy/bin/gno"
+  printf '#!/bin/sh\n[ "$1 $2 $3" = "mod init -C" ] && [ ! -e "$4/gnomod.toml" ] && printf "module = \\"%%s\\"\\n" "$5" >"$4/gnomod.toml"\n' >"$work/deploy/bin/gno"
   chmod +x "$work/deploy/bin/gnokey" "$work/deploy/bin/gno"
   awk '/^## .*Deploy from your terminal/ { on = 1 } on && /^```sh$/ { inside = 1; next } inside && /^```$/ { exit } inside' \
     "$here/home.testnet.md" >"$work/deploy/block.sh"
@@ -229,8 +254,9 @@ load() {
   check "the deploy block runs, with gnokey and gno stubbed" '[ "$rc" = 0 ]'
   check "and writes a realm" 'grep -q "^package myrealm$" "$work/deploy/myrealm/myrealm.gno"'
   check "with its module path" 'grep -q "gno.land/r/<your-g1-addr>/myrealm" "$work/deploy/myrealm/gnomod.toml"'
-  (cd "$work/deploy" && PATH="$work/deploy/bin:$PATH" bash -e block.sh >/dev/null 2>&1)
-  check "a second run still writes into myrealm/" '[ ! -e "$work/deploy/myrealm.gno" ] && [ ! -e "$work/deploy/gnomod.toml" ]'
+  # Pasted twice in one terminal, it stays where it was.
+  (cd "$work/deploy" && PATH="$work/deploy/bin:$PATH" bash -e -c '. ./block.sh; . ./block.sh' >/dev/null 2>&1)
+  check "a second paste still writes into myrealm/" '[ ! -e "$work/deploy/myrealm/myrealm" ] && [ ! -e "$work/deploy/myrealm.gno" ]'
   exit "$failed"
 ) || failed=1
 

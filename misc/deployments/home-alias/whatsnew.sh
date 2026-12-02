@@ -41,6 +41,7 @@ USED_MAX_AGE=$((ACTIVITY_WINDOW / 60))
 RATE_PROBE=20000
 BAND_WIDTH=25000
 MIN_BAND_WIDTH=250
+PULLS='https://github.com/gnolang/gno/pulls?q=is%3Apr+is%3Amerged'
 MONTHS='Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'
 YMD='def ymd: .m as $m | "\(.y)\(($months | split(" ") | index($m)) + 101 | tostring | .[1:])\(.d | if length < 2 then "0" + . else . end)";'
 # Only these namespaces can reach the page: others are permissionless, and
@@ -69,6 +70,7 @@ first_rows() {
 html_to_text() {
   jq -Rrs '
     gsub("<a [^>]*>pic\\.(twitter|x)\\.com/[^<]*</a>"; "")
+    | gsub("(?<=[^\\s>(])<a [^>]*>(?=https?://)"; " ")
     | gsub("<br ?/?>"; " ")
     | gsub("<[^>]*>"; "")
     | gsub("&#(?<n>[0-9]+);"; ([.n | tonumber] | implode))
@@ -243,9 +245,11 @@ source_used() {
   [ -z "$USED_NAMESPACES" ] || realms="^gno.land/r/(${USED_NAMESPACES// /|})/"
   calls=$(scan_week "MsgCall: { pkg_path: { like: \"$realms\" } }" '... on MsgCall { caller pkg_path }' \
     'select(.__typename == "MsgCall" and .pkg_path != null) | [.pkg_path, .caller] | @tsv' |
-    grep -E "$realms" | grep -E $'^gno\\.land/r/[a-z0-9_./-]+\t' | grep -vF .. | sort -u)
+    awk -F'\t' -v re="$realms" 'NF == 2 && $1 ~ re && $1 ~ "^gno[.]land/r/[a-z0-9_./-]+$" && !index($0, "..")' | sort -u)
   printf '%s\t%s\n' "$(cut -f2 <<<"$calls" | sort -u | grep -c .)" "$(cut -f1 <<<"$calls" | sort -u | grep -c .)" \
     >"$STATE_DIR/activity"
+  # A week without a call has no ranking, rather than keep last week's.
+  [ -n "$calls" ] || { : >"$STATE_DIR/used"; return 0; }
   cut -f1 <<<"$calls" | sort | uniq -c | sort -rn | first_rows "$LIST_SIZE" |
     awk -v OFS='\t' '{ print $1, $2 }' | short_paths
 }
@@ -276,7 +280,7 @@ source_deployed() {
   local rows height name path epoch
   rows=$(scan_week 'MsgAddPackage: { package: { path: { like: "." } } }' '... on MsgAddPackage { package { path } }' \
     'select(.__typename == "MsgAddPackage") | [$height, .package.path] | @tsv' |
-    awk -F'\t' -v skip="$DEPLOYED_SKIP" '/^[0-9]+\tgno\.land\/[rp]\/[a-z0-9_.\/-]+$/ && !index($0, "..") && (skip == "" || $2 !~ skip)' |
+    awk -F'\t' -v skip="$DEPLOYED_SKIP" '$0 ~ "^[0-9]+\tgno[.]land/[rp]/[a-z0-9_./-]+$" && !index($0, "..") && (skip == "" || $2 !~ skip)' |
     sort -rn)
   { grep -c . <<<"$rows" || true; } >"$STATE_DIR/deployed-count"
   live_rows "$(awk -F'\t' '{ split($2, p, "/"); if (n[p[3] "/" p[4]]++ < 4) print }' <<<"$rows")" | short_paths | while IFS=$'\t' read -r height name path; do
@@ -325,7 +329,7 @@ older_than() {
 }
 
 # refresh <source> <ttl> runs a source at most every ttl minutes, even when it
-# fails. A failure leaves the previous output in place.
+# fails. A failure or an empty output leaves the previous output in place.
 refresh() {
   local fragment="$STATE_DIR/$1" stamp="$STATE_DIR/$1.tried" tmp
   if [ "$FORCE" = 0 ] && [ -f "$stamp" ] && ! older_than "$stamp" "$2"; then
@@ -333,13 +337,15 @@ refresh() {
   fi
   touch "$stamp"
   tmp=$(mktemp "$fragment.XXXXXX")
-  if "$BASH" "$0" --source "$1" >"$tmp" 2>"$tmp.err" && [ -s "$tmp" ]; then
+  if ! "$BASH" "$0" --source "$1" >"$tmp" 2>"$tmp.err"; then
+    echo "whatsnew: $1 failed, keeping its previous content: $(tail -n 1 "$tmp.err")" >&2
+  elif [ -s "$tmp" ]; then
     mv "$tmp" "$fragment"
   else
-    rm -f "$tmp"
-    echo "whatsnew: $1 failed, keeping its previous content: $(tail -n 1 "$tmp.err")" >&2
+    # A quiet week, or a full disk that busybox awk does not report.
+    echo "whatsnew: $1 printed nothing, its content stays as it is" >&2
   fi
-  rm -f "$tmp.err"
+  rm -f "$tmp" "$tmp.err"
 }
 
 short_date() {
@@ -416,11 +422,11 @@ with_button() {
 # the text above. Without an indexer, the merged pull requests keep them at three,
 # two of them so that the column stays as long as the lists beside it.
 render_trending() {
-  local used imported releases shipped pulls='https://github.com/gnolang/gno/pulls?q=is%3Apr+is%3Amerged'
+  local used imported releases shipped
   used=$(render_used)
   imported=$(with_button "$(render_imported)" /p/ 'Explore packages')
   releases=$(with_button "$(render_releases)" https://github.com/gnolang/gno/releases 'All releases')
-  shipped=$(with_button "$(render_shipped 2)" "$pulls" 'All merged PRs')
+  shipped=$(with_button "$(render_shipped 2)" "$PULLS" 'All merged PRs')
   [ -n "$imported$releases" ] || return 0
   printf '<gno-frame>\n\n'
   if [ -n "$used" ]; then
@@ -433,8 +439,8 @@ render_trending() {
 
 render_deployed() {
   local deployed="$STATE_DIR/deployed" date name path
-  # A week with nothing new live keeps the old list: it ages out as the
-  # ranking does, rather than sit under "0 deployments this week".
+  # A week with nothing new live keeps the old list: it ages out after a week,
+  # rather than sit for good under "0 packages submitted this week".
   is_recent deployed || return 0
   printf '<gno-icon name="box" /> **Recently deployed**\n\n'
   while IFS=$'\t' read -r date name path; do
@@ -442,23 +448,24 @@ render_deployed() {
   done <"$deployed"
 }
 
+# A list's heading names it, or links to all of it where no button does.
 render_used() {
   is_recent used || return 0
-  printf '<gno-icon name="flame" /> **[Top realms](/r/)** · weekly users\n\n'
+  printf '<gno-icon name="flame" /> **%s** · weekly users\n\n' "${1:-Top realms}"
   awk -F'\t' '{ printf "%d. [%s](%s) · %d\n", NR, $2, $3, $1 }' "$STATE_DIR/used"
 }
 
 render_imported() {
   local imported="$STATE_DIR/imported"
   [ -s "$imported" ] || return 0
-  printf '<gno-icon name="cube" /> **[Top packages](/p/)** · imports\n\n'
+  printf '<gno-icon name="cube" /> **Top packages** · imports\n\n'
   awk -F'\t' '{ printf "%d. [%s](%s) · %d\n", NR, $2, $3, $1 }' "$imported"
 }
 
 render_releases() {
   local date url text
   [ -s "$STATE_DIR/release" ] || return 0
-  printf '<gno-icon name="rocket" /> **[Gno.land releases](https://github.com/gnolang/gno/releases)**\n\n'
+  printf '<gno-icon name="rocket" /> **Gno.land releases**\n\n'
   awk -F'\t' 'NF == 3' "$STATE_DIR/release" | while IFS=$'\t' read -r date url text; do
     printf -- '- [%s](%s) · %s\n' "$text" "$url" "$(short_date "$date")"
   done
@@ -467,7 +474,7 @@ render_releases() {
 render_shipped() {
   local shipped="$STATE_DIR/shipped"
   [ -s "$shipped" ] || return 0
-  printf '<gno-icon name="branch" /> **[Just merged on GitHub](https://github.com/gnolang/gno/pulls?q=is%%3Apr+is%%3Amerged)**\n\n'
+  printf '<gno-icon name="branch" /> **%s**\n\n' "${2:-Just merged on GitHub}"
   first_rows "${1:-$SHIPPED_SIZE}" <"$shipped" |
     awk -F'\t' '{ printf "- [%s](https://github.com/gnolang/gno/pull/%s)\n", $2, $1 }'
 }
@@ -479,8 +486,8 @@ render_stat() {
 render_builders() {
   local tag users realms packages recent ranking shipped
   recent=$(render_deployed)
-  ranking=$(render_used)
-  shipped=$(render_shipped)
+  ranking=$(render_used '[Top realms](/r/)')
+  shipped=$(render_shipped "$SHIPPED_SIZE" "[Just merged on GitHub]($PULLS)")
   [ -n "$recent$ranking$shipped" ] || return 0
 
   printf '## <gno-icon name="signal" /> Live on %s\n\n' "$NETWORK"
@@ -490,7 +497,7 @@ render_builders() {
   if is_recent activity && is_recent deployed-count; then
     IFS=$'\t' read -r users realms <"$STATE_DIR/activity"
     packages=$(cat "$STATE_DIR/deployed-count")
-    render_columns "$(render_stat "$packages" deployments)" "$(render_stat "$users" 'active users')" "$(render_stat "$realms" 'realms used')"
+    render_columns "$(render_stat "$packages" 'packages submitted')" "$(render_stat "$users" 'active users')" "$(render_stat "$realms" 'realms used')"
   fi
   render_columns "$recent" "$ranking" "$shipped"
   printf -- '---\n\n'

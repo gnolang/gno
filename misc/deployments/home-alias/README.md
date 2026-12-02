@@ -81,14 +81,16 @@ once, in order, the two pairs apart; a failed
 `bash whatsnew_test.sh` checks the script offline, with the indexer, the RPC
 and curl stubbed; run it after a change.
 
-The block only shows if gnoweb re-reads a static page when it changes (#6327).
+The block only shows if gnoweb re-reads a static page when it changes ([#6327](https://github.com/gnolang/gno/pull/6327)).
 Without that, `ON_CHANGE` can restart gnoweb on a single host. Do not do that
 with several hosts: every host would drop requests for the same post.
 
 With several hosts, run the script on each, keep `STATE_DIR` out of any folder
 replaced on deployment, and enable the timer so that it starts once the page is
 in place. With
-`gnoalias.sh`, run it on `home-override.md` instead, with `ON_CHANGE` empty.
+`gnoalias.sh`, run it on `home-override.md` instead, with `ON_CHANGE` empty:
+`gnoalias.sh` then restarts every gnoweb container on each change of the block,
+with the same dropped requests, until [#6327](https://github.com/gnolang/gno/pull/6327) lets gnoweb re-read the page.
 
 ```ini
 # whatsnew.service
