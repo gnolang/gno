@@ -2,6 +2,7 @@ package mldsa65_test
 
 import (
 	"bytes"
+	"encoding/hex"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -39,40 +40,25 @@ func TestSignAndVerify(t *testing.T) {
 	assert.False(t, mldsa65.GenPrivKey().PubKey().VerifyBytes(msg, sig))
 }
 
-func TestWrongMessageFails(t *testing.T) {
+// TestGolden pins the key derivation, the public key encoding and the
+// deterministic signature as circl v1.6.1 produces them. Every node must agree
+// on them byte for byte, so a dependency bump that changes any of them fails
+// here, not on a live chain. FIPS 204 conformance itself is circl's own test
+// suite, not this one.
+func TestGolden(t *testing.T) {
 	t.Parallel()
 
-	privKey := mldsa65.GenPrivKey()
-	sig, err := privKey.Sign([]byte("pay alice 10"))
-	require.NoError(t, err)
-
-	pubKey := privKey.PubKey()
-	assert.True(t, pubKey.VerifyBytes([]byte("pay alice 10"), sig))
-	assert.False(t, pubKey.VerifyBytes([]byte("pay alice 11"), sig))
-	assert.False(t, pubKey.VerifyBytes(nil, sig))
-}
-
-func TestGenPrivKeyFromSecretIsDeterministic(t *testing.T) {
-	t.Parallel()
-
-	a := mldsa65.GenPrivKeyFromSecret([]byte("secret_golden"))
-	b := mldsa65.GenPrivKeyFromSecret([]byte("secret_golden"))
-	c := mldsa65.GenPrivKeyFromSecret([]byte("secret_other"))
-
-	assert.True(t, a.Equals(b))
-	assert.False(t, a.Equals(c))
-	assert.True(t, a.PubKey().Equals(b.PubKey()))
-	assert.False(t, a.PubKey().Equals(c.PubKey()))
-	assert.Equal(t, a.PubKey().Address(), b.PubKey().Address())
-
-	// Signing is deterministic too.
+	priv := mldsa65.GenPrivKeyFromSecret([]byte("secret_golden"))
+	pub := priv.PubKey().(mldsa65.PubKeyMLDSA65)
 	msg := []byte("msg_golden")
-	sigA, err := a.Sign(msg)
+	sig, err := priv.Sign(msg)
 	require.NoError(t, err)
-	sigB, err := b.Sign(msg)
-	require.NoError(t, err)
-	assert.Equal(t, sigA, sigB)
-	assert.True(t, b.PubKey().VerifyBytes(msg, sigA))
+
+	assert.Equal(t, "9ad5be6209c67cc0b0138d35ff76e0e4ee43348f9a3e353d495505f39d9a6149", hex.EncodeToString(crypto.Sha256(pub[:])))
+	assert.Equal(t, "e0de59a7d686c399cd7ba8a16b295eb96368ef6f03ca232bf09520848f7116e6", hex.EncodeToString(crypto.Sha256(sig)))
+	assert.Equal(t, "g1nt2mucsfce7vpvqn356l7ahqunhyxdy004g8xc", pub.Address().String())
+	assert.True(t, pub.VerifyBytes(msg, sig))
+	assert.False(t, pub.VerifyBytes([]byte("msg_other"), sig))
 }
 
 func TestAddressIsTruncatedSHA256(t *testing.T) {

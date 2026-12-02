@@ -22,12 +22,7 @@ const (
 	DefaultSigVerifyCostED25519   int64 = 590
 	DefaultSigVerifyCostSecp256k1 int64 = 1000
 	// DefaultSigVerifyCostMLDSA65 scales the ed25519 cost by measured
-	// VerifyBytes time (mldsa65.BenchmarkVerifyBytes, i5-12600H, go1.25):
-	// ed25519 33 us, secp256k1 113 us, ML-DSA-65 76 us, so 590 * 76/33 ~ 1360,
-	// rounded up. Scaling from secp256k1 instead gives ~670; the higher figure
-	// is kept so the new key is never cheaper per microsecond than ed25519.
-	// The 5261 bytes of signature and public key are charged separately
-	// through TxSizeCostPerByte.
+	// VerifyBytes time; see tm2/adr/pr6537_mldsa65_gas_cost.md.
 	DefaultSigVerifyCostMLDSA65 int64 = 1400
 
 	DefaultGasPricesChangeCompressor int64 = 10
@@ -54,7 +49,7 @@ type Params struct {
 	FeeCollector              crypto.Address   `json:"fee_collector" yaml:"fee_collector"`
 	// Last on purpose: amino numbers fields by position, so appending keeps
 	// the field numbers of params already stored on a chain.
-	SigVerifyCostMLDSA65      int64            `json:"sig_verify_cost_mldsa65" yaml:"sig_verify_cost_mldsa65"`
+	SigVerifyCostMLDSA65 int64 `json:"sig_verify_cost_mldsa65" yaml:"sig_verify_cost_mldsa65"`
 }
 
 // NewParams creates a new Params object
@@ -234,13 +229,9 @@ func (ak AccountKeeper) GetParams(ctx sdk.Context) Params {
 	return params.withDefaults()
 }
 
-// withDefaults fills the fields added after chains were already running, so
-// that a genesis file or a stored params struct written before them still
-// validates. Today that is only SigVerifyCostMLDSA65: without this, a zero
-// would fail Validate at InitGenesis and on every later auth param write, and
-// would let an ML-DSA-65 signature be verified for free. No block before this
-// field existed can hold an ML-DSA-65 key, so the default changes no replayed
-// result.
+// withDefaults fills fields added after chains were already running, so a
+// genesis or stored params written before them still validate and do not
+// make ML-DSA-65 verification free.
 func (p Params) withDefaults() Params {
 	if p.SigVerifyCostMLDSA65 == 0 {
 		p.SigVerifyCostMLDSA65 = DefaultSigVerifyCostMLDSA65

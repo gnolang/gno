@@ -41,9 +41,7 @@ func (privKey PrivKeyMLDSA65) Bytes() []byte {
 }
 
 // Sign produces a deterministic ML-DSA-65 signature on msg, with an empty
-// context string. Deterministic signing matches ed25519 and keeps signatures
-// reproducible; the hedged variant can be adopted later without any change on
-// the verifying side.
+// context string. Verification accepts hedged signatures too.
 func (privKey PrivKeyMLDSA65) Sign(msg []byte) ([]byte, error) {
 	_, sk := privKey.expand()
 	sig := make([]byte, SignatureSize)
