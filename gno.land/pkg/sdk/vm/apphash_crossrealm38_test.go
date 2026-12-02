@@ -252,8 +252,9 @@ import (
 // authm.DefaultParams() (common_test.go), which gains the appended
 // sig_verify_cost_mldsa65 field, so the "auth:p" bytes in the Merkle root
 // change. No realm or ownership logic moved; master 67e7dbf08 still
-// produces the previous value.
-const expectedCrossrealm38Hash = "4c1210edf3a5b7e2f4a248cbce6253af1e7f36d266a0f3866b1cd485a48fd367"
+// produces the previous value. The activation switch mldsa65_enabled, false
+// by default, also lives in "auth:p" and moved it once more.
+const expectedCrossrealm38Hash = "a88a494b4297f1b5bf45faf56b31ae0933109836c37bacd51f94725abdcb517b"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()

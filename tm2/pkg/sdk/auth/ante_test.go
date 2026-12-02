@@ -727,6 +727,15 @@ func TestAnteHandlerMLDSA65(t *testing.T) {
 
 	tx := tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{0}, fee)
 	require.Len(t, tx.Signatures[0].Signature, mldsa65.SignatureSize)
+
+	// Disabled by default: refused before any verification gas, and the key
+	// is not stored on the account.
+	checkInvalidTx(t, anteHandler, ctx, tx, false, std.InvalidPubKeyError{})
+	assert.Zero(t, charged)
+	assert.Nil(t, env.acck.GetAccount(ctx, addr).GetPubKey())
+	chargedFor = nil
+
+	ctx = withMLDSA65Enabled(ctx, true)
 	checkValidTx(t, anteHandler, ctx, tx, false)
 
 	require.Len(t, chargedFor, 1)
@@ -738,6 +747,23 @@ func TestAnteHandlerMLDSA65(t *testing.T) {
 	tx = tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{1}, fee)
 	tx.Signatures[0].Signature[100] ^= 0x01
 	checkInvalidTx(t, anteHandler, ctx, tx, false, std.UnauthorizedError{})
+
+	// Governance turns it back off: the key now stored on the account is
+	// refused too, whether the signature restates it or relies on the stored
+	// copy (simulate, where the key may be omitted).
+	ctx = withMLDSA65Enabled(ctx, false)
+	tx = tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{1}, fee)
+	checkInvalidTx(t, anteHandler, ctx, tx, false, std.InvalidPubKeyError{})
+	tx.Signatures[0].PubKey = nil
+	checkInvalidTx(t, anteHandler, ctx, tx, true, std.InvalidPubKeyError{})
+}
+
+// withMLDSA65Enabled returns ctx with the ante handler's params snapshot
+// carrying the given ML-DSA-65 switch.
+func withMLDSA65Enabled(ctx sdk.Context, on bool) sdk.Context {
+	p := ctx.Value(AuthParamsContextKey{}).(Params)
+	p.MLDSA65Enabled = on
+	return ctx.WithValue(AuthParamsContextKey{}, p)
 }
 
 // A 2-of-2 of an ed25519 and an ML-DSA-65 key, the additive form
@@ -773,12 +799,31 @@ func TestAnteHandlerHybridMLDSA65Multisig(t *testing.T) {
 		return tx
 	}
 
+	// Disabled by default: the key is refused as a whole, including when only
+	// the ed25519 leaf signed and the ML-DSA-65 leaf is never verified, and no
+	// verification gas is charged.
+	for _, tx := range []std.Tx{signed(0, 0, 1), signed(0, 0)} {
+		checkInvalidTx(t, anteHandler, ctx, tx, false, std.InvalidPubKeyError{})
+		meter := store.NewInfiniteGasMeter()
+		res := DefaultSigVerificationGasConsumer(meter, tx.Signatures[0].Signature, key, DefaultParams())
+		require.False(t, res.IsOK())
+		assert.Zero(t, meter.GasConsumed())
+	}
+	// Nested one level down, the same.
+	outer := multisig.NewPubKeyMultisigThreshold(1, []crypto.PubKey{ed25519.GenPrivKey().PubKey(), key})
+	assert.True(t, ContainsMLDSA65(outer))
+	assert.False(t, ContainsMLDSA65(multisig.NewPubKeyMultisigThreshold(1, []crypto.PubKey{pubs[0]})))
+
+	ctx = withMLDSA65Enabled(ctx, true)
+	enabled := DefaultParams()
+	enabled.MLDSA65Enabled = true
+
 	checkInvalidTx(t, anteHandler, ctx, signed(0, 0), false, std.UnauthorizedError{})
 	checkInvalidTx(t, anteHandler, ctx, signed(0, 1), false, std.UnauthorizedError{})
 
 	tx := signed(0, 0, 1)
 	meter := store.NewInfiniteGasMeter()
-	res := DefaultSigVerificationGasConsumer(meter, tx.Signatures[0].Signature, key, DefaultParams())
+	res := DefaultSigVerificationGasConsumer(meter, tx.Signatures[0].Signature, key, enabled)
 	require.True(t, res.IsOK())
 	assert.Equal(t, DefaultSigVerifyCostED25519+DefaultSigVerifyCostMLDSA65, meter.GasConsumed())
 	checkValidTx(t, anteHandler, ctx, tx, false)
@@ -788,6 +833,8 @@ func TestConsumeSignatureVerificationGas(t *testing.T) {
 	t.Parallel()
 
 	params := DefaultParams()
+	mldsaOn := params
+	mldsaOn.MLDSA65Enabled = true
 	msg := []byte{1, 2, 3, 4}
 
 	pkSet1, sigSet1 := generatePubKeysAndSignatures(5, msg, false)
@@ -817,7 +864,8 @@ func TestConsumeSignatureVerificationGas(t *testing.T) {
 	}{
 		{"PubKeyEd25519", args{store.NewInfiniteGasMeter(), nil, ed25519.GenPrivKey().PubKey(), params}, DefaultSigVerifyCostED25519, false},
 		{"PubKeySecp256k1", args{store.NewInfiniteGasMeter(), nil, secp256k1.GenPrivKey().PubKey(), params}, DefaultSigVerifyCostSecp256k1, false},
-		{"PubKeyMLDSA65", args{store.NewInfiniteGasMeter(), nil, mldsa65.GenPrivKey().PubKey(), params}, DefaultSigVerifyCostMLDSA65, false},
+		{"PubKeyMLDSA65", args{store.NewInfiniteGasMeter(), nil, mldsa65.GenPrivKey().PubKey(), mldsaOn}, DefaultSigVerifyCostMLDSA65, false},
+		{"PubKeyMLDSA65 disabled", args{store.NewInfiniteGasMeter(), nil, mldsa65.GenPrivKey().PubKey(), params}, 0, true},
 		{"Multisig", args{store.NewInfiniteGasMeter(), amino.MustMarshal(multisignature1), multisigKey1, params}, expectedCost1, false},
 		{"Multisig signed past its threshold", args{store.NewInfiniteGasMeter(), amino.MustMarshal(multisignatureAll), multisigKey1, params}, 0, true},
 		{"unknown key", args{store.NewInfiniteGasMeter(), nil, nil, params}, 0, true},
