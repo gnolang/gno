@@ -396,7 +396,7 @@ Repositories and branches:
 | # | Component | Status | Where | Changes needed |
 |---|---|---|---|---|
 | C1 | secp256k1 validator consensus keys: params accept both key types; `gnoland secrets init -validator-key-type`; new keys default to secp256k1 | ✅ | gno: [`tm2/pkg/bft/types/params.go`](../../tm2/pkg/bft/types/params.go), [`tm2/pkg/bft/privval/signer/local/key.go`](../../tm2/pkg/bft/privval/signer/local/key.go), [`gno.land/cmd/gnoland/secrets_init.go`](../../gno.land/cmd/gnoland/secrets_init.go); ADR [`pr6375_secp256k1_validator_keys`](../../tm2/adr/pr6375_secp256k1_validator_keys.md); test `TestReactorBasicSecp256k1` | Upstream PR. It reverses [`pr5949_remove_secp256k1_validators`](../../tm2/adr/pr5949_remove_secp256k1_validators.md), so the PR must answer that ADR's reasons. Signatures are 64-byte `r‖s` over `sha256(signBytes)`, low-S. |
-| C2 | **Validator keys at launch**: secp256k1 consensus keys from genesis (C1's default for new keys) | ✅ by the launch path (§13) | gno: C1 | No live migration: the bridge launches on a fresh chain, not by upgrading gnoland-1 in place (§13 milestone 7). *Separate note, not this bridge's launch path:* should the existing chain ever need secp256k1 validators for other reasons, the plan was to set `Validator.PubKeyTypeURLs` to allow both types, have each validator rotate its consensus key (valset change through GovDAO), then optionally restrict to secp256k1, coordinating with operators; while the set is mixed, `GnoLightClient` refuses ed25519 signers (it is secp256k1-only). |
+| C2 | **Validator keys at launch**: secp256k1 consensus keys from genesis (C1's default for new keys) | ✅ by the launch path (§13) | gno: C1 | No live migration: the bridge launches on a fresh chain, not by upgrading gnoland-1 in place (§13 milestone 7). *gnoland-1, not this bridge's launch path:* the intent is to move the existing chain's validators to secp256k1 too, so that this bridge can connect it, in preference to a ZK client of its ed25519 commits (§11). That migration is a separate change, and connecting gnoland-1 also needs an answer for gnolang/gno#6387 and #6388, which today only a fresh chain carries (§13 milestone 7). The plan is to set `Validator.PubKeyTypeURLs` to allow both types, have each validator rotate its consensus key (valset change through GovDAO), then optionally restrict to secp256k1, coordinating with operators; while the set is mixed, `GnoLightClient` refuses ed25519 signers (it is secp256k1-only). |
 | C3 | Colons in realm param names (IBC keys contain `:`) | ✅ | gno: [`gnovm/stdlibs/chain/params/params.go`](../../gnovm/stdlibs/chain/params/params.go), [`gno.land/pkg/sdk/vm/params_deposit.go`](../../gno.land/pkg/sdk/vm/params_deposit.go); ADR [`pr6358_param_key_colons`](../../gnovm/adr/pr6358_param_key_colons.md); upstream as [gnolang/gno#6358](https://github.com/gnolang/gno/pull/6358) | Needs a maintainer review. |
 | C4 | `vm/qrender` ignores the requested height | ❌ (nice to have) | — | Relayers and monitors cannot read render history at a height. Not blocking: proofs use `.store` queries. |
 | C5 | Lossless `block_results` (non-UTF-8 event bytes become U+FFFD in JSON) | n/a | — | Not needed for IBC: we prove state (ICS23), not results leaves. Relevant only if results-leaf proofs are ever used (the Hyperlane design depends on them). |
@@ -2889,7 +2889,7 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
 |---|---|
 | **Hyperlane design as in gnolang/bridges** (private Mailbox, HypERC20, results-leaf proofs, 2-of-3 signers back) | Trusted way back until a ZK verifier exists; no refunds (messages never expire); its stock relayers cannot serve the private ISM; no interoperability gained. Its controls are adopted here instead. |
 | **Keep ed25519 validators, verify ed25519 in Solidity** | About 221k gas per signature (update 1.4M → 16M gas as the set grows); a forgery-critical custom ed25519 implementation. |
-| **ZK light client of gno.land on Ethereum** (like sp1-ics07-tendermint, ~230k gas) | A new SP1 program for tm2's amino; prover infrastructure; a later cost cut, not the launch. |
+| **ZK light client of gno.land on Ethereum** (like sp1-ics07-tendermint, ~230k gas) | It would let validators keep ed25519 keys, and its gas is flat where `GnoLightClient`'s grows with the signers (§10), so gas is not the objection. The objection is off-chain: every client update, and in eureka's client every packet proof, needs a proof from a prover, bought per request at a floating price or produced on GPU hardware the operators run, so relaying is no longer open to anyone with an RPC endpoint and stops when the prover does; tm2 signs amino votes, so the program is a new one to write and audit, not eureka's `tendermint-rs` one; the client's verification keys are fixed at deployment, so each program or SP1 version change (soundness fixes included) is a governed client replacement; and the client's safety then also rests on the zkVM. `GnoLightClient` depends on `sha256` and `ecrecover` only. A later cost cut should the validator set grow, not the launch, and not the plan for gnoland-1 (C2). |
 | **ZK sync-committee verifier on gno.land** (SP1 Helios → Groth16 on bn254) | Needs a prover, a verifying key per fork and the zkVM's trust; the native BLS client is simpler and already works. |
 | **Trusted signers for Ethereum → gno.land** | Removes trust minimisation; only acceptable as a delayed fallback. |
 | **Governance through eureka `ICS27GMP`** | Arbitrary calls from a derived account, with no delays, kinds or guardians. |
@@ -2986,9 +2986,9 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
    `NewEthDisableRecoveryRequest` naming the route's current router client; relay it (status 1: recorded; status 5
    `client` or `disabled` is a refusal); execute it after 7 days, once no flag or hold stands and no recovery is
    open; confirm `recoveryDisabled()` and `EmergencyRecoveryDisabled`. From then on R2, R10 and R15 are permanent
-   (§8.5). A note on migrating
-   gnoland-1's validators, should that chain ever need secp256k1 keys for other reasons, sits under C2; it is not
-   this bridge's launch path.
+   (§8.5). Connecting gnoland-1 is
+   intended later, by moving its validators to secp256k1 (the plan sits under C2); it is not this bridge's launch
+   path.
 
 ### Open questions
 
@@ -3626,6 +3626,11 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
   No code change: exempting the repair kinds would also stop governance withdrawing a mistaken one and would make a
   forged one uncancellable. The limit is stated instead, in §5.4, §7.12, the > 1/3 row of §8.2, R10 and the kind 14
   criteria of §13, and in the two repositories' documents.
+- 2026-12-02, why secp256k1 validators and not a ZK client for the existing chain (review question on the tm2
+  ADR): §11's ZK row now gives the reasons (a prover on every relay, its running cost, a tm2-specific program,
+  fixed verification keys, the zkVM's trust) and says gas is not one of them; C2 and §13 say that gnoland-1 is
+  meant to move to secp256k1 so the bridge can connect it, as a separate change that also needs an answer for
+  #6387 and #6388. The fresh chain stays the launch path.
 
 ## 15. References
 

@@ -35,8 +35,14 @@ the key.
 - **secp256k1 only.** Simpler invariant, but breaks every existing chain and
   test whose genesis carries ed25519 validators.
 - **Keep ed25519 and verify on Ethereum with a ZK proof** (as the SP1
-  Tendermint client of solidity-ibc-eureka does). Works for existing chains,
-  but needs a prover service and much more machinery.
+  Tendermint client of solidity-ibc-eureka does). Works for existing chains
+  without a key migration, and its gas does not grow with the validator set.
+  But every client update needs a proof from a prover (bought per request, or
+  produced on hardware the operators run), so relaying depends on it; tm2's
+  amino votes need their own program, written and audited; a program or SP1
+  version change replaces the client; and the client then also trusts the
+  zkVM. secp256k1 needs `sha256` and `ecrecover` only. See §11 of
+  `gno.land/adr/pr6375_ibc_ethereum.md`.
 
 ## Consequences
 
@@ -51,7 +57,10 @@ the key.
   (gnoland-1 and the testnets) allows ed25519 validator keys only, and
   `valopers.Register` refuses another type, so a new validator of one of those
   networks passes `-validator-key-type ed25519`; their `VALIDATOR.md` files
-  say so.
+  say so. The intent is to move those networks, gnoland-1 included, to
+  secp256k1 validators so that the Ethereum light client can follow them;
+  that needs a governed way to widen `PubKeyTypeURLs` on a live chain and a
+  consensus-key rotation, and is a separate change.
 - The `valopers` realm accepts secp256k1 signing keys on chains using the
   default list; `valopers.txtar` checks that an ed25519-only chain refuses
   them end to end.
