@@ -268,6 +268,8 @@ func TestMLDSA65EnabledParam(t *testing.T) {
 	require.NoError(t, DefaultParams().Validate())
 
 	t.Run("genesis written before the field existed", func(t *testing.T) {
+		t.Parallel()
+
 		// The params JSON a previous binary exported, with no mldsa65_enabled.
 		bz := amino.MustMarshalJSON(NewGenesisState(DefaultParams()))
 		legacy := strings.Replace(string(bz), `,"mldsa65_enabled":false`, "", 1)
@@ -281,6 +283,8 @@ func TestMLDSA65EnabledParam(t *testing.T) {
 	})
 
 	t.Run("genesis enables", func(t *testing.T) {
+		t.Parallel()
+
 		env := setupTestEnv()
 		p := DefaultParams()
 		p.MLDSA65Enabled = true
@@ -291,12 +295,16 @@ func TestMLDSA65EnabledParam(t *testing.T) {
 	})
 
 	t.Run("genesis omits it", func(t *testing.T) {
+		t.Parallel()
+
 		env := setupTestEnv()
 		env.acck.InitGenesis(env.ctx, NewGenesisState(DefaultParams()))
 		assert.False(t, env.acck.GetParams(env.ctx).MLDSA65Enabled)
 	})
 
 	t.Run("governance flips it", func(t *testing.T) {
+		t.Parallel()
+
 		env := setupTestEnv()
 		env.acck.InitGenesis(env.ctx, NewGenesisState(DefaultParams()))
 		env.acck.prmk.SetBool(env.ctx, "p:mldsa65_enabled", true)
