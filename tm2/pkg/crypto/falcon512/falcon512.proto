@@ -1,0 +1,13 @@
+syntax = "proto3";
+package tm;
+
+option go_package = "github.com/gnolang/gno/tm2/pkg/crypto/falcon512/pb";
+
+// messages
+message PubKeyFalcon512 {
+	bytes value = 1;
+}
+
+message PrivKeyFalcon512 {
+	bytes value = 1;
+}

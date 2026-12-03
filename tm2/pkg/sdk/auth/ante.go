@@ -5,10 +5,12 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/big"
+	"slices"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/falcon512"
 	"github.com/gnolang/gno/tm2/pkg/crypto/multisig"
 	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 	"github.com/gnolang/gno/tm2/pkg/overflow"
@@ -263,8 +265,11 @@ func NewAnteHandler(ak AccountKeeper, bank BankKeeperI, sigGasConsumer Signature
 			if !opts.VerifyGenesisSignatures {
 				if IsGenesisReplay(ctx) {
 					// The signer's address commits to this key, and the VM
-					// banker tells a user account by it.
-					if acc := signerAccs[i]; acc.GetPubKey() == nil && sig.PubKey != nil && sig.PubKey.Address() == acc.GetAddress() {
+					// banker tells a user account by it. A disabled Falcon-512
+					// key is not stored: it could not sign later anyway, and
+					// the switch keeps the type out of state.
+					if acc := signerAccs[i]; acc.GetPubKey() == nil && sig.PubKey != nil && sig.PubKey.Address() == acc.GetAddress() &&
+						(params.Falcon512Enabled || !ContainsFalcon512(sig.PubKey)) {
 						acc.SetPubKey(sig.PubKey)
 						ak.SetAccount(newCtx, acc)
 					}
@@ -457,6 +462,17 @@ func DefaultSigVerificationGasConsumer(
 		meter.ConsumeGas(params.SigVerifyCostSecp256k1, "ante verify: secp256k1")
 		return sdk.Result{}
 
+	case falcon512.PubKeyFalcon512:
+		// The activation gate, checked before any gas is charged. Every
+		// signer key reaches this function on its way to VerifyBytes: the key
+		// carried in the signature, the one stored on the account, a session
+		// key, and each signed multisig leaf through the recursion below.
+		if !params.Falcon512Enabled {
+			return abciResult(errFalcon512Disabled())
+		}
+		meter.ConsumeGas(params.SigVerifyCostFalcon512, "ante verify: falcon512")
+		return sdk.Result{}
+
 	case multisig.PubKeyMultisigThreshold:
 		// Bound the depth and the total size of the recursion below before
 		// decoding anything: the key alone decides both, and each level costs a
@@ -466,6 +482,13 @@ func DefaultSigVerificationGasConsumer(
 		// no keys at all has none however many of them are listed.
 		if err := pubkey.ValidateStructure(); err != nil {
 			return abciResult(std.ErrInvalidPubKey(err.Error()))
+		}
+		// Unsigned leaves never reach the recursion below, so a key holding a
+		// disabled Falcon-512 constituent is refused as a whole here, whether
+		// or not that constituent signed. ValidateStructure above bounds the
+		// walk.
+		if !params.Falcon512Enabled && ContainsFalcon512(pubkey) {
+			return abciResult(errFalcon512Disabled())
 		}
 
 		var multisignature multisig.Multisignature
@@ -486,6 +509,25 @@ func DefaultSigVerificationGasConsumer(
 	default:
 		return abciResult(std.ErrInvalidPubKey(fmt.Sprintf("unrecognized public key type: %T", pubkey)))
 	}
+}
+
+// ContainsFalcon512 reports whether pubkey is an Falcon-512 key or holds one as a
+// multisig constituent at any depth.
+func ContainsFalcon512(pubkey crypto.PubKey) bool {
+	switch pk := pubkey.(type) {
+	case falcon512.PubKeyFalcon512:
+		return true
+	case multisig.PubKeyMultisigThreshold:
+		if slices.ContainsFunc(pk.PubKeys, ContainsFalcon512) {
+			return true
+		}
+	}
+	return false
+}
+
+func errFalcon512Disabled() error {
+	return std.ErrInvalidPubKey(
+		"Falcon-512 keys are disabled on this chain: auth param falcon512_enabled is false")
 }
 
 // consumeMultisignatureVerificationGas consumes gas for each signed subkey of

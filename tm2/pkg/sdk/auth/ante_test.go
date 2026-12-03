@@ -17,6 +17,7 @@ import (
 	bft "github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/falcon512"
 	"github.com/gnolang/gno/tm2/pkg/crypto/multisig"
 	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 	"github.com/gnolang/gno/tm2/pkg/sdk"
@@ -692,10 +693,148 @@ func TestAnteHandlerSetPubKey(t *testing.T) {
 	require.Nil(t, acc2.GetPubKey())
 }
 
+// A tx signed with an Falcon-512 key passes the ante handler, stores the key on
+// the account, and is charged SigVerifyCostFalcon512 for its one signature. A
+// tampered signature under the same key is refused.
+func TestAnteHandlerFalcon512(t *testing.T) {
+	t.Parallel()
+
+	env := setupTestEnv()
+	ctx := env.ctx
+
+	var charged int64
+	var chargedFor []crypto.PubKey
+	consumer := func(meter store.GasMeter, sig []byte, pubkey crypto.PubKey, params Params) sdk.Result {
+		before := meter.GasConsumed()
+		res := DefaultSigVerificationGasConsumer(meter, sig, pubkey, params)
+		charged += meter.GasConsumed() - before
+		chargedFor = append(chargedFor, pubkey)
+		return res
+	}
+	anteHandler := NewAnteHandler(env.acck, env.bankk, consumer, defaultAnteOptions())
+
+	priv := falcon512.GenPrivKey()
+	addr := priv.PubKey().Address()
+	acc := env.acck.NewAccountWithAddress(ctx, addr)
+	acc.SetCoins(tu.NewTestCoins())
+	require.NoError(t, acc.SetAccountNumber(0))
+	env.acck.SetAccount(ctx, acc)
+
+	// About 1.6 KB of signature and public key at TxSizeCostPerByte, plus the
+	// verification itself: comfortably inside this gas-wanted.
+	fee := std.NewFee(200000, std.NewCoin("atom", 150))
+	msgs := []std.Msg{tu.NewTestMsg(addr)}
+
+	tx := tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{0}, fee)
+	require.Len(t, tx.Signatures[0].Signature, falcon512.SignatureSize)
+
+	// Disabled by default: refused before any verification gas, and the key
+	// is not stored on the account.
+	checkInvalidTx(t, anteHandler, ctx, tx, false, std.InvalidPubKeyError{})
+	assert.Zero(t, charged)
+	assert.Nil(t, env.acck.GetAccount(ctx, addr).GetPubKey())
+	chargedFor = nil
+
+	ctx = withFalcon512Enabled(ctx, true)
+	checkValidTx(t, anteHandler, ctx, tx, false)
+
+	require.Len(t, chargedFor, 1)
+	assert.IsType(t, falcon512.PubKeyFalcon512{}, chargedFor[0])
+	assert.Equal(t, DefaultSigVerifyCostFalcon512, charged)
+	assert.True(t, priv.PubKey().Equals(env.acck.GetAccount(ctx, addr).GetPubKey()))
+
+	// Next sequence, one bit flipped in the signature.
+	tx = tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{1}, fee)
+	tx.Signatures[0].Signature[100] ^= 0x01
+	checkInvalidTx(t, anteHandler, ctx, tx, false, std.UnauthorizedError{})
+
+	// Governance turns it back off: the key now stored on the account is
+	// refused too, whether the signature restates it or relies on the stored
+	// copy (simulate, where the key may be omitted).
+	ctx = withFalcon512Enabled(ctx, false)
+	tx = tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{1}, fee)
+	checkInvalidTx(t, anteHandler, ctx, tx, false, std.InvalidPubKeyError{})
+	tx.Signatures[0].PubKey = nil
+	checkInvalidTx(t, anteHandler, ctx, tx, true, std.InvalidPubKeyError{})
+}
+
+// withFalcon512Enabled returns ctx with the ante handler's params snapshot
+// carrying the given Falcon-512 switch.
+func withFalcon512Enabled(ctx sdk.Context, on bool) sdk.Context {
+	p := ctx.Value(AuthParamsContextKey{}).(Params)
+	p.Falcon512Enabled = on
+	return ctx.WithValue(AuthParamsContextKey{}, p)
+}
+
+// A 2-of-2 of an ed25519 and an Falcon-512 key, the additive form
+// docs/LAWS.md asks for, signs through the ante handler and is charged both
+// verification costs. Either signature alone is refused.
+func TestAnteHandlerHybridFalcon512Multisig(t *testing.T) {
+	t.Parallel()
+
+	env := setupTestEnv()
+	ctx := env.ctx
+	anteHandler := NewAnteHandler(env.acck, env.bankk, DefaultSigVerificationGasConsumer, defaultAnteOptions())
+
+	privs := []crypto.PrivKey{ed25519.GenPrivKey(), falcon512.GenPrivKey()}
+	pubs := []crypto.PubKey{privs[0].PubKey(), privs[1].PubKey()}
+	key := multisig.NewPubKeyMultisigThreshold(2, pubs)
+	addr := key.Address()
+	acc := env.acck.NewAccountWithAddress(ctx, addr)
+	acc.SetCoins(tu.NewTestCoins())
+	env.acck.SetAccount(ctx, acc)
+
+	fee := std.NewFee(200000, std.NewCoin("atom", 150))
+	signed := func(seq uint64, signers ...int) std.Tx {
+		tx := std.NewTx([]std.Msg{tu.NewTestMsg(addr)}, fee, nil, "")
+		bz, err := tx.GetSignBytes(ctx.ChainID(), acc.GetAccountNumber(), seq)
+		require.NoError(t, err)
+		ms := multisig.NewMultisig(len(pubs))
+		for _, i := range signers {
+			sig, err := privs[i].Sign(bz)
+			require.NoError(t, err)
+			require.NoError(t, ms.AddSignatureFromPubKey(sig, pubs[i], pubs))
+		}
+		tx.Signatures = []std.Signature{{PubKey: key, Signature: ms.Marshal()}}
+		return tx
+	}
+
+	// Disabled by default: the key is refused as a whole, including when only
+	// the ed25519 leaf signed and the Falcon-512 leaf is never verified, and no
+	// verification gas is charged.
+	for _, tx := range []std.Tx{signed(0, 0, 1), signed(0, 0)} {
+		checkInvalidTx(t, anteHandler, ctx, tx, false, std.InvalidPubKeyError{})
+		meter := store.NewInfiniteGasMeter()
+		res := DefaultSigVerificationGasConsumer(meter, tx.Signatures[0].Signature, key, DefaultParams())
+		require.False(t, res.IsOK())
+		assert.Zero(t, meter.GasConsumed())
+	}
+	// Nested one level down, the same.
+	outer := multisig.NewPubKeyMultisigThreshold(1, []crypto.PubKey{ed25519.GenPrivKey().PubKey(), key})
+	assert.True(t, ContainsFalcon512(outer))
+	assert.False(t, ContainsFalcon512(multisig.NewPubKeyMultisigThreshold(1, []crypto.PubKey{pubs[0]})))
+
+	ctx = withFalcon512Enabled(ctx, true)
+	enabled := DefaultParams()
+	enabled.Falcon512Enabled = true
+
+	checkInvalidTx(t, anteHandler, ctx, signed(0, 0), false, std.UnauthorizedError{})
+	checkInvalidTx(t, anteHandler, ctx, signed(0, 1), false, std.UnauthorizedError{})
+
+	tx := signed(0, 0, 1)
+	meter := store.NewInfiniteGasMeter()
+	res := DefaultSigVerificationGasConsumer(meter, tx.Signatures[0].Signature, key, enabled)
+	require.True(t, res.IsOK())
+	assert.Equal(t, DefaultSigVerifyCostED25519+DefaultSigVerifyCostFalcon512, meter.GasConsumed())
+	checkValidTx(t, anteHandler, ctx, tx, false)
+}
+
 func TestConsumeSignatureVerificationGas(t *testing.T) {
 	t.Parallel()
 
 	params := DefaultParams()
+	falconOn := params
+	falconOn.Falcon512Enabled = true
 	msg := []byte{1, 2, 3, 4}
 
 	pkSet1, sigSet1 := generatePubKeysAndSignatures(5, msg, false)
@@ -725,6 +864,8 @@ func TestConsumeSignatureVerificationGas(t *testing.T) {
 	}{
 		{"PubKeyEd25519", args{store.NewInfiniteGasMeter(), nil, ed25519.GenPrivKey().PubKey(), params}, DefaultSigVerifyCostED25519, false},
 		{"PubKeySecp256k1", args{store.NewInfiniteGasMeter(), nil, secp256k1.GenPrivKey().PubKey(), params}, DefaultSigVerifyCostSecp256k1, false},
+		{"PubKeyFalcon512", args{store.NewInfiniteGasMeter(), nil, falcon512.GenPrivKey().PubKey(), falconOn}, DefaultSigVerifyCostFalcon512, false},
+		{"PubKeyFalcon512 disabled", args{store.NewInfiniteGasMeter(), nil, falcon512.GenPrivKey().PubKey(), params}, 0, true},
 		{"Multisig", args{store.NewInfiniteGasMeter(), amino.MustMarshal(multisignature1), multisigKey1, params}, expectedCost1, false},
 		{"Multisig signed past its threshold", args{store.NewInfiniteGasMeter(), amino.MustMarshal(multisignatureAll), multisigKey1, params}, 0, true},
 		{"unknown key", args{store.NewInfiniteGasMeter(), nil, nil, params}, 0, true},
