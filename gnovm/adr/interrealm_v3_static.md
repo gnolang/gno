@@ -1,0 +1,195 @@
+# ADR: Interrealm v3 — Static Type-Safe Interrealm Specification (Post PR #6495)
+
+* **Status:** Draft Proposal
+* **Supersedes / Builds On:** PR #6495 (cross to write — four interrealm rules), PR #6207 (`mutable(x)` read-only by default)
+* **Scope:** Gno language syntax, static type checker (`gnovm/pkg/gnolang`), transpiler (`gnovm/pkg/transpiler`), minimal VM runtime hooks
+
+---
+
+## 1. Context & Problem Statement
+
+PR #6495 established four interrealm security rules — **R1 Cross to write**, **R2 Code that arrives as a value**, **R3 Types stay home**, and **R4 The ticket stays in its call** — enforcing most of them dynamically at runtime (`callstart.go`, `lend.go`, `machine.go`, and birth/copy checks) with selective preprocess checks and lint warnings.
+
+While PR #6495 closes the major interrealm authority loopholes, enforcing interrealm safety primarily at runtime leaves four structural costs:
+
+1. **Late failure:** Violations that are decidable from declared types, signatures, and a single function's body fail at execution time instead of deploy/check time.
+2. **Syntactic heuristics & known limits:** Inferring R2 callback loans without type-level annotations produces five documented ergonomic limits (reassigned locals/package vars lend nothing, `lib.Default.Each(func...)` is refused, local helpers inside lent literals are refused, method values never write, and another realm's plain function gets no loan).
+3. **Runtime overhead & complexity:** Maintaining runtime loan lists (`lend.go`), walking slice arguments for live loans (`sliceMayHoldFunc`), checking direct-import trust on interface dispatch (`machine.go`), and checking R3 struct/array copies at runtime add VM complexity and per-call cost.
+4. **Unchecked cross-realm reference hazards:** As documented in PR #6207 (§5.1d), a caller can hand a realm a reference to one of the realm's own stored objects, causing a confused-deputy write if the realm mutates an incoming argument.
+
+---
+
+## 2. Design Goals & Soundness Bar
+
+Gno shall meet the **Rust / Swift static-safety standard** for interrealm isolation:
+
+1. **Soundness (Hard Requirement):** Zero statically-decidable interrealm violations slip to runtime.
+2. **Local, Modular, $O(N)$ Checking:** Every function is checked using only its own body, language keywords, and the declared types/signatures of what it references (separate compilation, linear time, deterministic across all validators).
+3. **Explicit Runtime Boundary:** Only checks that genuinely depend on a runtime value (analogous to Go's `v.(T)` or Rust's `RefCell`) remain at runtime, and they must be **explicit in source** — never silent traps.
+4. **Security First, Then Ergonomics:** Eliminate PR #6495's five syntactic known limits and PR #6207's confused-deputy argument hazard without introducing a Rust-style borrow checker or lifetime parameters.
+
+---
+
+## 3. Core Design: 3 Static Primitives + 1 Explicit Runtime Primitive
+
+### 3.1 Primitive 1 — Transitive Mutability (`mut` vs. Default Read-Only)
+
+* Reference types (`*T`, `[]T`, `map[K]V`), interfaces (`I`), and `any` are **read-only by default**.
+* `mut *T`, `mut []T`, `mut map[K]V`, `mut I`, and `mut any` grant write access.
+* **Coercion:** `mut *T` implicitly coerces to `*T` (and similarly for slices, maps, interfaces, and `mut any -> any`).
+* **Deep (Transitive) Read-Only Projection (`ro(τ)`):** Reading any field, slice element, or map entry through a read-only reference strips `mut` recursively. Copying a read-only struct cannot produce a mutable slice or map (closing the shallow-copy aliasing hazard).
+* **Option A Interfaces:** Interface methods are read-only by default unless declared crossing (`cur realm`) or taking a `mut` receiver (`mut I`). This completely eliminates PR #6495's runtime direct-import trust heuristic.
+
+### 3.2 Primitive 2 — Scoped / Non-Escaping Types (`scoped`)
+
+* A `scoped` value **cannot escape** its lexical call frame: it is rejected in `return`, `defer`, `panic`, `&x`, composite literals (structs, slices, maps, arrays), assignment to outer variables or globals, and conversion to `any`.
+* Unifies **R4** (`realm` is inherently `scoped`, immutable, and non-addressable) and **R2** (`scoped func(...)` for lent callbacks and bound mutating method values).
+* Eliminates `lend.go`, runtime loan lists, and runtime slice walks completely.
+
+### 3.3 Primitive 3 — Realm-Pinned Value Types (R3)
+
+* Any `struct` or `[N]T` defined in a realm `/r/R` is **non-constructible and non-copyable** outside `/r/R`.
+* Outside `/r/R`, any type declaration (alias **or** defined type `type Evil R.Struct`), struct field, array/slice element type, composite literal, type conversion, value param/return, or `v.(T)` containing `R`'s struct or array **by value** is rejected at check time. External code may only hold `*R.T`.
+
+### 3.4 Explicit Runtime Primitive (Bucket B — `v.(mut *T)`)
+
+* Plain `any` is read-only and **cannot** be asserted to a `mut` type (`x.(mut *T)` on `any` is a compile error, closing PR #6207's confused-deputy argument hazard).
+* Only **`mut any`** (e.g., returned by `mutTree.GetMut(k) (mut any, bool)`) permits `u, ok := v.(mut *T)`.
+* At runtime, `v.(mut *T)` performs an $O(1)$ check: (a) concrete type is `*T`, and (b) `owner(v) ∈ {R_act, Fresh}` (where `R_act` is the currently active writable realm).
+
+---
+
+## 4. The Two Realm Boundary Laws
+
+Because Gno is garbage-collected and permits aliasing within a single realm, Rust-style lifetimes and borrow checking are avoided completely by enforcing two boundary laws:
+
+* **Law B1 (No `mut` Across Realms):** Exported functions/methods of a realm `/r/R` and crossing function types `func(cur realm, ...)` **cannot** have `mut` parameters or `mut` return types (except `mut` on a crossing method's receiver when the receiver type is defined by `/r/R` itself). Exported realm globals project to `ro(τ)` outside `/r/R`.
+* **Law B2 (No `scoped` Across Realms):** Exported functions/methods of `/r/R` and crossing function types **cannot** take `scoped` parameters (other than their own `cur realm` first parameter). Only `/p/` packages and same-realm unexported functions accept `scoped func(...)` callbacks.
+
+**Isolation Invariant:** Every `mut` reference reachable inside realm `/r/R` (or inside a `/p/` call made by `/r/R`) points exclusively to either a fresh object or an object owned by `/r/R`.
+
+---
+
+## 5. Surface Syntax & Defaults
+
+| Construct | Syntax | Semantics |
+| --- | --- | --- |
+| Crossing function | `func Transfer(cur realm, to address, amt int64)` | Enters `/r/R` in `RW(R)`; `cur` is `scoped`. |
+| Crossing method (`R`'s type) | `func (c mut *Counter) Inc(cur realm)` | Caller holds `*R.Counter`, calls `c.Inc(cross(cur))`; crossing upgrades `R`'s receiver to `mut`. |
+| Non-crossing realm func | `func BalanceOf(addr address) int64` | Enters `/r/R` in `RO`; `/r/R` globals project to `ro`. Fresh locals remain `mut`. |
+| Library (`/p/`) mutator | `func (t mut *Tree) Set(k string, v any) bool` | Runs in caller's realm; requires caller to hold `mut *Tree`. |
+| Library (`/p/`) callback | `func (t *Tree) Iterate(s, e string, cb scoped func(string, any) bool)` | `cb` is non-escaping; accepts lent closures and `mut` method values. |
+| Crossing closure (storable) | `var hook func(cur realm, x int)` | Storable in globals/structs; invoked with `hook(cross(cur), x)`. |
+| Read-only closure (storable) | `var fmtFn func(int) string` | Storable; cannot capture `cur` or `mut` refs. |
+| Mutating interface | `mut io.Writer` | Satisfied only by `mut` values; forbidden across realm boundaries (Law B1). |
+| Checked mutable assert | `u, ok := v.(mut *User)` | Allowed only on `mut any` in `RW(P)` or `Poly` mode; $O(1)$ runtime type + owner check. |
+
+**Type inference:** `var` and `:=` infer `mut` from constructors (e.g., `var users = avl.NewTree()` infers `mut *avl.Tree`), keeping ordinary realm code concise.
+
+---
+
+## 6. Formal Core Calculus & Typing Rules
+
+### 6.1 Types & Write Modes
+
+* Mutability: `m ::= ro | mut`
+* Scope: `σ ::= esc | scoped`
+* Types: `τ ::= base | realm | S_R | ref m τ | fn_σ(τ̄) -> τ | xfn(τ̄) -> τ | iface_m{M̄} | any | mut any`
+* Write Mode: `w ::= RO | RW(R) | Poly` (where `Poly` is post-init `/p/` code)
+* Predicates:
+  * `Esc(τ)` iff `τ` contains no `realm` and no `fn_scoped`.
+  * `Crossable(τ)` iff `Esc(τ)` and `τ` contains no `mut` and no foreign realm-pinned `S_R` by value.
+
+### 6.2 Key Typing Rules (`Γ; P; w ⊢ e : τ`)
+
+1. **Globals & `init()`:**
+   * During `init()` (both `/r/` and `/p/`), `w = RW(P)` and package globals are writable.
+   * Same-realm global in `RW(R)` has its declared type `τ_g` (assignable); in `RO` has `ro(τ_g)`.
+   * Post-init `/p/` globals (`w = Poly`) project via `ro(τ_g)` (read-only).
+   * Foreign realm globals (`R' ≠ P`) project via `ro(τ_g)` (and reject value reads of realm-pinned `S_R'`).
+2. **Mutation (`=`, `+=`, `++`, `append`, `copy`, `delete`, map/slice/deref write):**
+   * Requires a `mut` place/reference and `Esc(τ_rhs)` for any heap/global/outer-var write.
+3. **Fresh Allocation:**
+   * `new(S)` / `&S{...}` produces `ref mut S` even in `w = RO` (provided `S` is not a foreign realm-pinned type).
+4. **Closures & Method Values:**
+   * `fn_esc` (storable read-only): body checked in `w = RO` with `Esc` captures projected via `ro(·)`.
+   * `fn_scoped` (lent callback): body checked in current `w` and full `Γ`; return type must satisfy `Esc`.
+   * `xfn` (crossing closure): allowed only in `/r/R`; body checked in `RW(R)` with `cur : realm`; captures must satisfy `Esc` and keep their declared mutability; params/returns must satisfy `Crossable`.
+   * Method values `x.M`: read-only method -> `fn_esc`; crossing method -> `xfn`; `mut`-receiver method -> `fn_scoped`.
+5. **Non-Escape Enforcement (R2 & R4):**
+   * Non-`Esc` expressions (`realm`, `fn_scoped`) are forbidden in `return`, `defer`, `panic`, `&x`, composite literals, outer-var reassignment, and `any` conversion.
+6. **Checked Mutable Assert (Bucket B):**
+   * `e.(mut *T)` requires `e : mut any` and `w ∈ {RW(P), Poly}`.
+
+---
+
+## 7. Soundness Invariant & VM Crossing Stamp Rule
+
+### 7.1 Heap Invariant
+
+Every heap object `o` has `owner(o) ∈ Realms ∪ {/e/, Fresh}`. In every active stack frame with active writable realm `R_act` (`⊥` in `RO` mode):
+
+1. **Mut-Ownership:** Every local typed `ref mut τ` points to an object `o` with `owner(o) ∈ {R_act, Fresh}`.
+2. **Scoped-Confinement:** No heap object ever stores a `realm` or `fn_scoped` value.
+3. **R3-Birth:** Every value of realm-pinned type `S_R` was allocated in package `R`.
+
+### 7.2 Crossing Stamp Rule (Closing Adoption Escapes)
+
+At any crossing boundary leaving `RW(A)` (or `/e/` `MsgRun`), any `Fresh` (unreal) object reachable from crossing arguments, crossing return values, or `xfn` closure captures is stamped **`owner = A`** (or `owner = /e/`).
+
+* **Why:** Prevents another realm `B` from adopting a fresh object that `A` still holds via a `mut` pointer or inside a returned crossing closure `xfn`. Because Law B1 guarantees `B` receives the value as read-only, `A`'s `mut` references remain safely owned by `A`.
+
+---
+
+## 8. Invariant Matrix: PR #6495 & PR #6207 Coverage
+
+| Rule / Hazard | PR #6495 / #6207 Mechanism | Interrealm v3 (Static) | Bucket |
+| --- | --- | --- | --- |
+| **R1: Cross to write & `/p/` isolation** | Runtime `callstart.go` + per-write refusal | `RW`/`RO`/`Poly` modes + `mut` refs + Law B1 | **Static (A)** |
+| **R2: Lent callbacks & 5 known limits** | Preprocess marks + `lend.go` + slice walks | `scoped func(...)` in parameter types (deletes `lend.go`) | **Static (A)** |
+| **R2: Method values (`x.M`)** | Refused at save/restart or forced read-only | `mut` receiver `x.M` has type `scoped func(...)` | **Static (A)** |
+| **R2: Interface dispatch** | Runtime direct-import trust (`machine.go`) | Option A: `I` is read-only; `mut I` is realm-local (Law B1) | **Static (A)** |
+| **R3: Types stay home** | Runtime birth/copy checks + lint + `foreignHeldType` | Non-constructible/non-copyable outside `R` (incl. defined types) | **Static (A)** |
+| **R4: `cur` confinement** | Deploy literal check (`preprocess.go`) + VM guards | `realm` is `scoped`, immutable, non-addressable | **Static (A)** |
+| **PR #6207 §5.1d: Confused-deputy arg** | Security guide documentation only | Crossing args are read-only; `any` cannot assert `mut *T` | **Static (A)** |
+| **PR #6207: Adoption of `maketx run` funcs** | Known-open (`view_method_value_adopted.txtar`) | Stored funcs are only `fn_esc` or `xfn` + Crossing Stamp | **Static (A)** |
+| **Dynamic downcast from `mut any`** | Implicit runtime ownership check on write | Explicit `v.(mut *T)` ($O(1)$ type + `owner ∈ {R_act, Fresh}`) | **Explicit Runtime (B)** |
+
+**Preserved VM Semantics (Untouched):** `rlm.Sub()` in `/p/` methods, `recover()` boundaries (catches out of `/p/`, not across `cross`), and `AssertOriginCall` boundaries on cross-realm closures.
+
+---
+
+## 9. gnovm Implementation Blueprint
+
+1. **Parser, Transpiler & Go Shim (`ast.go`, `transpiler.go`, `gotypecheck.go`):**
+   * Parse `mut` and `scoped` qualifiers in type positions; erase them in `gno2go` / Go type-checker shim; lower `v.(mut *T)` to `v.(*T)` for Go while keeping `IsMut` on Gno's `TypeAssertExpr`.
+2. **Type Representation (`types.go`):**
+   * Add `IsMut bool` to `PointerType`, `SliceType`, `MapType`, `InterfaceType`, `AnyType`; add `IsScoped bool` to `FuncType`.
+   * Zero persisted Amino wire-format changes (no `ObjectInfo.IsMutable` field).
+   * Memoized linear-time predicates: `isRealmPinned`, `isEscapable`, `roProject`.
+3. **Static Checker Pass (`interrealm_check.go`, hooked into `preprocess.go`):**
+   * **Pass 1 ($O(|\text{Decls}|)$):** Enforce Law B1, Law B2, and R3 on package boundaries and type declarations.
+   * **Pass 2 ($O(|\text{AST}|)$):** Single intraprocedural pass per function checking write modes, `mut` writes, closures/method values, non-escape rules, and `mut any` assertions. Actionable refusal messages in `refusals.go`.
+4. **VM Cleanup & Hooks (`op_call.go`, `op_assert.go`, `ownership.go`):**
+   * **Delete:** `lend.go` (loan lists + `sliceMayHoldFunc`), direct-import interface trust in `machine.go`, and runtime R3 copy/birth checks.
+   * **Add:** Crossing Stamp hook at cross boundaries + Bucket B `v.(mut *T)` check in `op_assert.go`.
+
+---
+
+## 10. Verification & Differential Oracle Plan
+
+1. **Stage 1 — Shadow-Assert Mode:** Run `interrealm_check.go` at preprocess while keeping PR #6495's runtime checks enabled as internal soundness assertions.
+   * Adapt `writemodel_rand_test.go` to generate typed Interrealm v3 multi-realm programs (every write form, fresh objects, panic-carried callbacks). Require **0** Bucket A runtime panics across 100,000+ statically-accepted programs.
+   * Convert PR #6495 refusal filetests (`zrealm_ctw_*`, `zrealm_lend_*`, `zrealm_cur_escape_lit*`) and PR #6207's 26 `zrealm_launder_*` fixtures + `view_method_value_adopted.txtar` into compile-time error assertions.
+   * Add positive tests confirming all 5 PR #6495 known limits compile and pass.
+2. **Stage 2 — Cleanup & Benchmarks:** Remove shadow runtime guards and `lend.go`; verify `BenchmarkOpCallWarm` stays at 0 allocs/op and loan overhead drops to 0 ns / 0 allocs / 0 gas.
+3. **Full Test Suite:**
+
+```bash
+go test ./gnovm/pkg/gnolang/ -run Files -short
+go test ./gnovm/pkg/gnolang/
+go test ./gnovm/cmd/gno/
+go test ./gnovm/stdlibs/... ./gnovm/pkg/test/... ./gnovm/pkg/transpiler/...
+go test ./gno.land/pkg/sdk/vm/
+cd examples && go run ../gnovm/cmd/gno test -p 4 ./...
+```
