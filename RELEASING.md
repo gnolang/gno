@@ -115,7 +115,7 @@ runs, and the two are not the same thing:
 misc/release/cut-release.sh v1.6.0 --commit <code-commit>
 
 # the cut itself. A final is cut once its last candidate has passed on the
-# testnet, before mainnet's halt height is chosen: the tag records none
+# testnet; the tag records no halt height
 misc/release/cut-release.sh v1.6.0 --commit <code-commit> --push
 ```
 
@@ -257,7 +257,7 @@ A supervisor that reads the ledger installs a rolling release from its entry, an
 
 ### Coordinated upgrades
 
-For a MINOR bump, the release is only half of it: validators have to stop at the same height and come back on the new binary. The height is chosen once the release is published, and a GovDAO proposal sets it, with `halt_min_version` naming the release:
+For a MINOR bump, the release is only half of it: validators have to stop at the same height and come back on the new binary. A GovDAO proposal sets the height, with `halt_min_version` naming the release. When it is voted is the release manager's call: before the testnet has upgraded, or minutes before the height:
 
 ```sh
 misc/deployments/mainnet.gno.land/govdao-exec.sh set-halt 120000 v1.6.0
