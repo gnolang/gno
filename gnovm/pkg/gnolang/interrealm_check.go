@@ -93,10 +93,76 @@ func checkInterrealmV3File(store Store, pn *PackageNode, fn *FileNode) {
 	// Pass 1: Package boundary laws (B1, B2) and R3 on declarations.
 	checkInterrealmV3Decls(store, pn, fn)
 
-	// Pass 2: Intraprocedural body checks for every function/method in fn.
+	// Pass 2: Intraprocedural body/initializer checks for every package-level
+	// var initializer and function/method body in fn.
 	for _, d := range fn.Decls {
-		if fd, ok := d.(*FuncDecl); ok && fd.Body != nil {
-			checkInterrealmV3Func(store, pn, fn, fd)
+		switch decl := d.(type) {
+		case *ValueDecl:
+			checkInterrealmV3PkgValueDecl(store, pn, fn, decl)
+		case *FuncDecl:
+			if decl.Body != nil {
+				checkInterrealmV3Func(store, pn, fn, decl)
+			}
+		}
+	}
+}
+
+func checkInterrealmV3PkgValueDecl(store Store, pn *PackageNode, fn *FileNode, vd *ValueDecl) {
+	if vd == nil || vd.Const || len(vd.Values) == 0 {
+		return
+	}
+	c := &v3Checker{
+		store:   store,
+		pn:      pn,
+		fn:      fn,
+		pkgPath: pn.PkgPath,
+		blocks:  []BlockNode{pn, fn},
+	}
+	c.pushScope()
+	c.frames = append(c.frames, v3FuncFrame{
+		scopeStart: 0,
+		mode:       v3ModeRW,
+	})
+
+	var declType Type
+	if vd.Type != nil {
+		declType = evalStaticTypeSafe(store, fn, vd.Type)
+	}
+	if len(vd.Values) == 1 && len(vd.NameExprs) > 1 {
+		rhsTypes := c.checkMultiExpr(vd.Values[0])
+		for i, nx := range vd.NameExprs {
+			var rt Type
+			if i < len(rhsTypes) {
+				rt = rhsTypes[i]
+			}
+			if !IsEscapableType(rt) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "package variable "+string(nx.Name)))
+			}
+			vt := declType
+			if vt == nil && nx.Name != blankIdentifier {
+				vt = pn.GetStaticTypeOf(store, nx.Name)
+			}
+			if vt != nil {
+				c.checkMutCompat(rt, vt)
+			}
+		}
+		return
+	}
+	for i, val := range vd.Values {
+		vt := declType
+		varName := "_"
+		if i < len(vd.NameExprs) {
+			varName = string(vd.NameExprs[i].Name)
+			if vt == nil && vd.NameExprs[i].Name != blankIdentifier {
+				vt = pn.GetStaticTypeOf(store, vd.NameExprs[i].Name)
+			}
+		}
+		rt := c.checkExpr(val, vt)
+		if !IsEscapableType(rt) {
+			panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "package variable "+varName))
+		}
+		if vt != nil {
+			c.checkMutCompat(rt, vt)
 		}
 	}
 }
@@ -901,39 +967,48 @@ func (c *v3Checker) checkExpr(x Expr, expected Type) Type {
 
 	case *CompositeLitExpr:
 		clt := evalStaticTypeSafe(c.store, c.curBlock(), ex.Type)
-		if clt == nil {
-			return nil
+		if clt == nil && expected != nil {
+			clt = expected
+			if clt.Kind() == PointerKind {
+				clt = clt.Elem()
+			}
 		}
-		if bad, rpath := ForeignRealmPinnedType(clt, c.pkgPath); bad {
-			panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, clt.String()))
+		if clt != nil {
+			if bad, rpath := ForeignRealmPinnedType(clt, c.pkgPath); bad {
+				panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, clt.String()))
+			}
 		}
 		for i := range ex.Elts {
 			elt := &ex.Elts[i]
 			var valExp Type
-			switch bt := baseOf(clt).(type) {
-			case *StructType:
-				if elt.Key != nil {
-					if knx, ok := elt.Key.(*NameExpr); ok {
-						for j := range bt.Fields {
-							if bt.Fields[j].Name == knx.Name {
-								valExp = bt.Fields[j].Type
-								break
+			if clt != nil {
+				switch bt := baseOf(clt).(type) {
+				case *StructType:
+					if elt.Key != nil {
+						if knx, ok := elt.Key.(*NameExpr); ok {
+							for j := range bt.Fields {
+								if bt.Fields[j].Name == knx.Name {
+									valExp = bt.Fields[j].Type
+									break
+								}
 							}
 						}
+					} else if i < len(bt.Fields) {
+						valExp = bt.Fields[i].Type
 					}
-				} else if i < len(bt.Fields) {
-					valExp = bt.Fields[i].Type
+				case *SliceType:
+					valExp = bt.Elt
+				case *ArrayType:
+					valExp = bt.Elt
+				case *MapType:
+					kt := c.checkExpr(elt.Key, bt.Key)
+					if !IsEscapableType(kt) {
+						panic(fmt.Sprintf(refuseV3ScopedEscape, kt.String(), "map literal key"))
+					}
+					valExp = bt.Value
 				}
-			case *SliceType:
-				valExp = bt.Elt
-			case *ArrayType:
-				valExp = bt.Elt
-			case *MapType:
-				kt := c.checkExpr(elt.Key, bt.Key)
-				if !IsEscapableType(kt) {
-					panic(fmt.Sprintf(refuseV3ScopedEscape, kt.String(), "map literal key"))
-				}
-				valExp = bt.Value
+			} else if elt.Key != nil {
+				c.checkExpr(elt.Key, nil)
 			}
 			vt := c.checkExpr(elt.Value, valExp)
 			if !IsEscapableType(vt) {
@@ -945,6 +1020,9 @@ func (c *v3Checker) checkExpr(x Expr, expected Type) Type {
 				}
 				c.checkMutCompat(vt, valExp)
 			}
+		}
+		if clt == nil {
+			return nil
 		}
 		// Fresh slice and map literals are mutable (`mut []T`, `mut map[K]V`).
 		switch baseOf(clt).(type) {
