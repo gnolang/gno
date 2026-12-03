@@ -78,12 +78,22 @@ func genPrivKey(rand io.Reader) PrivKeyMLDSA65 {
 	return privKey
 }
 
-// GenPrivKeyFromSecret hashes the secret with SHA2 and uses the 32-byte
-// output as the seed, like ed25519.GenPrivKeyFromSecret.
+// SecretDomain prefixes the secret in GenPrivKeyFromSecret. ed25519 and
+// secp256k1 both derive from SHA-256(secret) with no prefix, so without it
+// the same secret would give the ML-DSA-65 key and the curve key of a hybrid
+// account the same 32-byte seed: one leaked seed would then open both halves.
+const SecretDomain = "gno.land/tm2/crypto/mldsa65/v1\x00"
+
+// GenPrivKeyFromSecret uses SHA-256(SecretDomain || secret) as the seed. The
+// domain keeps the result unrelated to the ed25519 and secp256k1 keys derived
+// from the same secret, which a wallet deriving both halves of a hybrid key
+// from one mnemonic relies on.
 // NOTE: secret should be the output of a KDF like bcrypt,
 // if it's derived from user input.
 func GenPrivKeyFromSecret(secret []byte) PrivKeyMLDSA65 {
-	return PrivKeyMLDSA65(crypto.Sha256(secret))
+	buf := make([]byte, 0, len(SecretDomain)+len(secret))
+	buf = append(append(buf, SecretDomain...), secret...)
+	return PrivKeyMLDSA65(crypto.Sha256(buf))
 }
 
 // -------------------------------------

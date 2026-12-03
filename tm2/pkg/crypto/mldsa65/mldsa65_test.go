@@ -10,7 +10,9 @@ import (
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
 	"github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
+	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 )
 
 func TestSignAndVerify(t *testing.T) {
@@ -48,7 +50,9 @@ func TestSignAndVerify(t *testing.T) {
 func TestGolden(t *testing.T) {
 	t.Parallel()
 
-	priv := mldsa65.GenPrivKeyFromSecret([]byte("secret_golden"))
+	// A fixed seed, not GenPrivKeyFromSecret, so this pins circl alone;
+	// TestGenPrivKeyFromSecretDomain pins the derivation.
+	priv := mldsa65.PrivKeyMLDSA65(crypto.Sha256([]byte("secret_golden")))
 	pub := priv.PubKey().(mldsa65.PubKeyMLDSA65)
 	msg := []byte("msg_golden")
 	sig, err := priv.Sign(msg)
@@ -59,6 +63,42 @@ func TestGolden(t *testing.T) {
 	assert.Equal(t, "g1nt2mucsfce7vpvqn356l7ahqunhyxdy004g8xc", pub.Address().String())
 	assert.True(t, pub.VerifyBytes(msg, sig))
 	assert.False(t, pub.VerifyBytes([]byte("msg_other"), sig))
+}
+
+// The same secret must not give the ML-DSA-65 key the seed of the ed25519 or
+// secp256k1 key derived from it: both of those use SHA-256(secret), so a
+// hybrid account whose two halves come from one mnemonic would otherwise
+// fall with a single leaked seed.
+func TestGenPrivKeyFromSecretDomain(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		secret []byte
+	}{
+		{"empty", nil},
+		{"short", []byte("secret_golden")},
+		{"bip39 seed sized", bytes.Repeat([]byte{0x42}, 64)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			seed := mldsa65.GenPrivKeyFromSecret(tt.secret)
+			plain := crypto.Sha256(tt.secret)
+			edKey := ed25519.GenPrivKeyFromSecret(tt.secret)
+			secpKey := secp256k1.GenPrivKeySecp256k1(tt.secret)
+
+			assert.NotEqual(t, plain, seed[:], "seed is undomained SHA-256(secret)")
+			assert.NotEqual(t, edKey[:32], seed[:], "seed equals the ed25519 seed")
+			assert.NotEqual(t, secpKey[:], seed[:], "seed equals the secp256k1 key")
+			assert.Equal(t, crypto.Sha256(append([]byte(mldsa65.SecretDomain), tt.secret...)), seed[:])
+		})
+	}
+
+	// Pin the derivation: a change here moves every key a wallet derived.
+	assert.Equal(t, "g1lqezkqt7du6sa3pl76xhmnwzj22l6t42rgkkcv",
+		mldsa65.GenPrivKeyFromSecret([]byte("secret_golden")).PubKey().Address().String())
 }
 
 func TestAddressIsTruncatedSHA256(t *testing.T) {
