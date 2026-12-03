@@ -499,3 +499,162 @@ func CrossAttack(cur realm) (bool, int) {
 	assert.False(t, res2[0].GetBool(), "foreign realm B must NOT obtain mut *box.Item on realm A's crossing-stamped object")
 	assert.Equal(t, int64(77), res2[1].GetInt(), "realm A's object must remain unmodified")
 }
+
+func TestInterrealmV3StampCrossingReturn(t *testing.T) {
+	store := wgNewStore()
+
+	pkgP := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "box",
+		Path: "gno.land/p/demo/retbox",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/p/demo/retbox")},
+			{Name: "box.gno", Body: `package box
+
+type Item struct { Val int }
+
+type Bag struct { v any }
+
+func NewBag() mut *Bag { return &Bag{} }
+func (b mut *Bag) Put(x any) { b.v = x }
+func (b mut *Bag) GetMut() (mut any, bool) {
+	if b.v == nil {
+		return nil, false
+	}
+	return b.v, true
+}
+`},
+		},
+	}
+
+	pkgMinter := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "minter",
+		Path: "gno.land/r/demo/minter",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/r/demo/minter")},
+			{Name: "minter.gno", Body: `package minter
+
+import box "gno.land/p/demo/retbox"
+
+// MintPlain exercises doOpReturn with an unstored fresh object.
+func MintPlain(cur realm) (*box.Item, func() int) {
+	it := &box.Item{Val: 11}
+	return it, func() int { return it.Val }
+}
+
+// MintNamed exercises doOpReturnFromBlock (bare return with named results).
+func MintNamed(cur realm) (it *box.Item, read func() int) {
+	it = &box.Item{Val: 22}
+	read = func() int { return it.Val }
+	return
+}
+
+// MintCaptured exercises doOpReturnAfterCopy (explicit return with heap-captured named result).
+func MintCaptured(cur realm) (it *box.Item, read func() int) {
+	it = &box.Item{Val: 33}
+	read = func() int { return it.Val }
+	return it, read
+}
+`},
+		},
+	}
+
+	pkgCaller := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "caller",
+		Path: "gno.land/r/demo/caller",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/r/demo/caller")},
+			{Name: "caller.gno", Body: `package caller
+
+import (
+	box "gno.land/p/demo/retbox"
+	"gno.land/r/demo/minter"
+)
+
+func checkOne(cur realm, it *box.Item, read func() int) (bool, int) {
+	bag := box.NewBag()
+	bag.Put(it)
+	v, ok := bag.GetMut()
+	if !ok {
+		return true, -1
+	}
+	if m, ok := v.(mut *box.Item); ok {
+		m.Val = 999
+		return true, read()
+	}
+	return false, read()
+}
+
+func AttackPlain(cur realm) (bool, int) {
+	it, read := minter.MintPlain(cross(cur))
+	return checkOne(cur, it, read)
+}
+
+func AttackNamed(cur realm) (bool, int) {
+	it, read := minter.MintNamed(cross(cur))
+	return checkOne(cur, it, read)
+}
+
+func AttackCaptured(cur realm) (bool, int) {
+	it, read := minter.MintCaptured(cross(cur))
+	return checkOne(cur, it, read)
+}
+
+func AttackMustPanic(cur realm) {
+	it, _ := minter.MintPlain(cross(cur))
+	bag := box.NewBag()
+	bag.Put(it)
+	v, _ := bag.GetMut()
+	m := v.(mut *box.Item)
+	m.Val = 999
+}
+`},
+		},
+	}
+
+	for _, mp := range []*std.MemPackage{pkgP, pkgMinter, pkgCaller} {
+		errMsg := wgDeploy(store, mp)
+		require.Empty(t, errMsg, "deploy %s failed: %s", mp.Path, errMsg)
+	}
+
+	m := NewMachineWithOptions(MachineOptions{
+		PkgPath: "gno.land/r/demo/caller",
+		Store:   store,
+	})
+	defer m.Release()
+
+	for _, tc := range []struct {
+		fn      string
+		wantVal int64
+	}{
+		{"AttackPlain", 11},
+		{"AttackNamed", 22},
+		{"AttackCaptured", 33},
+	} {
+		t.Run(tc.fn, func(t *testing.T) {
+			x := Call(X(tc.fn))
+			m.MaybeInjectCurForEval(x)
+			res := m.Eval(x)
+			require.Len(t, res, 2)
+			assert.False(t, res[0].GetBool(), "%s: fresh object returned from crossing call must be stamped to minter realm", tc.fn)
+			assert.Equal(t, tc.wantVal, res[1].GetInt(), "%s: minter's returned object must remain unmodified", tc.fn)
+		})
+	}
+
+	t.Run("SingleValueAssertPanics", func(t *testing.T) {
+		var panicked string
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					panicked = r.(UnhandledPanicError).Error()
+				}
+			}()
+			x := Call(X("AttackMustPanic"))
+			m.MaybeInjectCurForEval(x)
+			m.Eval(x)
+		}()
+		assert.Contains(t, panicked, "object is owned by another realm")
+	})
+}

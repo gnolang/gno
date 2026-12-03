@@ -483,6 +483,23 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 	pkgPath := pn.PkgPath
 	mode := v3ModeRO
 	isInit := strings.HasPrefix(string(fd.Name), "init.")
+	var hasMutRecv bool
+	var recvType Type
+	if fd.IsMethod {
+		if rft, ok := getTypeSafe(&fd.Recv).(FieldType); ok {
+			recvType = rft.Type
+			hasMutRecv = IsMutType(rft.Type)
+		}
+	}
+	hasMutOrScopedParam := hasMutRecv
+	if !hasMutOrScopedParam {
+		for _, p := range ft.Params {
+			if ContainsBoundaryMutType(p.Type) || !IsEscapableType(p.Type) {
+				hasMutOrScopedParam = true
+				break
+			}
+		}
+	}
 	switch {
 	case isInit:
 		// Both /r/ and /p/ init() run in RW(P).
@@ -496,17 +513,8 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 		// Non-crossing function in a realm runs in RO mode.
 		mode = v3ModeRO
 	}
-	if mode == v3ModeRO {
+	if mode == v3ModeRO && !hasMutOrScopedParam {
 		fd.SetAttribute(ATTR_V3_READONLY, true)
-	}
-
-	var hasMutRecv bool
-	var recvType Type
-	if fd.IsMethod {
-		if rft, ok := getTypeSafe(&fd.Recv).(FieldType); ok {
-			recvType = rft.Type
-			hasMutRecv = IsMutType(rft.Type)
-		}
 	}
 
 	c := &v3Checker{
