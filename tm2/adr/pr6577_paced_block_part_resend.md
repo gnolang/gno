@@ -1,4 +1,4 @@
-# ADR-prxxxx: Pace a block part a peer asks for again
+# ADR-pr6577: Pace a block part a peer asks for again
 
 ## Context
 

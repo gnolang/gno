@@ -1,4 +1,4 @@
-# ADR-prxxxx: Bound the memory block sync holds in unverified blocks
+# ADR-pr6577: Bound the memory block sync holds in unverified blocks
 
 ## Context
 
