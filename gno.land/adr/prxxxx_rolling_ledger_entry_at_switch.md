@@ -22,6 +22,6 @@ A supervisor that reads the ledger, such as GnoVisor, installs a rolling release
 
 ## Consequences
 
-- `v1.8.1` is the first release under this rule: promoted, with its entry and `VALIDATOR.md` examples, at 07:50 UTC on 2026-12-03, before gno-core's nodes switched.
+- `v1.8.1` is the first release under this rule: promoted, with its entry and `VALIDATOR.md` examples, at 07:50 UTC on 2026-12-03, as gno-core's nodes started switching (the first at 07:45 UTC).
 - A rolling release withdrawn after its promotion needs its entry removed; supervisors that installed it keep it until their operator acts.
 - `RELEASING.md` and both deployment folders' `UPGRADES.md` say when an entry is added.
