@@ -124,4 +124,14 @@ PR hedges consensus and pays for it in every block.
   that until the allowance scales with the set. This is the first blocker
   before any real use.
 - Gossip: every vote is about 3.4 KB instead of about 0.2 KB, for every
-  round, to every peer. Not measured here (next steps in BENCHMARKS.md).
+  round, to every peer. Measured on running networks of 4, 10 and 30
+  validators (https://github.com/gnolang/gno/pull/6574#issuecomment-7383139863):
+  vote bytes sent per node grow about 15x, CPU per node about 3.8x and block
+  time 8% at 30, and the consensus WAL write rate follows the gossip. This,
+  more than the commit size, is the cost validators-first has to answer, by
+  signature aggregation or a bounded peer count, before real use.
+- **Re-keying needs a sign-state reset.** A live move from ed25519 to
+  ML-DSA-65 and back works through `valopers.UpdateSigningKey` with no missed
+  block, but a node whose key changed refuses to start until its sign state is
+  reset (`state signature verification failed using signer public key`). The
+  operator runbook must reset the privval sign state together with the key.
