@@ -2,7 +2,7 @@
 
 > **Superseded in part by `pr6429_publish_releases_early.md`.** A final release is cut before its halt height is chosen, without `--halt-height`, so a coordinated release's tag message does not name its `halt_min_version` (Decision 3 below), and the halt proposal is created with `govdao-exec.sh set-halt` once the height is chosen.
 
-> **Superseded in part by `prxxxx_rolling_ledger_entry_at_switch.md`.** A rolling release's mainnet entry is written in the same step as its promotion on the agreed switch day, before the nodes switch; a testnet candidate's, of either kind, once a fresh node has synced from genesis to the tip, ending on it (Decision 1 below).
+> **Superseded in part by `prxxxx_rolling_ledger_entry_at_switch.md`.** A rolling release's mainnet entry is written in the same step as its promotion on the agreed switch day, before the nodes switch; a testnet candidate's, of either kind, once a fresh node has synced from genesis to the tip, ending on it (Decision 1 below). The halt height may also be chosen before the final is cut (its Decision 4).
 
 ## Context
 

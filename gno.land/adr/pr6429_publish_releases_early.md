@@ -1,5 +1,7 @@
 # ADR: Publish a release early, promote it once mainnet's switch is set
 
+> **Superseded in part by `prxxxx_rolling_ledger_entry_at_switch.md`.** A final release is not always cut before mainnet's switch is set: when the halt proposal is voted is the release manager's call, before the testnet has upgraded or the final is cut included (its Decision 4; Decision 1 below).
+
 ## Context
 
 #6228 (its Decision 4) gave GitHub's "Latest" release and the CLI images' `latest` tag to the highest final release, set at publication: `release / chain-tag` published the highest final tag with `--latest`, `release / docker` pushed `latest` for `gno`, `gnokey`, `gnodev` and `gnoweb` on it, and `misc/install.sh` installs the highest `v*` release that is not a pre-release. Publishing a final release therefore made it what operators land on by default, while mainnet still ran the previous one.
