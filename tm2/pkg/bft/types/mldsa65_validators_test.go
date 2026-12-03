@@ -22,7 +22,9 @@ var (
 // mixedValidators returns a set of n validators of equal power, the first
 // nMLDSA of which use ML-DSA-65 keys and the rest ed25519, with their private
 // validators ordered as the set orders them, which MakeCommit relies on.
-func mixedValidators(t testing.TB, n, nMLDSA int) (*ValidatorSet, []PrivValidator) {
+func mixedValidators(tb testing.TB, n, nMLDSA int) (*ValidatorSet, []PrivValidator) {
+	tb.Helper()
+	t := tb
 	t.Helper()
 
 	byAddr := make(map[crypto.Address]PrivValidator, n)
@@ -47,7 +49,9 @@ func mixedValidators(t testing.TB, n, nMLDSA int) (*ValidatorSet, []PrivValidato
 	return set, ordered
 }
 
-func makeMixedCommit(t testing.TB, chainID string, height int64, set *ValidatorSet, pvs []PrivValidator) (BlockID, *Commit) {
+func makeMixedCommit(tb testing.TB, chainID string, height int64, set *ValidatorSet, pvs []PrivValidator) (BlockID, *Commit) {
+	tb.Helper()
+	t := tb
 	t.Helper()
 
 	blockID := makeBlockID(tmhashSum("block"), 1, tmhashSum("parts"))
