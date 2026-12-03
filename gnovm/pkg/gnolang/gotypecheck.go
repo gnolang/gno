@@ -772,10 +772,14 @@ func GoParseMemPackage(mpkg *std.MemPackage, fset *token.FileSet) (
 		const parseOpts = parser.ParseComments |
 			parser.DeclarationErrors |
 			parser.SkipObjectResolution
-		stripped := gnoparser.StripTypeQualifiers([]byte(file.Body))
+		var src any = file.Body
+		if EnableInterrealmV3Check || MemPackageIsInterrealmV3(mpkg) ||
+			((mpkg.Type == MPFiletests || strings.HasSuffix(file.Name, "_filetest.gno")) && HasInterrealmV3Directive(file.Body)) {
+			src = gnoparser.StripTypeQualifiers([]byte(file.Body))
+		}
 		gof, err := parser.ParseFile(
 			gofset, path.Join(mpkg.Path, file.Name),
-			stripped,
+			src,
 			parseOpts)
 		if err != nil {
 			errs = multierr.Append(errs, err)

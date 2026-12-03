@@ -122,7 +122,11 @@ func (pkg *pkgData) imports() []string {
 }
 
 func (pkg *pkgData) parseFile(fileName string, body string, unexported bool) error {
-	astf, err := parser.ParseFile(pkg.fset, fileName, body, parser.ParseComments)
+	var src any = body
+	if gno.EnableInterrealmV3Check || gno.HasInterrealmV3Directive(body) || gno.DirIsInterrealmV3(pkg.dir.dir) {
+		src = gno.StripInterrealmV3Qualifiers([]byte(body))
+	}
+	astf, err := parser.ParseFile(pkg.fset, fileName, src, parser.ParseComments)
 	if err != nil {
 		return err
 	}

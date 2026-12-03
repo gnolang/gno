@@ -412,13 +412,18 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 		if strings.HasSuffix(pkgPath, "_test") {
 			mptype = gno.MPUserIntegration
 		}
+		fileV3 := opts.pkgV3 || gno.HasInterrealmV3Directive(string(content)) || gno.EnableInterrealmV3Check
+		gnomodBody := gno.GenGnoModLatest(pkgPath)
+		if fileV3 {
+			gnomodBody = gno.GenGnoModV3(pkgPath)
+		}
 		// Construct mem package for single filetest.
 		mpkg := &std.MemPackage{
 			Type: mptype,
 			Name: string(pkgName),
 			Path: pkgPath,
 			Files: []*std.MemFile{
-				{Name: "gnomod.toml", Body: gno.GenGnoModLatest(pkgPath)},
+				{Name: "gnomod.toml", Body: gnomodBody},
 				{Name: fname, Body: string(content)},
 			},
 		}
@@ -438,7 +443,7 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 			}
 		}
 		// Must parse before set pn&pv.
-		fn := m.MustParseFile(fname, string(content))
+		fn := m.MustParseFileVersion(fname, string(content), fileV3)
 		// Construct throwaway package and parse file.
 		pn := gno.NewPackageNode(pkgName, pkgPath, &gno.FileSet{})
 		pv := pn.NewPackage(m.Alloc)
@@ -452,6 +457,11 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 	} else { // Realm case.
 		gno.DisableDebug() // until main call.
 
+		fileV3 := opts.pkgV3 || gno.HasInterrealmV3Directive(string(content)) || gno.EnableInterrealmV3Check
+		gnomodBody := gno.GenGnoModLatest(pkgPath)
+		if fileV3 {
+			gnomodBody = gno.GenGnoModV3(pkgPath)
+		}
 		// Save package using realm crawl procedure.
 		// Realms are always MPUserProd because they need to be stored
 		mpkg := &std.MemPackage{
@@ -459,7 +469,7 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 			Name: string(pkgName),
 			Path: pkgPath,
 			Files: []*std.MemFile{
-				{Name: "gnomod.toml", Body: gno.GenGnoModLatest(pkgPath)},
+				{Name: "gnomod.toml", Body: gnomodBody},
 				{Name: fname, Body: string(content)},
 			},
 		}

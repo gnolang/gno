@@ -53,6 +53,16 @@ func (m *Machine) MustReadFile(path string) *FileNode {
 	return n
 }
 
+func (m *Machine) isInterrealmV3Context() bool {
+	if EnableInterrealmV3Check {
+		return true
+	}
+	if m == nil || m.Package == nil || m.Store == nil {
+		return false
+	}
+	return isPackageV3(m.Store, m.Package.PkgPath)
+}
+
 func (m *Machine) MustParseFile(fname string, body string) *FileNode {
 	n, err := m.ParseFile(fname, body)
 	if err != nil {
@@ -61,18 +71,54 @@ func (m *Machine) MustParseFile(fname string, body string) *FileNode {
 	return n
 }
 
+func (m *Machine) MustParseFileVersion(fname string, body string, v3 bool) *FileNode {
+	n, err := m.ParseFileVersion(fname, body, v3)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
+// StripInterrealmV3Qualifiers strips mut and scoped type qualifiers from src.
+func StripInterrealmV3Qualifiers(src []byte) []byte {
+	return parser.StripTypeQualifiers(src)
+}
+
 func (m *Machine) ReadFile(path string) (*FileNode, error) {
 	bz, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return m.ParseFile(path, string(bz))
+	body := string(bz)
+	v3 := m.isInterrealmV3Context() || HasInterrealmV3Directive(body)
+	if !v3 && path != "" {
+		dir := "."
+		if idx := strings.LastIndexAny(path, "/\\"); idx >= 0 {
+			if idx == 0 {
+				dir = path[:1]
+			} else {
+				dir = path[:idx]
+			}
+		}
+		v3 = DirIsInterrealmV3(dir)
+	}
+	return m.ParseFileVersion(path, body, v3)
 }
 
 func (m *Machine) ParseExpr(code string) (expr Expr, err error) {
-	stripped, quals := parser.ScanTypeQualifiers([]byte(code))
-	fset := token.NewFileSet()
-	x, err := parser.ParseExprFrom2(fset, "", stripped, 0, newParserCallback(m))
+	v3 := m.isInterrealmV3Context() || HasInterrealmV3Directive(code)
+	var (
+		fset  = token.NewFileSet()
+		x     ast.Expr
+		quals map[int]parser.TypeQual
+	)
+	if v3 {
+		var stripped []byte
+		stripped, quals = parser.ScanTypeQualifiers([]byte(code))
+		x, err = parser.ParseExprFrom2(fset, "", stripped, 0, newParserCallback(m))
+	} else {
+		x, err = parser.ParseExpr2(code, newParserCallback(m))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -113,9 +159,19 @@ func (m *Machine) ParseStmts(code string) (stmts []Stmt, err error) {
 	// Go only parses exprs and files,
 	// so wrap in a func body.
 	fset := token.NewFileSet()
+	v3 := m.isInterrealmV3Context() || HasInterrealmV3Directive(code)
 	code = fmt.Sprintf("func(){%s}\n", code)
-	stripped, quals := parser.ScanTypeQualifiers([]byte(code))
-	x, err := parser.ParseExprFrom2(fset, "<repl>", stripped, parser.SkipObjectResolution, newParserCallback(m))
+	var (
+		x     ast.Expr
+		quals map[int]parser.TypeQual
+	)
+	if v3 {
+		var stripped []byte
+		stripped, quals = parser.ScanTypeQualifiers([]byte(code))
+		x, err = parser.ParseExprFrom2(fset, "<repl>", stripped, parser.SkipObjectResolution, newParserCallback(m))
+	} else {
+		x, err = parser.ParseExprFrom2(fset, "<repl>", code, parser.SkipObjectResolution, newParserCallback(m))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -211,13 +267,29 @@ func newParserCallback(m *Machine) parser.ParserCallback {
 // resulting AST -- the resulting FileNode is returned, together with any other
 // error (including panics, which are recovered) from [Go2Gno].
 func (m *Machine) ParseFile(fname string, body string) (fn *FileNode, err error) {
+	return m.ParseFileVersion(fname, body, m.isInterrealmV3Context() || HasInterrealmV3Directive(body))
+}
+
+// ParseFileVersion parses body with Interrealm v3 mut/scoped syntax enabled
+// iff v3 (or EnableInterrealmV3Check) is true; otherwise it parses identically
+// to Go/Gno 0.9 with mut and scoped treated as ordinary identifiers.
+func (m *Machine) ParseFileVersion(fname string, body string, v3 bool) (fn *FileNode, err error) {
 	// Use go parser to parse the body.
 	fs := token.NewFileSet()
-	stripped, quals := parser.ScanTypeQualifiers([]byte(body))
 	// TODO(morgan): would be nice to add parser.SkipObjectResolution as we don't
 	// seem to be using its features, but this breaks when testing (specifically redeclaration tests).
 	const parseOpts = parser.ParseComments | parser.DeclarationErrors
-	astf, err := parser.ParseFile2(fs, fname, stripped, parseOpts, newParserCallback(m))
+	var (
+		astf  *ast.File
+		quals map[int]parser.TypeQual
+	)
+	if v3 || EnableInterrealmV3Check {
+		var stripped []byte
+		stripped, quals = parser.ScanTypeQualifiers([]byte(body))
+		astf, err = parser.ParseFile2(fs, fname, stripped, parseOpts, newParserCallback(m))
+	} else {
+		astf, err = parser.ParseFile2(fs, fname, body, parseOpts, newParserCallback(m))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -242,6 +314,9 @@ func (m *Machine) ParseFile(fname string, body string) (fn *FileNode, err error)
 	// Parse with Go2Gno.
 	fn = go2gnoWithQuals(fs, astf, nil, quals).(*FileNode)
 	fn.FileName = fname
+	if v3 || EnableInterrealmV3Check {
+		fn.SetAttribute(ATTR_INTERREALM_V3, true)
+	}
 	return fn, nil
 }
 
