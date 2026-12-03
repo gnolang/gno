@@ -43,7 +43,7 @@ const (
 
 	maxStateMsgSize       = partsBitArrayBytes + msgFieldsBytes       // NewValidBlockMessage
 	maxDataMsgSize        = types.BlockPartSizeBytes + msgFieldsBytes // BlockPartMessage
-	maxVoteMsgSize        = msgFieldsBytes                            // VoteMessage
+	maxVoteMsgSize        = types.MaxSignatureSize + msgFieldsBytes   // VoteMessage
 	maxVoteSetBitsMsgSize = votesBitArrayBytes + msgFieldsBytes       // VoteSetBitsMessage
 )
 
