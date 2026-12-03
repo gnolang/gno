@@ -331,6 +331,12 @@ func (m *Machine) doOpEval() {
 			m.PushExpr(&x.Fields[i])
 			m.PushOp(OpEval)
 		}
+	case *MutTypeExpr:
+		// `mut` is a static qualifier erased at runtime; evaluate the
+		// underlying type expression directly.
+		m.PopExpr()
+		m.PushExpr(x.X)
+		m.PushOp(OpEval)
 	case *TypeAssertExpr:
 		if x.HasOK {
 			m.PushOp(OpTypeAssert2)

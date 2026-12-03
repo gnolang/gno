@@ -18,6 +18,7 @@ import (
 
 	"github.com/gnolang/gno/gnovm/pkg/gnoenv"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
+	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 	"github.com/gnolang/gno/gnovm/stdlibs"
 	"golang.org/x/tools/go/ast/astutil"
 )
@@ -104,7 +105,8 @@ func Transpile(source, tags, filename string) (*Result, error) {
 // for import lookups. A nil resolver falls back to [DefaultResolver].
 func TranspileWithResolver(source, tags, filename string, resolver ImportResolver) (*Result, error) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, filename, source,
+	stripped := gnoparser.StripTypeQualifiers([]byte(source))
+	f, err := parser.ParseFile(fset, filename, stripped,
 		// SkipObjectResolution -- unused here.
 		// ParseComments -- so that they show up when re-building the AST.
 		parser.SkipObjectResolution|parser.ParseComments)

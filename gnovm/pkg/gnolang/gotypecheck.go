@@ -14,6 +14,7 @@ import (
 	"go.uber.org/multierr"
 	"golang.org/x/tools/go/ast/astutil"
 
+	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 	"github.com/gnolang/gno/tm2/pkg/std"
 )
 
@@ -771,9 +772,10 @@ func GoParseMemPackage(mpkg *std.MemPackage, fset *token.FileSet) (
 		const parseOpts = parser.ParseComments |
 			parser.DeclarationErrors |
 			parser.SkipObjectResolution
+		stripped := gnoparser.StripTypeQualifiers([]byte(file.Body))
 		gof, err := parser.ParseFile(
 			gofset, path.Join(mpkg.Path, file.Name),
-			file.Body,
+			stripped,
 			parseOpts)
 		if err != nil {
 			errs = multierr.Append(errs, err)

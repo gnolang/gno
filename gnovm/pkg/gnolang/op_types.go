@@ -61,8 +61,9 @@ func (m *Machine) doOpSliceType() {
 	x := m.PopExpr().(*SliceTypeExpr)
 	tv := m.PeekValue(1) // re-use as result.
 	t := &SliceType{
-		Elt: tv.GetType(),
-		Vrd: x.Vrd,
+		Elt:   tv.GetType(),
+		Vrd:   x.Vrd,
+		isMut: x.isMut,
 	}
 	*tv = TypedValue{
 		T: gTypeType,
@@ -86,8 +87,9 @@ func (m *Machine) doOpFuncType() {
 	}
 	// Push func type.
 	ft := &FuncType{
-		Params:  params,
-		Results: results,
+		Params:   params,
+		Results:  results,
+		isScoped: x.isScoped,
 	}
 	m.PushValue(TypedValue{
 		T: gTypeType,
@@ -152,6 +154,7 @@ func (m *Machine) doOpInterfaceType() {
 		PkgPath: m.Package.PkgPath,
 		Methods: methods,
 		Generic: x.Generic,
+		isMut:   x.isMut,
 	}
 	validateEmbedDepth(it, "<anonymous interface>")
 	validateInterfaceMethods(it, "<anonymous interface>")
