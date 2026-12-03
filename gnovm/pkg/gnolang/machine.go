@@ -69,7 +69,6 @@ type Machine struct {
 	// curCrossing is the active crossing call. Not stored: a reloaded value
 	// comes back with nil.
 	curCrossing *crossingCall
-	lends       map[*FuncValue]*lendTag // loans of literals written in place
 
 	// Configuration
 	Output   io.Writer
@@ -2842,15 +2841,12 @@ func (m *Machine) applyCallStart(cs callStart) {
 }
 
 // foreignLib reports whether fv's package is untrusted; .uverse is exempt.
-// Standard library is trusted anywhere in the current realm's import tree.
-// Through an interface (iface), other code is trusted only when the realm or
-// caller (the package making the call) imports its package directly; a method
-// value keeps the whole tree. The root is the current realm, never a frame.
+// Under Interrealm v3, direct-import interface trust is removed (interface
+// mutability is statically checked via Option A interfaces); only the current
+// realm's import closure is consulted.
 func (m *Machine) foreignLib(fv *FuncValue, caller string, iface bool) bool {
 	root, test := m.trustRoot()
-	if !iface {
-		caller = ""
-	}
+	caller = ""
 	mm := &m.libMemo
 	if mm.fv == fv && mm.root == root && mm.caller == caller && mm.test == test && mm.iface == iface {
 		return mm.foreign
@@ -2858,26 +2854,22 @@ func (m *Machine) foreignLib(fv *FuncValue, caller string, iface bool) bool {
 	foreign := fv.PkgPath != uversePkgPath
 	if foreign {
 		pn, ok := m.Store.GetBlockNodeSafe(PackageNodeLocation(root)).(*PackageNode)
-		switch {
-		case !ok:
+		if !ok {
 			foreign = true
-		case !iface || IsStdlib(fv.PkgPath):
-			if test {
-				foreign = !pn.testImportClosure(m.Store)[fv.PkgPath]
-			} else {
-				foreign = !pn.importClosure(m.Store)[fv.PkgPath]
-			}
-		default:
-			foreign = !pn.directImports(test)[fv.PkgPath]
-			if foreign && caller != root {
-				if cn, ok := m.Store.GetBlockNodeSafe(PackageNodeLocation(caller)).(*PackageNode); ok {
-					foreign = !cn.directImports(false)[fv.PkgPath]
-				}
-			}
+		} else if test {
+			foreign = !pn.testImportClosure(m.Store)[fv.PkgPath]
+		} else {
+			foreign = !pn.importClosure(m.Store)[fv.PkgPath]
 		}
 	}
 	mm.fv, mm.root, mm.caller, mm.test, mm.iface, mm.foreign = fv, root, caller, test, iface, foreign
 	return foreign
+}
+
+// truncateFrames pops m.Frames[k:]. With Interrealm v3 static `scoped func`
+// checking replacing lend.go, frame pops have zero runtime loan-map overhead.
+func (m *Machine) truncateFrames(k int) {
+	m.Frames = m.Frames[:k]
 }
 
 // trustRoot returns the realm whose import tree foreignLib consults and

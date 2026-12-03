@@ -16,7 +16,7 @@ import (
 // refusalRuleFiles raise the write rule's refusals, with refusals.go's texts only.
 var refusalRuleFiles = []string{
 	"machine.go", "op_assign.go", "realm.go", "callstart.go", "uverse.go",
-	"op_expressions.go", "crossingfn.go", "lend.go", "birthrule.go", "preprocess.go",
+	"op_expressions.go", "crossingfn.go", "birthrule.go", "preprocess.go",
 }
 
 // refusalOtherRules are texts of the scanned files that the word check would

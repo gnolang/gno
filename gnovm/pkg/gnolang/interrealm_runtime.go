@@ -26,117 +26,133 @@ func (m *Machine) stampCrossingReturn(cfr *Frame) {
 	stampCrossingValues(m.Realm.ID, m.PeekValues(n)...)
 }
 
-// stampCrossingValues performs a cycle-safe walk over tvs and stamps every
-// reachable fresh (unreal, !GetIsReal()) heap Object with crossOwner = owner
-// if it does not already carry a crossOwner stamp.
+// stampCrossingValues performs an iterative, cycle-safe walk over tvs and
+// stamps every reachable fresh (unreal, !GetIsReal()) heap Object with
+// crossOwner = owner if it does not already carry a crossOwner stamp.
+// An explicit worklist avoids Go stack overflow on deep linked structures.
 func stampCrossingValues(owner PkgID, tvs ...TypedValue) {
 	if owner.IsZero() || len(tvs) == 0 {
 		return
 	}
-	var visited map[Object]struct{}
+	var (
+		work        = make([]Value, 0, len(tvs))
+		visitedObjs map[Object]struct{}
+		visitedTVs  map[*TypedValue]struct{}
+	)
 	for i := range tvs {
-		stampCrossingValue(owner, tvs[i].V, &visited)
+		if tvs[i].V != nil {
+			work = append(work, tvs[i].V)
+		}
 	}
-}
+	pushObj := func(obj Object) {
+		if obj == nil || obj.GetIsReal() {
+			return
+		}
+		oi := obj.GetObjectInfo()
+		if oi == nil || oi.crossStamped {
+			return
+		}
+		if visitedObjs == nil {
+			visitedObjs = make(map[Object]struct{}, 8)
+		}
+		if _, seen := visitedObjs[obj]; seen {
+			return
+		}
+		visitedObjs[obj] = struct{}{}
+		oi.SetCrossOwner(owner)
 
-func stampCrossingValue(owner PkgID, v Value, visited *map[Object]struct{}) {
-	if v == nil {
-		return
+		switch co := obj.(type) {
+		case *ArrayValue:
+			for i := range co.List {
+				if co.List[i].V != nil {
+					work = append(work, co.List[i].V)
+				}
+			}
+		case *StructValue:
+			for i := range co.Fields {
+				if co.Fields[i].V != nil {
+					work = append(work, co.Fields[i].V)
+				}
+			}
+		case *MapValue:
+			if co.List != nil {
+				for cur := co.List.Head; cur != nil; cur = cur.Next {
+					if cur.Key.V != nil {
+						work = append(work, cur.Key.V)
+					}
+					if cur.Value.V != nil {
+						work = append(work, cur.Value.V)
+					}
+				}
+			}
+		case *FuncValue:
+			for i := range co.Captures {
+				if co.Captures[i].V != nil {
+					work = append(work, co.Captures[i].V)
+				}
+			}
+		case *BoundMethodValue:
+			if co.Receiver.V != nil {
+				work = append(work, co.Receiver.V)
+			}
+			if co.Func != nil {
+				work = append(work, co.Func)
+			}
+		case *HeapItemValue:
+			if co.Value.V != nil {
+				work = append(work, co.Value.V)
+			}
+		}
 	}
-	switch cv := v.(type) {
-	case PointerValue:
-		if obj, ok := cv.Base.(Object); ok {
-			stampCrossingObject(owner, obj, visited)
-		}
-		if cv.TV != nil {
-			stampCrossingValue(owner, cv.TV.V, visited)
-		}
-	case *SliceValue:
-		if cv != nil {
+
+	for len(work) > 0 {
+		v := work[len(work)-1]
+		work = work[:len(work)-1]
+		switch cv := v.(type) {
+		case PointerValue:
 			if obj, ok := cv.Base.(Object); ok {
-				stampCrossingObject(owner, obj, visited)
+				pushObj(obj)
+			}
+			if cv.TV != nil && cv.TV.V != nil {
+				if visitedTVs == nil {
+					visitedTVs = make(map[*TypedValue]struct{}, 8)
+				}
+				if _, seen := visitedTVs[cv.TV]; !seen {
+					visitedTVs[cv.TV] = struct{}{}
+					work = append(work, cv.TV.V)
+				}
+			}
+		case *SliceValue:
+			if cv != nil {
+				if obj, ok := cv.Base.(Object); ok {
+					pushObj(obj)
+				}
+			}
+		case *ArrayValue:
+			if cv != nil {
+				pushObj(cv)
+			}
+		case *StructValue:
+			if cv != nil {
+				pushObj(cv)
+			}
+		case *MapValue:
+			if cv != nil {
+				pushObj(cv)
+			}
+		case *FuncValue:
+			if cv != nil {
+				pushObj(cv)
+			}
+		case *BoundMethodValue:
+			if cv != nil {
+				pushObj(cv)
+			}
+		case *HeapItemValue:
+			if cv != nil {
+				pushObj(cv)
 			}
 		}
-	case *ArrayValue:
-		if cv != nil {
-			stampCrossingObject(owner, cv, visited)
-		}
-	case *StructValue:
-		if cv != nil {
-			stampCrossingObject(owner, cv, visited)
-		}
-	case *MapValue:
-		if cv != nil {
-			stampCrossingObject(owner, cv, visited)
-		}
-	case *FuncValue:
-		if cv != nil {
-			stampCrossingObject(owner, cv, visited)
-		}
-	case *BoundMethodValue:
-		if cv != nil {
-			stampCrossingObject(owner, cv, visited)
-		}
-	case *HeapItemValue:
-		if cv != nil {
-			stampCrossingObject(owner, cv, visited)
-		}
-	}
-}
-
-func stampCrossingObject(owner PkgID, obj Object, visited *map[Object]struct{}) {
-	if obj == nil {
-		return
-	}
-	// Real (persisted) objects already have a permanent owning realm ID.
-	if obj.GetIsReal() {
-		return
-	}
-	oi := obj.GetObjectInfo()
-	if oi == nil {
-		return
-	}
-	// Already stamped by an earlier crossing boundary.
-	if oi.crossStamped {
-		return
-	}
-	if *visited == nil {
-		*visited = make(map[Object]struct{}, 8)
-	}
-	if _, seen := (*visited)[obj]; seen {
-		return
-	}
-	(*visited)[obj] = struct{}{}
-
-	oi.SetCrossOwner(owner)
-
-	switch co := obj.(type) {
-	case *ArrayValue:
-		for i := range co.List {
-			stampCrossingValue(owner, co.List[i].V, visited)
-		}
-	case *StructValue:
-		for i := range co.Fields {
-			stampCrossingValue(owner, co.Fields[i].V, visited)
-		}
-	case *MapValue:
-		if co.List != nil {
-			for cur := co.List.Head; cur != nil; cur = cur.Next {
-				stampCrossingValue(owner, cur.Key.V, visited)
-				stampCrossingValue(owner, cur.Value.V, visited)
-			}
-		}
-	case *FuncValue:
-		for i := range co.Captures {
-			stampCrossingValue(owner, co.Captures[i].V, visited)
-		}
-	case *BoundMethodValue:
-		stampCrossingValue(owner, co.Receiver.V, visited)
-		if co.Func != nil {
-			stampCrossingObject(owner, co.Func, visited)
-		}
-	case *HeapItemValue:
-		stampCrossingValue(owner, co.Value.V, visited)
 	}
 }
 

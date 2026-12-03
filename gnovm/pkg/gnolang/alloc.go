@@ -556,7 +556,7 @@ func (alloc *Allocator) AllocateHeapItem() {
 // nil t skips the check (anonymous sub-allocations); alloc is assumed
 // non-nil.
 func (alloc *Allocator) checkConstructionTime(t Type) {
-	if t == nil || alloc == nil {
+	if EnableInterrealmV3Check || t == nil || alloc == nil {
 		return
 	}
 	pid := constructionRealmID(t)
@@ -593,7 +593,7 @@ func (alloc *Allocator) stampCopyOwner(oi *ObjectInfo, t Type) {
 // checkBirth panics if a zero value of t, built here, would hold inline a
 // struct or array value whose type another realm declares. alloc nil: no check.
 func (alloc *Allocator) checkBirth(t Type) {
-	if alloc == nil {
+	if EnableInterrealmV3Check || alloc == nil {
 		return
 	}
 	if rid, ok := alloc.holdRealm(); ok {
@@ -788,6 +788,9 @@ func (c *funcHoldCache) get(compute func() bool) bool {
 // refusedCopy returns the foreign type that makes a copy of t refused here,
 // or nil if the copy is allowed.
 func (alloc *Allocator) refusedCopy(t Type) Type {
+	if EnableInterrealmV3Check {
+		return nil
+	}
 	rid, ok := alloc.holdRealm()
 	if !ok || t == nil {
 		return nil
