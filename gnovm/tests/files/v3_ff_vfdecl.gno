@@ -16,4 +16,4 @@ func main(cur realm) {
 }
 
 // Error:
-// interrealm v3: cannot mutate read-only reference e<VPBlock(1,0)>.Owner (requires mut qualifier)
+// gno.land/r/demo/vfdecl/v3_ff_vfdecl.gno:7:16-23: interrealm v3: cannot mutate read-only reference e<VPBlock(1,0)>.Owner (requires mut qualifier)

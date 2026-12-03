@@ -19,4 +19,4 @@ func main(cur realm) {
 }
 
 // Error:
-// interrealm v3 (R2/R4): scoped value of type func() cannot escape its lexical call frame (var declaration g)
+// gno.land/r/zzc/rn5steal/v3_fg_steal.gno:11:6-19: interrealm v3 (R2/R4): scoped value of type func() cannot escape its lexical call frame (var declaration g)

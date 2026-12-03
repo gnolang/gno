@@ -13,4 +13,4 @@ func Launder(x any) {
 func main() {}
 
 // Error:
-// interrealm v3: cannot pass or assign read-only value of type interface {} where interface {} (mut) is required
+// gno.land/p/zzc/lib/v3_fg_lib.gno:8:6-19: interrealm v3: cannot pass or assign read-only value of type interface {} where interface {} (mut) is required

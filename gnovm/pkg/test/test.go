@@ -263,6 +263,30 @@ type TestOptions struct {
 	outWriter      proxyWriter
 	tcCache        gno.TypeCheckCache
 	pkgV3          bool
+	pkgs           packages.PkgList
+}
+
+type testMemPkgGetter struct {
+	opts *TestOptions
+}
+
+func (g testMemPkgGetter) GetMemPackage(pkgPath string) *std.MemPackage {
+	if !gno.IsStdlib(pkgPath) {
+		if pkg := g.opts.pkgs.Get(pkgPath); pkg != nil {
+			mpkg := gno.MustReadMemPackage(pkg.Dir, pkgPath, gno.MPUserAll)
+			if !mpkg.IsEmpty() {
+				return mpkg
+			}
+		}
+	}
+	return g.opts.TestStore.GetMemPackage(pkgPath)
+}
+
+// MemPackageGetter returns a MemPackageGetter that reads workspace packages
+// from disk without eagerly running Preprocess/init on imported realms during
+// type-checking, falling back to TestStore for stdlibs and pre-stored packages.
+func (opts *TestOptions) MemPackageGetter() gno.MemPackageGetter {
+	return testMemPkgGetter{opts: opts}
 }
 
 // WriterForStore is the writer that should be passed to [Store], so that
@@ -277,6 +301,7 @@ func NewTestOptions(rootDir string, stdout, stderr io.Writer, pkgs packages.PkgL
 		RootDir: rootDir,
 		Output:  stdout,
 		Error:   stderr,
+		pkgs:    pkgs,
 	}
 	opts.BaseStore, opts.TestStore = StoreWithOptions(
 		rootDir, opts.WriterForStore(), StoreOptions{

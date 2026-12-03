@@ -90,33 +90,62 @@ func checkInterrealmV3File(store Store, pn *PackageNode, fn *FileNode) {
 		return
 	}
 
+	var curNode Node = fn
+	defer doRecoverV3([]BlockNode{pn, fn}, &curNode)
+
 	// Pass 1: Package boundary laws (B1, B2) and R3 on declarations.
-	checkInterrealmV3Decls(store, pn, fn)
+	checkInterrealmV3Decls(store, pn, fn, &curNode)
 
 	// Pass 2: Intraprocedural body/initializer checks for every package-level
 	// var initializer and function/method body in fn.
 	for _, d := range fn.Decls {
+		curNode = d
 		switch decl := d.(type) {
 		case *ValueDecl:
-			checkInterrealmV3PkgValueDecl(store, pn, fn, decl)
+			checkInterrealmV3PkgValueDecl(store, pn, fn, decl, &curNode)
 		case *FuncDecl:
 			if decl.Body != nil {
-				checkInterrealmV3Func(store, pn, fn, decl)
+				checkInterrealmV3Func(store, pn, fn, decl, &curNode)
 			}
 		}
 	}
 }
 
-func checkInterrealmV3PkgValueDecl(store Store, pn *PackageNode, fn *FileNode, vd *ValueDecl) {
+func doRecoverV3(stack []BlockNode, np *Node) {
+	if r := recover(); r != nil {
+		if _, ok := r.(*PreprocessError); ok {
+			panic(r)
+		}
+		last := stack[len(stack)-1]
+		loc := last.GetLocation()
+		if np != nil && *np != nil && !(*np).GetSpan().IsZero() {
+			loc.SetSpanOverride((*np).GetSpan())
+		}
+		var err error
+		if rerr, ok := r.(error); ok {
+			err = fmt.Errorf("%s: %w", loc.String(), rerr)
+		} else {
+			err = fmt.Errorf("%s: %v", loc.String(), r)
+		}
+		panic(&PreprocessError{
+			err:   err,
+			stack: stack,
+		})
+	}
+}
+
+func checkInterrealmV3PkgValueDecl(store Store, pn *PackageNode, fn *FileNode, vd *ValueDecl, curNode *Node) {
 	if vd == nil || vd.Const || len(vd.Values) == 0 {
 		return
 	}
+	*curNode = vd
 	c := &v3Checker{
 		store:   store,
 		pn:      pn,
 		fn:      fn,
 		pkgPath: pn.PkgPath,
 		blocks:  []BlockNode{pn, fn},
+		curNode: curNode,
 	}
 	c.pushScope()
 	c.frames = append(c.frames, v3FuncFrame{
@@ -171,11 +200,12 @@ func checkInterrealmV3PkgValueDecl(store Store, pn *PackageNode, fn *FileNode, v
 // Pass 1: Package Boundary Laws (B1, B2) & R3 on Type/Var/Func Declarations
 // ---------------------------------------------------------------------------
 
-func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode) {
+func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode *Node) {
 	pkgPath := pn.PkgPath
 	isRealmPkg := IsRealmPath(pkgPath)
 
 	for _, d := range fn.Decls {
+		*curNode = d
 		switch decl := d.(type) {
 		case *TypeDecl:
 			if decl.Name == blankIdentifier {
@@ -382,6 +412,7 @@ type v3Checker struct {
 	scopes  []map[Name]v3VarBinding
 	frames  []v3FuncFrame
 	blocks  []BlockNode
+	curNode *Node
 }
 
 func (c *v3Checker) curFrame() *v3FuncFrame {
@@ -443,7 +474,8 @@ func (c *v3Checker) captureVarInfo(name Name, b v3VarBinding, defScope int, chec
 	return effType, fromOuter, canWriteVar
 }
 
-func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncDecl) {
+func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncDecl, curNode *Node) {
+	*curNode = fd
 	ft, ok := evalStaticTypeSafe(store, fn, &fd.Type).(*FuncType)
 	if !ok || ft == nil {
 		return
@@ -483,6 +515,7 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 		fn:      fn,
 		pkgPath: pkgPath,
 		blocks:  []BlockNode{pn, fn, fd},
+		curNode: curNode,
 	}
 	c.pushScope()
 	c.frames = append(c.frames, v3FuncFrame{
@@ -519,6 +552,15 @@ func (c *v3Checker) checkStmt(s Stmt) {
 	if s == nil {
 		return
 	}
+	prevNode := *c.curNode
+	if !s.GetSpan().IsZero() {
+		*c.curNode = s
+	}
+	c.checkStmtInner(s)
+	*c.curNode = prevNode
+}
+
+func (c *v3Checker) checkStmtInner(s Stmt) {
 	switch st := s.(type) {
 	case *BlockStmt:
 		c.blocks = append(c.blocks, st)
@@ -819,6 +861,9 @@ func (c *v3Checker) checkAssignPair(lhs Expr, rhsType Type) {
 // if the target resides on the heap, in a package global, or in an outer
 // function's frame (which forbids storing non-escapable scoped values).
 func (c *v3Checker) checkWritableLHS(lhs Expr) bool {
+	if lhs != nil && !lhs.GetSpan().IsZero() {
+		*c.curNode = lhs
+	}
 	switch lx := lhs.(type) {
 	case *NameExpr:
 		if lx.Name == blankIdentifier {
@@ -922,8 +967,24 @@ func (c *v3Checker) checkExpr(x Expr, expected Type) Type {
 	if x == nil {
 		return nil
 	}
+	prevNode := *c.curNode
+	if !x.GetSpan().IsZero() {
+		*c.curNode = x
+	}
+	t := c.checkExprInner(x, expected)
+	*c.curNode = prevNode
+	return t
+}
+
+func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 	switch ex := x.(type) {
 	case *ConstExpr:
+		if ex.V == nil && ex.T != nil {
+			switch baseOf(ex.T).(type) {
+			case *PointerType, *SliceType, *MapType, *InterfaceType:
+				return WithMut(ex.T)
+			}
+		}
 		return ex.T
 	case *constTypeExpr:
 		return gTypeType
