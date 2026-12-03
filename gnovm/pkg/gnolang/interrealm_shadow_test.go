@@ -26,10 +26,6 @@ import (
 func TestInterrealmV3ShadowOracle(t *testing.T) {
 	const numSeeds = 60
 
-	prev := EnableInterrealmV3Check
-	EnableInterrealmV3Check = true
-	defer func() { EnableInterrealmV3Check = prev }()
-
 	bucketARefusals := []string{
 		refuseLibWrite,
 		refuseByValue,
@@ -254,9 +250,9 @@ func ReadB() *lib.Data {
 	}
 
 	pkgs := []*std.MemPackage{
-		{Type: MPUserProd, Name: "lib", Path: pPath, Files: []*std.MemFile{{Name: "lib.gno", Body: libBody}}},
-		{Type: MPUserProd, Name: "rb", Path: bPath, Files: []*std.MemFile{{Name: "rb.gno", Body: rbBody}}},
-		{Type: MPUserProd, Name: "ra", Path: aPath, Files: []*std.MemFile{{Name: "ra.gno", Body: strings.Join(raLines, "\n")}}},
+		{Type: MPUserProd, Name: "lib", Path: pPath, Files: []*std.MemFile{{Name: "gnomod.toml", Body: GenGnoModV3(pPath)}, {Name: "lib.gno", Body: libBody}}},
+		{Type: MPUserProd, Name: "rb", Path: bPath, Files: []*std.MemFile{{Name: "gnomod.toml", Body: GenGnoModV3(bPath)}, {Name: "rb.gno", Body: rbBody}}},
+		{Type: MPUserProd, Name: "ra", Path: aPath, Files: []*std.MemFile{{Name: "gnomod.toml", Body: GenGnoModV3(aPath)}, {Name: "ra.gno", Body: strings.Join(raLines, "\n")}}},
 	}
 	return pkgs, writes
 }

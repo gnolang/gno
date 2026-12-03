@@ -165,6 +165,13 @@ func (c *testCmd) RegisterFlags(fs *flag.FlagSet) {
 	)
 
 	fs.BoolVar(
+		&gno.EnableInterrealmV3Check,
+		"v3-check",
+		false,
+		"force Interrealm v3 static checker on for all packages under test",
+	)
+
+	fs.BoolVar(
 		&c.printEvents,
 		"print-events",
 		false,

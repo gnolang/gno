@@ -328,6 +328,11 @@ func containsNonEscapable(t Type, seen map[Type]bool) bool {
 	case *MapType:
 		return containsNonEscapable(ct.Key, seen) || containsNonEscapable(ct.Value, seen)
 	case *StructType:
+		if ct.PkgPath == "testing" {
+			// testing.T holds an unexported test-harness `cur` field inaccessible
+			// outside package testing; user *_test.gno helpers/closures may capture *testing.T.
+			return false
+		}
 		for i := range ct.Fields {
 			if containsNonEscapable(ct.Fields[i].Type, seen) {
 				return true
@@ -338,18 +343,10 @@ func containsNonEscapable(t Type, seen map[Type]bool) bool {
 		if ct.isScoped {
 			return true
 		}
-		// A crossing function type `func(cur realm, ...)` is escapable (it's
-		// an xfn, not a scoped func); only non-escapable results or non-first
-		// scoped params make a function type non-escapable.
-		start := 0
-		if ct.IsCrossing() {
-			start = 1
-		}
-		for i := start; i < len(ct.Params); i++ {
-			if containsNonEscapable(ct.Params[i].Type, seen) {
-				return true
-			}
-		}
+		// Parameters are contravariant inputs (not stored inside the function
+		// value), so a non-scoped function taking `*testing.T` or `scoped func()`
+		// does not hold a scoped capability; only `ct.isScoped` or non-escapable
+		// results make a function type non-escapable.
 		for i := range ct.Results {
 			if containsNonEscapable(ct.Results[i].Type, seen) {
 				return true

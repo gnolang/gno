@@ -11,17 +11,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestInterrealmV3MigratedStdlibsAndExamples verifies that migrated stdlib and
-// example packages (strings/builder.gno, bytes/buffer.gno, avl/v0) preprocess
-// and pass the Interrealm v3 static checker cleanly.
+// TestInterrealmV3MigratedStdlibsAndExamples verifies that opted-in example
+// packages (avl/v0 with gno = "0.10" per D2) preprocess and pass the
+// Interrealm v3 static checker cleanly as shipped, while stdlibs on gno = "0.9"
+// continue deploying cleanly without exemptions.
 func TestInterrealmV3MigratedStdlibsAndExamples(t *testing.T) {
 	repoRoot := filepath.Join("..", "..", "..")
 
-	prev := EnableInterrealmV3Check
-	EnableInterrealmV3Check = true
-	defer func() { EnableInterrealmV3Check = prev }()
-
 	t.Run("avl_v0", func(t *testing.T) {
+		modBytes, err := os.ReadFile(filepath.Join(repoRoot, "examples", "gno.land", "p", "nt", "avl", "v0", "gnomod.toml"))
+		require.NoError(t, err)
 		treeBytes, err := os.ReadFile(filepath.Join(repoRoot, "examples", "gno.land", "p", "nt", "avl", "v0", "tree.gno"))
 		require.NoError(t, err)
 		nodeBytes, err := os.ReadFile(filepath.Join(repoRoot, "examples", "gno.land", "p", "nt", "avl", "v0", "node.gno"))
@@ -33,15 +32,17 @@ func TestInterrealmV3MigratedStdlibsAndExamples(t *testing.T) {
 			Name: "avl",
 			Path: "gno.land/p/nt/avl/v0",
 			Files: []*std.MemFile{
+				{Name: "gnomod.toml", Body: string(modBytes)},
 				{Name: "tree.gno", Body: string(treeBytes)},
 				{Name: "node.gno", Body: string(nodeBytes)},
 			},
 		}
+		require.True(t, MemPackageIsInterrealmV3(mp), "avl/v0 must opt into gno 0.10")
 		errMsg := wgDeploy(st, mp)
 		require.Empty(t, errMsg, "avl/v0 failed Interrealm v3 deploy: %s", errMsg)
 	})
 
-	t.Run("strings_builder", func(t *testing.T) {
+	t.Run("strings_builder_0p9", func(t *testing.T) {
 		builderBytes, err := os.ReadFile(filepath.Join(repoRoot, "gnovm", "stdlibs", "strings", "builder.gno"))
 		require.NoError(t, err)
 		utf8Bytes, err := os.ReadFile(filepath.Join(repoRoot, "gnovm", "stdlibs", "unicode", "utf8", "utf8.gno"))
@@ -54,10 +55,7 @@ func TestInterrealmV3MigratedStdlibsAndExamples(t *testing.T) {
 			Path:  "unicode/utf8",
 			Files: []*std.MemFile{{Name: "utf8.gno", Body: string(utf8Bytes)}},
 		}
-		// Deploy utf8 with check off (unmigrated stdlib dependency), then check strings/builder.gno with check on.
-		EnableInterrealmV3Check = false
 		require.Empty(t, wgDeploy(st, mpUtf8))
-		EnableInterrealmV3Check = true
 
 		mpBuilder := &std.MemPackage{
 			Type:  MPStdlibProd,
@@ -66,7 +64,7 @@ func TestInterrealmV3MigratedStdlibsAndExamples(t *testing.T) {
 			Files: []*std.MemFile{{Name: "builder.gno", Body: string(builderBytes)}},
 		}
 		errMsg := wgDeploy(st, mpBuilder)
-		require.Empty(t, errMsg, "strings/builder.gno failed Interrealm v3 deploy: %s", errMsg)
+		require.Empty(t, errMsg, "strings/builder.gno failed deploy: %s", errMsg)
 	})
 }
 
@@ -95,10 +93,10 @@ func Apply(cb scoped func(int)) {
 
 var Default = &List{Items: []int{1, 2, 3}}
 `
-	fLib := mLib.MustParseFile("iterlib.gno", libSrc)
+	fLib := mLib.MustParseFileVersion("iterlib.gno", libSrc, true)
 	pnLib := NewPackageNode("iterlib", "gno.land/p/demo/iterlib", &FileSet{Files: []*FileNode{fLib}})
+	pnLib.SetAttribute(ATTR_INTERREALM_V3, true)
 	Preprocess(st, pnLib, fLib)
-	checkInterrealmV3File(st, pnLib, fLib)
 	mLib.Release()
 
 	tests := []struct {

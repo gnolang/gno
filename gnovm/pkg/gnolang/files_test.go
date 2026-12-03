@@ -17,7 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var withSync = flag.Bool("update-golden-tests", false, "rewrite tests updating Realm: and Output: with new values where changed")
+var (
+	withSync    = flag.Bool("update-golden-tests", false, "rewrite tests updating Realm: and Output: with new values where changed")
+	withV3Check = flag.Bool("v3-check", false, "force Interrealm v3 static checker on for all packages in TestFiles")
+)
 
 type nopReader struct{}
 
@@ -34,7 +37,13 @@ func (nopReader) Read(p []byte) (int, error) { return 0, io.EOF }
 //	fix a specific test:
 //		go test -run TestFiles/'^bin1.gno' -short -v -update-golden-tests .
 func TestFiles(t *testing.T) {
-	t.Parallel()
+	if *withV3Check {
+		prev := gnolang.EnableInterrealmV3Check
+		gnolang.EnableInterrealmV3Check = true
+		t.Cleanup(func() { gnolang.EnableInterrealmV3Check = prev })
+	} else {
+		t.Parallel()
+	}
 
 	rootDir, err := filepath.Abs("../../../")
 	require.NoError(t, err)
