@@ -178,11 +178,11 @@ At any crossing boundary leaving `RW(A)` (or `/e/` `MsgRun`), any `Fresh` (unrea
 
 ## 10. Verification & Differential Oracle Plan
 
-1. **Stage 1 — Shadow-Assert Mode:** Run `interrealm_check.go` at preprocess while keeping PR #6495's runtime checks enabled as internal soundness assertions.
-   * Adapt `writemodel_rand_test.go` to generate typed Interrealm v3 multi-realm programs (every write form, fresh objects, panic-carried callbacks). Require **0** Bucket A runtime panics across 100,000+ statically-accepted programs.
-   * Convert PR #6495 refusal filetests (`zrealm_ctw_*`, `zrealm_lend_*`, `zrealm_cur_escape_lit*`) and PR #6207's 26 `zrealm_launder_*` fixtures + `view_method_value_adopted.txtar` into compile-time error assertions.
-   * Add positive tests confirming all 5 PR #6495 known limits compile and pass.
-2. **Stage 2 — Cleanup & Benchmarks:** Remove shadow runtime guards and `lend.go`; verify `BenchmarkOpCallWarm` stays at 0 allocs/op and loan overhead drops to 0 ns / 0 allocs / 0 gas.
+1. **Stage 1 — Per-Package Opt-In (D2) with Legacy Guards Preserved:** Keep PR #6495's runtime guards (`lend.go`, `byValueReadOnly`, `directImports`, runtime R3 checks) active for all legacy (`gno = "0.9"`) packages while enforcing `interrealm_check.go` + D1 runtime read-only call marks on all opted-in (`gno = "0.10"`) packages.
+   * Keep all 757 `zrealm_*` fixtures, all 230 example packages, all integration `TestTestdata` scripts, and all Gas tests green without skips.
+   * Run the full Interrealm v3 static & runtime suite (`Interrealm|V3|Mut|Stamp|Scoped`) plus dedicated fixtures covering every bypass route, package-level func literal, cross-boundary D2 call direction, and `stampCrossingReturn` regression.
+   * Keep `TestAppHashCrossrealm38` at the exact PR #6495 base hash (`ce6f88862e0dd84861376dc44adb3d40026517935b18918d0db2a58397f8163c`) by leaving `gnovm/stdlibs/` on `gno = "0.9"` in this PR.
+2. **Stage 2 — Future Legacy Retirement (Post-Migration):** Only after on-chain packages migrate to `gno = "0.10"` (and 100,000+ shadow-oracle runs show 0 runtime refusals) may a future hardfork retire `lend.go` and legacy `0.9` runtime guards.
 3. **Full Test Suite:**
 
 ```bash
@@ -191,5 +191,38 @@ go test ./gnovm/pkg/gnolang/
 go test ./gnovm/cmd/gno/
 go test ./gnovm/stdlibs/... ./gnovm/pkg/test/... ./gnovm/pkg/transpiler/...
 go test ./gno.land/pkg/sdk/vm/
+go test ./gno.land/pkg/integration/ -run TestTestdata
 cd examples && go run ../gnovm/cmd/gno test -p 4 ./...
 ```
+
+---
+
+## 11. Design Decisions D1 & D2 (Review r1)
+
+### D1 — Runtime "Read-Only Code Is Running" Mark
+
+* **Decision:** Adopt a per-call runtime boolean `Machine.v3ReadOnly` (saved/restored on `Frame.LastV3ReadOnly`), backed by a non-persisted preprocess AST attribute `ATTR_V3_READONLY` rebuilt at deploy and node restart (zero Amino / storage wire changes).
+* **Setting & Clearing:**
+  1. During `checkInterrealmV3File`, every function declaration or function literal whose body is checked in `v3ModeRO` (non-crossing realm function per §5, or escaping `fn_esc` function literal per §6.2) is marked `ATTR_V3_READONLY = true`.
+  2. In `pushFrameCall`:
+     * A crossing call (`withCross`) clears `m.v3ReadOnly = false` for that call.
+     * Entering a body with `ATTR_V3_READONLY == true` sets `m.v3ReadOnly = true` (and ensures a non-zero `m.Alloc.scratch` so fresh objects allocated inside the read-only body remain writable).
+     * Entering a `/p/` or stdlib function keeps the caller's `m.v3ReadOnly` unchanged.
+* **Enforcement:**
+  * While `m.v3ReadOnly` (or `m.viewOnly`) is set, `checkMutAssertOwner` (`v.(mut *T)`) refuses every realm-owned object (`owner, owned := m.objectEffectiveOwner(obj); owned == true`) and allows only fresh (`!owned`) objects — directly implementing §7.1 (*"in read-only code, no realm is writable"*).
+  * `IsReadonly` and `isExternalRealm` also refuse writes to stored realm objects while `m.v3ReadOnly` is set (allowing only fresh/scratch objects), closing any write-through when an opted-in read-only body calls into a legacy `0.9` `/p/` package.
+* **Container Bridge (`any` -> `mut any`):** Arbitrary `any` cannot be converted to `mut any` in user or `/p/` code (closing F-G Route 2). Only explicit `mut any` values (such as returned by `avl.Tree.GetMut` with a `mut *Tree` receiver) may be asserted via `v.(mut *T)`, and D1 ensures `GetMut` + `v.(mut *T)` cannot launder a realm-owned object when invoked from read-only code (closing F-G Route 3).
+
+### D2 — Per-Package Opt-In via `gnomod.toml` (`gno = "0.10"`)
+
+* **Decision:** Gate Interrealm v3 syntax and static checking per package via `gnomod.toml`:
+  * `gno = "0.9"` (and omitted version): **Legacy**. Parsed by standard `go/parser` with **no** `ScanTypeQualifiers` / `StripTypeQualifiers` word scanner (so `mut` and `scoped` remain ordinary identifiers — closing F-B), not checked by `interrealm_check.go`, and protected at runtime by PR #6495's full guard set (`lend.go`, `byValueReadOnly`, `directImports`, runtime R3 checks — closing F-A and F-D).
+  * `gno = "0.10"` (`GnoVerInterrealmV3`): **Opted-in to Interrealm v3**. Parsed with `ScanTypeQualifiers` / `StripTypeQualifiers`, checked at preprocess/deploy by `interrealm_check.go`, and executed with v3 semantics (Crossing Stamp, Bucket B `v.(mut *T)`, D1 `v3ReadOnly`, and static `scoped func` replacing `lend.go` refusals for v3 calls).
+  * Single-file VM filetests (`gnovm/tests/files/`) without a `gnomod.toml` may opt in via a `// GNO: 0.10` directive comment. For test suites, a test-only env var `GNO_TEST_INTERREALM_V3=1` (read only by test harnesses, never by production node code) is also supported.
+* **Node Restart & Persistence:** `gnomod.toml` is already stored in each persisted `MemPackage`. At node start (`PreprocessAllFilesAndSaveBlockNodes`), `ParseMemPackage` reads `gnomod.toml` from the stored `MemPackage` and applies the exact same `0.9` vs `0.10` parse and check mode that was used at deploy time. Stored `0.9` packages using `mut` or `scoped` as identifiers restart identically with zero breakage.
+* **Standard Library Placement:** `gnovm/stdlibs/` remains on `gno = "0.9"` in this PR. Leaving stdlib source bytes untouched preserves the exact PR #6495 genesis multistore root (`TestAppHashCrossrealm38` hash `ce6f88862e0dd84861376dc44adb3d40026517935b18918d0db2a58397f8163c` is unchanged) and requires zero stdlib checker exemptions. `examples/gno.land/p/nt/avl/v0` opts in to `gno = "0.10"` as the reference opted-in `/p/` package.
+* **Cross-Boundary Calls Between `0.9` (Legacy) and `0.10` (Opted-In):**
+  1. **Legacy `0.9` realm -> Opted-in `0.10` `/p/` (e.g., `0.9` realm calling `p/nt/avl/v0`):** Allowed. The `0.9` caller is not statically v3-checked, so it may call `0.10` `/p/` functions (including `mut`-receiver methods and `scoped func` callbacks) using ordinary `0.9` syntax. Runtime safety is preserved because: (a) `markNonEscParams` marks `scoped` parameters as non-escaping so `lend.go` lends inline literal callbacks from `0.9` callers identically to PR #6495, (b) `byValueReadOnly` and `IsReadonly` still guard the `0.9` caller's frames, and (c) D1's `m.viewOnly || m.v3ReadOnly` check in `checkMutAssertOwner` blocks `v.(mut *T)` laundering if the `0.9` caller is in read-only/view-only mode.
+  2. **Opted-in `0.10` realm -> Legacy `0.9` `/p/` or stdlib:** Allowed. Because `0.9` `/p/` signatures carry no `mut`/`scoped` annotations, the `0.10` caller can pass read-only or mutable references into `0.9` `/p/` functions without false-positive deploy refusals, while runtime safety is preserved because: (a) D1's `m.v3ReadOnly` propagates into `/p/` and stdlib calls and causes `IsReadonly` / `isExternalRealm` to refuse any write to a stored realm object while the `0.10` caller is in a read-only body, and (b) PR #6495's `byValueReadOnly` / `lend.go` / `directImports` guards remain active inside legacy `0.9` `/p/` frames (so a callback passed into a `0.9` `/p/` cannot smuggle ambient write authority).
+  3. **Legacy `0.9` realm <-> Opted-in `0.10` realm:** Both directions cross a realm boundary via `cross(cur)` (or enter non-crossing read-only). Crossing calls stamp fresh objects (Crossing Stamp) and clear `v3ReadOnly`; non-crossing calls enter read-only (`enterReadOnly` / `v3ReadOnly`), preserving R1–R4 in both directions.
+
