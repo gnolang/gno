@@ -10,7 +10,7 @@ A supervisor that reads the ledger, such as GnoVisor, installs a rolling release
 
 ## Decision
 
-1. **Mainnet, rolling.** A rolling release's entry, and the `VALIDATOR.md` examples naming it, are written in the same step as its promotion on the agreed switch day, before the nodes switch. By then the testnet has run the same commit, and [gnoreplay](https://gnoreplay.zxq.co/) has replayed mainnet's history on it. The release is promoted only once the switch day is firm: its entry sets every supervisor installing it.
+1. **Mainnet, rolling.** A rolling release's entry, and the `VALIDATOR.md` examples naming it, are written in the same step as its promotion on the agreed switch day, before the nodes switch. By then the testnet has run the same commit, and [gnoreplay](https://gnoreplay.zxq.co/) has replayed mainnet's history on it. The release is promoted only once the switch day is firm: its entry sets every supervisor installing it. Upgrades never overlap (`RELEASING.md`), so a rolling release is never below a pending halt's floor, where `promote-release.sh` would refuse it and its entry would never be written.
 2. **Testnet, either kind.** A candidate's entry is written once the testnet's nodes run it, after the halt for a coordinated upgrade, and a fresh node has synced from genesis to the tip, ending on the candidate. The candidate has run nowhere before, and nothing replays a testnet's history beforehand, so that sync is the first proof that a node can follow the testnet on it; a supervisor reads the entry to sync new nodes too. Operators who switch by hand may switch as soon as the candidate is announced.
 3. **Mainnet, coordinated** keeps `pr6381`'s rule: the entry is written after the halt.
 
