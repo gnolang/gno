@@ -304,6 +304,7 @@ type v3FuncFrame struct {
 	mode       v3WriteMode
 	isScoped   bool // true for scoped func(...) closure body
 	isCrossing bool // true for xfn crossing closure/func body
+	hasMutRecv bool // true for a FuncDecl method with a `mut` receiver
 	results    []FieldType
 }
 
@@ -341,15 +342,39 @@ func (c *v3Checker) bind(name Name, t Type) {
 }
 
 // lookupVar searches lexical scopes from innermost to outermost.
-// Returns (binding, found, fromOuterFunc).
-func (c *v3Checker) lookupVar(name Name) (v3VarBinding, bool, bool) {
-	boundary := c.curFrame().scopeStart
+// Returns (binding, found, defScope).
+func (c *v3Checker) lookupVar(name Name) (v3VarBinding, bool, int) {
 	for i := len(c.scopes) - 1; i >= 0; i-- {
 		if b, ok := c.scopes[i][name]; ok {
-			return b, true, i < boundary
+			return b, true, i
 		}
 	}
-	return v3VarBinding{}, false, false
+	return v3VarBinding{}, false, -1
+}
+
+// captureVarInfo inspects EVERY enclosing closure boundary between defScope
+// and the current frame (closing F-G rn5 multi-frame scoped-inside-escaping
+// capture).
+func (c *v3Checker) captureVarInfo(name Name, b v3VarBinding, defScope int, checkEsc bool) (effType Type, fromOuter bool, canWriteVar bool) {
+	effType = b.typ
+	canWriteVar = true
+	for f := 1; f < len(c.frames); f++ {
+		fr := &c.frames[f]
+		if fr.scopeStart <= defScope {
+			continue
+		}
+		fromOuter = true
+		if !fr.isScoped {
+			if checkEsc && !IsEscapableType(b.typ) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, b.typ.String(), "closure capture of "+string(name)))
+			}
+			if !fr.isCrossing {
+				canWriteVar = false
+				effType = ROProject(effType)
+			}
+		}
+	}
+	return effType, fromOuter, canWriteVar
 }
 
 func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncDecl) {
@@ -373,6 +398,18 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 		// Non-crossing function in a realm runs in RO mode.
 		mode = v3ModeRO
 	}
+	if mode == v3ModeRO {
+		fd.SetAttribute(ATTR_V3_READONLY, true)
+	}
+
+	var hasMutRecv bool
+	var recvType Type
+	if fd.IsMethod {
+		if rft, ok := getTypeSafe(&fd.Recv).(FieldType); ok {
+			recvType = rft.Type
+			hasMutRecv = IsMutType(rft.Type)
+		}
+	}
 
 	c := &v3Checker{
 		store:   store,
@@ -386,14 +423,13 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 		scopeStart: 0,
 		mode:       mode,
 		isCrossing: ft.IsCrossing(),
+		hasMutRecv: hasMutRecv,
 		results:    ft.Results,
 	})
 
 	// Bind receiver, params, named results.
-	if fd.IsMethod && fd.Recv.Name != "" {
-		if rft, ok := getTypeSafe(&fd.Recv).(FieldType); ok {
-			c.bind(fd.Recv.Name, rft.Type)
-		}
+	if fd.IsMethod && fd.Recv.Name != "" && recvType != nil {
+		c.bind(fd.Recv.Name, recvType)
 	}
 	for _, p := range ft.Params {
 		c.bind(p.Name, p.Type)
@@ -450,6 +486,9 @@ func (c *v3Checker) checkStmt(s Stmt) {
 				}
 				eff := rt
 				if declType != nil {
+					if IsEscapableType(declType) && !IsEscapableType(rt) {
+						panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "var declaration "+string(nx.Name)))
+					}
 					c.checkMutCompat(rt, declType)
 					eff = declType
 				}
@@ -464,6 +503,9 @@ func (c *v3Checker) checkStmt(s Stmt) {
 				eff := rt
 				if declType != nil {
 					if i < len(st.Values) {
+						if IsEscapableType(declType) && !IsEscapableType(rt) {
+							panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "var declaration "+string(nx.Name)))
+						}
 						c.checkMutCompat(rt, declType)
 						eff = declType
 					} else if _, isSlice := baseOf(declType).(*SliceType); isSlice {
@@ -546,7 +588,7 @@ func (c *v3Checker) checkStmt(s Stmt) {
 					panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "return statement"))
 				}
 				if i < len(results) {
-					c.checkMutCompat(rt, results[i].Type)
+					c.checkReturnMutCompat(rt, results[i].Type)
 				}
 			}
 		} else {
@@ -560,7 +602,7 @@ func (c *v3Checker) checkStmt(s Stmt) {
 					panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "return statement"))
 				}
 				if exp != nil {
-					c.checkMutCompat(rt, exp)
+					c.checkReturnMutCompat(rt, exp)
 				}
 			}
 		}
@@ -698,9 +740,10 @@ func (c *v3Checker) checkAssignPair(lhs Expr, rhsType Type) {
 	}
 	lhsType := c.lhsExpectedType(lhs)
 	if lhsType != nil {
-		// Assigning a scoped value into an `any` interface slot is an escape!
-		if isAnyInterface(lhsType) && !IsEscapableType(rhsType) {
-			panic(fmt.Sprintf(refuseV3ScopedEscape, rhsType.String(), "conversion to any"))
+		// Assigning a scoped value into any escapable slot (e.g. `func()`, `any`,
+		// or non-scoped interface) strips `scoped` and is an escape!
+		if IsEscapableType(lhsType) && !IsEscapableType(rhsType) {
+			panic(fmt.Sprintf(refuseV3ScopedEscape, rhsType.String(), "assignment to "+lhsType.String()))
 		}
 		c.checkMutCompat(rhsType, lhsType)
 	}
@@ -715,14 +758,14 @@ func (c *v3Checker) checkWritableLHS(lhs Expr) bool {
 		if lx.Name == blankIdentifier {
 			return false
 		}
-		if b, found, fromOuter := c.lookupVar(lx.Name); found {
+		if b, found, defScope := c.lookupVar(lx.Name); found {
 			if b.typ == gRealmType {
 				panic("cannot reassign the crossing `cur` parameter")
 			}
+			_, fromOuter, canWriteVar := c.captureVarInfo(lx.Name, b, defScope, true)
 			if fromOuter {
-				fr := c.curFrame()
-				if !fr.isScoped && !fr.isCrossing {
-					// fn_esc cannot mutate outer captured variables.
+				if !canWriteVar {
+					// fn_esc cannot mutate outer captured variables (even inside nested scoped literals).
 					panic(fmt.Sprintf(refuseV3WriteReadOnly, lx.String()))
 				}
 				return true
@@ -825,21 +868,9 @@ func (c *v3Checker) checkExpr(x Expr, expected Type) Type {
 		if ex.Name == blankIdentifier || ex.Name == "nil" {
 			return nil
 		}
-		if b, found, fromOuter := c.lookupVar(ex.Name); found {
-			if fromOuter {
-				fr := c.curFrame()
-				if !fr.isScoped {
-					// Both fn_esc and xfn are escapable: neither may capture scoped values.
-					if !IsEscapableType(b.typ) {
-						panic(fmt.Sprintf(refuseV3ScopedEscape, b.typ.String(), "closure capture of "+string(ex.Name)))
-					}
-					if !fr.isCrossing {
-						// fn_esc captures are projected to read-only.
-						return ROProject(b.typ)
-					}
-				}
-			}
-			return b.typ
+		if b, found, defScope := c.lookupVar(ex.Name); found {
+			effType, _, _ := c.captureVarInfo(ex.Name, b, defScope, true)
+			return effType
 		}
 		// Package-level variable or function.
 		if gt := c.pn.GetStaticTypeOf(c.store, ex.Name); gt != nil {
@@ -1131,6 +1162,9 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 	default:
 		bodyMode = v3ModeRO
 	}
+	if !isScoped && !isCrossing {
+		fl.SetAttribute(ATTR_V3_READONLY, true)
+	}
 
 	c.blocks = append(c.blocks, fl)
 	scopeStart := len(c.scopes)
@@ -1173,8 +1207,8 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 		}
 		if len(cx.Args) == 1 {
 			at := c.checkExpr(cx.Args[0], ct)
-			if isAnyInterface(ct) && !IsEscapableType(at) {
-				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "conversion to any"))
+			if IsEscapableType(ct) && !IsEscapableType(at) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "conversion to "+ct.String()))
 			}
 			c.checkMutCompat(at, ct)
 		}
@@ -1252,8 +1286,18 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 					return []Type{WithMut(st)}
 				}
 			case "cross":
-				// `cross(cur)` is valid as arg 0 of a crossing call.
+				// `cross(cur)` is valid as arg 0 of a crossing call; check `cur`
+				// so non-scoped closures cannot capture `cur` via `cross(cur)`.
+				if len(cx.Args) == 1 {
+					c.checkExpr(cx.Args[0], gRealmType)
+				}
 				return []Type{gRealmType}
+			case "revive":
+				// `revive(fn)` invokes `fn` synchronously and never stores it.
+				if len(cx.Args) == 1 {
+					c.checkExpr(cx.Args[0], &FuncType{isScoped: true})
+				}
+				return []Type{&InterfaceType{}}
 			}
 		}
 	}
@@ -1290,8 +1334,9 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 		} else if i < len(calleeFT.Params) {
 			paramT = calleeFT.Params[i].Type
 		}
-		// Skip crossing arg 0 (`cur` or `cross(cur)`).
+		// Crossing arg 0 (`cur` or `cross(cur)`): check capture safety on `cur`, then continue.
 		if i == 0 && calleeFT.IsCrossing() {
+			c.checkExpr(arg, gRealmType)
 			continue
 		}
 		at := c.checkExpr(arg, paramT)
@@ -1316,20 +1361,47 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 // Helpers
 // ---------------------------------------------------------------------------
 
+func isROFromMutIface(t Type) bool {
+	if it, ok := baseOf(t).(*InterfaceType); ok {
+		return it.roFromMut
+	}
+	return false
+}
+
+func (c *v3Checker) checkReturnMutCompat(actual, expected Type) {
+	if c.curFrame().hasMutRecv && isAnyInterface(expected) && IsMutType(expected) && isAnyInterface(actual) {
+		// Only a method on a `mut` receiver (e.g. `avl.Tree.GetMut`) may
+		// project an internal `any` slot out as `mut any`; D1 (`m.v3ReadOnly`)
+		// enforces at runtime that `v.(mut *T)` cannot write any realm-owned
+		// object while read-only code runs.
+		return
+	}
+	c.checkMutCompat(actual, expected)
+}
+
 func (c *v3Checker) checkMutCompat(actual, expected Type) {
 	if actual == nil || expected == nil {
 		return
 	}
-	if IsMutType(expected) && !IsMutType(actual) {
-		// Bucket B container bridge: in RW or Poly mode, a container with a
-		// `mut` receiver (e.g. `avl.Tree.GetMut`) may return a stored `any`
-		// as `mut any`. This is sound because `mut any` cannot be mutated
-		// directly; it only unlocks `v.(mut *T)` which enforces the O(1)
-		// runtime owner check `owner(v) ∈ {R_act, Fresh}` (and Law B1 forbids
-		// `mut any` from crossing realm boundaries).
-		if isAnyInterface(expected) && isAnyInterface(actual) && c.curFrame().mode != v3ModeRO {
-			return
+	// Option A interface satisfaction (F-G Route 1):
+	// 1. A concrete type implementing any method of non-empty interface `expected`
+	//    via a non-crossing `mut` receiver may satisfy ONLY `mut I` (and only
+	//    when the concrete value itself is `mut`), never plain read-only `I`.
+	// 2. A non-empty `mut I` (or `ROProject(mut I)`) may never convert to plain `I`.
+	if it, ok := baseOf(expected).(*InterfaceType); ok && len(it.Methods) > 0 {
+		if _, actIface := baseOf(actual).(*InterfaceType); !actIface {
+			if ifaceHidesMutMethod(c.store, it, actual) && !IsMutType(expected) {
+				panic(fmt.Sprintf(
+					"interrealm v3: cannot satisfy non-mut interface %s with %s because a method requires a mut receiver (use mut %s)",
+					expected.String(), actual.String(), expected.String()))
+			}
+		} else if !IsMutType(expected) && (IsMutType(actual) || isROFromMutIface(actual)) {
+			panic(fmt.Sprintf(
+				"interrealm v3: cannot convert mutable interface %s to non-mut interface %s",
+				actual.String(), expected.String()))
 		}
+	}
+	if IsMutType(expected) && !IsMutType(actual) {
 		panic(fmt.Sprintf(refuseV3ROToMut, actual.String(), expected.String()))
 	}
 }
@@ -1337,10 +1409,10 @@ func (c *v3Checker) checkMutCompat(actual, expected Type) {
 func (c *v3Checker) isPlaceMutable(x Expr) bool {
 	switch ex := x.(type) {
 	case *NameExpr:
-		if _, found, fromOuter := c.lookupVar(ex.Name); found {
+		if b, found, defScope := c.lookupVar(ex.Name); found {
+			_, fromOuter, canWriteVar := c.captureVarInfo(ex.Name, b, defScope, false)
 			if fromOuter {
-				fr := c.curFrame()
-				return fr.isScoped || fr.isCrossing
+				return canWriteVar
 			}
 			return true
 		}
@@ -1380,11 +1452,9 @@ func (c *v3Checker) receiverIsMutable(recvExpr Expr, recvType Type) bool {
 
 func (c *v3Checker) exprReceiverType(x Expr) Type {
 	if nx, ok := x.(*NameExpr); ok {
-		if b, found, fromOuter := c.lookupVar(nx.Name); found {
-			if fromOuter && !c.curFrame().isScoped && !c.curFrame().isCrossing {
-				return ROProject(b.typ)
-			}
-			return b.typ
+		if b, found, defScope := c.lookupVar(nx.Name); found {
+			effType, _, _ := c.captureVarInfo(nx.Name, b, defScope, false)
+			return effType
 		}
 		if gt := c.pn.GetStaticTypeOf(c.store, nx.Name); gt != nil {
 			if c.curFrame().mode == v3ModeRW {
@@ -1406,8 +1476,22 @@ func (c *v3Checker) methodRequiresMutReceiver(recvType Type, sx *SelectorExpr) b
 	}
 	switch sx.Path.Type {
 	case VPInterface, VPDerefInterface:
-		// Option A interfaces: interface methods are read-only unless the
-		// interface itself is `mut I` or the method is crossing.
+		// Option A interfaces: on `mut I` (or `ROProject(mut I)`), non-crossing
+		// interface methods require a mutable receiver (so `ROProject(mut I)`
+		// cannot invoke them, and method values `w.M` on `mut I` become `scoped func`).
+		if IsMutType(recvType) || isROFromMutIface(recvType) {
+			if it, ok := baseOf(recvType).(*InterfaceType); ok {
+				for i := range it.Methods {
+					if it.Methods[i].Name == sx.Sel {
+						if mft, ok := baseOf(it.Methods[i].Type).(*FuncType); ok && mft.IsCrossing() {
+							return false
+						}
+						break
+					}
+				}
+			}
+			return true
+		}
 		return false
 	case VPValMethod, VPPtrMethod, VPDerefValMethod, VPDerefPtrMethod:
 		// Look up the method's declared receiver type on the *DeclaredType.

@@ -32,10 +32,12 @@ type Frame struct {
 	LastViewOnly  bool          // previous frame's Machine.viewOnly
 	LastViewRealm *Realm        // previous frame's Machine.viewRealm
 	LastViewS3    bool          // previous frame's Machine.viewS3
-	LastScratch   uint32        // previous frame's Allocator.scratch
-	LastViewHold  PkgID         // previous frame's Allocator.viewHoldID
-	LastCrossing  *crossingCall // previous frame's Machine.curCrossing
-	lendTok       *lendTok      // set when a literal was lent to this frame
+	LastScratch    uint32        // previous frame's Allocator.scratch
+	LastViewHold   PkgID         // previous frame's Allocator.viewHoldID
+	LastCrossing   *crossingCall // previous frame's Machine.curCrossing
+	LastV3ReadOnly bool          // previous frame's Machine.v3ReadOnly (D1)
+	LastV3Epoch    uint32        // previous frame's Machine.v3Epoch (D1)
+	lendTok        *lendTok      // set when a literal was lent to this frame
 	WithCross     bool          // true if called like cross(fn)(...). expects crossing() after.
 	DidCrossing   bool          // true if crossing() was called.
 	Defers        []Defer       // deferred calls

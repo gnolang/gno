@@ -179,7 +179,8 @@ type ObjectInfo struct {
 	RefCount int      // for persistence. deleted/gc'd if 0.
 
 	// Object has multiple references (refcount > 1) and is persisted separately
-	IsEscaped bool `json:",omitempty"` // hash in iavl.
+	IsEscaped bool   `json:",omitempty"` // hash in iavl.
+	v3Epoch   uint32                     // Interrealm v3 D1 read-only stretch epoch (in padding)
 
 	LastObjectSize int64 //
 

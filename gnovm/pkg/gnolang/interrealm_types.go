@@ -154,6 +154,9 @@ func roProject(t Type, seen map[Type]Type) Type {
 		return &cp
 	case *InterfaceType:
 		cp := *ct
+		if ct.isMut && len(ct.Methods) > 0 {
+			cp.roFromMut = true
+		}
 		cp.isMut = false
 		seen[t] = &cp
 		return &cp

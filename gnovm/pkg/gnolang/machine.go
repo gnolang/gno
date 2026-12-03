@@ -75,6 +75,8 @@ type Machine struct {
 	// (unreal) objects that crossed a realm boundary during this tx. Kept off
 	// ObjectInfo.ID.PkgID so FinalizeRealmTransaction and AppHash are unaffected.
 	crossOwners map[Object]PkgID
+	v3ReadOnly  bool   // Interrealm v3 D1: true while a v3ModeRO body runs
+	v3Epoch     uint32 // Interrealm v3 D1: epoch of the active v3ReadOnly stretch
 
 	// Configuration
 	Output   io.Writer
@@ -2743,14 +2745,16 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		LastViewOnly:  m.viewOnly,
 		LastViewRealm: m.viewRealm,
 		LastViewS3:    m.viewS3,
-		LastScratch:   m.Alloc.scratch,
-		LastViewHold:  m.Alloc.viewHoldID,
-		LastCrossing:  m.curCrossing,
-		WithCross:     withCross,
-		DidCrossing:   false,
-		Defers:        nil,
-		IsDefer:       isDefer,
-		LastException: m.Exception,
+		LastScratch:    m.Alloc.scratch,
+		LastViewHold:   m.Alloc.viewHoldID,
+		LastCrossing:   m.curCrossing,
+		LastV3ReadOnly: m.v3ReadOnly,
+		LastV3Epoch:    m.v3Epoch,
+		WithCross:      withCross,
+		DidCrossing:    false,
+		Defers:         nil,
+		IsDefer:        isDefer,
+		LastException:  m.Exception,
 	}
 	if debug {
 		if m.Package == nil {
@@ -2844,6 +2848,19 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		m.setCrossing(&crossingCall{})
 	default:
 		m.applyCallStart(cs)
+	}
+	if cs.kind == startCross {
+		m.v3ReadOnly = false
+		m.v3Epoch = 0
+		m.Alloc.v3Epoch = 0
+	} else if !fv.IsNative() && !m.testRunnerCall() {
+		if src := fv.GetSource(m.Store); src != nil && src.GetAttribute(ATTR_V3_READONLY) == true {
+			if !m.v3ReadOnly {
+				m.v3ReadOnly = true
+				m.v3Epoch = nextScratch()
+				m.Alloc.v3Epoch = m.v3Epoch
+			}
+		}
 	}
 }
 
@@ -3038,6 +3055,9 @@ func (m *Machine) restoreRealmState(fr *Frame) {
 	}
 	m.Alloc.scratch = fr.LastScratch
 	m.Alloc.viewHoldID = fr.LastViewHold
+	m.v3ReadOnly = fr.LastV3ReadOnly
+	m.v3Epoch = fr.LastV3Epoch
+	m.Alloc.v3Epoch = fr.LastV3Epoch
 	m.setCrossing(fr.LastCrossing)
 }
 
@@ -3396,6 +3416,25 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
 	} else if !m.viewOnly {
 		return false
 	}
+	if m.v3ReadOnly {
+		if m.TestMode && m.Package != nil && m.Package.PkgPath == TestingBasePkgPath {
+			return false
+		}
+		if rv, ok := tv.V.(RefValue); ok && rv.PkgPath != "" {
+			return ownPkgID.IsZero()
+		}
+		obj := scratchObject(tv)
+		if obj == nil {
+			return false
+		}
+		if !obj.GetIsReal() && obj.GetObjectInfo().v3Epoch == m.v3Epoch {
+			return false
+		}
+		if !ownPkgID.IsZero() && obj.GetObjectID().PkgID == ownPkgID {
+			return false
+		}
+		return true
+	}
 	//  - tv is scratch of the active read-only entry
 	if m.viewOnly && m.scratchOwn(scratchObject(tv)) {
 		return false
@@ -3431,6 +3470,20 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
 func (m *Machine) isExternalRealm(base Value) bool {
 	if m.Realm == nil && !m.viewOnly {
 		return false
+	}
+	if m.v3ReadOnly {
+		obj, ok := base.(Object)
+		if !ok {
+			return false
+		}
+		if !obj.GetIsReal() && obj.GetObjectInfo().v3Epoch == m.v3Epoch {
+			return false
+		}
+		oid := obj.GetObjectID()
+		if m.Package != nil && m.Package.PkgID.IsStdlibPkg() && oid.PkgID == m.Package.PkgID {
+			return false
+		}
+		return true
 	}
 	obj, ok := base.(Object)
 	if !ok {
