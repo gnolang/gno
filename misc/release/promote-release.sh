@@ -3,7 +3,7 @@
 #
 # Every release is published held: release / chain-tag publishes it as a
 # GitHub pre-release, and release / docker tags its images by version only. A
-# final release is out days before the chain switches to it, and until then
+# final release is out before the chain switches to it, and until then
 # the release the chain runs keeps GitHub's "Latest", misc/install.sh's default
 # and the CLI images' `latest`. This script moves all three to the final once
 # the switch is set: for a coordinated upgrade, once the halt proposal has

@@ -204,7 +204,7 @@ The testnet runs the same binary as mainnet; only the genesis balances and the o
 
 ### Publishing early, promoting once the switch is set
 
-A final release is cut and published as soon as its last candidate has passed on the testnet, days before mainnet switches to it, so operators can fetch and check its binaries and images ahead of the switch. Nothing a release publishes names a halt height: not the tag, the binaries or the images. The height goes only where it can be edited (the release notes, the release's tracking issue, the announcement to operators): marked as an estimate until the halt proposal has executed, then replaced by the height the chain holds.
+A final release is cut and published as soon as its last candidate has passed on the testnet, so operators can fetch and check its binaries and images ahead of the switch. Nothing a release publishes names a halt height: not the tag, the binaries or the images. The height goes only where it can be edited (the release notes, the release's tracking issue, the announcement to operators): marked as an estimate until the halt proposal has executed, then replaced by the height the chain holds.
 
 Published that early, a final must not be what operators land on by default. `release / chain-tag` therefore publishes every release as a GitHub pre-release, the final one included, and `release / docker` pushes no `latest` image tag: GitHub's "Latest" release, `misc/install.sh`'s default and the CLI images' `latest` stay on the release mainnet runs. Once mainnet's switch is set (for a coordinated upgrade, once the halt proposal has executed; for a rolling one, on the agreed day), promote the final:
 
