@@ -932,6 +932,11 @@ matchLoop:
 				match = xv.IsUndefined()
 			case ct.Kind() == InterfaceKind:
 				match = isImplementedBy(m.GasMeter, ct, xv.T)
+				if match && !IsMutType(ct) && m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
+					if it, ok := baseOf(ct).(*InterfaceType); ok && ifaceHidesMutMethod(m.Store, it, xv.T) {
+						match = false
+					}
+				}
 			default:
 				match = xtid == ct.TypeID()
 			}

@@ -201,14 +201,20 @@ func baseObjectOfValue(v Value) Object {
 }
 
 // checkMutAssertOwner enforces the O(1) Bucket B runtime ownership check for
-// `v.(mut *T)` (ADR §3.4): succeeds iff the concrete object is Fresh or owned
-// by the currently active writable realm R_act.
+// `v.(mut *T)` (ADR §3.4 & D1): succeeds iff no read-only stretch is active
+// for stored/crossed objects and the concrete object is Fresh or owned by the
+// currently active writable realm R_act.
 func checkMutAssertOwner(m *Machine, xv *TypedValue) bool {
 	if xv == nil || xv.V == nil {
 		return true
 	}
 	obj := baseObjectOfValue(xv.V)
 	owner, owned := m.objectEffectiveOwner(obj)
+	if m != nil && m.v3ReadOnly {
+		// D1 (ADR §7.1): while read-only v3 code runs, no realm is writable;
+		// only fresh objects allocated within the active v3ReadOnly stretch pass.
+		return !owned && obj != nil && obj.GetObjectInfo().v3Epoch == m.v3Epoch
+	}
 	if !owned {
 		// Fresh object: always mutable in the active writable frame.
 		return true
@@ -222,4 +228,32 @@ func checkMutAssertOwner(m *Machine, xv *TypedValue) bool {
 		return false
 	}
 	return owner == m.Realm.ID
+}
+
+// ifaceHidesMutMethod reports whether concrete type xt implements any method
+// of non-empty interface it via a non-crossing `mut` receiver. Under Option A
+// interfaces (F-G Route 1), such a concrete value may only satisfy `mut I`,
+// never plain read-only `I`.
+func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) bool {
+	if it == nil || len(it.Methods) == 0 || xt == nil {
+		return false
+	}
+	dt := unwrapDeclaredType(xt)
+	if dt == nil {
+		return false
+	}
+	canon := dt.Canonical()
+	for i := range it.Methods {
+		mname := it.Methods[i].Name
+		if idx, ok := dt.lookupMethod(mname); ok && int(idx) < len(canon.Methods) {
+			if fv, ok := canon.Methods[idx].V.(*FuncValue); ok && fv != nil {
+				if mft := fv.GetType(store); mft != nil && !mft.IsCrossing() && len(mft.Params) > 0 {
+					if IsMutType(mft.Params[0].Type) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }

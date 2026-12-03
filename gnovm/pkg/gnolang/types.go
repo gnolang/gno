@@ -924,9 +924,10 @@ type InterfaceType struct {
 	Methods []FieldType
 	Generic Name // for uverse "generics"
 
-	typeid TypeID
-	stored bool // read back from the store, see typeIDWriter.
-	isMut  bool // Interrealm v3 static qualifier (unexported, not persisted).
+	typeid    TypeID
+	stored    bool // read back from the store, see typeIDWriter.
+	isMut     bool // Interrealm v3 static qualifier (unexported, not persisted).
+	roFromMut bool // Interrealm v3 ROProject of a non-empty mut interface.
 
 	// effectiveMethods caches the total method count counting through
 	// embedded interfaces. Same sentinel/caching semantics as
