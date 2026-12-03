@@ -12,7 +12,7 @@ Tags a release, after checking it is one.
 misc/release/cut-release.sh v1.6.0 --commit <code-commit>
 
 # the cut itself. A final is cut once its last candidate has passed on the
-# testnet, before mainnet's halt height is chosen: the tag records none
+# testnet; the tag records no halt height
 misc/release/cut-release.sh v1.6.0 --commit <code-commit> --push
 ```
 
