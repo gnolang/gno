@@ -262,6 +262,7 @@ type TestOptions struct {
 	filetestBuffer bytes.Buffer
 	outWriter      proxyWriter
 	tcCache        gno.TypeCheckCache
+	pkgV3          bool
 }
 
 // WriterForStore is the writer that should be passed to [Store], so that
@@ -406,11 +407,15 @@ func Test(mpkg *std.MemPackage, fsDir string, opts *TestOptions) error {
 			} else {
 				mpkgType = gno.MPUserIntegration
 			}
+			itFilesWithMod := itfiles
+			if modFile := mpkg.GetFile("gnomod.toml"); modFile != nil {
+				itFilesWithMod = append([]*std.MemFile{modFile}, itfiles...)
+			}
 			itmpkg := &std.MemPackage{
 				Type:  mpkgType,
 				Name:  mpkg.Name + "_test",
 				Path:  mpkg.Path + "_test",
-				Files: itfiles,
+				Files: itFilesWithMod,
 			}
 
 			err := opts.runTestFiles(itmpkg, itset, tgs)
@@ -422,6 +427,9 @@ func Test(mpkg *std.MemPackage, fsDir string, opts *TestOptions) error {
 
 	// Testing with *_filetest.gno.
 	if len(ftfiles) > 0 {
+		prevPkgV3 := opts.pkgV3
+		opts.pkgV3 = gno.MemPackageIsInterrealmV3(mpkg)
+		defer func() { opts.pkgV3 = prevPkgV3 }()
 		filter := splitRegexp(opts.RunFlag)
 		for _, testFile := range ftfiles {
 			testFileName := testFile.Name
@@ -846,12 +854,14 @@ func parseMemPackageTests(mpkg *std.MemPackage) (tset, itset *gno.FileSet, itfil
 	itset = &gno.FileSet{}
 	var errs error
 	var m *gno.Machine
+	pkgV3 := gno.MemPackageIsInterrealmV3(mpkg)
 	for _, mfile := range mpkg.Files {
 		if !strings.HasSuffix(mfile.Name, ".gno") {
 			continue // skip this file.
 		}
 
-		n, err := m.ParseFile(mfile.Name, mfile.Body)
+		fileV3 := pkgV3 || (strings.HasSuffix(mfile.Name, "_filetest.gno") && gno.HasInterrealmV3Directive(mfile.Body))
+		n, err := m.ParseFileVersion(mfile.Name, mfile.Body, fileV3)
 		if err != nil {
 			errs = multierr.Append(errs, err)
 			continue

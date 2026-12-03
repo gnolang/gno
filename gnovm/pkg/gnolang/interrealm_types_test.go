@@ -33,7 +33,7 @@ func AssertMut(a mut any) *Box {
 	m := NewMachine("testpkg", nil)
 	defer m.Release()
 
-	fn, err := m.ParseFile("test.gno", src)
+	fn, err := m.ParseFileVersion("test.gno", src, true)
 	require.NoError(t, err)
 
 	findFunc := func(name Name) *FuncDecl {
@@ -251,7 +251,7 @@ func Touch(p mut *Box, q *Box, s mut []int, m mut map[string]int, a mut any, w m
 	})
 	defer m.Release()
 
-	fn := m.MustParseFile("demo.gno", src)
+	fn := m.MustParseFileVersion("demo.gno", src, true)
 	pn := NewPackageNode("demo", "gno.land/p/demo/qualtest", &FileSet{Files: []*FileNode{fn}})
 	Preprocess(st, pn, fn)
 

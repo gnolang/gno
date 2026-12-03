@@ -22,8 +22,9 @@ func runV3Check(t *testing.T, pkgPath string, src string, deps ...*PackageNode) 
 	})
 	defer m.Release()
 
-	fn := m.MustParseFile("test.gno", src)
+	fn := m.MustParseFileVersion("test.gno", src, true)
 	pn := NewPackageNode(fn.PkgName, pkgPath, &FileSet{Files: []*FileNode{fn}})
+	pn.SetAttribute(ATTR_INTERREALM_V3, true)
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -32,7 +33,6 @@ func runV3Check(t *testing.T, pkgPath string, src string, deps ...*PackageNode) 
 	}()
 
 	Preprocess(st, pn, fn)
-	checkInterrealmV3File(st, pn, fn)
 	return ""
 }
 

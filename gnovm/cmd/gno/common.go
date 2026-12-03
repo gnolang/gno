@@ -66,12 +66,14 @@ func sourceAndTestFileset(mpkg *std.MemPackage, onlyFiletests bool) (
 	tfset = &gno.FileSet{}
 	_tests = &gno.FileSet{}
 	var m *gno.Machine
+	pkgV3 := gno.MemPackageIsInterrealmV3(mpkg)
 	for _, mfile := range mpkg.Files {
 		if !strings.HasSuffix(mfile.Name, ".gno") {
 			continue // Skip non-GNO files
 		}
 
-		n := m.MustParseFile(mfile.Name, mfile.Body)
+		fileV3 := pkgV3 || ((onlyFiletests || strings.HasSuffix(mfile.Name, "_filetest.gno")) && gno.HasInterrealmV3Directive(mfile.Body))
+		n := m.MustParseFileVersion(mfile.Name, mfile.Body, fileV3)
 		if n == nil {
 			continue // Skip empty files
 		}
@@ -93,7 +95,7 @@ func sourceAndTestFileset(mpkg *std.MemPackage, onlyFiletests bool) (
 			// Non-test files.
 			fset.AddFiles(n)
 			// Parse again so fset and tfset can be preprocessed separately.
-			n := m.MustParseFile(mfile.Name, mfile.Body)
+			n := m.MustParseFileVersion(mfile.Name, mfile.Body, fileV3)
 			tfset.AddFiles(n)
 		}
 	}

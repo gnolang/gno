@@ -90,6 +90,16 @@ func MemPackageIsInterrealmV3(mpkg *std.MemPackage) bool {
 	return false
 }
 
+// DirIsInterrealmV3 reports whether dir contains a gnomod.toml/gno.mod opting
+// into Interrealm v3 (gno = "0.10").
+func DirIsInterrealmV3(dir string) bool {
+	if dir == "" {
+		dir = "."
+	}
+	mod, err := gnomod.ParseDir(dir)
+	return err == nil && mod != nil && IsInterrealmV3Version(mod.GetGno())
+}
+
 // ========================================
 // Parses and checks the gnomod.toml file from mpkg.
 // To generate default ones, GenGnoMod*().
