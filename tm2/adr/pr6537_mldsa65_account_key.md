@@ -33,10 +33,13 @@ ML-DSA-65 (FIPS 204, security category 3).
   the storage form FIPS 204 recommends and keeps keyring entries small.
 - The address is `tmhash.SumTruncated` of the raw public key, like the other
   types, so it stays 20 bytes and every address-keyed path is untouched.
-- `Sign` is deterministic with an empty context string, like ed25519.
-  `VerifyBytes` rejects any signature that is not exactly 3309 bytes before
-  calling the verifier, and accepts hedged signatures too, so a client may
-  switch to hedged signing without a chain change.
+- `Sign` is hedged (`randomized = true`: circl reads 32 bytes from
+  `crypto/rand` into the per-signature seed), the FIPS 204 default, with an
+  empty context string. Unlike ed25519, two signatures of the same message
+  differ; see "Signatures are not deterministic" below. `VerifyBytes` rejects
+  any signature that is not exactly 3309 bytes before calling the verifier,
+  and verifies hedged and deterministic signatures alike, so the signing mode
+  is a wallet choice, not a chain rule.
 - The type registers under its own amino package path and is listed in
   `misc/genproto2`, whose generated output is committed. `tm2/pkg/std`
   blank-imports it beside ed25519 and secp256k1, so any binary that decodes a
@@ -58,6 +61,36 @@ ML-DSA-65 (FIPS 204, security category 3).
 Once enabled, no other path changes: an ML-DSA-65 key works wherever a
 `crypto.PubKey` is accepted for an account, a session key or a multisig
 constituent.
+
+### Signatures are not deterministic
+
+Hedged signing means the same key signing the same sign bytes twice gives two
+different, equally valid signatures. Even a wallet that picks the
+deterministic variant cannot make signatures unique, since the verifier
+accepts hedged ones from anyone else holding the key. Hedged is chosen over
+deterministic because FIPS 204 makes it the default and it resists the fault
+and side-channel attacks that target a repeatable per-signature seed; it
+changes no consensus code. Rules that follow, for node code and clients alike:
+
+- Compare the signed payload (`std.Tx.GetSignBytes`, i.e. chain id, account
+  number, sequence, fee, msgs, memo), never the signature bytes, to decide
+  whether two signed txs are "the same".
+- A re-signed tx is a different tx: its encoding, and so its tx hash, mempool
+  cache key and indexer key, change. A client that re-signs on retry must track
+  the new hash, or look the tx up by signer and sequence.
+- Replay safety comes from the account sequence in the sign bytes, not from
+  signature uniqueness: once one signature for sequence n is committed, any
+  other signature for n fails verification against sequence n+1.
+
+The audit for this PR found no tm2 or gno.land code that keys on, dedups or
+caches by account signature bytes: the mempool cache and the tx indexer key on
+the full tx bytes, multisig and `gnokey sign` match signatures by public key,
+and no test assumed `Sign` is repeatable. `TestSignIsRandomized` and the
+re-signed case in `TestAnteHandlerMLDSA65` pin this. Consensus votes still
+compare signature bytes (`VoteSet.addVote`), which is sound only because
+validators stay ed25519 and the remote signer replays its last signature for
+the same height, round and step; a PQ validator key (#6574) would need to keep
+that property.
 
 ## Alternatives considered
 
@@ -108,19 +141,25 @@ constituent.
   any param is set and changes the result of a tx carrying an ML-DSA-65 key
   (decode error before, ante refusal after), hence the results hash; see
   "Coordinated rollout" in the LAWS relation ADR for the pre-ship checklist.
-- Every node must produce and verify the same bytes. `TestGolden` pins the
-  derived key, the address and a deterministic signature as circl v1.6.1
-  produces them, so a dependency bump that changes them fails in CI.
+- Every node must decode and verify the same bytes. `TestGolden` pins the
+  derived key, the address and one signature made once by circl v1.6.1
+  (`testdata/golden_sig.hex`, the deterministic variant's output, so its
+  SHA-256 is the value pinned before signing became hedged), which must keep
+  verifying, so a dependency bump that changes them fails in CI.
 
 ## Testing
 
 - `tm2/pkg/crypto/mldsa65`: sign and verify, tampered signature, wrong length,
-  wrong key, golden vector, address derivation, amino binary, JSON and bech32
-  round trips through the interfaces.
+  wrong key, golden vector (pinned signature verifies, a fresh hedged one
+  differs and verifies), the same message signed twice gives different bytes
+  that both verify, address derivation, amino binary, JSON and bech32 round
+  trips through the interfaces.
 - `tm2/pkg/crypto/parity_test.go`: genproto2 parity for both types and for a
   hybrid 2-of-2 multisig of ed25519 and ML-DSA-65.
 - `tm2/pkg/sdk/auth`: an ML-DSA-65 tx through the ante handler (stores the
-  key, charges the param once, refuses a tampered signature); a hybrid 2-of-2
+  key, charges the param once, refuses the same tx re-signed at the same
+  sequence (new signature bytes and tx hash, valid signature, stale
+  sequence), refuses a tampered signature); a hybrid 2-of-2
   of ed25519 and ML-DSA-65 through the ante handler (both signatures needed,
   both costs charged); the gas consumer's table, params validation and the
   legacy default for genesis and stored params.

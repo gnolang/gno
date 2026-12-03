@@ -40,12 +40,15 @@ func (privKey PrivKeyMLDSA65) Bytes() []byte {
 	return amino.MustMarshalAny(privKey)
 }
 
-// Sign produces a deterministic ML-DSA-65 signature on msg, with an empty
-// context string. Verification accepts hedged signatures too.
+// Sign produces a hedged ML-DSA-65 signature on msg, with an empty context
+// string: circl mixes 32 bytes from crypto/rand into the per-signature seed,
+// the FIPS 204 default. Two signatures of the same msg differ; compare the
+// signed payload, never signature bytes. Verification is the same for hedged
+// and deterministic signatures.
 func (privKey PrivKeyMLDSA65) Sign(msg []byte) ([]byte, error) {
 	_, sk := privKey.expand()
 	sig := make([]byte, SignatureSize)
-	if err := mldsa65.SignTo(sk, msg, nil, false, sig); err != nil {
+	if err := mldsa65.SignTo(sk, msg, nil, true, sig); err != nil {
 		return nil, err
 	}
 	return sig, nil

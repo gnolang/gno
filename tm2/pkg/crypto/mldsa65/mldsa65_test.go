@@ -3,6 +3,9 @@ package mldsa65_test
 import (
 	"bytes"
 	"encoding/hex"
+	"flag"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,11 +45,39 @@ func TestSignAndVerify(t *testing.T) {
 	assert.False(t, mldsa65.GenPrivKey().PubKey().VerifyBytes(msg, sig))
 }
 
+// Signing is hedged: the same message signed twice under the same key gives
+// different signature bytes, and both verify. Code must compare the signed
+// payload, never the signature bytes.
+func TestSignIsRandomized(t *testing.T) {
+	t.Parallel()
+
+	privKey := mldsa65.GenPrivKeyFromSecret([]byte("secret_randomized"))
+	pubKey := privKey.PubKey()
+	msg := []byte("same message")
+
+	sig1, err := privKey.Sign(msg)
+	require.NoError(t, err)
+	sig2, err := privKey.Sign(msg)
+	require.NoError(t, err)
+
+	assert.NotEqual(t, sig1, sig2)
+	assert.True(t, pubKey.VerifyBytes(msg, sig1))
+	assert.True(t, pubKey.VerifyBytes(msg, sig2))
+}
+
 // TestGolden pins the key derivation, the public key encoding and the
-// deterministic signature as circl v1.6.1 produces them. Every node must agree
-// on them byte for byte, so a dependency bump that changes any of them fails
-// here, not on a live chain. FIPS 204 conformance itself is circl's own test
-// suite, not this one.
+// signature encoding as circl v1.6.1 produces them. Signing is hedged, so the
+// test pins one signature made once (testdata/golden_sig.hex, the FIPS 204
+// deterministic variant's output for this key and message) and checks that it
+// still verifies: that is the property every node must agree on, so a
+// dependency bump that changes the key encoding, the message representative
+// or the verifier fails here, not on a live chain. FIPS 204 conformance itself
+// is circl's own test suite, not this one.
+//
+// Regenerate the signature with `go test -run Golden -args -update-golden`
+// only on purpose: a changed file is a consensus change.
+var updateGolden = flag.Bool("update-golden", false, "rewrite testdata/golden_sig.hex")
+
 func TestGolden(t *testing.T) {
 	t.Parallel()
 
@@ -55,14 +86,30 @@ func TestGolden(t *testing.T) {
 	priv := mldsa65.PrivKeyMLDSA65(crypto.Sha256([]byte("secret_golden")))
 	pub := priv.PubKey().(mldsa65.PubKeyMLDSA65)
 	msg := []byte("msg_golden")
-	sig, err := priv.Sign(msg)
+
+	const sigFile = "testdata/golden_sig.hex"
+	if *updateGolden {
+		sig, err := priv.Sign(msg)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(sigFile, []byte(hex.EncodeToString(sig)+"\n"), 0o600))
+	}
+	bz, err := os.ReadFile(sigFile)
 	require.NoError(t, err)
+	sig, err := hex.DecodeString(strings.TrimSpace(string(bz)))
+	require.NoError(t, err)
+	require.Len(t, sig, mldsa65.SignatureSize)
 
 	assert.Equal(t, "9ad5be6209c67cc0b0138d35ff76e0e4ee43348f9a3e353d495505f39d9a6149", hex.EncodeToString(crypto.Sha256(pub[:])))
 	assert.Equal(t, "e0de59a7d686c399cd7ba8a16b295eb96368ef6f03ca232bf09520848f7116e6", hex.EncodeToString(crypto.Sha256(sig)))
 	assert.Equal(t, "g1nt2mucsfce7vpvqn356l7ahqunhyxdy004g8xc", pub.Address().String())
 	assert.True(t, pub.VerifyBytes(msg, sig))
 	assert.False(t, pub.VerifyBytes([]byte("msg_other"), sig))
+
+	// A fresh hedged signature differs from the pinned one and verifies too.
+	fresh, err := priv.Sign(msg)
+	require.NoError(t, err)
+	assert.NotEqual(t, sig, fresh)
+	assert.True(t, pub.VerifyBytes(msg, fresh))
 }
 
 // The same secret must not give the ML-DSA-65 key the seed of the ed25519 or

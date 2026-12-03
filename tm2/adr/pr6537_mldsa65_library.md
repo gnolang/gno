@@ -3,7 +3,7 @@
 ## Context
 
 The key type in `pr6537_mldsa65_account_key.md` needs an ML-DSA-65
-implementation. It runs inside consensus, so it must be deterministic, give
+implementation. Its verifier runs inside consensus, so it must be deterministic, give
 the same bytes on every platform, and be maintained by people who track
 FIPS 204 errata. `docs/LAWS.md:156` adds that any new cryptographic
 implementation needs the Cryptography Committee's approval, see
@@ -18,8 +18,8 @@ dependency of the root module.
   whose standard library has `crypto/mlkem` (key encapsulation) and no ML-DSA
   package. If a later Go release exports ML-DSA, switching is a dependency
   change only: FIPS 204 fixes the key and signature encodings, and
-  `TestGolden` would prove the two agree on derived keys and deterministic
-  signatures before the switch.
+  `TestGolden` would prove the two agree on derived keys and on the pinned
+  signature before the switch.
 - **Version.** v1.6.1 is the newest circl release that raises no
   `golang.org/x/*` module the repository already pins; the previous round
   found that v1.6.5 would raise five of them. Bumping `golang.org/x/*` across
