@@ -46,7 +46,7 @@ func (node *Node) Value() any {
 	return node.value
 }
 
-func (node *Node) _copy() *Node {
+func (node *Node) _copy() mut *Node {
 	if node.height == 0 {
 		panic("Why are you copying a value node?")
 	}
@@ -157,17 +157,17 @@ func (node *Node) Set(key string, value any) (newSelf *Node, updated bool) {
 			}, false
 		}
 	} else {
-		node = node._copy()
-		if key < node.key {
-			node.leftNode, updated = node.getLeftNode().Set(key, value)
+		copied := node._copy()
+		if key < copied.key {
+			copied.leftNode, updated = copied.getLeftNode().Set(key, value)
 		} else {
-			node.rightNode, updated = node.getRightNode().Set(key, value)
+			copied.rightNode, updated = copied.getRightNode().Set(key, value)
 		}
 		if updated {
-			return node, updated
+			return copied, updated
 		} else {
-			node.calcHeightAndSize()
-			return node.balance(), updated
+			copied.calcHeightAndSize()
+			return copied.balance(), updated
 		}
 	}
 }
@@ -196,11 +196,10 @@ func (node *Node) Remove(key string) (
 			} else if newLeftNode == nil { // left node held value, was removed
 				return node.rightNode, node.key, value, true
 			}
-			node = node._copy()
-			node.leftNode = newLeftNode
-			node.calcHeightAndSize()
-			node = node.balance()
-			return node, newKey, value, true
+			copied := node._copy()
+			copied.leftNode = newLeftNode
+			copied.calcHeightAndSize()
+			return copied.balance(), newKey, value, true
 		} else {
 			var newRightNode *Node
 			newRightNode, newKey, value, removed = node.getRightNode().Remove(key)
@@ -209,14 +208,13 @@ func (node *Node) Remove(key string) (
 			} else if newRightNode == nil { // right node held value, was removed
 				return node.leftNode, "", value, true
 			}
-			node = node._copy()
-			node.rightNode = newRightNode
+			copied := node._copy()
+			copied.rightNode = newRightNode
 			if newKey != "" {
-				node.key = newKey
+				copied.key = newKey
 			}
-			node.calcHeightAndSize()
-			node = node.balance()
-			return node, "", value, true
+			copied.calcHeightAndSize()
+			return copied.balance(), "", value, true
 		}
 	}
 }
@@ -233,15 +231,15 @@ func (node *Node) getRightNode() *Node {
 // NOTE: overwrites node
 // TODO: optimize balance & rotate
 func (node *Node) rotateRight() *Node {
-	node = node._copy()
-	l := node.getLeftNode()
+	copied := node._copy()
+	l := copied.getLeftNode()
 	_l := l._copy()
 
 	_lrCached := _l.rightNode
-	_l.rightNode = node
-	node.leftNode = _lrCached
+	_l.rightNode = copied
+	copied.leftNode = _lrCached
 
-	node.calcHeightAndSize()
+	copied.calcHeightAndSize()
 	_l.calcHeightAndSize()
 
 	return _l
@@ -251,15 +249,15 @@ func (node *Node) rotateRight() *Node {
 // NOTE: overwrites node
 // TODO: optimize balance & rotate
 func (node *Node) rotateLeft() *Node {
-	node = node._copy()
-	r := node.getRightNode()
+	copied := node._copy()
+	r := copied.getRightNode()
 	_r := r._copy()
 
 	_rlCached := _r.leftNode
-	_r.leftNode = node
-	node.rightNode = _rlCached
+	_r.leftNode = copied
+	copied.rightNode = _rlCached
 
-	node.calcHeightAndSize()
+	copied.calcHeightAndSize()
 	_r.calcHeightAndSize()
 
 	return _r
@@ -267,7 +265,7 @@ func (node *Node) rotateLeft() *Node {
 
 // calcHeightAndSize updates the height and size of the node based on its children.
 // NOTE: mutates height and size
-func (node *Node) calcHeightAndSize() {
+func (node mut *Node) calcHeightAndSize() {
 	node.height = maxInt8(node.getLeftNode().height, node.getRightNode().height) + 1
 	node.size = node.getLeftNode().size + node.getRightNode().size
 }
@@ -280,7 +278,7 @@ func (node *Node) calcBalance() int {
 // balance balances the subtree rooted at the node and returns the new root.
 // NOTE: assumes that node can be modified
 // TODO: optimize balance & rotate
-func (node *Node) balance() (newSelf *Node) {
+func (node mut *Node) balance() (newSelf *Node) {
 	balance := node.calcBalance()
 	if balance > 1 {
 		if node.getLeftNode().calcBalance() >= 0 {
@@ -309,12 +307,12 @@ func (node *Node) balance() (newSelf *Node) {
 }
 
 // Shortcut for TraverseInRange.
-func (node *Node) Iterate(start, end string, cb func(*Node) bool) bool {
+func (node *Node) Iterate(start, end string, cb scoped func(*Node) bool) bool {
 	return node.TraverseInRange(start, end, true, true, cb)
 }
 
 // Shortcut for TraverseInRange.
-func (node *Node) ReverseIterate(start, end string, cb func(*Node) bool) bool {
+func (node *Node) ReverseIterate(start, end string, cb scoped func(*Node) bool) bool {
 	return node.TraverseInRange(start, end, false, true, cb)
 }
 
@@ -325,7 +323,7 @@ func (node *Node) ReverseIterate(start, end string, cb func(*Node) bool) bool {
 // If leavesOnly is true, only visit leaf nodes.
 // NOTE: To simulate an exclusive reverse traversal,
 // just append 0x00 to start.
-func (node *Node) TraverseInRange(start, end string, ascending bool, leavesOnly bool, cb func(*Node) bool) bool {
+func (node *Node) TraverseInRange(start, end string, ascending bool, leavesOnly bool, cb scoped func(*Node) bool) bool {
 	if node == nil {
 		return false
 	}
@@ -380,7 +378,7 @@ func (node *Node) TraverseInRange(start, end string, ascending bool, leavesOnly 
 
 // TraverseByOffset traverses all nodes, including inner nodes.
 // A limit of math.MaxInt means no limit.
-func (node *Node) TraverseByOffset(offset, limit int, ascending bool, leavesOnly bool, cb func(*Node) bool) bool {
+func (node *Node) TraverseByOffset(offset, limit int, ascending bool, leavesOnly bool, cb scoped func(*Node) bool) bool {
 	if node == nil {
 		return false
 	}
@@ -409,7 +407,7 @@ func (node *Node) TraverseByOffset(offset, limit int, ascending bool, leavesOnly
 // TraverseByOffset traverses the subtree rooted at the node by offset and limit,
 // in either ascending or descending order, and applies the callback function to each traversed node.
 // If leavesOnly is true, only leaf nodes are visited.
-func (node *Node) traverseByOffset(offset, limit int, ascending bool, leavesOnly bool, cb func(*Node) bool) bool {
+func (node *Node) traverseByOffset(offset, limit int, ascending bool, leavesOnly bool, cb scoped func(*Node) bool) bool {
 	// caller guarantees: offset < node.size; limit > 0.
 	if !leavesOnly {
 		if cb(node) {

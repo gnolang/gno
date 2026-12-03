@@ -145,7 +145,7 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode) {
 					panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, pt.String()))
 				}
 				if isBoundary {
-					if ContainsMutType(pt) {
+					if ContainsBoundaryMutType(pt) {
 						panic(fmt.Sprintf(refuseV3BoundaryMutParam, decl.Name, ft.Params[i].Name, pt.String()))
 					}
 					if !IsEscapableType(pt) {
@@ -168,7 +168,7 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode) {
 				if !IsEscapableType(rt) {
 					panic(fmt.Sprintf(refuseV3BoundaryScopedRes, decl.Name, rt.String()))
 				}
-				if isBoundary && ContainsMutType(rt) {
+				if isBoundary && ContainsBoundaryMutType(rt) {
 					panic(fmt.Sprintf(refuseV3BoundaryMutResult, decl.Name, rt.String()))
 				}
 				checkCrossingFuncTypesInType(rt, pkgPath, string(decl.Name), map[Type]bool{})
@@ -187,7 +187,7 @@ func checkCrossingFuncTypesInType(t Type, pkgPath, ctxName string, seen map[Type
 		if ct.IsCrossing() {
 			for i := 1; i < len(ct.Params); i++ {
 				pt := ct.Params[i].Type
-				if ContainsMutType(pt) {
+				if ContainsBoundaryMutType(pt) {
 					panic(fmt.Sprintf(refuseV3BoundaryMutParam, ctxName, ct.Params[i].Name, pt.String()))
 				}
 				if !IsEscapableType(pt) {
@@ -199,7 +199,7 @@ func checkCrossingFuncTypesInType(t Type, pkgPath, ctxName string, seen map[Type
 			}
 			for _, rf := range ct.Results {
 				rt := rf.Type
-				if ContainsMutType(rt) {
+				if ContainsBoundaryMutType(rt) {
 					panic(fmt.Sprintf(refuseV3BoundaryMutResult, ctxName, rt.String()))
 				}
 				if !IsEscapableType(rt) {
@@ -920,7 +920,8 @@ func (c *v3Checker) checkExpr(x Expr, expected Type) Type {
 		return xt
 
 	case *SelectorExpr:
-		return c.checkSelector(ex, false)
+		t, _ := c.checkSelector(ex, false)
+		return t
 
 	case *TypeAssertExpr:
 		return c.checkTypeAssert(ex)
@@ -952,7 +953,7 @@ func (c *v3Checker) checkExpr(x Expr, expected Type) Type {
 	}
 }
 
-func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) Type {
+func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Type) {
 	// Package selector (`pkg.Sym`).
 	if sx.Path.Type == VPBlock {
 		st := evalStaticTypeOfSafe(c.store, c.curBlock(), sx)
@@ -962,14 +963,14 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) Type {
 				panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, st.String()))
 			}
 			// Foreign package globals always project to read-only.
-			return ROProject(st)
+			return ROProject(st), nil
 		}
-		return st
+		return st, nil
 	}
 
 	xt := c.checkExpr(sx.X, nil)
 	if xt == nil {
-		return evalStaticTypeOfSafe(c.store, c.curBlock(), sx)
+		return evalStaticTypeOfSafe(c.store, c.curBlock(), sx), nil
 	}
 
 	switch sx.Path.Type {
@@ -977,7 +978,7 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) Type {
 		ft := evalStaticTypeOfSafe(c.store, c.curBlock(), sx)
 		bft, ok := baseOf(ft).(*FuncType)
 		if !ok || bft == nil {
-			return ft
+			return ft, xt
 		}
 		// Determine whether this method requires a mutable receiver.
 		needsMutRecv := c.methodRequiresMutReceiver(xt, sx)
@@ -987,7 +988,7 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) Type {
 			// - Mut-receiver method -> scoped func (non-escaping! Solves PR #6495 Limit #4)
 			// - Read-only method -> fn_esc (escapable)
 			if bft.IsCrossing() {
-				return bft
+				return bft, xt
 			}
 			if needsMutRecv {
 				if !c.receiverIsMutable(sx.X, xt) {
@@ -995,23 +996,23 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) Type {
 				}
 				cp := *bft
 				cp.isScoped = true
-				return &cp
+				return &cp, xt
 			}
-			return bft
+			return bft, xt
 		}
-		return bft
+		return bft, xt
 
 	default:
 		// Struct field access.
 		ft := evalStaticTypeOfSafe(c.store, c.curBlock(), sx)
 		if ft == nil {
-			return nil
+			return nil, xt
 		}
 		// Deep read-only projection: reading a field through a read-only pointer strips `mut`.
 		if xt.Kind() == PointerKind && !IsMutType(xt) {
-			return ROProject(ft)
+			return ROProject(ft), xt
 		}
-		return ft
+		return ft, xt
 	}
 }
 
@@ -1211,12 +1212,11 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 	// Regular, method, or interface call.
 	var calleeFT *FuncType
 	if sx, ok := cx.Func.(*SelectorExpr); ok {
-		ft := c.checkSelector(sx, true)
+		ft, recvT := c.checkSelector(sx, true)
 		calleeFT, _ = baseOf(ft).(*FuncType)
 		// If this is a non-crossing method call requiring a mut receiver, verify receiver mutability.
-		if calleeFT != nil && !cx.WithCross && c.methodRequiresMutReceiver(c.exprReceiverType(sx.X), sx) {
-			xt := c.exprReceiverType(sx.X)
-			if !c.receiverIsMutable(sx.X, xt) {
+		if calleeFT != nil && !cx.WithCross && c.methodRequiresMutReceiver(recvT, sx) {
+			if !c.receiverIsMutable(sx.X, recvT) {
 				panic(fmt.Sprintf(refuseV3WriteReadOnly, sx.String()))
 			}
 		}
@@ -1272,6 +1272,15 @@ func (c *v3Checker) checkMutCompat(actual, expected Type) {
 		return
 	}
 	if IsMutType(expected) && !IsMutType(actual) {
+		// Bucket B container bridge: in RW or Poly mode, a container with a
+		// `mut` receiver (e.g. `avl.Tree.GetMut`) may return a stored `any`
+		// as `mut any`. This is sound because `mut any` cannot be mutated
+		// directly; it only unlocks `v.(mut *T)` which enforces the O(1)
+		// runtime owner check `owner(v) ∈ {R_act, Fresh}` (and Law B1 forbids
+		// `mut any` from crossing realm boundaries).
+		if isAnyInterface(expected) && isAnyInterface(actual) && c.curFrame().mode != v3ModeRO {
+			return
+		}
 		panic(fmt.Sprintf(refuseV3ROToMut, actual.String(), expected.String()))
 	}
 }
