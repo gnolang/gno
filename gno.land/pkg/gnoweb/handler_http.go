@@ -1468,6 +1468,14 @@ func (h *HTTPHandler) GetDirectoryView(ctx context.Context, gnourl *weburl.GnoUR
 	})
 	if slices.Contains(files, ReadmeFileName) {
 		g.Go(func() error {
+			// A render panic leaves the page without its README: net/http's
+			// recovery does not reach this goroutine.
+			defer func() {
+				if p := recover(); p != nil {
+					h.Logger.Error("render README.md", "path", pkgPath, "panic", p)
+				}
+			}()
+
 			readme, _, _ = h.renderReadme(ctx, gnourl, pkgPath, pr)
 			return nil
 		})

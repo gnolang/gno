@@ -2519,6 +2519,38 @@ func TestHTTPHandler_GetOverviewView_DegradedOnReadmePanic(t *testing.T) {
 	assert.NotContains(t, rr.Body.String(), "Foo readme")
 }
 
+// A README that panics the renderer leaves a package's directory view without
+// it: the README renders in its own goroutine, out of net/http's recovery.
+func TestHTTPHandler_GetDirectoryView_DegradedOnReadmePanic(t *testing.T) {
+	t.Parallel()
+	client := &stubClient{
+		listFilesFunc: func(ctx context.Context, path string) ([]string, error) {
+			return []string{"foo.gno", "README.md"}, nil
+		},
+		docFunc: func(ctx context.Context, path string) (*doc.JSONDocumentation, error) {
+			return &doc.JSONDocumentation{}, nil
+		},
+		fileFunc: func(ctx context.Context, path, filename string) ([]byte, gnoweb.FileMeta, error) {
+			if filename == "README.md" {
+				return []byte("# Foo readme\n"), gnoweb.FileMeta{}, nil
+			}
+			return nil, gnoweb.FileMeta{}, gnoweb.ErrClientFileNotFound
+		},
+	}
+
+	cfg := newTestHandlerConfig(t, client)
+	cfg.Renderer = readmePanicRenderer{}
+	handler, err := gnoweb.NewHTTPHandler(slog.New(slog.NewTextHandler(&testingLogger{t}, nil)), cfg)
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/p/demo/foo/", nil))
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), "foo.gno")
+	assert.NotContains(t, rr.Body.String(), "Foo readme")
+}
+
 // TestHTTPHandler_UserView_ListPathsLimitBounded — a single GET /u/<name>
 // must not amplify into thousands of bech32-decode + url-parse iterations.
 // Asserts the limit passed to ListPaths equals the documented cap.
