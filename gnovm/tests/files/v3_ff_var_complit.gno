@@ -22,4 +22,4 @@ func main(cur realm) {
 }
 
 // Error:
-// interrealm v3: cannot mutate read-only reference e<VPBlock(1,0)>.Owner (requires mut qualifier)
+// gno.land/r/demo/vfcomplit/v3_ff_var_complit.gno:12:18-25: interrealm v3: cannot mutate read-only reference e<VPBlock(1,0)>.Owner (requires mut qualifier)

@@ -19,4 +19,4 @@ func main(cur realm) {
 }
 
 // Error:
-// interrealm v3: cannot mutate read-only reference p<VPBlock(3,0)>.N (requires mut qualifier)
+// gno.land/r/zzc/rn5/v3_fg_rn5.gno:11:64-67: interrealm v3: cannot mutate read-only reference p<VPBlock(3,0)>.N (requires mut qualifier)
