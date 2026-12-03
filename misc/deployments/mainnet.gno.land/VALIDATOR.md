@@ -16,28 +16,28 @@ The flow:
 
 ## 1. Binaries
 
-Run the version in the last row of [`UPGRADES.md`](./UPGRADES.md) with no *(pending)* cell — `v1.8.0` in the examples below — and pin it: the binary changes at every coordinated upgrade, and a node refuses to start a newer version before its halt height. A node that starts from genesis begins on `v1.7.1` instead, with `GNOROOT` at a checkout of `v1.7.1` (the node loads the standard libraries from it at genesis, and they differ between the two tags), and switches to `v1.8.0` at its halt height; see [Start the node](#4-start-the-node).
+Run the version in the last row of [`UPGRADES.md`](./UPGRADES.md) with no *(pending)* cell — `v1.8.1` in the examples below — and pin it: the binary changes at every coordinated upgrade, and a node refuses to start a newer version before its halt height. A node that starts from genesis begins on `v1.7.1` instead, with `GNOROOT` at a checkout of `v1.7.1` (the node loads the standard libraries from it at genesis, and they differ between the two tags), and switches to `v1.8.1` at `v1.8.0`'s halt height; see [Start the node](#4-start-the-node).
 
-**Native binary (recommended for validators).** Download `gnoland` for your platform from the version's [release page](https://github.com/gnolang/gno/releases/tag/v1.8.0), check it against `CHECKSUMS.txt` there (the same checksums are in `upgrades.json`), and point `GNOROOT` at a checkout of the same tag — the node reads `gnovm/stdlibs` from it:
+**Native binary (recommended for validators).** Download `gnoland` for your platform from the version's [release page](https://github.com/gnolang/gno/releases/tag/v1.8.1), check it against `CHECKSUMS.txt` there (the same checksums are in `upgrades.json`), and point `GNOROOT` at a checkout of the same tag — the node reads `gnovm/stdlibs` from it:
 
 ```shell
-curl -fsSLO https://github.com/gnolang/gno/releases/download/v1.8.0/gnoland_linux_amd64
-curl -fsSLO https://github.com/gnolang/gno/releases/download/v1.8.0/CHECKSUMS.txt
+curl -fsSLO https://github.com/gnolang/gno/releases/download/v1.8.1/gnoland_linux_amd64
+curl -fsSLO https://github.com/gnolang/gno/releases/download/v1.8.1/CHECKSUMS.txt
 shasum -a 256 gnoland_linux_amd64                   # must match the line in CHECKSUMS.txt
-git clone --branch v1.8.0 --depth 1 https://github.com/gnolang/gno.git ~/gno
+git clone --branch v1.8.1 --depth 1 https://github.com/gnolang/gno.git ~/gno
 export GNOROOT=~/gno
-chmod +x gnoland_linux_amd64 && ./gnoland_linux_amd64 version   # must print v1.8.0
+chmod +x gnoland_linux_amd64 && ./gnoland_linux_amd64 version   # must print v1.8.1
 ```
 
-`v1.8.0`'s `gnoland_linux_amd64` needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12, RHEL 9, Amazon Linux 2023 or later); on an older system, build it from the tag or use the container image. `gnoland_linux_arm64` is static and starts on any Linux.
+`v1.8.1`'s `gnoland_linux_amd64` needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12, RHEL 9, Amazon Linux 2023 or later); on an older system, build it from the tag or use the container image. `gnoland_linux_arm64` is static and starts on any Linux.
 
-Or build it from the tag (`git checkout v1.8.0 && make -C gno.land install.gnoland install.gnokey`; `gnoland version` must print `v1.8.0`). Never from `master` or from the branch tip: such a binary reaches no consensus with the network and satisfies no upgrade gate.
+Or build it from the tag (`git checkout v1.8.1 && make -C gno.land install.gnoland install.gnokey`; `gnoland version` must print `v1.8.1`). Never from `master` or from the branch tip: such a binary reaches no consensus with the network and satisfies no upgrade gate.
 
-**Container image.** `ghcr.io/gnolang/gno/gnoland:v1.8.0` is the same release, built in the image with `GNOROOT` preset. Weigh what it adds before running a validator on it: a base image you also have to trust, a registry that must be reachable when you restart, a root daemon in the path, and one more way to end up with two instances of your validator signing at once — a restart policy, a `compose up` on a second host, a forgotten container. Double-signing is not punished today; it will be. If you use it: never `latest`, never a restart policy, and mount the two key files (`secrets/priv_validator_key.json` and `secrets/node_key.json`) read-only. Keep `secrets/` itself writable and on persistent storage: the node rewrites `secrets/priv_validator_state.json` there every time it signs, so a read-only `secrets/` stops it signing, and a node that starts without that file has lost its record of what it already signed.
+**Container image.** `ghcr.io/gnolang/gno/gnoland:v1.8.1` is the same release, built in the image with `GNOROOT` preset. Weigh what it adds before running a validator on it: a base image you also have to trust, a registry that must be reachable when you restart, a root daemon in the path, and one more way to end up with two instances of your validator signing at once — a restart policy, a `compose up` on a second host, a forgotten container. Double-signing is not punished today; it will be. If you use it: never `latest`, never a restart policy, and mount the two key files (`secrets/priv_validator_key.json` and `secrets/node_key.json`) read-only. Keep `secrets/` itself writable and on persistent storage: the node rewrites `secrets/priv_validator_state.json` there every time it signs, so a read-only `secrets/` stops it signing, and a node that starts without that file has lost its record of what it already signed.
 
 ```shell
-docker pull ghcr.io/gnolang/gno/gnoland:v1.8.0
-docker run --rm ghcr.io/gnolang/gno/gnoland:v1.8.0 version   # must print v1.8.0
+docker pull ghcr.io/gnolang/gno/gnoland:v1.8.1
+docker run --rm ghcr.io/gnolang/gno/gnoland:v1.8.1 version   # must print v1.8.1
 ```
 
 ## 2. Genesis
@@ -115,7 +115,7 @@ gnoland start \
 
 Let the node sync, and wait until it has caught up to the chain tip before the next step. It gets there from genesis or from a snapshot, by hand or with gnovisor.
 
-**From genesis.** The sync stops at every past upgrade. Each coordinated halt in [`UPGRADES.md`](./UPGRADES.md) fires again during replay: the node stops after committing that halt height. Restart it — with the same binary if it satisfies that row's `halt_min_version`, otherwise with that row's version — and it continues. Verified on 2026-09-22: a `v1.5.0` node with this configuration replayed the chain from genesis to the tip (height 251,330) in about two hours, stopping at 36300, 113000 and 162200 and resuming after a plain restart each time, with block ids and app hashes identical to the network's. `v1.8.0` cannot replay the blocks before its own halt: sync from genesis on `v1.7.1` with `GNOROOT` at a checkout of `v1.7.1` (or its container image), and when the node stops at `v1.8.0`'s halt height, restart it on `v1.8.0`. Started from genesis, `v1.8.0` stops within its first blocks with `wrong Block.Header.AppHash`. Verified on onyx on 2026-11-17 with the candidates built from the same commits. If a restart lands between a halt proposal's execution and its halt height while your binary already satisfies that halt's version, the node refuses to start; set `skip_upgrade_height` to that height in `config.toml` for that one restart, or use the previous version until the height. Set it back to `0` once the node is past that height: it bypasses both upgrade gates, so left in place it also lets a binary below that row's `halt_min_version` resume.
+**From genesis.** The sync stops at every past upgrade. Each coordinated halt in [`UPGRADES.md`](./UPGRADES.md) fires again during replay: the node stops after committing that halt height. Restart it — with the same binary if it satisfies that row's `halt_min_version`, otherwise with that row's version — and it continues. Verified on 2026-09-22: a `v1.5.0` node with this configuration replayed the chain from genesis to the tip (height 251,330) in about two hours, stopping at 36300, 113000 and 162200 and resuming after a plain restart each time, with block ids and app hashes identical to the network's. `v1.8.1`, like `v1.8.0`, cannot replay the blocks before `v1.8.0`'s halt: sync from genesis on `v1.7.1` with `GNOROOT` at a checkout of `v1.7.1` (or its container image), and when the node stops at that halt height, restart it on `v1.8.1`. Started from genesis, `v1.8.1` stops within its first blocks with `wrong Block.Header.AppHash`. Verified on onyx with the candidates built from the same commits, on 2026-11-17 for `v1.8.0` and on 2026-12-02 for `v1.8.1`. If a restart lands between a halt proposal's execution and its halt height while your binary already satisfies that halt's version, the node refuses to start; set `skip_upgrade_height` to that height in `config.toml` for that one restart, or use the previous version until the height. Set it back to `0` once the node is past that height: it bypasses both upgrade gates, so left in place it also lets a binary below that row's `halt_min_version` resume.
 
 **From a snapshot.** <https://snapshots.gno.land/> publishes a pruned database (`db/`) of a mainnet node every 30 minutes, each kept 24 hours with its sha256; it holds no key and no configuration. Unpack the latest one into your node directory (`gnoland-data` by default) before its first start, or stop the node and move its `db/` aside first; the page gives the commands. Then start the node on the version [1. Binaries](#1-binaries) names: it syncs from its peers only the blocks since the snapshot, with no stop at past upgrades.
 
