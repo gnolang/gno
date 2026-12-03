@@ -70,6 +70,11 @@ type Machine struct {
 	// comes back with nil.
 	curCrossing *crossingCall
 
+	// crossOwners records the Interrealm v3 Crossing Stamp owner for fresh
+	// (unreal) objects that crossed a realm boundary during this tx. Kept off
+	// ObjectInfo.ID.PkgID so FinalizeRealmTransaction and AppHash are unaffected.
+	crossOwners map[Object]PkgID
+
 	// Configuration
 	Output   io.Writer
 	Store    Store

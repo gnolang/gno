@@ -150,9 +150,14 @@ func marksCount(t *testing.T, store Store) int64 {
 // restart, calling the local helper runs read-only when static v3 checking is
 // disabled and count stays put.
 func TestControlsNeedMarks(t *testing.T) {
-	prev := EnableInterrealmV3Check
+	prevV3 := EnableInterrealmV3Check
+	prevLegacy := enableLegacyByValueReadOnly
 	EnableInterrealmV3Check = false
-	defer func() { EnableInterrealmV3Check = prev }()
+	enableLegacyByValueReadOnly = true
+	defer func() {
+		EnableInterrealmV3Check = prevV3
+		enableLegacyByValueReadOnly = prevLegacy
+	}()
 
 	db := memdb.NewMemDB()
 	backend := dbadapter.StoreConstructor(db, storetypes.StoreOptions{})

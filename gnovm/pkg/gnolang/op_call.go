@@ -418,7 +418,7 @@ func (m *Machine) doOpCall() {
 	// Interrealm v3 Crossing Stamp rule: any fresh (unreal) object leaving
 	// RW(A) (or /e/) via crossing call arguments is stamped owner = A.
 	if fr.WithCross && fr.LastRealm != nil && !fr.LastRealm.ID.IsImmutablePkg() {
-		stampCrossingValues(fr.LastRealm.ID, args...)
+		m.stampCrossingValues(fr.LastRealm.ID, args...)
 	}
 	// Assign parameters in forward order.
 	for i, argtv := range args {
