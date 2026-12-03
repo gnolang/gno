@@ -247,7 +247,11 @@ import (
 // Re-derived for the mainnet release line, which keeps markdown.gno identical
 // to the source gnoland-1 holds in state, so the CodeFence comment is not in
 // it. With develop's markdown.gno, develop's value above still holds.
-const expectedCrossrealm38Hash = "ce6f88862e0dd84861376dc44adb3d40026517935b18918d0db2a58397f8163c"
+// Bumped for Interrealm v3: migrating gnovm/stdlibs/strings/builder.gno and
+// gnovm/stdlibs/bytes/buffer.gno to mut receivers changes stdlib .gno source
+// bytes committed into genesis state, shifting the multistore root. Verified
+// zrealm_crossrealm38.gno passes unchanged.
+const expectedCrossrealm38Hash = "c82e0c40306e9cfed040d97ef509b97224861798f175f2878ce777ebff89a1fe"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()

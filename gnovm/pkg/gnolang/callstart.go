@@ -163,11 +163,17 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 	return callStart{kind: kind, byValue: m.byValueReadOnly(f, realm, view)}
 }
 
+// enableLegacyByValueReadOnly is only enabled by legacy unit tests
+// (TestWriteModelAllFacts, TestControlsNeedMarks) that exercise the pre-v3
+// byValueReadOnly decision table. With lend.go deleted under Interrealm v3,
+// closure mutability is enforced statically via `scoped func`.
+var enableLegacyByValueReadOnly = false
+
 // byValueReadOnly reports whether a call that would run as realm (viewOnly as
 // given) runs read-only instead. Under Interrealm v3, scoped vs escapable
 // closure mutability is enforced statically at compile time, replacing lend.go.
 func (m *Machine) byValueReadOnly(f *callFacts, realm *Realm, viewOnly bool) bool {
-	if EnableInterrealmV3Check {
+	if !enableLegacyByValueReadOnly || EnableInterrealmV3Check {
 		return false
 	}
 	return !f.withCross && !f.fv.IsCrossing() && realm != nil && calledByValue(f.cx) &&

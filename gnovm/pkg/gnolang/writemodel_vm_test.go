@@ -244,9 +244,14 @@ func wmRunModel(c *wmCase, fn any) wmAnswer {
 }
 
 func TestWriteModelAllFacts(t *testing.T) {
-	prev := EnableInterrealmV3Check
+	prevV3 := EnableInterrealmV3Check
+	prevLegacy := enableLegacyByValueReadOnly
 	EnableInterrealmV3Check = false
-	defer func() { EnableInterrealmV3Check = prev }()
+	enableLegacyByValueReadOnly = true
+	defer func() {
+		EnableInterrealmV3Check = prevV3
+		enableLegacyByValueReadOnly = prevLegacy
+	}()
 
 	m := NewMachineWithOptions(MachineOptions{PkgPath: "", Store: foreignFuncStore(), Output: io.Discard})
 	defer m.Release()

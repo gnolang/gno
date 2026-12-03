@@ -419,18 +419,20 @@ func TestInterrealmV3CrossingStampAndBucketBOwnerCheck(t *testing.T) {
 	}
 
 	// Before crossing stamp, object is Fresh -> mutable in any writable realm.
-	mA := &Machine{Realm: rlmA, Stage: StageRun}
-	mB := &Machine{Realm: rlmB, Stage: StageRun}
-	assert.True(t, checkMutAssertOwner(mA, &tv), "fresh object allowed in realm A")
-	assert.True(t, checkMutAssertOwner(mB, &tv), "fresh object allowed in realm B before crossing")
+	m := &Machine{Realm: rlmA, Stage: StageRun}
+	assert.True(t, checkMutAssertOwner(m, &tv), "fresh object allowed in realm A")
+	m.Realm = rlmB
+	assert.True(t, checkMutAssertOwner(m, &tv), "fresh object allowed in realm B before crossing")
 
 	// Apply Crossing Stamp leaving realm A.
-	stampCrossingValues(pidA, tv)
-	owner, owned := objectEffectiveOwner(sv)
+	m.stampCrossingValues(pidA, tv)
+	owner, owned := m.objectEffectiveOwner(sv)
 	assert.True(t, owned)
 	assert.Equal(t, pidA, owner)
 
 	// After Crossing Stamp: realm A still owns it; realm B is rejected!
-	assert.True(t, checkMutAssertOwner(mA, &tv), "stamped object still mutable in owning realm A")
-	assert.False(t, checkMutAssertOwner(mB, &tv), "stamped object must be rejected by Bucket B check in realm B")
+	m.Realm = rlmA
+	assert.True(t, checkMutAssertOwner(m, &tv), "stamped object still mutable in owning realm A")
+	m.Realm = rlmB
+	assert.False(t, checkMutAssertOwner(m, &tv), "stamped object must be rejected by Bucket B check in realm B")
 }

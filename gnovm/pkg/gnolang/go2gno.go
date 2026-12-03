@@ -92,6 +92,11 @@ func (m *Machine) ParseExpr(code string) (expr Expr, err error) {
 			return
 		}
 	}()
+	// Preserve empty fset for spans when no mut/scoped qualifiers are present
+	// (matching original ParseExpr2 behavior where ParseExpr spans are :0:0).
+	if len(quals) == 0 {
+		return Go2Gno(token.NewFileSet(), x, nil).(Expr), nil
+	}
 	// parse with Go2Gno.
 	return go2gnoWithQuals(fset, x, nil, quals).(Expr), nil
 }

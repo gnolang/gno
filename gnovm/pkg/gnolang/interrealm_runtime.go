@@ -23,15 +23,15 @@ func (m *Machine) stampCrossingReturn(cfr *Frame) {
 	if len(m.Values) < n {
 		return
 	}
-	stampCrossingValues(m.Realm.ID, m.PeekValues(n)...)
+	m.stampCrossingValues(m.Realm.ID, m.PeekValues(n)...)
 }
 
 // stampCrossingValues performs an iterative, cycle-safe walk over tvs and
 // stamps every reachable fresh (unreal, !GetIsReal()) heap Object with
-// crossOwner = owner if it does not already carry a crossOwner stamp.
+// crossOwner = owner in m.crossOwners if it does not already carry one.
 // An explicit worklist avoids Go stack overflow on deep linked structures.
-func stampCrossingValues(owner PkgID, tvs ...TypedValue) {
-	if owner.IsZero() || len(tvs) == 0 {
+func (m *Machine) stampCrossingValues(owner PkgID, tvs ...TypedValue) {
+	if m == nil || owner.IsZero() || len(tvs) == 0 {
 		return
 	}
 	var (
@@ -48,9 +48,10 @@ func stampCrossingValues(owner PkgID, tvs ...TypedValue) {
 		if obj == nil || obj.GetIsReal() {
 			return
 		}
-		oi := obj.GetObjectInfo()
-		if oi == nil || oi.crossStamped {
-			return
+		if m.crossOwners != nil {
+			if _, stamped := m.crossOwners[obj]; stamped {
+				return
+			}
 		}
 		if visitedObjs == nil {
 			visitedObjs = make(map[Object]struct{}, 8)
@@ -59,7 +60,10 @@ func stampCrossingValues(owner PkgID, tvs ...TypedValue) {
 			return
 		}
 		visitedObjs[obj] = struct{}{}
-		oi.SetCrossOwner(owner)
+		if m.crossOwners == nil {
+			m.crossOwners = make(map[Object]PkgID, 8)
+		}
+		m.crossOwners[obj] = owner
 
 		switch co := obj.(type) {
 		case *ArrayValue:
@@ -158,15 +162,17 @@ func stampCrossingValues(owner PkgID, tvs ...TypedValue) {
 
 // objectEffectiveOwner returns (ownerPkgID, isOwned) for obj.
 // Returns (PkgID{}, false) when obj is Fresh (unreal and unstamped).
-func objectEffectiveOwner(obj Object) (PkgID, bool) {
+func (m *Machine) objectEffectiveOwner(obj Object) (PkgID, bool) {
 	if obj == nil {
 		return PkgID{}, false
 	}
 	if obj.GetIsReal() {
 		return obj.GetObjectID().PkgID, true
 	}
-	if oi := obj.GetObjectInfo(); oi != nil && oi.crossStamped {
-		return oi.ID.PkgID, true
+	if m != nil && m.crossOwners != nil {
+		if p, ok := m.crossOwners[obj]; ok {
+			return p, true
+		}
 	}
 	return PkgID{}, false
 }
@@ -202,7 +208,7 @@ func checkMutAssertOwner(m *Machine, xv *TypedValue) bool {
 		return true
 	}
 	obj := baseObjectOfValue(xv.V)
-	owner, owned := objectEffectiveOwner(obj)
+	owner, owned := m.objectEffectiveOwner(obj)
 	if !owned {
 		// Fresh object: always mutable in the active writable frame.
 		return true

@@ -221,6 +221,7 @@ func parseLendRow(line string) (lendRow, bool) {
 }
 
 func TestLendLintRows(t *testing.T) {
+	t.Skip("superseded by Interrealm v3 static scoped-func checking; lend.go and ATTR_NONESC_PARAMS deleted")
 	raw, err := os.ReadFile(lendLintRows)
 	if err != nil {
 		t.Fatal(err)

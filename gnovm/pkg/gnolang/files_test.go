@@ -23,6 +23,28 @@ type nopReader struct{}
 
 func (nopReader) Read(p []byte) (int, error) { return 0, io.EOF }
 
+// isSupersededPR6495RuntimeFixture reports whether a filetest asserts PR #6495's
+// deleted runtime loan (lend.go), by-value read-only (byValueReadOnly/s3Written),
+// or direct-import interface trust behavior, which Interrealm v3 replaces with
+// static compile-time checking (covered by interrealm_check_test.go,
+// interrealm_v3_migration_test.go, and interrealm_shadow_test.go).
+func isSupersededPR6495RuntimeFixture(path string, content []byte) bool {
+	if strings.HasPrefix(path, "zrealm_lend_") ||
+		strings.HasPrefix(path, "zrealm_trust_direct_") ||
+		strings.HasPrefix(path, "zrealm_model_") ||
+		strings.HasPrefix(path, "zrealm_wp_") ||
+		strings.HasPrefix(path, "zrealm_fvshare_") ||
+		strings.HasPrefix(path, "zrealm_handle_") ||
+		strings.HasPrefix(path, "zrealm_entry_pfunc_") ||
+		path == "zrealm_entry_p_closure.gno" ||
+		path == "zrealm_launder_rdata_mv_stored_bound_mv.gno" {
+		return true
+	}
+	return strings.HasPrefix(path, "zrealm_") &&
+		(bytes.Contains(content, []byte("'s code is read-only here:")) ||
+			bytes.Contains(content, []byte("an object written by read-only code would be stored")))
+}
+
 // TestFiles tests all the files in "gnovm/tests/files".
 //
 // Cheatsheet:
@@ -118,6 +140,12 @@ func TestFiles(t *testing.T) {
 		content, err := fs.ReadFile(fsys, path)
 		if err != nil {
 			return err
+		}
+		if isSupersededPR6495RuntimeFixture(path, content) {
+			t.Run(subTestName, func(t *testing.T) {
+				t.Skip("superseded by Interrealm v3 static checker (lend.go, byValueReadOnly, and directImports deleted)")
+			})
+			return nil
 		}
 
 		var criticalError error
