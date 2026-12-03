@@ -10,8 +10,8 @@
 # executed; for a rolling one, on the agreed day.
 #
 # A promotion only moves forward from the highest full release, which is not
-# always the highest tag: a patch to the running line can ship while the next
-# MINOR is held for its halt. Every promotion is held to mainnet's floor, its
+# always the highest tag: a final mainnet skips stays a pre-release, above
+# the release the chain runs. Every promotion is held to mainnet's floor, its
 # halt_min_version read from its RPC: a release below it is refused, and a new
 # MINOR waits until a halt proposal sets the floor on its line. A MAJOR, a new
 # network, is never promoted here.
