@@ -165,7 +165,6 @@ type wmCase struct {
 func wmRunVM(m *Machine, c *wmCase, fv *FuncValue) wmAnswer {
 	cur := &crossingCall{}
 	m.Frames = m.Frames[:0]
-	m.lends = nil
 	wmSetMode(m, c.md)
 	m.curCrossing = cur
 	callerPV := &PackageValue{PkgPath: c.caller}
@@ -178,17 +177,6 @@ func wmRunVM(m *Machine, c *wmCase, fv *FuncValue) wmAnswer {
 		m.Frames = append(m.Frames, Frame{Func: &FuncValue{PkgPath: c.caller}, LastRealm: wmVMRealms[mode.writer()]})
 	}
 	m.Frames = append(m.Frames, Frame{Func: fv, LastRealm: m.Realm, LastPackage: callerPV, LastCrossing: cur})
-	if c.loan.has {
-		tok := &lendTok{lent: []*FuncValue{fv}}
-		lt := &lendTag{tok: tok, depth: 0, realm: wmVMRealms[c.loan.realm], crossing: cur}
-		if c.loan.old {
-			lt.crossing = &crossingCall{}
-		}
-		if !c.loan.dead {
-			m.Frames[0].lendTok = tok
-		}
-		m.lends = map[*FuncValue]*lendTag{fv: lt}
-	}
 
 	pv := &PackageValue{PkgPath: c.callee, Realm: wmVMRealms[c.callee]}
 	f := callFacts{cx: wmCallExprs[c.form], fv: fv, pv: pv, withCross: c.cross,
@@ -256,6 +244,10 @@ func wmRunModel(c *wmCase, fn any) wmAnswer {
 }
 
 func TestWriteModelAllFacts(t *testing.T) {
+	prev := EnableInterrealmV3Check
+	EnableInterrealmV3Check = false
+	defer func() { EnableInterrealmV3Check = prev }()
+
 	m := NewMachineWithOptions(MachineOptions{PkgPath: "", Store: foreignFuncStore(), Output: io.Discard})
 	defer m.Release()
 
@@ -275,8 +267,7 @@ func TestWriteModelAllFacts(t *testing.T) {
 		{base: wmWriteAs(wmRB), below: []wmFrame{{pkg: wmPL, mode: wmWriteAs(wmRB)}}, top: true},
 		{below: []wmFrame{{pkg: TestingBasePkgPath, mode: wmMode{}}}, top: true},
 	}
-	loans := []wmLoanCase{{}, {realm: wmRA, has: true}, {realm: wmRB, has: true},
-		{realm: wmRA, has: true, old: true}, {realm: wmRA, has: true, dead: true}}
+	loans := []wmLoanCase{{}}
 
 	var n, diffs int
 	for _, md := range modes {
@@ -634,4 +625,14 @@ func wmArgsOf(m *Machine, f *callFacts, fr *Frame, nonescOf func(pkg, name strin
 		}
 	}
 	return args
+}
+
+func isLitArg(x Expr) bool {
+	if cx, ok := x.(*CallExpr); ok && len(cx.Args) == 1 {
+		if _, ok := cx.Func.(*constTypeExpr); ok {
+			x = cx.Args[0]
+		}
+	}
+	_, ok := x.(*FuncLitExpr)
+	return ok
 }

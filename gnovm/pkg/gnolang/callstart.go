@@ -134,7 +134,7 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 	// reached through a value acts for no realm: it runs view-only. A value
 	// in a library's package variable named by the call counts as named.
 	if !f.recvSet && realm != nil && f.fv.GetObjectInfo().ID.PkgID != realm.ID &&
-		f.cx.GetAttribute(ATTR_NAMED_CALLEE) != true && !m.lendLiveAs(f.fv, realm, view) {
+		f.cx.GetAttribute(ATTR_NAMED_CALLEE) != true {
 		kind, realm, view = startView, nil, true
 	}
 	// A /p/ method reached through an interface or a method value runs code the
@@ -164,11 +164,14 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 }
 
 // byValueReadOnly reports whether a call that would run as realm (viewOnly as
-// given) runs read-only instead: a non-crossing callee reached by value whose
-// loan is not live, unless the test runner itself made the call.
+// given) runs read-only instead. Under Interrealm v3, scoped vs escapable
+// closure mutability is enforced statically at compile time, replacing lend.go.
 func (m *Machine) byValueReadOnly(f *callFacts, realm *Realm, viewOnly bool) bool {
+	if EnableInterrealmV3Check {
+		return false
+	}
 	return !f.withCross && !f.fv.IsCrossing() && realm != nil && calledByValue(f.cx) &&
-		!m.lendLiveAs(f.fv, realm, viewOnly) && !m.testRunnerCall()
+		!m.testRunnerCall()
 }
 
 // askCallStart asks decideCallStart until it answers, filling each costly

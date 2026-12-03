@@ -771,7 +771,6 @@ func Preprocess(store Store, ctx BlockNode, n Node) Node {
 			checkInterrealmV3File(store, packageOf(ctx), fn)
 		}
 		markLocalHelpers(fn) // on resolved paths
-		markNonEscParams(fn)
 	}
 
 	// XXX check node lines and locations
