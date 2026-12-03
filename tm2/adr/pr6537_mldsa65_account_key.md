@@ -91,12 +91,23 @@ constituent.
 - gnokey has no ML-DSA-65 keyring support in this PR. Signing needs a client
   that builds the key with this package. Adding a keyring entry type is
   follow-up work.
+- Wallet requirement, for that follow-up: when one mnemonic yields both
+  halves of a hybrid, they must come from separate derivation domains, so a
+  leak of one half's seed reveals nothing of the other. ed25519 and secp256k1
+  derive from SHA-256(secret) with no prefix; `mldsa65.GenPrivKeyFromSecret`
+  prefixes `mldsa65.SecretDomain`, and `TestGenPrivKeyFromSecretDomain` fails
+  if the two seeds ever coincide. A wallet using an HD path must likewise give
+  the ML-DSA-65 key its own path or purpose, never reuse the curve key's
+  child seed, and carry a regression test that derives both halves from one
+  mnemonic and checks they are unrelated.
 - Validators, the p2p handshake and the remote signer stay ed25519.
   `ValidatorParams.PubKeyTypeURLs` does not list the new type, and
   `tm2/pkg/bft/types/params.go` would reject it if a genesis did.
-- Consensus: the type and the param are new, so this ships in a binary
-  upgrade. No earlier block can contain an ML-DSA-65 key, the type being
-  unregistered, so replay of history is unaffected.
+- Consensus: the type and the params are new, so this ships in a
+  coordinated, height-gated binary upgrade. The registration is live before
+  any param is set and changes the result of a tx carrying an ML-DSA-65 key
+  (decode error before, ante refusal after), hence the results hash; see
+  "Coordinated rollout" in the LAWS relation ADR for the pre-ship checklist.
 - Every node must produce and verify the same bytes. `TestGolden` pins the
   derived key, the address and a deterministic signature as circl v1.6.1
   produces them, so a dependency bump that changes them fails in CI.
