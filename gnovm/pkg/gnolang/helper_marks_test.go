@@ -3,6 +3,7 @@ package gnolang
 import (
 	"fmt"
 	"io"
+	"runtime"
 	"sort"
 	"testing"
 
@@ -127,6 +128,7 @@ func TestMarksSurviveRestart(t *testing.T) {
 		t.Logf("%s marks: %v", p, before[p])
 	}
 	require.Contains(t, fmt.Sprint(before[marksRealmPath]), "LOCAL_HELPER=true")
+	require.Contains(t, fmt.Sprint(before[marksLibPath]), "NONESC=[true]")
 
 	s2 := NewStore(nil, backend, backend)
 	require.Nil(t, s2.GetBlockNodeSafe(PackageNodeLocation(marksRealmPath)),
@@ -139,6 +141,32 @@ func TestMarksSurviveRestart(t *testing.T) {
 	}
 }
 
+// marksCall runs markr.fn(args) in a fresh machine and returns the number of
+// loans left in m.lends when the call ends, and the count it read.
+func marksCall(t *testing.T, store Store, fn string, args ...any) (lends, live int) {
+	t.Helper()
+	m := NewMachineWithOptions(MachineOptions{PkgPath: marksRealmPath, Store: store, Output: io.Discard})
+	defer m.Release()
+	m.Eval(Call(X(fn), args...))
+	// Go heap the loans keep alive (map, tags, and the literals they key).
+	if n := len(m.lends); n >= 100000 {
+		var a, b runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&a)
+		m.lends = nil
+		runtime.GC()
+		runtime.ReadMemStats(&b)
+		t.Logf("%s: dropping %d loans freed %d heap bytes", fn, n, int64(a.HeapAlloc)-int64(b.HeapAlloc))
+		return n, 0
+	}
+	for fv := range m.lends {
+		if m.lendLive(fv) {
+			live++
+		}
+	}
+	return len(m.lends), live
+}
+
 func marksCount(t *testing.T, store Store) int64 {
 	t.Helper()
 	m := NewMachineWithOptions(MachineOptions{PkgPath: marksRealmPath, Store: store, Output: io.Discard})
@@ -146,19 +174,52 @@ func marksCount(t *testing.T, store Store) int64 {
 	return m.Eval(Call(X("Count")))[0].GetInt()
 }
 
-// The local-helper control hangs on ATTR_LOCAL_HELPER: with it stripped after a
-// restart, calling the local helper runs read-only when static v3 checking is
-// disabled and count stays put.
-func TestControlsNeedMarks(t *testing.T) {
-	prevV3 := EnableInterrealmV3Check
-	prevLegacy := enableLegacyByValueReadOnly
-	EnableInterrealmV3Check = false
-	enableLegacyByValueReadOnly = true
-	defer func() {
-		EnableInterrealmV3Check = prevV3
-		enableLegacyByValueReadOnly = prevLegacy
-	}()
+// A loan ends when its frame returns or panics, so m.lends is
+// empty once the call is over.
+func TestLendsGrowth(t *testing.T) {
+	db := memdb.NewMemDB()
+	backend := dbadapter.StoreConstructor(db, storetypes.StoreOptions{})
+	store := NewStore(nil, backend, backend)
+	marksDeploy(t, store)
 
+	c0 := marksCount(t, store)
+	for _, tc := range []struct {
+		fn   string
+		n    int
+		want int
+	}{
+		{"Lend", 0, 0},
+		{"Loop", 1000, 0},
+		{"Loop", 100000, 0},
+		{"Rec", 200, 0},
+		{"PanicLoop", 1000, 0},
+	} {
+		var lends, live int
+		if tc.fn == "Lend" {
+			lends, live = marksCall(t, store, tc.fn)
+		} else {
+			lends, live = marksCall(t, store, tc.fn, tc.n)
+		}
+		t.Logf("%s(%d): len(m.lends)=%d live=%d", tc.fn, tc.n, lends, live)
+		require.Equal(t, tc.want, lends, tc.fn)
+		require.Zero(t, live, tc.fn)
+	}
+	// Gas a loan costs today: one closure and one Run call per iteration.
+	for _, n := range []int{1000, 2000} {
+		gm := storetypes.NewInfiniteGasMeter()
+		m := NewMachineWithOptions(MachineOptions{PkgPath: marksRealmPath, Store: store, Output: io.Discard, GasMeter: gm})
+		m.Eval(Call(X("Loop"), n))
+		t.Logf("Loop(%d): gas %d, loans %d", n, gm.GasConsumed(), len(m.lends))
+		m.Release()
+	}
+	c0 += 3000
+	// Each lent literal wrote: the loans were live while their call ran.
+	require.Equal(t, c0+1+1000+100000+200+1000, marksCount(t, store))
+}
+
+// The controls hang on the marks: with them stripped after a restart, the
+// same helper and lent literal are refused and count stays put.
+func TestControlsNeedMarks(t *testing.T) {
 	db := memdb.NewMemDB()
 	backend := dbadapter.StoreConstructor(db, storetypes.StoreOptions{})
 	marksDeploy(t, NewStore(nil, backend, backend))
@@ -174,28 +235,29 @@ func TestControlsNeedMarks(t *testing.T) {
 					Transcribe(fn, func(ns []Node, ftype TransField, index int, n Node, stage TransStage) (Node, TransCtrl) {
 						if stage == TRANS_ENTER {
 							n.SetAttribute(ATTR_LOCAL_HELPER, nil)
+							n.SetAttribute(ATTR_NONESC_PARAMS, nil)
 						}
 						return n, TRANS_CONTINUE
 					})
 				}
 			}
 		}
-		c0 := marksCount(t, s)
-		var r any
-		func() {
-			defer func() { r = recover() }()
-			m := NewMachineWithOptions(MachineOptions{PkgPath: marksRealmPath, Store: s, Output: io.Discard})
-			defer m.Release()
-			m.Eval(Call(X("Helper")))
-		}()
-		c1 := marksCount(t, s)
-		t.Logf("strip=%v Helper: count %d -> %d, panic: %.120v", strip, c0, c1, r)
-		if strip {
-			require.Contains(t, fmt.Sprint(r), "read-only", "Helper")
-			require.Equal(t, c0, c1, "Helper")
-		} else {
-			require.Nil(t, r, "Helper")
-			require.Equal(t, c0+1, c1, "Helper")
+		for _, fn := range []string{"Helper", "Lend"} {
+			c0 := marksCount(t, s)
+			var r any
+			func() {
+				defer func() { r = recover() }()
+				marksCall(t, s, fn)
+			}()
+			c1 := marksCount(t, s)
+			t.Logf("strip=%v %s: count %d -> %d, panic: %.120v", strip, fn, c0, c1, r)
+			if strip {
+				require.Contains(t, fmt.Sprint(r), "read-only", fn)
+				require.Equal(t, c0, c1, fn)
+			} else {
+				require.Nil(t, r, fn)
+				require.Equal(t, c0+1, c1, fn)
+			}
 		}
 	}
 }

@@ -15,7 +15,6 @@ import (
 // Part B: every zrealm file test runs with the model beside the VM at every
 // call start (writemodel_vm_test.go); the file tests' own outcomes are not judged.
 func TestWriteModelFiles(t *testing.T) {
-	t.Skip("superseded by Interrealm v3 static checking and TestInterrealmV3ShadowOracle; lend.go and byValueReadOnly deleted")
 	rootDir, err := filepath.Abs("../../../")
 	require.NoError(t, err)
 	opts := &test.TestOptions{RootDir: rootDir, Output: io.Discard, Error: io.Discard}

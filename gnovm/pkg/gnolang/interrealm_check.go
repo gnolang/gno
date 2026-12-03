@@ -5,10 +5,52 @@ import (
 	"strings"
 )
 
-// EnableInterrealmV3Check gates the Interrealm v3 static type checker in
-// Preprocess. Turned on by default in Commit 4 once stdlibs/ and examples/
-// are annotated with mut/scoped qualifiers.
+// EnableInterrealmV3Check forces the Interrealm v3 static type checker and
+// mut/scoped parser on for all packages (used only by tests exercising global
+// checker-on mode; production packages opt in per-package via gno = "0.10" in
+// gnomod.toml per ADR D2).
 var EnableInterrealmV3Check = false
+
+// shouldCheckInterrealmV3 reports whether fn/pn opted into Interrealm v3 static
+// checking (either via gno = "0.10" in gnomod.toml, a // GNO: 0.10 file
+// directive, or the test-only EnableInterrealmV3Check switch).
+func shouldCheckInterrealmV3(pn *PackageNode, fn *FileNode) bool {
+	if EnableInterrealmV3Check {
+		return true
+	}
+	if fn != nil && fn.GetAttribute(ATTR_INTERREALM_V3) == true {
+		return true
+	}
+	if pn != nil && pn.GetAttribute(ATTR_INTERREALM_V3) == true {
+		return true
+	}
+	return false
+}
+
+// isPackageV3 reports whether pkgPath belongs to a package opted into Interrealm v3.
+func isPackageV3(store Store, pkgPath string) bool {
+	if EnableInterrealmV3Check {
+		return true
+	}
+	if store == nil || pkgPath == "" {
+		return false
+	}
+	pn, ok := store.GetBlockNodeSafe(PackageNodeLocation(pkgPath)).(*PackageNode)
+	return ok && pn.GetAttribute(ATTR_INTERREALM_V3) == true
+}
+
+// isV3Call reports whether both the calling package and the callee function
+// belong to Interrealm v3 (0.10) packages, allowing static `scoped func`
+// checking to replace the legacy `byValueReadOnly` loan guard.
+func isV3Call(store Store, caller *PackageValue, fv *FuncValue) bool {
+	if EnableInterrealmV3Check {
+		return true
+	}
+	if caller == nil || fv == nil {
+		return false
+	}
+	return isPackageV3(store, caller.PkgPath) && isPackageV3(store, fv.PkgPath)
+}
 
 // Interrealm v3 static & Bucket B diagnostic messages.
 const (
@@ -423,8 +465,15 @@ func (c *v3Checker) checkStmt(s Stmt) {
 				if declType != nil {
 					if i < len(st.Values) {
 						c.checkMutCompat(rt, declType)
+						eff = declType
+					} else if _, isSlice := baseOf(declType).(*SliceType); isSlice {
+						// A zero-initialized local `var s []T` starts as nil (cap == 0,
+						// no backing array), so appending allocates freshly unless a
+						// read-only slice is later assigned to s (checked at assignment).
+						eff = WithMut(declType)
+					} else {
+						eff = declType
 					}
-					eff = declType
 				}
 				c.bind(nx.Name, eff)
 			}

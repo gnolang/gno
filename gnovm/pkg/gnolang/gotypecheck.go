@@ -77,7 +77,7 @@ func gnoBuiltinsMemPackage(pkgPath string) *std.MemPackage {
 }
 
 func makeGnoBuiltins(pkgName string, gnoVersion string) *std.MemFile {
-	if gnoVersion != GnoVerLatest {
+	if !IsSupportedGnoVersion(gnoVersion) {
 		panic("unsupported gno.mod version " + gnoVersion)
 	}
 	const gnoBuiltins = `package %s
@@ -507,9 +507,9 @@ func (gimp *gnoImporter) typeCheckMemPackage(mpkg *std.MemPackage, wtests *bool,
 		if mod == nil {
 			panic(fmt.Sprintf("gnomod.toml not found for package %q", mpkg.Path))
 		}
-		if mod.GetGno() != GnoVerLatest {
-			panic(fmt.Sprintf("expected gnomod.toml gno version %v but got %v",
-				GnoVerLatest, mod.GetGno()))
+		if !IsSupportedGnoVersion(mod.GetGno()) {
+			panic(fmt.Sprintf("expected gnomod.toml gno version %v or %v but got %v",
+				GnoVerLatest, GnoVerInterrealmV3, mod.GetGno()))
 		}
 		gnoVersion = mod.GetGno()
 	} else {
