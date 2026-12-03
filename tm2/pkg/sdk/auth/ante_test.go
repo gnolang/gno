@@ -743,6 +743,19 @@ func TestAnteHandlerFalcon512(t *testing.T) {
 	assert.Equal(t, DefaultSigVerifyCostFalcon512, charged)
 	assert.True(t, priv.PubKey().Equals(env.acck.GetAccount(ctx, addr).GetPubKey()))
 
+	// Signing is randomized: the same tx re-signed at sequence 0 carries other
+	// signature bytes, so it is another tx with another hash, and its
+	// signature still verifies over the same sign bytes. Replay protection is
+	// the account sequence, not the signature bytes: the re-signed tx is
+	// refused.
+	resigned := tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{0}, fee)
+	assert.NotEqual(t, tx.Signatures[0].Signature, resigned.Signatures[0].Signature)
+	assert.NotEqual(t, bft.Tx(amino.MustMarshal(tx)).Hash(), bft.Tx(amino.MustMarshal(resigned)).Hash())
+	signBytes, err := resigned.GetSignBytes(ctx.ChainID(), 0, 0)
+	require.NoError(t, err)
+	assert.True(t, priv.PubKey().VerifyBytes(signBytes, resigned.Signatures[0].Signature))
+	checkInvalidTx(t, anteHandler, ctx, resigned, false, std.UnauthorizedError{})
+
 	// Next sequence, one bit flipped in the signature.
 	tx = tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{1}, fee)
 	tx.Signatures[0].Signature[100] ^= 0x01

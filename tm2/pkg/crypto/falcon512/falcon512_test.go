@@ -44,6 +44,26 @@ func TestSignAndVerify(t *testing.T) {
 	assert.False(t, falcon512.GenPrivKey().PubKey().VerifyBytes(msg, sig))
 }
 
+// Signing is randomized: the same message signed twice under the same key
+// gives different signature bytes, and both verify. Code must compare the
+// signed payload, never the signature bytes.
+func TestSignIsRandomized(t *testing.T) {
+	t.Parallel()
+
+	privKey := falcon512.GenPrivKeyFromSecret([]byte("secret_randomized"))
+	pubKey := privKey.PubKey()
+	msg := []byte("same message")
+
+	sig1, err := privKey.Sign(msg)
+	require.NoError(t, err)
+	sig2, err := privKey.Sign(msg)
+	require.NoError(t, err)
+
+	assert.NotEqual(t, sig1, sig2)
+	assert.True(t, pubKey.VerifyBytes(msg, sig1))
+	assert.True(t, pubKey.VerifyBytes(msg, sig2))
+}
+
 // TestGolden pins the key derivation, the public key encoding and the
 // signature encoding as go-fn-dsa v0.3.0 produces them. Signing is hedged, so
 // the test pins one signature made once (testdata/golden_sig.hex) and checks

@@ -65,6 +65,33 @@ for Falcon-512 (degree 512, NIST security category 1).
   store a disabled Falcon-512 key on an account. This is the same gate
   #6537 uses, so the two PRs differ only in the primitive.
 
+### Signatures are not deterministic
+
+Hedged signing means the same key signing the same sign bytes twice gives two
+different, equally valid signatures (go-fn-dsa `sign.go` mixes 40 bytes read
+from the RNG into the nonce seed). Rules that follow, for node code and
+clients alike:
+
+- Compare the signed payload (`std.Tx.GetSignBytes`, i.e. chain id, account
+  number, sequence, fee, msgs, memo), never the signature bytes, to decide
+  whether two signed txs are "the same".
+- A re-signed tx is a different tx: its encoding, and so its tx hash, mempool
+  cache key and indexer key, change. A client that re-signs on retry must track
+  the new hash, or look the tx up by signer and sequence.
+- Replay safety comes from the account sequence in the sign bytes, not from
+  signature uniqueness: once one signature for sequence n is committed, any
+  other signature for n fails verification against sequence n+1.
+
+The audit for this PR found no tm2 or gno.land code that keys on, dedups or
+caches by account signature bytes: the mempool cache and the tx indexer key on
+the full tx bytes, multisig and `gnokey sign` match signatures by public key,
+and no test assumed `Sign` is repeatable. `TestSignIsRandomized` and the
+re-signed case in `TestAnteHandlerFalcon512` pin this. Consensus votes still
+compare signature bytes (`VoteSet.addVote`), which is sound only because
+validators stay ed25519 and the remote signer replays its last signature for
+the same height, round and step; a PQ validator key would need to keep that
+property.
+
 ### Name: `falcon512`, not `fndsa512`
 
 FIPS 206 is not published, and the library implements its author's guess at
@@ -121,7 +148,8 @@ the same small package with `logn = 10`.
 
 - `tm2/pkg/crypto/falcon512`: sign and verify, tampered signature, wrong
   length, wrong key, golden vector (key hash, address, headers 0x09 and 0x39,
-  pinned signature, a fresh hedged signature differs and verifies), domain
+  pinned signature, a fresh hedged signature differs and verifies), the same
+  message signed twice gives different bytes that both verify, domain
   separation of `GenPrivKeyFromSecret`, address derivation, amino binary,
   JSON and bech32 round trips. `TestGolden` also passes with the
   `fndsa_fp_emu` build tag, which forces integer emulation of the signer's
@@ -130,7 +158,9 @@ the same small package with `logn = 10`.
   hybrid 2-of-2 of ed25519 and Falcon-512.
 - `tm2/pkg/sdk/auth`: a Falcon-512 tx through the ante handler (refused while
   disabled with no verification gas; once enabled, stores the key, charges the
-  param once, refuses a tampered signature; refused again when disabled, with
+  param once, refuses the same tx re-signed at the same sequence (new
+  signature bytes and tx hash, valid signature, stale sequence), refuses a
+  tampered signature; refused again when disabled, with
   the key restated or taken from the account); a hybrid 2-of-2 (both
   signatures needed, both costs charged, refused while disabled whether or not
   the Falcon leaf signed, nested multisig detected); the session key gate;
