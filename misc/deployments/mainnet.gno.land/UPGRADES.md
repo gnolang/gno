@@ -25,6 +25,7 @@ An entry is added once the chain runs the release — after the halt for a coord
 | [v1.7.0](https://github.com/gnolang/gno/releases/tag/v1.7.0) | [e4c2e7d9f](https://github.com/gnolang/gno/commit/e4c2e7d9fe0f6f7aeeda54885ca1fe5cea991319) | 1183000 | 2026-10-30T09:04:35Z | `v1.7.0` | [#15](https://gno.land/r/gov/dao:15) | `sha256:6145f2bebebe…` |
 | [v1.7.1](https://github.com/gnolang/gno/releases/tag/v1.7.1) | [83431a7f0](https://github.com/gnolang/gno/commit/83431a7f0261882541a8a8dcf1643e6f246bbbe5) | rolling | — | — | — | `sha256:2476951bf2a1…` |
 | [v1.8.0](https://github.com/gnolang/gno/releases/tag/v1.8.0) | [fc79041f4](https://github.com/gnolang/gno/commit/fc79041f4cd1a7b3ed4b316dc5ac14162eb78730) | 1651500 | 2026-11-18T13:16:54Z | `v1.8.0` | [#19](https://gno.land/r/gov/dao:19) | `sha256:770f5b8012b3…` |
+| [v1.8.1](https://github.com/gnolang/gno/releases/tag/v1.8.1) | [296f29ac3](https://github.com/gnolang/gno/commit/296f29ac3a70e2110bdc84c0975aa43625b31132) | rolling | — | — | — | `sha256:f7cc58ed7073…` |
 <!-- END GENERATED -->
 
 Notes
