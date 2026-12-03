@@ -767,6 +767,9 @@ func Preprocess(store Store, ctx BlockNode, n Node) Node {
 	// Bulk of the preprocessor function
 	n = preprocess1(store, ctx, n)
 	if fn, ok := n.(*FileNode); ok {
+		if EnableInterrealmV3Check {
+			checkInterrealmV3File(store, packageOf(ctx), fn)
+		}
 		markLocalHelpers(fn) // on resolved paths
 		markNonEscParams(fn)
 	}
@@ -4507,6 +4510,15 @@ func staticTypeFromAST(store Store, last BlockNode, x Expr) (Type, bool) {
 		return it, true
 	case *MutTypeExpr:
 		return WithMut(evalStaticType(store, last, x.X)), true
+	case *FieldTypeExpr:
+		ft := FieldType{
+			Name: x.Name,
+			Type: evalStaticType(store, last, x.Type),
+		}
+		if x.Tag != nil {
+			ft.Tag = Tag(evalConst(store, last, x.Tag).GetString())
+		}
+		return ft, true
 	}
 	return nil, false
 }

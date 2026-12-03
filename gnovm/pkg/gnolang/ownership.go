@@ -201,9 +201,24 @@ type ObjectInfo struct {
 	// s3Written: written in a by-value read-only stretch; finalize refuses to
 	// store it.
 	s3Written bool
+	// crossStamped marks a fresh (unreal) object whose ID.PkgID was stamped
+	// at a crossing boundary (Interrealm v3 Crossing Stamp rule). Sits in the
+	// existing bool padding before lastGCCycle (zero struct size / gas impact).
+	crossStamped bool
 
 	lastGCCycle int64
 	owner       Object // mem reference to owner.
+}
+
+func (oi *ObjectInfo) GetCrossOwner() PkgID {
+	if oi.crossStamped {
+		return oi.ID.PkgID
+	}
+	return PkgID{}
+}
+func (oi *ObjectInfo) SetCrossOwner(p PkgID) {
+	oi.ID.PkgID = p
+	oi.crossStamped = true
 }
 
 // Copy used for serialization of objects.
@@ -222,6 +237,7 @@ func (oi *ObjectInfo) Copy() ObjectInfo {
 		isNewReal:      oi.isNewReal,
 		isNewEscaped:   oi.isNewEscaped,
 		isNewDeleted:   oi.isNewDeleted,
+		crossStamped:   oi.crossStamped,
 		lastGCCycle:    oi.lastGCCycle,
 	}
 }
