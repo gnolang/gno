@@ -244,6 +244,65 @@ func containsMutType(t Type, seen map[Type]bool) bool {
 	}
 }
 
+// ContainsBoundaryMutType reports whether a value of type t exposes any
+// writable (`mut`) capability across a realm boundary (Law B1). Unlike
+// ContainsMutType, it does not recurse past a read-only pointer, slice, or
+// map (*T, []T, map[K]V), because deep ROProject strips `mut` on every field
+// or element accessed through a read-only reference.
+func ContainsBoundaryMutType(t Type) bool {
+	return containsBoundaryMutType(t, map[Type]bool{})
+}
+
+func containsBoundaryMutType(t Type, seen map[Type]bool) bool {
+	if t == nil || seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch ct := t.(type) {
+	case *PointerType:
+		return ct.isMut
+	case *SliceType:
+		return ct.isMut
+	case *MapType:
+		return ct.isMut
+	case *ArrayType:
+		return containsBoundaryMutType(ct.Elt, seen)
+	case *InterfaceType:
+		if ct.isMut {
+			return true
+		}
+		for i := range ct.Methods {
+			if containsBoundaryMutType(ct.Methods[i].Type, seen) {
+				return true
+			}
+		}
+		return false
+	case *StructType:
+		for i := range ct.Fields {
+			if containsBoundaryMutType(ct.Fields[i].Type, seen) {
+				return true
+			}
+		}
+		return false
+	case *FuncType:
+		for i := range ct.Params {
+			if containsBoundaryMutType(ct.Params[i].Type, seen) {
+				return true
+			}
+		}
+		for i := range ct.Results {
+			if containsBoundaryMutType(ct.Results[i].Type, seen) {
+				return true
+			}
+		}
+		return false
+	case *DeclaredType:
+		return ct.isMut || containsBoundaryMutType(ct.Base, seen)
+	default:
+		return false
+	}
+}
+
 // IsEscapableType reports whether a value of type t may escape its lexical
 // call frame (Esc(τ) in the ADR). Returns false iff t is or transitively
 // contains `realm` or `scoped func(...)`.
@@ -417,7 +476,7 @@ func IsCrossableType(t Type, pkgPath string) bool {
 	if !IsEscapableType(t) {
 		return false
 	}
-	if ContainsMutType(t) {
+	if ContainsBoundaryMutType(t) {
 		return false
 	}
 	if bad, _ := ForeignRealmPinnedType(t, pkgPath); bad {
