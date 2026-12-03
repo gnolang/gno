@@ -553,6 +553,9 @@ func TestListedFileLimit(t *testing.T) {
 					return
 				}
 				require.Contains(t, body, fmt.Sprintf("Showing %d of %d files", maxListedFiles, n))
+				if name == "directory" {
+					require.Contains(t, body, fmt.Sprintf("Directory · %d Files", n)) // the package's count, not the list's
+				}
 				for _, file := range []string{"last_filetest.gno", "last.gno"} {
 					require.Contains(t, body, link+file+`"`)
 				}
