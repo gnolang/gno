@@ -767,10 +767,12 @@ func Preprocess(store Store, ctx BlockNode, n Node) Node {
 	// Bulk of the preprocessor function
 	n = preprocess1(store, ctx, n)
 	if fn, ok := n.(*FileNode); ok {
-		if EnableInterrealmV3Check {
-			checkInterrealmV3File(store, packageOf(ctx), fn)
+		pn := packageOf(ctx)
+		if shouldCheckInterrealmV3(pn, fn) {
+			checkInterrealmV3File(store, pn, fn)
 		}
 		markLocalHelpers(fn) // on resolved paths
+		markNonEscParams(fn)
 	}
 
 	// XXX check node lines and locations

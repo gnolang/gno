@@ -260,7 +260,6 @@ func wgEnvInt(name string, def int64) int64 {
 const wgDefaultSeed, wgDefaultN = 80_000, 300
 
 func TestWriteModelRandom(t *testing.T) {
-	t.Skip("superseded by Interrealm v3 static checking and TestInterrealmV3ShadowOracle; runtime lend.go loans deleted")
 	n := wgEnvInt("WM_RAND_N", wgDefaultN)
 	seed0 := wgEnvInt("WM_RAND_SEED", wgDefaultSeed)
 	typecheck := os.Getenv("WM_RAND_NOTC") == ""

@@ -49,7 +49,7 @@ var modeSites = map[string]struct{ why, uses string }{
 // pureCallees every function they may call: none of them changes anything.
 var (
 	pureDecision = map[string]bool{
-		"decideCallStart": true, "byValueReadOnly": true,
+		"decideCallStart": true, "byValueReadOnly": true, "lendLiveAs": true,
 		"testRunnerCall": true, "calledByValue": true, "readOnlyOf": true,
 	}
 	pureCallees = map[string]bool{

@@ -414,6 +414,8 @@ func (m *Machine) doOpCall() {
 		args = []TypedValue{*m.PopValue()}
 	} else {
 		args = m.popCopyArgs(bft, fr.NumArgs, fr.IsVarg, fr.Receiver, fr.callerHold())
+		m.handOffLends(fr, args)
+		m.lendArgs(fr, fs, args)
 	}
 	// Interrealm v3 Crossing Stamp rule: any fresh (unreal) object leaving
 	// RW(A) (or /e/) via crossing call arguments is stamped owner = A.
@@ -1086,6 +1088,7 @@ func (m *Machine) doOpReturnCallDefers() {
 		})
 		m.PushOp(OpCallDeferNativeBody)
 	}
+	m.handOffLends(m.LastFrame(), dfr.Args)
 	// Assign parameters in forward order.
 	for i, arg := range dfr.Args {
 		// We need to define, but b was already populated
