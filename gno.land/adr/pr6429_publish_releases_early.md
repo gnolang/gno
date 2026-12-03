@@ -1,6 +1,6 @@
 # ADR: Publish a release early, promote it once mainnet's switch is set
 
-> **Superseded in part by `prxxxx_rolling_ledger_entry_at_switch.md`.** A final release is not always cut before mainnet's switch is set: when the halt proposal is voted is the release manager's call, before the testnet has upgraded or the final is cut included (its Decision 4; Decision 1 below).
+> **Superseded in part by `pr6578_rolling_ledger_entry_at_switch.md`.** A final release is not always cut before mainnet's switch is set: when the halt proposal is voted is the release manager's call, before the testnet has upgraded or the final is cut included (its Decision 4; Decision 1 below).
 
 ## Context
 
