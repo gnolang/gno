@@ -14,6 +14,16 @@ import (
 	// forgeable, and registering it makes it decodable as a constituent key of a
 	// multisig.PubKeyMultisigThreshold anywhere this package is linked in.
 	_ "github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	// COORDINATED UPGRADE REQUIRED. This registration is live the moment a
+	// binary carries it, whatever the auth params say: a tx holding an
+	// ML-DSA-65 key fails to decode on a binary without it and decodes, then
+	// is refused by the ante handler, on a binary with it. The two results
+	// differ, so the block results hash of a block holding such a tx differs
+	// across versions (TestMLDSA65RegisteredTxDecodesThenRefused). Every
+	// validator must switch binaries at the same height, and a node syncing
+	// past that height must run a binary that has it. The auth params gate
+	// adoption, not decoding. Pre-ship checklist (snapshot restart and
+	// fresh-node sync on a testnet): tm2/adr/pr6537_mldsa65_laws_relation.md.
 	_ "github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
 	_ "github.com/gnolang/gno/tm2/pkg/crypto/multisig"
 	_ "github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
