@@ -2,7 +2,7 @@
 
 ## Context
 
-The key type in `prXXXX_falcon512_account_key.md` needs a Falcon
+The key type in `pr6573_falcon512_account_key.md` needs a Falcon
 implementation. Hard constraints for the node: it builds with
 `CGO_ENABLED=0`, and verification is deterministic and integer-only. Falcon
 signing samples a discrete Gaussian with floating-point arithmetic, so it must

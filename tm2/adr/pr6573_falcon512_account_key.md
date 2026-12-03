@@ -17,12 +17,12 @@ not depend on #6537.
 
 Companion ADRs:
 
-- `prXXXX_falcon512_library.md`: why `github.com/pornin/go-fn-dsa`, and the
+- `pr6573_falcon512_library.md`: why `github.com/pornin/go-fn-dsa`, and the
   encoding it pins.
-- `prXXXX_falcon512_gas_cost.md`: the new auth param, its measured value.
-- `prXXXX_falcon512_laws_relation.md`: `docs/LAWS.md`, activation, disable
+- `pr6573_falcon512_gas_cost.md`: the new auth param, its measured value.
+- `pr6573_falcon512_laws_relation.md`: `docs/LAWS.md`, activation, disable
   and recovery, upgrade coordination.
-- `prXXXX_falcon512_vs_mldsa65.md`: the comparison with #6537.
+- `pr6573_falcon512_vs_mldsa65.md`: the comparison with #6537.
 
 ## Decision
 

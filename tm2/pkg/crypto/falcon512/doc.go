@@ -12,5 +12,5 @@
 // Falcon round 3. A final FIPS 206 that differs would ship as a new key type.
 //
 // It is an account key only: validators, the p2p handshake and key rotation
-// are out of scope. See tm2/adr/prXXXX_falcon512_*.md.
+// are out of scope. See tm2/adr/pr6573_falcon512_*.md.
 package falcon512

@@ -5,7 +5,7 @@
 #6537 and this PR add the same opt-in account key type, gated the same way,
 with different primitives. gnolang/gno#6572 collects the decision. This ADR
 puts the numbers and the non-numeric differences side by side. Measurements
-are from `prXXXX_falcon512_gas_cost.md` (Intel Xeon Silver 4114, one core,
+are from `pr6573_falcon512_gas_cost.md` (Intel Xeon Silver 4114, one core,
 go1.25.9).
 
 ## Comparison

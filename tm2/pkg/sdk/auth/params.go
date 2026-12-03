@@ -23,7 +23,7 @@ const (
 	DefaultSigVerifyCostSecp256k1 int64 = 1000
 	// DefaultSigVerifyCostFalcon512 is the ed25519 cost: Falcon-512
 	// verification measured faster than ed25519, and no key is priced below
-	// the cheapest existing one; see tm2/adr/prXXXX_falcon512_gas_cost.md.
+	// the cheapest existing one; see tm2/adr/pr6573_falcon512_gas_cost.md.
 	DefaultSigVerifyCostFalcon512 int64 = 590
 
 	DefaultGasPricesChangeCompressor int64 = 10
@@ -58,7 +58,7 @@ type Params struct {
 	// used, so a chain turns it on at genesis or through a GovDAO proposal on
 	// auth:p:falcon512_enabled. The zero value is false, so params stored before
 	// the field existed read as disabled. See
-	// tm2/adr/prXXXX_falcon512_laws_relation.md.
+	// tm2/adr/pr6573_falcon512_laws_relation.md.
 	Falcon512Enabled bool `json:"falcon512_enabled" yaml:"falcon512_enabled"`
 }
 

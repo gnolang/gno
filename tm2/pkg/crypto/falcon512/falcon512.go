@@ -61,7 +61,7 @@ func (privKey PrivKeyFalcon512) Bytes() []byte {
 //
 // Signing samples from a discrete Gaussian with floating-point arithmetic.
 // It runs only in wallets and tests; the node only verifies, which is
-// integer-only. See tm2/adr/prXXXX_falcon512_library.md.
+// integer-only. See tm2/adr/pr6573_falcon512_library.md.
 func (privKey PrivKeyFalcon512) Sign(msg []byte) ([]byte, error) {
 	skey, _ := privKey.expand()
 	return fndsa.Sign(crypto.CReader(), skey, fndsa.DOMAIN_NONE, 0, msg)
