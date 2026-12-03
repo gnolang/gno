@@ -10,7 +10,7 @@ A supervisor that reads the ledger, such as GnoVisor, installs a rolling release
 
 ## Decision
 
-1. **Mainnet, rolling.** A rolling release's entry, and the `VALIDATOR.md` examples naming it, are written in the same step as its promotion on the agreed switch day. By then the testnet has run the same commit, and [gnoreplay](https://gnoreplay.zxq.co/) has replayed mainnet's history on it. The release is promoted only once the switch day is firm: its entry sets every supervisor installing it.
+1. **Mainnet, rolling.** A rolling release's entry, and the `VALIDATOR.md` examples naming it, are written in the same step as its promotion on the agreed switch day, before the nodes switch. By then the testnet has run the same commit, and [gnoreplay](https://gnoreplay.zxq.co/) has replayed mainnet's history on it. The release is promoted only once the switch day is firm: its entry sets every supervisor installing it.
 2. **Testnet, either kind.** A candidate's entry is written once the testnet's nodes run it, after the halt for a coordinated upgrade, and a fresh node has synced from genesis to the tip, ending on the candidate. The candidate has run nowhere before, and nothing replays a testnet's history beforehand, so that sync is the first proof that a node can follow the testnet on it; a supervisor reads the entry to sync new nodes too. Operators who switch by hand may switch as soon as the candidate is announced.
 3. **Mainnet, coordinated** keeps `pr6381`'s rule: the entry is written after the halt.
 
@@ -22,6 +22,6 @@ A supervisor that reads the ledger, such as GnoVisor, installs a rolling release
 
 ## Consequences
 
-- `v1.8.1` is the first release under this rule: promoted, with its entry and `VALIDATOR.md` examples, at 07:50 UTC on 2026-12-03, as gno-core's nodes started switching (the first at 07:45 UTC).
+- `v1.8.1` is the first release under this rule: promoted, with its entry and `VALIDATOR.md` examples, at 07:50 UTC on 2026-12-03, five minutes after gno-core's first node had started switching (07:45 UTC).
 - A promoted rolling release that is withdrawn needs all three steps undone: its entry removed, the `VALIDATOR.md` examples restored, and the release before it promoted again. Supervisors that installed it keep it until their operator acts.
 - `RELEASING.md` and both deployment folders' `UPGRADES.md` say when an entry is added.
