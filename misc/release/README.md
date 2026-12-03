@@ -51,7 +51,7 @@ and `origin/chain/*`, and uses local tags to find the previous release.
 - **A range that merges `master` and touches consensus code**, unless
   `--allow-merge` says the operator knows it ships everything `master` had.
 
-It *warns*, rather than refusing, when the commit is not on `master` (listing what is missing, since a squash-merge shows up here even though its content landed), and when the ledger has no entry for the version yet: the entry is written once the chain runs the release, when everything it records, the halt time included, is known.
+It *warns*, rather than refusing, when the commit is not on `master` (listing what is missing, since a squash-merge shows up here even though its content landed), and when the ledger has no entry for the version yet: the entry is written after the cut, once a supervisor reading the ledger may install the release, when everything it records is known (`RELEASING.md`, "Release pages and the upgrade ledger").
 
 ## `promote-release.sh`
 
