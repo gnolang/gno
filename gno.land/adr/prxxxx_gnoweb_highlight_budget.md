@@ -21,7 +21,7 @@ chroma v2.26.1 through gnoweb:
 - `bash` on distinct heredoc words, `apacheconf` on `<`, `agda` on newlines:
   18 s for 20 KB of `<`.
 - `toml` on a quote followed by a run of backslashes: each such segment
-  backtracks until regexp2's 250 ms match timeout, about 0.4 s per 42 bytes.
+  backtracks until the 250 ms match timeout chroma sets on its regexp2 patterns, about 0.4 s per 42 bytes.
 - `markdown`, the source view's lexer for `.md` files: 9.0 s for 32 KiB of
   newlines, and it highlights each fence with the lexer its tag names.
 - gnoweb's own `gno.mod` lexer: its module-path rule never matched and was
@@ -47,7 +47,8 @@ Each path gets the bound its renderer allows.
   iterator it is given, so the renderer hands it one that checks the clock
   before each token: past the deadline it returns the rest of the block as one
   plain-text token, then ends. Doc code blocks, `ExtCodeExpand`, go through
-  the same code, so a `~~~go` doc comment is coloured again.
+  the same code, so a doc comment's fence is highlighted only when its tag is
+  on the allowlist.
 - **One budget per page.** A `HighlightBudget` of 100 ms is shared by every
   block of a page, and each block is charged its whole time, chroma's setup
   and formatting included. Once it is spent, the remaining blocks render

@@ -17,7 +17,7 @@ Treat flush errors as fatal and stop the connection through the existing error
 path. A write error is never retried: the buffered writer's error is sticky, and
 an encrypted connection may already have advanced its frame nonce. A flush or
 packet write that fails because the connection was already stopped locally is
-not reported, as in `recvRoutine`.
+logged but not reported as a peer error, as in `recvRoutine`.
 
 ## Alternatives considered
 
@@ -29,7 +29,7 @@ not reported, as in `recvRoutine`.
 ## Consequences
 
 Each underlying connection write is bounded independently of ping processing.
-Slow peers can now be disconnected during writes, including graceful shutdown;
+Slow peers can be disconnected during writes, including graceful shutdown;
 pending messages cannot be guaranteed delivery after a write failure. This bounds
 individual writes, not total drain time when writes continue to succeed.
 A single write carries up to one write buffer, so the deadline also implies a
