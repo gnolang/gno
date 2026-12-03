@@ -9,5 +9,5 @@
 //
 // The package is the one #6537 adds for account keys. This branch uses it for
 // validator consensus keys instead: the p2p handshake and the remote signer
-// stay out of scope. See tm2/adr/prxxxx_mldsa65_validators_first.md.
+// stay out of scope. See tm2/adr/pr6574_mldsa65_validators_first.md.
 package mldsa65

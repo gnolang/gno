@@ -60,7 +60,7 @@ const (
 // consensus keys. What a chain DOES allow is ValidatorParams.PubKeyTypeURLs,
 // which DefaultValidatorParams keeps at ed25519 alone: ML-DSA-65 is known here
 // but off until a genesis lists it. See
-// tm2/adr/prxxxx_mldsa65_validators_first.md.
+// tm2/adr/pr6574_mldsa65_validators_first.md.
 var validatorPubKeyTypeURLs = map[string]struct{}{
 	amino.GetTypeURL(ed25519.PubKeyEd25519{}): {},
 	amino.GetTypeURL(mldsa65.PubKeyMLDSA65{}): {},
