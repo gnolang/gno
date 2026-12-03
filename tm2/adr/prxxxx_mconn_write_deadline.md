@@ -17,7 +17,7 @@ Treat flush errors as fatal and stop the connection through the existing error
 path. A write error is never retried: the buffered writer's error is sticky, and
 an encrypted connection may already have advanced its frame nonce. A flush or
 packet write that fails because the connection was already stopped locally is
-logged but not reported as a peer error, as in `recvRoutine`.
+logged, but not reported as a peer error; `recvRoutine` does not report it either.
 
 ## Alternatives considered
 
