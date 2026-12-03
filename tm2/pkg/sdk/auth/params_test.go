@@ -497,6 +497,31 @@ func TestWillSetParam(t *testing.T) {
 			value:       int64(1),
 			shouldPanic: true,
 		},
+		// mldsa65_verify_halted and mldsa65_standalone_allowed
+		{
+			name:        "halt mldsa65 verification",
+			key:         "p:mldsa65_verify_halted",
+			value:       true,
+			shouldPanic: false,
+		},
+		{
+			name:        "wrong type for mldsa65_verify_halted",
+			key:         "p:mldsa65_verify_halted",
+			value:       "true",
+			shouldPanic: true,
+		},
+		{
+			name:        "allow standalone mldsa65",
+			key:         "p:mldsa65_standalone_allowed",
+			value:       true,
+			shouldPanic: false,
+		},
+		{
+			name:        "wrong type for mldsa65_standalone_allowed",
+			key:         "p:mldsa65_standalone_allowed",
+			value:       int64(1),
+			shouldPanic: true,
+		},
 		// gas_price_change_compressor
 		{
 			name:        "valid gas_price_change_compressor",
@@ -604,11 +629,11 @@ func TestParamsString(t *testing.T) {
 		params Params
 		want   string
 	}{
-		{"blank params", Params{}, "Params: \nMaxMemoBytes: 0\nTxSigLimit: 0\nTxSizeCostPerByte: 0\nSigVerifyCostED25519: 0\nSigVerifyCostSecp256k1: 0\nSigVerifyCostMLDSA65: 0\nMLDSA65Enabled: false\nGasPricesChangeCompressor: 0\nTargetGasRatio: 0\nFeeCollector: g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe\n"},
+		{"blank params", Params{}, "Params: \nMaxMemoBytes: 0\nTxSigLimit: 0\nTxSizeCostPerByte: 0\nSigVerifyCostED25519: 0\nSigVerifyCostSecp256k1: 0\nSigVerifyCostMLDSA65: 0\nMLDSA65Enabled: false\nMLDSA65VerifyHalted: false\nMLDSA65StandaloneAllowed: false\nGasPricesChangeCompressor: 0\nTargetGasRatio: 0\nFeeCollector: g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe\n"},
 		{"some values", Params{
 			MaxMemoBytes:      1_000_000,
 			TxSizeCostPerByte: 8192,
-		}, "Params: \nMaxMemoBytes: 1000000\nTxSigLimit: 0\nTxSizeCostPerByte: 8192\nSigVerifyCostED25519: 0\nSigVerifyCostSecp256k1: 0\nSigVerifyCostMLDSA65: 0\nMLDSA65Enabled: false\nGasPricesChangeCompressor: 0\nTargetGasRatio: 0\nFeeCollector: g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe\n"},
+		}, "Params: \nMaxMemoBytes: 1000000\nTxSigLimit: 0\nTxSizeCostPerByte: 8192\nSigVerifyCostED25519: 0\nSigVerifyCostSecp256k1: 0\nSigVerifyCostMLDSA65: 0\nMLDSA65Enabled: false\nMLDSA65VerifyHalted: false\nMLDSA65StandaloneAllowed: false\nGasPricesChangeCompressor: 0\nTargetGasRatio: 0\nFeeCollector: g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe\n"},
 	}
 
 	for _, tt := range cases {

@@ -49,16 +49,28 @@ type Params struct {
 	FeeCollector              crypto.Address   `json:"fee_collector" yaml:"fee_collector"`
 	// Last on purpose: amino's binary encoding numbers fields by position.
 	SigVerifyCostMLDSA65 int64 `json:"sig_verify_cost_mldsa65" yaml:"sig_verify_cost_mldsa65"`
-	// MLDSA65Enabled gates the ML-DSA-65 account key type. While false, the
-	// ante handler rejects any transaction whose signer key is, or contains as
-	// a multisig constituent, an ML-DSA-65 key, and MsgCreateSession refuses
-	// one as a session key. Off by default: docs/LAWS.md requires a
-	// GovDAO-approved Cryptography Committee review before a new primitive is
-	// used, so a chain turns it on at genesis or through a GovDAO proposal on
+	// MLDSA65Enabled gates ADOPTION of the ML-DSA-65 account key type: while
+	// false, no key that is or holds an ML-DSA-65 key is bound to an account
+	// (the first tx of an address, genesis replay) or created as a session
+	// key. Keys already bound keep verifying: pausing adoption never strands
+	// funds. Off by default: docs/LAWS.md requires a GovDAO-approved
+	// Cryptography Committee review before a new primitive is used, so a chain
+	// turns it on at genesis or through a GovDAO proposal on
 	// auth:p:mldsa65_enabled. The zero value is false, so params stored before
 	// the field existed read as disabled. See
 	// tm2/adr/pr6537_mldsa65_laws_relation.md.
 	MLDSA65Enabled bool `json:"mldsa65_enabled" yaml:"mldsa65_enabled"`
+	// MLDSA65VerifyHalted is the emergency stop for VERIFICATION: while true,
+	// no ML-DSA-65 signature is accepted, from a new key or a bound one, so
+	// accounts that need one cannot sign. Only for a break of ML-DSA-65 or of
+	// its implementation; see the recovery section of
+	// tm2/adr/pr6537_mldsa65_laws_relation.md.
+	MLDSA65VerifyHalted bool `json:"mldsa65_verify_halted" yaml:"mldsa65_verify_halted"`
+	// MLDSA65StandaloneAllowed admits, at adoption, a key that ML-DSA-65
+	// signatures alone can satisfy. While false, the default, only a hybrid
+	// is adopted: a multisig that cannot reach its threshold without a curve
+	// signature, the additive form docs/LAWS.md:131 and :166 ask for.
+	MLDSA65StandaloneAllowed bool `json:"mldsa65_standalone_allowed" yaml:"mldsa65_standalone_allowed"`
 }
 
 // NewParams creates a new Params object
@@ -111,6 +123,8 @@ func (p Params) String() string {
 	fmt.Fprintf(sb, "SigVerifyCostSecp256k1: %d\n", p.SigVerifyCostSecp256k1)
 	fmt.Fprintf(sb, "SigVerifyCostMLDSA65: %d\n", p.SigVerifyCostMLDSA65)
 	fmt.Fprintf(sb, "MLDSA65Enabled: %t\n", p.MLDSA65Enabled)
+	fmt.Fprintf(sb, "MLDSA65VerifyHalted: %t\n", p.MLDSA65VerifyHalted)
+	fmt.Fprintf(sb, "MLDSA65StandaloneAllowed: %t\n", p.MLDSA65StandaloneAllowed)
 	fmt.Fprintf(sb, "GasPricesChangeCompressor: %d\n", p.GasPricesChangeCompressor)
 	fmt.Fprintf(sb, "TargetGasRatio: %d\n", p.TargetGasRatio)
 	fmt.Fprintf(sb, "FeeCollector: %s\n", p.FeeCollector.String())
@@ -275,6 +289,10 @@ func (ak AccountKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 		params.SigVerifyCostMLDSA65 = sdkparams.MustParamInt64("sig_verify_cost_mldsa65", value)
 	case "p:mldsa65_enabled":
 		params.MLDSA65Enabled = sdkparams.MustParamBool("mldsa65_enabled", value)
+	case "p:mldsa65_verify_halted":
+		params.MLDSA65VerifyHalted = sdkparams.MustParamBool("mldsa65_verify_halted", value)
+	case "p:mldsa65_standalone_allowed":
+		params.MLDSA65StandaloneAllowed = sdkparams.MustParamBool("mldsa65_standalone_allowed", value)
 	case "p:gas_price_change_compressor":
 		params.GasPricesChangeCompressor = sdkparams.MustParamInt64("gas_price_change_compressor", value)
 	case "p:target_gas_ratio":

@@ -253,8 +253,10 @@ import (
 // sig_verify_cost_mldsa65 field, so the "auth:p" bytes in the Merkle root
 // change. No realm or ownership logic moved; master 67e7dbf08 still
 // produces the previous value. The activation switch mldsa65_enabled, false
-// by default, also lives in "auth:p" and moved it once more.
-const expectedCrossrealm38Hash = "a88a494b4297f1b5bf45faf56b31ae0933109836c37bacd51f94725abdcb517b"
+// by default, also lives in "auth:p" and moved it once more, as did the
+// review's split into mldsa65_verify_halted and mldsa65_standalone_allowed
+// (each field is its own key under "auth:p", stored even when false).
+const expectedCrossrealm38Hash = "1fdc8d4ecefd55f7f5ebd8dd3f8ba3f831c90e6257079b7aae45f2c4bff12142"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()
