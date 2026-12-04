@@ -8,6 +8,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
 	"github.com/gnolang/gno/tm2/pkg/errors"
 	osm "github.com/gnolang/gno/tm2/pkg/os"
 )
@@ -92,25 +93,56 @@ func LoadFileKey(filePath string) (*FileKey, error) {
 	return fk, nil
 }
 
-// GenerateFileKey generates a new random FileKey.
-func GenerateFileKey() *FileKey {
-	// Generate a new random private key.
-	privKey := ed25519.GenPrivKey()
+// Supported validator key types.
+const (
+	KeyTypeEd25519 = "ed25519"
+	KeyTypeMLDSA65 = "mldsa65"
+	DefaultKeyType = KeyTypeEd25519
+)
 
-	// Create a new FileKey instance.
+// ErrUnknownKeyType is returned for an unsupported key type.
+var ErrUnknownKeyType = errors.New("unknown key type")
+
+// GenerateFileKey generates a new random ed25519 FileKey.
+func GenerateFileKey() *FileKey {
+	fk, _ := GenerateFileKeyOfType(DefaultKeyType)
+	return fk
+}
+
+// GenerateFileKeyOfType generates a new random FileKey of the given type
+// (KeyTypeEd25519 or KeyTypeMLDSA65). An empty type means the default.
+func GenerateFileKeyOfType(keyType string) (*FileKey, error) {
+	var privKey crypto.PrivKey
+
+	switch keyType {
+	case "", KeyTypeEd25519:
+		privKey = ed25519.GenPrivKey()
+	case KeyTypeMLDSA65:
+		privKey = mldsa65.GenPrivKey()
+	default:
+		return nil, fmt.Errorf("%w %q, expected %s or %s", ErrUnknownKeyType, keyType, KeyTypeEd25519, KeyTypeMLDSA65)
+	}
+
 	return &FileKey{
 		PrivKey: privKey,
 		PubKey:  privKey.PubKey(),
 		Address: privKey.PubKey().Address(),
-	}
+	}, nil
 }
 
-// GeneratePersistedFileKey generates a new random FileKey persisted to disk.
+// GeneratePersistedFileKey generates a new random ed25519 FileKey persisted to disk.
 func GeneratePersistedFileKey(filePath string) (*FileKey, error) {
-	// Generate a new random FileKey.
-	fk := GenerateFileKey()
+	return GeneratePersistedFileKeyOfType(filePath, DefaultKeyType)
+}
 
-	// Persist the FileKey to disk.
+// GeneratePersistedFileKeyOfType generates a new random FileKey of the given
+// type persisted to disk.
+func GeneratePersistedFileKeyOfType(filePath, keyType string) (*FileKey, error) {
+	fk, err := GenerateFileKeyOfType(keyType)
+	if err != nil {
+		return nil, err
+	}
+
 	if err := fk.save(filePath); err != nil {
 		return nil, err
 	}

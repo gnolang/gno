@@ -5,9 +5,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gnolang/gno/tm2/pkg/bft/privval"
 	signer "github.com/gnolang/gno/tm2/pkg/bft/privval/signer/local"
 	fstate "github.com/gnolang/gno/tm2/pkg/bft/privval/state"
+	bft "github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/commands"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
 	"github.com/gnolang/gno/tm2/pkg/p2p/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -230,6 +234,66 @@ func TestSecrets_Init_Single_Overwrite(t *testing.T) {
 			// Attempt to reinitialize the secret, without the overwrite permission
 			cmdErr = cmd.ParseAndRun(context.Background(), args)
 			require.ErrorIs(t, cmdErr, errOverwriteNotEnabled)
+		})
+	}
+}
+
+func TestSecrets_Init_KeyType(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		flags   []string
+		privT   any
+		wantErr string
+	}{
+		{"default pins ed25519", nil, ed25519.PrivKeyEd25519{}, ""},
+		{"explicit ed25519", []string{"--key-type", "ed25519"}, ed25519.PrivKeyEd25519{}, ""},
+		{"mldsa65", []string{"--key-type", "mldsa65"}, mldsa65.PrivKeyMLDSA65{}, ""},
+		{"unknown", []string{"--key-type", "rsa"}, nil, "unknown key type"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			args := append([]string{"secrets", "init", "--data-dir", dir}, tc.flags...)
+
+			err := newRootCmd(commands.NewTestIO()).ParseAndRun(context.Background(), args)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+
+			keyPath := filepath.Join(dir, defaultValidatorKeyName)
+			statePath := filepath.Join(dir, defaultValidatorStateName)
+
+			// Load
+			fk, err := signer.LoadFileKey(keyPath)
+			require.NoError(t, err)
+			assert.IsType(t, tc.privT, fk.PrivKey)
+
+			// Sign a vote through the privval, then reload (checks the state signature)
+			ls, err := signer.LoadOrMakeLocalSigner(keyPath)
+			require.NoError(t, err)
+			pv, err := privval.NewPrivValidator(ls, statePath)
+			require.NoError(t, err)
+
+			vote := &bft.Vote{Type: bft.PrecommitType, Height: 1}
+			require.NoError(t, pv.SignVote("chain", vote))
+			assert.True(t, fk.PubKey.VerifyBytes(vote.SignBytes("chain"), vote.Signature))
+			require.NoError(t, pv.Close())
+
+			_, err = privval.NewPrivValidator(ls, statePath)
+			require.NoError(t, err)
+
+			// get and verify accept the key
+			require.NoError(t, newRootCmd(commands.NewTestIO()).ParseAndRun(context.Background(),
+				[]string{"secrets", "verify", "--data-dir", dir}))
+			require.NoError(t, newRootCmd(commands.NewTestIO()).ParseAndRun(context.Background(),
+				[]string{"secrets", "get", "--data-dir", dir, "validator_key"}))
 		})
 	}
 }

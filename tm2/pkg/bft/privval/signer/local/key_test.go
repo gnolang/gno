@@ -7,6 +7,8 @@ import (
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
 	osm "github.com/gnolang/gno/tm2/pkg/os"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -183,4 +185,45 @@ func TestNewFileKey(t *testing.T) {
 		require.Nil(t, fk)
 		assert.Error(t, err)
 	})
+}
+
+func TestGenerateFileKeyOfType(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		keyType string
+		privT   any
+		wantErr bool
+	}{
+		{"default", "", ed25519.PrivKeyEd25519{}, false},
+		{"ed25519", KeyTypeEd25519, ed25519.PrivKeyEd25519{}, false},
+		{"mldsa65", KeyTypeMLDSA65, mldsa65.PrivKeyMLDSA65{}, false},
+		{"unknown", "rsa", nil, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			path := path.Join(t.TempDir(), "key.json")
+			_, err := GeneratePersistedFileKeyOfType(path, tc.keyType)
+			if tc.wantErr {
+				require.ErrorIs(t, err, ErrUnknownKeyType)
+				assert.False(t, osm.FileExists(path))
+				return
+			}
+			require.NoError(t, err)
+
+			// Load, then sign and verify through the signer.
+			signer, err := LoadOrMakeLocalSigner(path)
+			require.NoError(t, err)
+			assert.IsType(t, tc.privT, signer.key.PrivKey)
+
+			msg := []byte("hello")
+			sig, err := signer.Sign(msg)
+			require.NoError(t, err)
+			assert.True(t, signer.PubKey().VerifyBytes(msg, sig))
+		})
+	}
 }
