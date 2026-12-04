@@ -174,6 +174,75 @@ of that guarantee.
 
 The process stays up only on a node at the tip, where the consensus routine catches the panic. A node still catching up through block sync, such as one syncing from genesis across a past halt, has nothing to catch it: the process exits with code 2, so a supervisor configured to restart on exit does fire, and the restarted node carries on past the halt if its binary meets that halt's `halt_min_version`.
 
+### The post-halt handoff file
+
+Neither the idle process nor exit code 2 tells a supervisor for sure that the
+chain halted: exit code 2 is any unrecovered panic. A governance halt therefore
+also writes `upgrade-info.json` in the node's data directory (`--data-dir`):
+
+```json
+{
+  "schema_version": 1,
+  "chain_id": "gnoland-1",
+  "halt_height": 704052,
+  "halt_min_version": "v1.9.0"
+}
+```
+
+- **When.** Once block `halt_height` is on disk: the node writes the file when it
+  receives the event for that block, which fires only after the application's
+  commit and the node's state record are written, at the tip and in block sync
+  alike. If the node stops before writing the file, it writes it at its next
+  start, while the application's committed height is still `halt_height`, before
+  the restart gates run and before the VM initializes: an old binary that the
+  gates refuse, or that fails while initializing, still leaves the file. In that case the node's state record for `halt_height` may still be one
+  block behind; the handshake of the first start the gates accept rebuilds it
+  from the saved block results. If a start replays `halt_height` itself, the
+  node writes the file when consensus starts its first round, or, if block sync
+  reaches the halt first and the process exits, at the start after that.
+- **How.** Atomically (temporary file, `fsync`, rename, `fsync` of the
+  directory), so a reader sees no file or the whole file. A failed write is
+  logged and changes nothing else: the halt goes on as described above.
+- **What it does not change.** The node still idles at the tip and exits with
+  code 2 in block sync. A halt set only in `config.toml` writes no file, and
+  `skip_upgrade_height` changes only the restart gates: a node started at
+  `halt_height` with it still writes the file if it is missing.
+- **Lifetime.** The node never deletes the file; it states a fact about block
+  `halt_height`. At a start while the committed height is `halt_height`, it
+  replaces a file that is missing, unreadable or left from an earlier halt. A
+  supervisor checks that `chain_id` is the chain it runs, records which
+  handoffs it has acted on in its own state, keyed by `chain_id` and
+  `halt_height`, and compares the file with that record: deleting the file does not mark it
+  consumed, since a binary started at `halt_height` writes it again.
+- **Content.** `halt_min_version` is copied from chain state as governance set
+  it; it is empty when the halt sets no version floor. A supervisor that builds a
+  path or picks a binary from it validates it first.
+- **Schema.** `schema_version` numbers the file's format, not a release. A
+  later binary may add optional fields that a reader can safely ignore and keep
+  `schema_version` 1, so readers ignore fields they do not know. A change that
+  breaks existing readers, or a new field a reader must understand to act
+  safely (one that cancels or restricts the upgrade), raises it. A node does not
+  replace a file a newer binary wrote for the same halt (same `chain_id`,
+  `halt_height` and `halt_min_version`) in a newer schema.
+
+`halt_min_version` is a floor: the restart gates accept any release at or
+above it. Release artifacts recorded in the halt proposal (proposed in
+gnolang/gno#6556) name the exact release governance voted for; they do not turn
+the floor into an exact pin. A node that catches up across several halts runs,
+for each range of blocks, the release named for the halt that opens it, not the
+newest release that meets the floor: a later release may compute those blocks
+differently.
+
+Go programs can read it with `gnoland.ReadUpgradeInfo`, which ignores unknown
+fields and refuses a `schema_version` it does not know and a file without
+`chain_id` or a positive `halt_height`.
+
+The file carries no release artifacts yet. A node catching up across an older
+halt exits with code 2 and cannot ask its own RPC which release the halt named,
+and another node's RPC returns the latest halt's params, not that one's. Once
+gnolang/gno#6556 lands, the file gains optional `halt_image` and
+`halt_binaries` fields, which close that gap.
+
 ### Restart gates
 
 If `halt_min_version` is set, the node checks the running binary against it at
