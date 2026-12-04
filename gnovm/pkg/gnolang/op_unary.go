@@ -65,6 +65,11 @@ func (m *Machine) doOpUneg() {
 		// NOTE: for now only BigintValue is possible.
 		biv := xv.V.(BigintValue)
 		xv.V = BigintValue{V: new(big.Int).Neg(biv.V)}
+	case Int256Type, Uint256Type:
+		m.incrCPU(OpCPUUnegInt256 - OpCPUUneg)
+		x := xv.GetBits256()
+		x.Neg(&x)
+		xv.SetBits256(m.Alloc, &x)
 	default:
 		panic(fmt.Sprintf("unexpected type %s in operation",
 			baseOf(xv.T)))
@@ -121,6 +126,11 @@ func (m *Machine) doOpUxor() {
 	case UntypedBigintType:
 		bv := xv.V.(BigintValue)
 		xv.V = BigintValue{V: new(big.Int).Not(bv.V)}
+	case Int256Type, Uint256Type:
+		m.incrCPU(OpCPUUxorInt256 - OpCPUUxor)
+		x := xv.GetBits256()
+		x.Not(&x)
+		xv.SetBits256(m.Alloc, &x)
 	default:
 		panic(fmt.Sprintf("unexpected type %s in operation",
 			baseOf(xv.T)))
