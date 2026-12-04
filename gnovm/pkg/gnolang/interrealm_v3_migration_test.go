@@ -73,12 +73,8 @@ func TestInterrealmV3MigratedStdlibsAndExamples(t *testing.T) {
 }
 
 // TestInterrealmV3SolvesPR6495KnownLimits verifies that all 5 known limitations
-// of PR #6495's syntactic loan pass compile and pass Interrealm v3 static
-// checking cleanly.
+// of PR #6495's syntactic loan pass deploy and execute under Interrealm v3.
 func TestInterrealmV3SolvesPR6495KnownLimits(t *testing.T) {
-	// Shared /p/ iterator library with a global Default instance.
-	st := NewStore(nil, nil, nil)
-	mLib := NewMachineWithOptions(MachineOptions{PkgPath: "gno.land/p/demo/iterlib", Store: st})
 	libSrc := `package iterlib
 
 type List struct {
@@ -97,18 +93,14 @@ func Apply(cb scoped func(int)) {
 
 var Default = &List{Items: []int{1, 2, 3}}
 `
-	fLib := mLib.MustParseFileVersion("iterlib.gno", libSrc, true)
-	pnLib := NewPackageNode("iterlib", "gno.land/p/demo/iterlib", &FileSet{Files: []*FileNode{fLib}})
-	pnLib.SetAttribute(ATTR_INTERREALM_V3, true)
-	Preprocess(st, pnLib, fLib)
-	mLib.Release()
-
 	tests := []struct {
 		name string
+		want int64
 		src  string
 	}{
 		{
 			name: "Limit1_reassigned_local_scoped_callback_and_method_value",
+			want: 20,
 			src: `package app
 import "gno.land/p/demo/iterlib"
 
@@ -125,10 +117,12 @@ func Run(cur realm) {
 	iterlib.Apply(fn)
 	total += c.N
 }
+func Get() int { return total }
 `,
 		},
 		{
 			name: "Limit2_method_of_library_owned_global_Default_Each",
+			want: 6,
 			src: `package app
 import "gno.land/p/demo/iterlib"
 
@@ -139,10 +133,12 @@ func Run(cur realm) {
 		sum += v
 	})
 }
+func Get() int { return sum }
 `,
 		},
 		{
 			name: "Limit3_local_helper_called_inside_scoped_callback",
+			want: 6,
 			src: `package app
 import "gno.land/p/demo/iterlib"
 
@@ -154,10 +150,12 @@ func Run(cur realm) {
 		helper(v)
 	})
 }
+func Get() int { return acc }
 `,
 		},
 		{
 			name: "Limit4_bound_mutating_method_value_writes_through_scoped_param",
+			want: 6,
 			src: `package app
 import "gno.land/p/demo/iterlib"
 
@@ -169,10 +167,12 @@ var globalAcc = &acc{}
 func Run(cur realm) {
 	iterlib.Default.Each(globalAcc.add)
 }
+func Get() int { return globalAcc.Total }
 `,
 		},
 		{
 			name: "Limit5_mut_p_helper_and_crossing_realm_mutator_compose",
+			want: 10,
 			src: `package app
 import "gno.land/p/demo/iterlib"
 
@@ -186,14 +186,36 @@ func Run(cur realm) {
 		setBox(gBox, v)
 	})
 }
+func Get() int { return gBox.V }
 `,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := runV3Check(t, "gno.land/r/demo/app", tc.src, pnLib)
-			assert.Empty(t, got, "PR #6495 limit %s should be accepted under Interrealm v3, got: %s", tc.name, got)
+			st := wgNewStore()
+			require.Empty(t, wgDeploy(st, &std.MemPackage{
+				Type: MPUserProd, Name: "iterlib", Path: "gno.land/p/demo/iterlib",
+				Files: []*std.MemFile{
+					{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/p/demo/iterlib")},
+					{Name: "iterlib.gno", Body: libSrc},
+				},
+			}))
+			require.Empty(t, wgDeploy(st, &std.MemPackage{
+				Type: MPUserProd, Name: "app", Path: "gno.land/r/demo/app",
+				Files: []*std.MemFile{
+					{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/r/demo/app")},
+					{Name: "app.gno", Body: tc.src},
+				},
+			}))
+			m := NewMachineWithOptions(MachineOptions{PkgPath: "gno.land/r/demo/app", Store: st})
+			defer m.Release()
+			x := Call(X("Run"))
+			m.MaybeInjectCurForEval(x)
+			m.Eval(x)
+			got := m.Eval(Call(X("Get")))
+			require.Len(t, got, 1)
+			assert.Equal(t, tc.want, got[0].GetInt())
 		})
 	}
 }
@@ -793,6 +815,15 @@ func callMutVal(f func(mut *lnd10.Box), b mut *lnd10.Box)   { f(b) }
 func callScopedVal(f scoped func(int), d int)               { f(d) }
 func callMutTVal(f func(mut *mholder, int), m mut *mholder) { f(m, 3) }
 
+func runROScopedBMV(which int) {
+	mh := &mholder{V: 1}
+	if which == 3 {
+		callScopedVal(mh.mutRecv10, 3)
+	} else {
+		callScopedVal(mh.mutRecv09, 3)
+	}
+}
+
 // RunInternalValueProbes covers mut-param/mut-receiver function, bound x.m, and T.m values passed as args/vars.
 func RunInternalValueProbes(cur realm, which int) {
 	mh := &mholder{V: 1}
@@ -805,9 +836,9 @@ func RunInternalValueProbes(cur realm, which int) {
 		f := touchMut10
 		f(directBox)
 	case 3:
-		callScopedVal(mh.mutRecv10, 3)
+		runROScopedBMV(3)
 	case 4:
-		callScopedVal(mh.mutRecv09, 3)
+		runROScopedBMV(4)
 	case 5:
 		callMutTVal((mut *mholder).mutRecv10, mh)
 	case 6:
@@ -863,13 +894,19 @@ func RunInternalValueProbes(cur realm, which int) {
 	}
 }
 
-// DirectAndLiteralOK verifies direct own-realm calls and scoped literals still write.
+type plainAcc struct{ N int }
+
+func (a mut *plainAcc) add(d int) { a.N += d }
+
+// DirectAndLiteralOK verifies direct own-realm calls, scoped literals, and scoped mut-receiver BMVs write.
 func DirectAndLiteralOK(cur realm) int {
 	mh := &mholder{V: 2}
+	pa := &plainAcc{N: 1}
 	directHelper(directBox, func() { directBox.V += 3 })
 	hGlobal.directMethod(directBox, func() { directBox.V += 4 })
 	callScopedVal(func(d int) { mh.V += d; directBox.V += mh.V }, 6)
-	return directBox.V
+	callScopedVal(pa.add, 5)
+	return directBox.V + pa.N
 }
 
 func V10() int { return box10.V }
@@ -903,14 +940,14 @@ func AttackGetterT09(cur realm) { rvs.EachT(cross(cur), rvs.GetT09()) }
 		require.Empty(t, errMsg, "deploy %s failed: %s", mp.Path, errMsg)
 	}
 
-	// 1. Positive control: direct calls and scoped function literals keep working.
+	// 1. Positive control: direct calls, scoped function literals, and scoped mut-receiver BMVs keep working.
 	mRvs := NewMachineWithOptions(MachineOptions{PkgPath: "gno.land/r/demo/rvs", Store: store})
 	defer mRvs.Release()
 	xOK := Call(X("DirectAndLiteralOK"))
 	mRvs.MaybeInjectCurForEval(xOK)
 	resOK := mRvs.Eval(xOK)
 	require.Len(t, resOK, 1)
-	assert.Equal(t, int64(37), resOK[0].GetInt())
+	assert.Equal(t, int64(43), resOK[0].GetInt())
 
 	// 2. Stranger getter/arg attacks across F, bound x.m, and T.m (both 0.10 GetMut and 0.9 setter).
 	for _, tc := range []struct {
@@ -964,6 +1001,16 @@ func AttackGetterT09(cur realm) { rvs.EachT(cross(cur), rvs.GetT09()) }
 			}()
 			require.NotEmpty(t, panicked, "probe %d must be refused", i)
 		})
+	}
+
+	// 4. Passing a mutating scoped BMV or closure to a non-direct RO function value is refused at check time.
+	for _, badSrc := range []string{
+		"package bad\ntype Acc struct{ N int }\nfunc (a mut *Acc) add(d int) { a.N += d }\nvar acc = &Acc{}\nfunc Feed(cur realm, f func(scoped func(int))) { f(acc.add) }\n",
+		"package bad\ntype Acc struct{ N int }\nfunc (a mut *Acc) add(d int) { a.N += d }\nfunc withScoped(f scoped func(int)) { f(1) }\nfunc Run(cur realm) { c := &Acc{}; h := withScoped; h(c.add) }\n",
+		"package bad\ntype Acc struct{ N int }\nfunc (a mut *Acc) add(d int) { a.N += d }\nfunc withScoped(f scoped func(int)) { f(1) }\nfunc Run(cur realm) { c := &Acc{}; s := c.add; h := withScoped; h(s) }\n",
+		"package bad\nvar x int\nfunc withScoped(f scoped func()) { f() }\nfunc Run(cur realm) { h := withScoped; h(func() { x = 1 }) }\n",
+	} {
+		assert.NotEmpty(t, runV3Check(t, "gno.land/r/demo/bad", badSrc))
 	}
 
 	// Verify box10.V and box09.V remained untouched at 1.

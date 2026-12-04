@@ -86,6 +86,11 @@ func (m *Machine) doOpSelector() {
 		direct = m.isCalleeOfPendingCall(sx)
 	}
 	res := xv.getPointerToForCall(m.GasMeter, m.Alloc, m.Store, sx.Path, m.Package.PkgPath, direct).Deref()
+	if sx.GetAttribute(ATTR_V3_SCOPED_BMV) == true {
+		if bmv, ok := res.V.(*BoundMethodValue); ok && bmv != nil {
+			bmv.v3ScopedBMV = true
+		}
+	}
 	if debug {
 		m.Printf("-v[S] %v\n", xv)
 		m.Printf("+v[S] %v\n", res)

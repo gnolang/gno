@@ -201,7 +201,8 @@ type ObjectInfo struct {
 	isNewDeleted bool
 	// s3Written: written in a by-value read-only stretch; finalize refuses to
 	// store it.
-	s3Written bool
+	s3Written   bool
+	v3ScopedBMV bool // Interrealm v3: true on a scoped mut-receiver BoundMethodValue (in padding).
 
 	lastGCCycle int64
 	owner       Object // mem reference to owner.
