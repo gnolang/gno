@@ -300,7 +300,7 @@ func TestMaxVoteBytes(t *testing.T) {
 	}
 }
 
-func testMaxVoteBytes(t *testing.T, privVal *mockPV, max int) {
+func testMaxVoteBytes(t *testing.T, privVal *mockPV, want int) {
 	t.Helper()
 
 	// time is varint encoded so need to pick the max.
@@ -333,7 +333,7 @@ func testMaxVoteBytes(t *testing.T, privVal *mockPV, max int) {
 	bz, err := amino.MarshalSized(vote)
 	require.NoError(t, err)
 
-	assert.EqualValues(t, max, len(bz))
+	assert.EqualValues(t, want, len(bz))
 }
 
 func TestVoteString(t *testing.T) {
