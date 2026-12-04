@@ -10,11 +10,17 @@ import (
 )
 
 const (
-	// MaxVoteBytes is a maximum vote size (including amino overhead).
+	// MaxVoteBytes is a maximum vote size (including amino overhead) with an
+	// ed25519 signature. It is only checked by TestMaxVoteBytes: no code
+	// enforces it, the wire bounds are MaxSignatureSize and the consensus
+	// maxVoteMsgSize.
 	// Down from 247 after constraining canonical PartSetHeader.Total to
 	// uint32 (matches upstream Tendermint v0.34); see CanonicalizePartSetHeader.
-	MaxVoteBytes int    = 242
-	nilVoteStr   string = "nil-Vote"
+	MaxVoteBytes int = 242
+	// MaxVoteBytesMLDSA65 is the same bound with an ML-DSA-65 signature
+	// (3309 bytes instead of 64, and a 2-byte instead of 1-byte length).
+	MaxVoteBytesMLDSA65 int    = 3488
+	nilVoteStr          string = "nil-Vote"
 )
 
 var (
