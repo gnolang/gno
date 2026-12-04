@@ -671,7 +671,7 @@ func (alloc *Allocator) stripMaker(tv TypedValue, hold PkgID) TypedValue {
 	case *BoundMethodValue:
 		alloc.AllocateBoundMethod()
 		cp := *cv
-		cp.ObjectInfo = ObjectInfo{scratch: alloc.scratch, v3Epoch: alloc.v3Epoch}
+		cp.ObjectInfo = ObjectInfo{scratch: alloc.scratch, v3Epoch: alloc.v3Epoch, v3ScopedBMV: cv.v3ScopedBMV}
 		tv.V = &cp
 	}
 	return tv

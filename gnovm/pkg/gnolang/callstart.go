@@ -154,7 +154,7 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 			kind, realm, view = startView, nil, true
 		}
 	}
-	if f.pOwned && (realm == nil || f.recvPID != realm.ID) {
+	if f.pOwned && (!f.v3Checked || realm == nil || !realm.ID.IsRealmPkg()) && (realm == nil || f.recvPID != realm.ID) {
 		if !f.haveBorrow {
 			return callStart{kind: startAskBorrow}
 		}

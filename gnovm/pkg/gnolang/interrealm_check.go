@@ -1236,6 +1236,7 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 				if !c.receiverIsMutable(sx.X, xt) {
 					panic(fmt.Sprintf(refuseV3WriteReadOnly, sx.String()))
 				}
+				sx.SetAttribute(ATTR_V3_SCOPED_BMV, true)
 				cp := *bft
 				cp.isScoped = true
 				return &cp, xt
@@ -1483,9 +1484,11 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 	}
 
 	// Regular, method, or interface call.
+	var calleeRawFT Type
 	var calleeFT *FuncType
 	if sx, ok := cx.Func.(*SelectorExpr); ok {
 		ft, recvT := c.checkSelector(sx, true)
+		calleeRawFT = ft
 		c.markDirectCall(cx, recvT)
 		calleeFT, _ = baseOf(ft).(*FuncType)
 		// If this is a non-crossing method call requiring a mut receiver, verify receiver mutability.
@@ -1497,6 +1500,7 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 	} else {
 		c.markDirectCall(cx, nil)
 		ft := c.checkExpr(cx.Func, nil)
+		calleeRawFT = ft
 		calleeFT, _ = baseOf(ft).(*FuncType)
 	}
 
@@ -1508,6 +1512,7 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 	}
 
 	// Check call arguments against parameter types.
+	preservesMode := c.calleePreservesMode(cx, calleeRawFT)
 	hasVarg := calleeFT.HasVarg()
 	for i, arg := range cx.Args {
 		var paramT Type
@@ -1521,7 +1526,14 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 			c.checkExpr(arg, gRealmType)
 			continue
 		}
-		at := c.checkExpr(arg, paramT)
+		var at Type
+		if paramT != nil && !IsEscapableType(paramT) && !preservesMode {
+			c.frames = append(c.frames, v3FuncFrame{scopeStart: len(c.scopes), mode: v3ModeRO})
+			at = c.checkExpr(arg, paramT)
+			c.frames = c.frames[:len(c.frames)-1]
+		} else {
+			at = c.checkExpr(arg, paramT)
+		}
 		if paramT != nil {
 			// Non-scoped parameter cannot accept a scoped value (unless it's realm/scoped func param).
 			if !IsScopedType(paramT) && !IsEscapableType(at) {
@@ -1542,6 +1554,42 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+func (c *v3Checker) calleePreservesMode(cx *CallExpr, calleeFT Type) bool {
+	if IsScopedType(calleeFT) || cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true {
+		return true
+	}
+	sx, ok := cx.Func.(*SelectorExpr)
+	if !ok || sx.Path.Type != VPBlock {
+		return false
+	}
+	pn := c.selectorPackageNode(sx)
+	return pn != nil && !IsRealmPath(pn.PkgPath) && isDeclaredFuncAt(pn, sx.Path.Index)
+}
+
+func (c *v3Checker) selectorPackageNode(sx *SelectorExpr) *PackageNode {
+	switch x := sx.X.(type) {
+	case *ConstExpr:
+		switch v := x.V.(type) {
+		case *PackageValue:
+			pn, _ := v.GetBlock(c.store).GetSource(c.store).(*PackageNode)
+			return pn
+		case RefValue:
+			if v.PkgPath != "" && c.store != nil {
+				pn, _ := c.store.GetBlockNodeSafe(PackageNodeLocation(v.PkgPath)).(*PackageNode)
+				return pn
+			}
+		case *PackageNode:
+			return v
+		}
+	case *NameExpr:
+		if p, ok := x.GetAttribute(ATTR_PACKAGE_PATH).(string); ok && c.store != nil {
+			pn, _ := c.store.GetBlockNodeSafe(PackageNodeLocation(p)).(*PackageNode)
+			return pn
+		}
+	}
+	return nil
+}
 
 func isROFromMutIface(t Type) bool {
 	if it, ok := baseOf(t).(*InterfaceType); ok {

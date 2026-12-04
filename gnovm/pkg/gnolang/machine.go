@@ -2855,9 +2855,15 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		m.Alloc.v3Epoch = 0
 	} else if !fv.IsNative() && !m.testRunnerCall() {
 		if src := fv.GetSource(m.Store); src != nil {
+			scopedBMV := false
+			if !isDefer && recv.IsDefined() && fr.NumValues >= 0 && fr.NumValues < len(m.Values) {
+				if bmv, ok := m.Values[fr.NumValues].V.(*BoundMethodValue); ok && bmv != nil {
+					scopedBMV = bmv.v3ScopedBMV && cs.kind == startKeep
+				}
+			}
+			directOwn := fr.LastPackage == pv && cx != nil && cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true
 			ro := src.GetAttribute(ATTR_V3_READONLY) == true ||
-				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true &&
-					(fr.LastPackage != pv || cx == nil || cx.GetAttribute(ATTR_V3_DIRECT_CALL) != true))
+				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV)
 			if ro && !m.v3ReadOnly {
 				m.v3ReadOnly = true
 				m.v3Epoch = nextScratch()
