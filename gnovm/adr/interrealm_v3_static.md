@@ -201,17 +201,17 @@ cd examples && go run ../gnovm/cmd/gno test -p 4 ./...
 
 ### D1 — Runtime "Read-Only Code Is Running" Mark
 
-* **Decision:** Adopt a per-call runtime boolean `Machine.v3ReadOnly` (saved/restored on `Frame.LastV3ReadOnly`), backed by a non-persisted preprocess AST attribute `ATTR_V3_READONLY` rebuilt at deploy and node restart (zero Amino / storage wire changes).
+* **Decision:** Adopt a per-call runtime boolean `Machine.v3ReadOnly` (saved/restored on `Frame.LastV3ReadOnly`), backed by non-persisted preprocess AST attributes `ATTR_V3_READONLY` and `ATTR_V3_RO_IF_VALUE` rebuilt at deploy and node restart (zero Amino / storage wire changes).
 * **Setting & Clearing:**
-  1. During `checkInterrealmV3File`, every escaping `fn_esc` function literal (§6.2) and every non-crossing realm function without `mut`/`scoped` parameters or receiver (§5) is marked `ATTR_V3_READONLY = true` (unexported realm helpers parameterized by `mut`/`scoped` inherit the caller's mark, just like `/p/` functions).
+  1. During `checkInterrealmV3File`, every escaping `fn_esc` function literal (§6.2) and every non-crossing realm function/method without `mut`/`scoped` parameters or receiver (§5) gets `ATTR_V3_READONLY = true`. Non-crossing realm functions/methods with `mut`/`scoped` parameters or receiver get `ATTR_V3_RO_IF_VALUE = true`: direct own-realm calls (`f(...)`, `x.m(...)`) inherit the caller's mark, while any function or method value (`f`, bound `x.m`, `T.m`) sets `m.v3ReadOnly = true` (matching base's rule that a function value writes only as a literal).
   2. In `pushFrameCall`:
      * A crossing call (`withCross`) clears `m.v3ReadOnly = false` for that call.
-     * Entering a body with `ATTR_V3_READONLY == true` sets `m.v3ReadOnly = true` and stamps allocations in that stretch with `m.v3Epoch` (`ObjectInfo.v3Epoch`, packed into `IsEscaped`'s alignment padding so `ObjectInfo` size and gas are unchanged).
-     * Entering a `/p/` or stdlib function keeps the caller's `m.v3ReadOnly` unchanged.
+     * Entering an `ATTR_V3_READONLY` body, or an `ATTR_V3_RO_IF_VALUE` body reached via a function/method value or external/interface call, sets `m.v3ReadOnly = true` and stamps allocations in that stretch with `m.v3Epoch` (`ObjectInfo.v3Epoch`, packed into `IsEscaped`'s alignment padding so `ObjectInfo` size and gas are unchanged).
+     * Entering a `/p/` or stdlib function (or a direct own-realm call to an `ATTR_V3_RO_IF_VALUE` helper) keeps the caller's `m.v3ReadOnly` unchanged.
 * **Enforcement:**
   * While `m.v3ReadOnly` (or `m.viewOnly`) is set, `checkMutAssertOwner` (`v.(mut *T)`) refuses every realm-owned object (`owner, owned := m.objectEffectiveOwner(obj); owned == true`) and allows only fresh (`!owned`) objects — directly implementing §7.1 (*"in read-only code, no realm is writable"*).
   * `IsReadonly` and `isExternalRealm` also refuse writes to stored realm objects while `m.v3ReadOnly` is set (allowing only fresh/scratch objects), closing any write-through when an opted-in read-only body calls into a legacy `0.9` `/p/` package.
-* **Container Bridge (`any` -> `mut any`):** Arbitrary `any` cannot be converted to `mut any` in user or `/p/` code (closing F-G Route 2). Only explicit `mut any` values (such as returned by `avl.Tree.GetMut` with a `mut *Tree` receiver) may be asserted via `v.(mut *T)`, and D1 ensures `GetMut` + `v.(mut *T)` cannot launder a realm-owned object when invoked from read-only code (closing F-G Route 3).
+* **Container Bridge (`any` -> `mut any`):** Arbitrary `any` cannot be converted to `mut any` in user or `/p/` code (closing F-G Route 2). Only explicit `mut any` values (such as returned by `avl.Tree.GetMut` with a `mut *Tree` receiver) may be asserted via `v.(mut *T)`, and D1 ensures `GetMut` + `v.(mut *T)` cannot launder a realm-owned object when invoked from any read-only body or caller-chosen function/method value (closing F-G Route 3 and R2-1).
 
 ### D2 — Per-Package Opt-In via `gnomod.toml` (`gno = "0.10"`)
 

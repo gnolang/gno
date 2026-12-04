@@ -160,6 +160,10 @@ const (
 	ATTR_INTERREALM_V3 GnoAttribute = "ATTR_INTERREALM_V3"
 	// Interrealm v3 (D1): marks FuncDecl / FuncLitExpr checked in read-only mode.
 	ATTR_V3_READONLY GnoAttribute = "ATTR_V3_READONLY"
+	// Interrealm v3 (D1/R2-1): marks RO realm FuncDecl that inherits only on direct own-realm calls.
+	ATTR_V3_RO_IF_VALUE GnoAttribute = "ATTR_V3_RO_IF_VALUE"
+	// Interrealm v3 (D1/R2-1): marks direct own-package function/method CallExprs.
+	ATTR_V3_DIRECT_CALL GnoAttribute = "ATTR_V3_DIRECT_CALL"
 )
 
 // Embedded in each Node.
