@@ -233,6 +233,16 @@ type VMKeeper struct {
 	QueryMaxGas   int64
 	QueryMaxAlloc int64
 
+	// LazyBlockNodes skips the node-start rebuild of every package's block
+	// nodes; each is rebuilt on first lookup instead (PoC, off by default).
+	LazyBlockNodes bool
+	// LazySource opens a read-only view of the last committed height, which
+	// lazy rebuilds read so they never touch a tx's caches. Needed when lazy.
+	LazySource func() (store.MultiStore, func(), error)
+	// MaxCachedPackages caps the packages whose nodes stay cached when lazy;
+	// TrimBlockNodes drops the least recently used. 0 = no cap.
+	MaxCachedPackages int
+
 	baseKey store.StoreKey
 	iavlKey store.StoreKey
 	acck    AccountKeeperI
@@ -280,8 +290,22 @@ func (vm *VMKeeper) Initialize(
 	iavlStore := ms.GetStore(vm.iavlKey)
 
 	alloc := gno.NewAllocator(maxAllocTx)
-	vm.gnoStore = gno.NewStore(alloc, baseStore, iavlStore)
-	vm.gnoStore.SetNativeResolver(stdlibs.NativeResolver)
+	gs := gno.NewStore(alloc, baseStore, iavlStore)
+	gs.SetNativeResolver(stdlibs.NativeResolver)
+	if vm.LazyBlockNodes {
+		if vm.LazySource == nil {
+			panic("LazyBlockNodes needs LazySource")
+		}
+		baseKey, iavlKey, open := vm.baseKey, vm.iavlKey, vm.LazySource
+		gs.EnableLazyBlockNodes(func() (store.Store, store.Store, func()) {
+			ms, release, err := open()
+			if err != nil {
+				panic(fmt.Sprintf("lazy block nodes: open committed view: %v", err))
+			}
+			return ms.GetStore(baseKey), ms.GetStore(iavlKey), release
+		}, vm.MaxCachedPackages)
+	}
+	vm.gnoStore = gs
 
 	if vm.gnoStore.NumMemPackages() > 0 {
 		// for now, all mem packages must be re-run after reboot.
@@ -289,17 +313,19 @@ func (vm *VMKeeper) Initialize(
 		// and memory management across many objects/types/nodes/packages.
 		start := time.Now()
 
-		m2 := gno.NewMachineWithOptions(
-			gno.MachineOptions{
-				PkgPath:            "",
-				Output:             vm.Output,
-				Store:              vm.gnoStore,
-				BoundedPanicRender: true,
-			})
-		defer m2.Release()
-		gno.DisableDebug()
-		m2.PreprocessAllFilesAndSaveBlockNodes()
-		gno.EnableDebug()
+		if !vm.LazyBlockNodes {
+			m2 := gno.NewMachineWithOptions(
+				gno.MachineOptions{
+					PkgPath:            "",
+					Output:             vm.Output,
+					Store:              vm.gnoStore,
+					BoundedPanicRender: true,
+				})
+			gno.DisableDebug()
+			m2.PreprocessAllFilesAndSaveBlockNodes()
+			gno.EnableDebug()
+			m2.Release()
+		}
 
 		opts := gno.TypeCheckOptions{
 			Getter: vm.gnoStore,
@@ -487,6 +513,14 @@ func (vm *VMKeeper) MakeGnoTransactionStore(ctx sdk.Context) sdk.Context {
 	return ctx.
 		WithValue(vmkContextKeyTypeCheckCache, maps.Clone(vm.typeCheckCache)).
 		WithValue(vmkContextKeyStore, vm.newGnoTransactionStore(ctx))
+}
+
+// TrimBlockNodes applies MaxCachedPackages; call at block start only.
+func (vm *VMKeeper) TrimBlockNodes() int {
+	if t, ok := vm.gnoStore.(interface{ TrimBlockNodes() int }); ok {
+		return t.TrimBlockNodes()
+	}
+	return 0
 }
 
 func (vm *VMKeeper) CommitGnoTransactionStore(ctx sdk.Context) {

@@ -197,6 +197,7 @@ type defaultStore struct {
 	pkgGetter      PackageGetter  // non-realm packages
 	nativeResolver NativeResolver // for injecting natives
 	aminoCache     *ristretto.Cache[[]byte, Type]
+	lazy           func() (base, iavl store.Store, release func()) // nil = off; store_lazy.go
 
 	// transient
 	opslog  io.Writer // for logging store operations.
@@ -287,6 +288,7 @@ func (ds *defaultStore) BeginTransaction(baseStore, iavlStore store.Store, gctx 
 		// store configuration
 		pkgGetter:      ds.pkgGetter,
 		nativeResolver: ds.nativeResolver,
+		lazy:           ds.lazy,
 
 		// gas
 		gctx:       gctx,
@@ -956,6 +958,9 @@ func (ds *defaultStore) GetBlockNodeSafe(loc Location) BlockNode {
 	}
 	// check cache.
 	if bn, exists := ds.cacheNodes.Get(loc); exists {
+		return bn
+	}
+	if bn, ok := ds.lazyBuild(loc); ok {
 		return bn
 	}
 	// check backend.
