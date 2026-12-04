@@ -88,6 +88,7 @@ func TestGenesis_VerifyMLDSA65Adoption(t *testing.T) {
 		{
 			name: "ed25519 control",
 			gen: func(t *testing.T) mldsaSigner {
+				t.Helper()
 				k := ed25519.GenPrivKey()
 				return mldsaSigner{pub: k.PubKey(), sign: func(b []byte) []byte { return mustSign(t, k, b) }}
 			},
@@ -96,6 +97,7 @@ func TestGenesis_VerifyMLDSA65Adoption(t *testing.T) {
 		{
 			name: "standalone ml-dsa-65",
 			gen: func(t *testing.T) mldsaSigner {
+				t.Helper()
 				k := mldsa65.GenPrivKey()
 				return mldsaSigner{pub: k.PubKey(), sign: func(b []byte) []byte { return mustSign(t, k, b) }}
 			},
@@ -104,6 +106,7 @@ func TestGenesis_VerifyMLDSA65Adoption(t *testing.T) {
 		{
 			name: "hybrid 2-of-2 ed25519 + ml-dsa-65",
 			gen: func(t *testing.T) mldsaSigner {
+				t.Helper()
 				return newMultisigSigner(t, 2, []crypto.PrivKey{ed25519.GenPrivKey(), mldsa65.GenPrivKey()}, []int{0, 1})
 			},
 			ok: func(sw switches) bool { return sw.enabled && !sw.halted },
@@ -112,6 +115,7 @@ func TestGenesis_VerifyMLDSA65Adoption(t *testing.T) {
 			// Satisfiable by the ML-DSA-65 constituent alone, so not a hybrid.
 			name: "1-of-2 ed25519 or ml-dsa-65, signed by ml-dsa-65",
 			gen: func(t *testing.T) mldsaSigner {
+				t.Helper()
 				return newMultisigSigner(t, 1, []crypto.PrivKey{ed25519.GenPrivKey(), mldsa65.GenPrivKey()}, []int{1})
 			},
 			ok: func(sw switches) bool { return sw.enabled && !sw.halted && sw.standalone },
