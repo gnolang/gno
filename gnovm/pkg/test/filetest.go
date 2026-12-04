@@ -113,7 +113,7 @@ func (opts *TestOptions) runFiletest(fname string, source []byte, tgs gno.Store,
 				dir.Content = actual
 				updated = true
 			} else {
-				if dir.Name == DirectiveError {
+				if dir.Name == DirectiveError && !result.PreprocessErr {
 					returnErr = multierr.Append(
 						returnErr,
 						fmt.Errorf("%s diff:\n%s\nstacktrace:\n%s\nstack:\n%v",
@@ -140,6 +140,8 @@ func (opts *TestOptions) runFiletest(fname string, source []byte, tgs gno.Store,
 					Name:    DirectiveError,
 					Content: "",
 				})
+			} else if result.PreprocessErr {
+				return "", m.GasMeter.GasConsumed(), storageDiffs, fmt.Errorf("%s", result.Error)
 			} else {
 				return "", m.GasMeter.GasConsumed(), storageDiffs, fmt.Errorf("unexpected panic: %s\noutput:\n%s\nstacktrace:\n%s\nstack:\n%v",
 					result.Error, result.Output, result.GnoStacktrace, string(result.GoPanicStack))
@@ -335,6 +337,7 @@ type runResult struct {
 	GnoStacktrace string
 	// Set if this was recovered from a panic.
 	GoPanicStack []byte
+	PreprocessErr bool
 }
 
 func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content []byte, opslog io.Writer, tcheck bool) (rr runResult) {
@@ -364,6 +367,9 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 		},
 	}, abortOnError); err != nil {
 		// NOTE: we perform this here, so we can capture the runResult.
+		if pe, ok := err.(*gno.PreprocessError); ok {
+			return runResult{Error: pe.Unwrap().Error(), PreprocessErr: true}
+		}
 		if swe, ok := err.(*stackWrappedError); ok {
 			return runResult{Error: err.Error(), GoPanicStack: swe.stack}
 		}
@@ -385,6 +391,8 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 				rr.Error = v.Sprint(m)
 			case *gno.PreprocessError:
 				rr.Error = v.Unwrap().Error()
+				rr.PreprocessErr = true
+				rr.GoPanicStack = nil
 			case gno.UnhandledPanicError:
 				rr.Error = v.Error()
 				rr.GnoStacktrace = m.ExceptionStacktrace()
