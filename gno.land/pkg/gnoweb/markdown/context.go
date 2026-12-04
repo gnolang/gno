@@ -1,7 +1,9 @@
 package markdown
 
 import (
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/components"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
+	"github.com/gnolang/gno/tm2/pkg/std"
 	"github.com/yuin/goldmark/parser"
 )
 
@@ -9,6 +11,7 @@ var (
 	gUrlContextKey           = parser.NewContextKey()
 	gChainIdContextKey       = parser.NewContextKey()
 	gRemoteContextKey        = parser.NewContextKey()
+	gGasContextKey           = parser.NewContextKey()
 	gDomainContextKey        = parser.NewContextKey()
 	gIPFSGatewayContextKey   = parser.NewContextKey()
 	gForeignOriginContextKey = parser.NewContextKey()
@@ -19,7 +22,10 @@ type GnoContext struct {
 	GnoURL  *weburl.GnoURL
 	ChainId string
 	Remote  string
-	Domain  string
+	// Gas prices the command calling fn in pkgPath; it is called only by a
+	// page that shows one. nil prices it at components.FallbackGasPrice.
+	Gas    func(pkgPath, fn string) components.TxGas
+	Domain string
 	// IPFSGateway is the gateway origin (e.g. "https://ipfs.filebase.io")
 	// that ipfs:// URLs and URLs on the gateways in ipfsRewrittenGateways are
 	// rewritten to. Empty disables the rewrite.
@@ -34,6 +40,7 @@ func NewGnoParserContext(mdctx GnoContext) parser.Context {
 	ctx.Set(gUrlContextKey, mdctx.GnoURL)
 	ctx.Set(gChainIdContextKey, mdctx.ChainId)
 	ctx.Set(gRemoteContextKey, mdctx.Remote)
+	ctx.Set(gGasContextKey, mdctx.Gas)
 	ctx.Set(gDomainContextKey, mdctx.Domain)
 	ctx.Set(gIPFSGatewayContextKey, mdctx.IPFSGateway)
 	ctx.Set(gLinkPolicyContextKey, mdctx.Links)
@@ -94,7 +101,8 @@ func (c referenceBudgetContext) Reference(label string) (parser.Reference, bool)
 // getGnoContext reconstructs the GnoContext set by NewGnoParserContext.
 // Used to carry the render context across the <gno-foreign> inner-
 // instance boundary so links/extensions inside a sandbox get the same
-// (URL-aware, dangerous-URL-guarded) treatment as top-level content.
+// (URL-aware, dangerous-URL-guarded) treatment as top-level content. Gas is
+// left out: only forms read it, and a sandbox loads none.
 func getGnoContext(ctx parser.Context) GnoContext {
 	url, _ := getUrlFromContext(ctx)
 	chainId, _ := getChainIdFromContext(ctx)
@@ -130,6 +138,16 @@ func getRemoteFromContext(ctx parser.Context) (remote string, ok bool) {
 		return "", false
 	}
 	return
+}
+
+// getGasFromContext prices the command calling fn in pkgPath with the
+// context's gas lookup, or at components.FallbackGasPrice when the context
+// carries none.
+func getGasFromContext(ctx parser.Context, pkgPath, fn string) components.TxGas {
+	if gas, _ := ctx.Get(gGasContextKey).(func(string, string) components.TxGas); gas != nil {
+		return gas(pkgPath, fn)
+	}
+	return components.NewTxGas(std.GasPrice{}, components.GasUse{})
 }
 
 // getDomainFromContext retrieves the Domain from the parser context
