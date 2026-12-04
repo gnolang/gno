@@ -105,7 +105,7 @@ func Transpile(source, tags, filename string) (*Result, error) {
 // for import lookups. A nil resolver falls back to [DefaultResolver].
 func TranspileWithResolver(source, tags, filename string, resolver ImportResolver) (*Result, error) {
 	fset := token.NewFileSet()
-	v3 := gno.EnableInterrealmV3Check || gno.HasInterrealmV3Directive(source)
+	v3 := gno.EnableInterrealmV3Check || (strings.HasSuffix(filename, "_filetest.gno") && gno.HasInterrealmV3Directive(source))
 	if !v3 && filename != "" {
 		v3 = gno.DirIsInterrealmV3(filepath.Dir(filename))
 	}

@@ -90,7 +90,7 @@ func (m *Machine) ReadFile(path string) (*FileNode, error) {
 		return nil, err
 	}
 	body := string(bz)
-	v3 := m.isInterrealmV3Context() || HasInterrealmV3Directive(body)
+	v3 := m.isInterrealmV3Context() || (strings.HasSuffix(path, "_filetest.gno") && HasInterrealmV3Directive(body))
 	if !v3 && path != "" {
 		dir := "."
 		if idx := strings.LastIndexAny(path, "/\\"); idx >= 0 {
@@ -106,7 +106,7 @@ func (m *Machine) ReadFile(path string) (*FileNode, error) {
 }
 
 func (m *Machine) ParseExpr(code string) (expr Expr, err error) {
-	v3 := m.isInterrealmV3Context() || HasInterrealmV3Directive(code)
+	v3 := m.isInterrealmV3Context()
 	var (
 		fset  = token.NewFileSet()
 		x     ast.Expr
@@ -159,7 +159,7 @@ func (m *Machine) ParseStmts(code string) (stmts []Stmt, err error) {
 	// Go only parses exprs and files,
 	// so wrap in a func body.
 	fset := token.NewFileSet()
-	v3 := m.isInterrealmV3Context() || HasInterrealmV3Directive(code)
+	v3 := m.isInterrealmV3Context()
 	code = fmt.Sprintf("func(){%s}\n", code)
 	var (
 		x     ast.Expr
@@ -267,7 +267,7 @@ func newParserCallback(m *Machine) parser.ParserCallback {
 // resulting AST -- the resulting FileNode is returned, together with any other
 // error (including panics, which are recovered) from [Go2Gno].
 func (m *Machine) ParseFile(fname string, body string) (fn *FileNode, err error) {
-	return m.ParseFileVersion(fname, body, m.isInterrealmV3Context() || HasInterrealmV3Directive(body))
+	return m.ParseFileVersion(fname, body, m.isInterrealmV3Context() || (strings.HasSuffix(fname, "_filetest.gno") && HasInterrealmV3Directive(body)))
 }
 
 // ParseFileVersion parses body with Interrealm v3 mut/scoped syntax enabled
