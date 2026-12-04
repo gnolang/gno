@@ -272,3 +272,51 @@ func TestCopiedNodesTracksGo2Gno(t *testing.T) {
 		assert.LessOrEqual(t, gnoNodes, 2*(size+added), path)
 	}
 }
+
+// Non-filetest paths in go2gno.go must ignore // GNO: 0.10 so 0.9 sources,
+// qeval expressions, and REPL statements treat mut as an identifier.
+func TestGo2GnoDirectiveGatedToFiletests(t *testing.T) {
+	t.Parallel()
+
+	var m *Machine
+	src := "// GNO: 0.10\npackage p\nfunc f(mut *int) *int { return mut }\n"
+
+	fn, err := m.ParseFile("prod.gno", src)
+	require.NoError(t, err)
+	p0 := fn.Decls[0].(*FuncDecl).Type.Params[0]
+	assert.Equal(t, Name("mut"), p0.Name)
+	assert.False(t, p0.Type.(*StarExpr).IsMut())
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "gnomod.toml"), []byte("module = \"gno.land/p/demo/p\"\ngno = \"0.9\"\n"), 0o644))
+	prodPath := filepath.Join(dir, "prod.gno")
+	require.NoError(t, os.WriteFile(prodPath, []byte(src), 0o644))
+	fnRead, err := m.ReadFile(prodPath)
+	require.NoError(t, err)
+	rp0 := fnRead.Decls[0].(*FuncDecl).Type.Params[0]
+	assert.Equal(t, Name("mut"), rp0.Name)
+	assert.False(t, rp0.Type.(*StarExpr).IsMut())
+
+	ftPath := filepath.Join(dir, "check_filetest.gno")
+	require.NoError(t, os.WriteFile(ftPath, []byte(src), 0o644))
+	fnFTRead, err := m.ReadFile(ftPath)
+	require.NoError(t, err)
+	assert.True(t, fnFTRead.Decls[0].(*FuncDecl).Type.Params[0].Type.(*StarExpr).IsMut())
+
+	fnFT, err := m.ParseFile("check_filetest.gno", src)
+	require.NoError(t, err)
+	assert.True(t, fnFT.Decls[0].(*FuncDecl).Type.Params[0].Type.(*StarExpr).IsMut())
+
+	ex, err := m.ParseExpr("// GNO: 0.10\nfunc(mut *int) *int { return mut }")
+	require.NoError(t, err)
+	ep0 := ex.(*FuncLitExpr).Type.Params[0]
+	assert.Equal(t, Name("mut"), ep0.Name)
+	assert.False(t, ep0.Type.(*StarExpr).IsMut())
+
+	stmts, err := m.ParseStmts("// GNO: 0.10\ng := func(mut *int) *int { return mut }; _ = g")
+	require.NoError(t, err)
+	sp0 := stmts[0].(*AssignStmt).Rhs[0].(*FuncLitExpr).Type.Params[0]
+	assert.Equal(t, Name("mut"), sp0.Name)
+	assert.False(t, sp0.Type.(*StarExpr).IsMut())
+}
+
