@@ -45,7 +45,7 @@ func TestR3F1ShapesDeployAndBootAgree(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, splitStore := range []bool{false, true} {
+			for _, mode := range []string{"same", "split", "cold"} {
 				db := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{})
 				st := NewStore(nil, db, db)
 				deploy := func(target Store, path, name, body string) string {
@@ -54,21 +54,25 @@ func TestR3F1ShapesDeployAndBootAgree(t *testing.T) {
 					return r3f1Run(target, func(m *Machine) { m.RunMemPackage(mp, true) })
 				}
 				if err := deploy(st, "gno.land/p/demo/ifc", "ifc", tc.lib); err != "" {
-					t.Fatalf("split=%v: lib refused: %s", splitStore, err)
+					t.Fatalf("mode=%s: lib refused: %s", mode, err)
 				}
 				depStore := Store(st)
-				if splitStore {
+				switch mode {
+				case "split":
 					depStore = st.BeginTransaction(nil, nil, nil, nil)
+				case "cold":
+					// Fresh NewStore without PreprocessAllFilesAndSaveBlockNodes exercises ensureColdPackageNodeNoGas.
+					depStore = NewStore(nil, db, db).BeginTransaction(nil, nil, nil, nil)
 				}
 				if err := deploy(depStore, "gno.land/r/demo/dep", "dep", tc.dep); err != "" {
-					t.Fatalf("split=%v: dep refused at deploy: %s", splitStore, err)
+					t.Fatalf("mode=%s: dep refused at deploy: %s", mode, err)
 				}
 				if tx, ok := depStore.(TransactionStore); ok {
 					tx.Write()
 				}
 				boot := r3f1Run(NewStore(nil, db, db), func(m *Machine) { m.PreprocessAllFilesAndSaveBlockNodes() })
 				if boot != "" {
-					t.Fatalf("split=%v: deploy accepted the realm, but the restarted node panics: %s", splitStore, boot)
+					t.Fatalf("mode=%s: deploy accepted the realm, but the restarted node panics: %s", mode, boot)
 				}
 			}
 		})

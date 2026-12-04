@@ -1447,9 +1447,22 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 func (c *v3Checker) markDirectCall(cx *CallExpr) {
 	switch fx := cx.Func.(type) {
 	case *NameExpr:
-		if fx.Name != "" && fx.Name != blankIdentifier && fx.Path.Type == VPBlock && fx.Path.Depth > 0 {
-			if _, isLocal, _ := c.lookupVar(fx.Name); !isLocal && isDeclaredFuncAt(c.pn, fx.Path.Index) {
-				cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
+		if fx.Name != "" && fx.Name != blankIdentifier && fx.Path.Type == VPBlock {
+			// Path.Depth of a package-level name from the current block;
+			// IfCaseStmt and SwitchClauseStmt blocks are not counted.
+			d := len(c.blocks)
+			for _, b := range c.blocks[1:] {
+				if fauxChildBlockNode(b) {
+					d--
+				}
+			}
+			names := c.pn.GetBlockNames()
+			pkgLevel := int(fx.Path.Depth) == d &&
+				int(fx.Path.Index) < len(names) && names[fx.Path.Index] == fx.Name
+			if pkgLevel {
+				if _, isLocal, _ := c.lookupVar(fx.Name); !isLocal && isDeclaredFuncAt(c.pn, fx.Path.Index) {
+					cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
+				}
 			}
 		}
 	case *SelectorExpr:
@@ -1726,10 +1739,10 @@ func (c *v3Checker) checkMutCompat(actual, expected Type) {
 	// 2. A non-empty `mut I` (or `ROProject(mut I)`) may never convert to plain `I`.
 	if it, ok := baseOf(expected).(*InterfaceType); ok && len(it.Methods) > 0 {
 		if _, actIface := baseOf(actual).(*InterfaceType); !actIface {
-			if ifaceHidesMutMethod(c.store, it, actual) && !IsMutType(expected) {
+			if mname, hides := ifaceHidesMutMethod(c.store, it, actual); hides && !IsMutType(expected) {
 				panic(fmt.Sprintf(
-					"interrealm v3: cannot satisfy non-mut interface %s with %s because a method requires a mut receiver (use mut %s)",
-					expected.String(), actual.String(), expected.String()))
+					"interrealm v3: cannot satisfy non-mut interface %s with %s because method %s requires a mut receiver or takes a mut/scoped parameter (use mut %s)",
+					expected.String(), actual.String(), mname, expected.String()))
 			}
 		} else if !IsMutType(expected) && (IsMutType(actual) || isROFromMutIface(actual)) {
 			panic(fmt.Sprintf(

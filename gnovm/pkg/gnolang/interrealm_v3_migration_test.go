@@ -1187,3 +1187,78 @@ func TestInterrealmV3R3_5DeferredCallMutCheck(t *testing.T) {
 		"package p\nfunc withScoped(cb scoped func()) { cb() }\nfunc F(cur realm) { var x int; defer withScoped(func() { x = 1 }) }\n"),
 		"defer argument")
 }
+
+// TestInterrealmV3R4_2aScopedBMVRequiresStartKeep pins cs.kind == startKeep in
+// pushFrameCall (mutant F1): a scoped BMV called back from 0.9 f1bridge without
+// crossing (startReadOnly) must turn m.v3ReadOnly on and reject TryMut.
+func TestInterrealmV3R4_2aScopedBMVRequiresStartKeep(t *testing.T) {
+	st := wgNewStore()
+	pkgs := []*std.MemPackage{
+		{
+			Type: MPUserProd, Name: "f1ifc", Path: "gno.land/p/demo/f1ifc",
+			Files: []*std.MemFile{
+				{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/p/demo/f1ifc")},
+				{Name: "f1ifc.gno", Body: `package f1ifc
+type Cb scoped func()
+type Hopper interface{ Hop(cb Cb) }
+type Box struct{ V int }
+type Bag struct{ v any }
+func NewBag() mut *Bag { return &Bag{} }
+func (b mut *Bag) Put(x any) { b.v = x }
+func (b mut *Bag) GetMut() mut any { return b.v }
+func TryMut(b mut *Bag) bool {
+	_, ok := b.GetMut().(mut *Box)
+	return ok
+}
+`},
+			},
+		},
+		{
+			Type: MPUserProd, Name: "f1bridge", Path: "gno.land/r/demo/f1bridge",
+			Files: []*std.MemFile{
+				{Name: "gnomod.toml", Body: "module = \"gno.land/r/demo/f1bridge\"\ngno = \"0.9\"\n"},
+				{Name: "f1bridge.gno", Body: `package f1bridge
+import "gno.land/p/demo/f1ifc"
+type Impl int
+func (Impl) Hop(cb f1ifc.Cb) { cb() }
+func New() any { return Impl(0) }
+`},
+			},
+		},
+		{
+			Type: MPUserProd, Name: "f1ra", Path: "gno.land/r/demo/f1ra",
+			Files: []*std.MemFile{
+				{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/r/demo/f1ra")},
+				{Name: "f1ra.gno", Body: `package f1ra
+import (
+	"gno.land/p/demo/f1ifc"
+	"gno.land/r/demo/f1bridge"
+)
+type Hold struct{ bag mut *f1ifc.Bag }
+func (h mut *Hold) check() {
+	if f1ifc.TryMut(h.bag) {
+		panic("F1_LEAKED_WRITABLE_MODE")
+	}
+}
+func Run(cur realm) {
+	bag := f1ifc.NewBag()
+	bag.Put(&f1ifc.Box{V: 1})
+	h := &Hold{bag: bag}
+	b := f1ifc.NewBag()
+	b.Put(f1bridge.New())
+	hp := b.GetMut().(mut f1ifc.Hopper)
+	hp.Hop(h.check)
+}
+`},
+			},
+		},
+	}
+	for _, mp := range pkgs {
+		require.Empty(t, wgDeploy(st, mp), "deploy %s", mp.Path)
+	}
+	m := NewMachineWithOptions(MachineOptions{PkgPath: "gno.land/r/demo/f1ra", Store: st})
+	defer m.Release()
+	x := Call(X("Run"))
+	m.MaybeInjectCurForEval(x)
+	m.Eval(x)
+}

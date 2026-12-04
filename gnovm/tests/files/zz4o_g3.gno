@@ -1,0 +1,23 @@
+// PKGPATH: gno.land/r/demo/zz4og3
+// GNO: 0.10
+package zz4og3
+
+type Box struct{ V int }
+
+func (b mut *Box) add(d int) { b.V += d }
+
+type adder interface{ add(int) }
+
+var saved = &Box{V: 1}
+
+func main(cur realm) {
+	var x any = saved
+	switch v := x.(type) {
+	case adder:
+		v.add(5)
+	}
+	println("box:", saved.V)
+}
+
+// Output:
+// box: 1
