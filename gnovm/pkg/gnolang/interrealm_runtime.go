@@ -248,15 +248,15 @@ func v3MethodFuncType(store Store, fv *FuncValue) *FuncType {
 	return fv.GetType(store)
 }
 
-// ifaceHidesMutMethod reports whether concrete type xt implements any method
-// of non-empty interface it via a non-crossing `mut` receiver or `mut`/`scoped` parameter.
-func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) bool {
+// ifaceHidesMutMethod returns the first method of non-empty interface it that
+// xt implements via a non-crossing `mut` receiver or `mut`/`scoped` parameter.
+func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 	if it == nil || len(it.Methods) == 0 || xt == nil {
-		return false
+		return "", false
 	}
 	dt := unwrapDeclaredType(xt)
 	if dt == nil {
-		return false
+		return "", false
 	}
 	canon := dt.Canonical()
 	for i := range it.Methods {
@@ -267,14 +267,14 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) bool {
 					for j := range mft.Params {
 						pt := mft.Params[j].Type
 						if (j == 0 && IsMutType(pt)) || (j > 0 && (ContainsBoundaryMutType(pt) || !IsEscapableType(pt))) {
-							return true
+							return mname, true
 						}
 					}
 				}
 			}
 		}
 	}
-	return false
+	return "", false
 }
 
 // v3PackageNodeForRestore returns pkgPath's PackageNode when opted into 0.10,
@@ -296,6 +296,9 @@ func v3PackageNodeForRestore(ds *defaultStore, pkgPath string) *PackageNode {
 	return ensureColdPackageNodeNoGas(ds, pkgPath)
 }
 
+// ensureColdPackageNodeNoGas rebuilds cacheNodes for standalone NewStore callers
+// (such as VM unit tests) that skip PreprocessAllFilesAndSaveBlockNodes; on a
+// chain node VMKeeper.Initialize populates cacheNodes at startup before any tx.
 func ensureColdPackageNodeNoGas(ds *defaultStore, pkgPath string) *PackageNode {
 	if bn, ok := ds.cacheNodes.Get(PackageNodeLocation(pkgPath)); ok {
 		pn, _ := bn.(*PackageNode)
@@ -340,8 +343,8 @@ func ensureColdPackageNodeNoGas(ds *defaultStore, pkgPath string) *PackageNode {
 	return pn
 }
 
-// restoreV3DeclaredTypeMarks rebuilds mut/scoped marks on a store-decoded 0.10
-// DeclaredType from its PackageNode StaticBlock without changing persisted bytes.
+// restoreV3DeclaredTypeMarks marks package-level DeclaredTypes decoded from
+// the store and, for 0.10 packages, rebuilds mut/scoped marks from StaticBlock.
 func restoreV3DeclaredTypeMarks(ds *defaultStore, tt Type) {
 	dt, ok := tt.(*DeclaredType)
 	if !ok || dt == nil || dt.v3MarksRestored || !dt.ParentLoc.IsZero() {
@@ -373,7 +376,8 @@ func restoreV3PackageBlockMarks(ds *defaultStore, pv *PackageValue) {
 	if pn == nil {
 		return
 	}
-	blk := pv.GetBlock(ds)
+	// fillPackage already loaded pv.Block into memory during loadObjectSafe.
+	blk, _ := pv.Block.(*Block)
 	if blk == nil {
 		return
 	}

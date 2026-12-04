@@ -16,4 +16,4 @@ func ReadOnly(b *Box) {
 func main() {}
 
 // Error:
-// gno.land/p/zzc/lib3/v3_fg_lib3.gno:12:6-18: interrealm v3: cannot satisfy non-mut interface gno.land/p/zzc/lib3.Setter with *gno.land/p/zzc/lib3.Box because a method requires a mut receiver (use mut gno.land/p/zzc/lib3.Setter)
+// gno.land/p/zzc/lib3/v3_fg_lib3.gno:12:6-18: interrealm v3: cannot satisfy non-mut interface gno.land/p/zzc/lib3.Setter with *gno.land/p/zzc/lib3.Box because method Set requires a mut receiver or takes a mut/scoped parameter (use mut gno.land/p/zzc/lib3.Setter)

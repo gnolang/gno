@@ -2858,6 +2858,8 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 			scopedBMV := false
 			if !isDefer && recv.IsDefined() && fr.NumValues >= 0 && fr.NumValues < len(m.Values) {
 				if bmv, ok := m.Values[fr.NumValues].V.(*BoundMethodValue); ok && bmv != nil {
+					// Lift RO_IF_VALUE only when decideCallStart kept caller authority (a 0.9
+					// realm hop re-entering without crossing gets startReadOnly, not startKeep).
 					scopedBMV = bmv.v3ScopedBMV && cs.kind == startKeep
 				}
 			}

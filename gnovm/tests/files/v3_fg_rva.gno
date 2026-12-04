@@ -22,4 +22,4 @@ func main(cur realm) {
 }
 
 // Error:
-// gno.land/r/zzc/rva/v3_fg_rva.gno:14:6-20: interrealm v3: cannot satisfy non-mut interface gno.land/r/zzc/rva.setter with *gno.land/r/zzc/rva.Box because a method requires a mut receiver (use mut gno.land/r/zzc/rva.setter)
+// gno.land/r/zzc/rva/v3_fg_rva.gno:14:6-20: interrealm v3: cannot satisfy non-mut interface gno.land/r/zzc/rva.setter with *gno.land/r/zzc/rva.Box because method set requires a mut receiver or takes a mut/scoped parameter (use mut gno.land/r/zzc/rva.setter)
