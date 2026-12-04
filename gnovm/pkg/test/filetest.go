@@ -336,7 +336,7 @@ type runResult struct {
 	// Set if there was a panic within gno code.
 	GnoStacktrace string
 	// Set if this was recovered from a panic.
-	GoPanicStack []byte
+	GoPanicStack  []byte
 	PreprocessErr bool
 }
 
@@ -367,7 +367,7 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 		},
 	}, abortOnError); err != nil {
 		// NOTE: we perform this here, so we can capture the runResult.
-		if pe, ok := err.(*gno.PreprocessError); ok {
+		if pe, ok := err.(*gno.PreprocessError); ok && !isRuntimePreprocessErr(pe) {
 			return runResult{Error: pe.Unwrap().Error(), PreprocessErr: true}
 		}
 		if swe, ok := err.(*stackWrappedError); ok {
@@ -391,8 +391,10 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 				rr.Error = v.Sprint(m)
 			case *gno.PreprocessError:
 				rr.Error = v.Unwrap().Error()
-				rr.PreprocessErr = true
-				rr.GoPanicStack = nil
+				if !isRuntimePreprocessErr(v) {
+					rr.PreprocessErr = true
+					rr.GoPanicStack = nil
+				}
 			case gno.UnhandledPanicError:
 				rr.Error = v.Error()
 				rr.GnoStacktrace = m.ExceptionStacktrace()
