@@ -66,6 +66,8 @@ const (
 	refuseV3ScopedEscape        = "interrealm v3 (R2/R4): scoped value of type %s cannot escape its lexical call frame (%s)"
 	refuseV3MutAssertOnRO       = "interrealm v3: cannot perform mutable type assertion %s on read-only interface %s (requires mut any)"
 	refuseV3MutAssertInRO       = "interrealm v3: cannot perform mutable type assertion %s in read-only mode (requires crossing RW or /p/ Poly mode)"
+	refuseV3NonMutIfaceParam    = "interrealm v3: non-mut interface method %s cannot take mut or scoped parameter %s of type %s (use mut interface)"
+	refuseV3ROLitParam          = "interrealm v3: read-only func literal cannot take mut or scoped parameter %s of type %s (use scoped func)"
 	v3ErrMutAssertOwner         = "interrealm v3: cannot assert mut %s: object is owned by another realm"
 )
 
@@ -156,6 +158,7 @@ func checkInterrealmV3PkgValueDecl(store Store, pn *PackageNode, fn *FileNode, v
 	var declType Type
 	if vd.Type != nil {
 		declType = evalStaticTypeSafe(store, fn, vd.Type)
+		checkNonMutInterfaceTypes(declType, map[Type]bool{})
 	}
 	if len(vd.Values) == 1 && len(vd.NameExprs) > 1 {
 		rhsTypes := c.checkMultiExpr(vd.Values[0])
@@ -219,8 +222,9 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 			if bad, rpath := ForeignRealmPinnedType(t, pkgPath); bad {
 				panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, t.String()))
 			}
-			// Check any crossing function types embedded in the type declaration.
+			// Check crossing function types; allow top-level interface decls used via `mut I`.
 			checkCrossingFuncTypesInType(t, pkgPath, string(decl.Name), map[Type]bool{})
+			checkNonMutInterfaceDecl(t)
 
 		case *ValueDecl:
 			if decl.Const {
@@ -243,6 +247,7 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 					panic(fmt.Sprintf(refuseV3ScopedEscape, vt.String(), "package variable "+string(nx.Name)))
 				}
 				checkCrossingFuncTypesInType(vt, pkgPath, string(nx.Name), map[Type]bool{})
+				checkNonMutInterfaceTypes(vt, map[Type]bool{})
 			}
 
 		case *FuncDecl:
@@ -266,6 +271,7 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 							panic(fmt.Sprintf(refuseV3BoundaryMutRecv, decl.Name, rt.String()))
 						}
 					}
+					checkNonMutInterfaceTypes(rt, map[Type]bool{})
 				}
 			}
 
@@ -291,6 +297,7 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 					}
 				}
 				checkCrossingFuncTypesInType(pt, pkgPath, string(decl.Name), map[Type]bool{})
+				checkNonMutInterfaceTypes(pt, map[Type]bool{})
 			}
 
 			// Check results.
@@ -310,6 +317,7 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 					panic(fmt.Sprintf(refuseV3BoundaryMutResult, decl.Name, rt.String()))
 				}
 				checkCrossingFuncTypesInType(rt, pkgPath, string(decl.Name), map[Type]bool{})
+				checkNonMutInterfaceTypes(rt, map[Type]bool{})
 			}
 		}
 	}
@@ -373,6 +381,77 @@ func checkCrossingFuncTypesInType(t Type, pkgPath, ctxName string, seen map[Type
 		}
 	case *DeclaredType:
 		checkCrossingFuncTypesInType(ct.Base, pkgPath, ctxName, seen)
+	}
+}
+
+// checkNonMutInterfaceDecl checks nested types inside a `type I ...` declaration
+// while allowing `type I interface { ... }` itself so callers can form `mut I`.
+func checkNonMutInterfaceDecl(t Type) {
+	if it, ok := baseOf(t).(*InterfaceType); ok {
+		seen := map[Type]bool{t: true, it: true}
+		for i := range it.Methods {
+			checkNonMutInterfaceTypes(it.Methods[i].Type, seen)
+		}
+		return
+	}
+	checkNonMutInterfaceTypes(t, map[Type]bool{})
+}
+
+func checkNonMutInterfaceTypes(t Type, seen map[Type]bool) {
+	if t == nil || seen[t] {
+		return
+	}
+	seen[t] = true
+	switch ct := t.(type) {
+	case *InterfaceType:
+		if !ct.isMut && !ct.roFromMut {
+			for i := range ct.Methods {
+				m := &ct.Methods[i]
+				if mft, ok := baseOf(m.Type).(*FuncType); ok && !mft.IsCrossing() {
+					for j := range mft.Params {
+						pt := mft.Params[j].Type
+						if ContainsBoundaryMutType(pt) || !IsEscapableType(pt) {
+							panic(fmt.Sprintf(refuseV3NonMutIfaceParam, m.Name, mft.Params[j].Name, pt.String()))
+						}
+					}
+				}
+				checkNonMutInterfaceTypes(m.Type, seen)
+			}
+		} else {
+			for i := range ct.Methods {
+				checkNonMutInterfaceTypes(ct.Methods[i].Type, seen)
+			}
+		}
+	case *FuncType:
+		for i := range ct.Params {
+			checkNonMutInterfaceTypes(ct.Params[i].Type, seen)
+		}
+		for i := range ct.Results {
+			checkNonMutInterfaceTypes(ct.Results[i].Type, seen)
+		}
+	case *PointerType:
+		checkNonMutInterfaceTypes(ct.Elt, seen)
+	case *SliceType:
+		checkNonMutInterfaceTypes(ct.Elt, seen)
+	case *ArrayType:
+		checkNonMutInterfaceTypes(ct.Elt, seen)
+	case *MapType:
+		checkNonMutInterfaceTypes(ct.Key, seen)
+		checkNonMutInterfaceTypes(ct.Value, seen)
+	case *StructType:
+		for i := range ct.Fields {
+			checkNonMutInterfaceTypes(ct.Fields[i].Type, seen)
+		}
+	case *DeclaredType:
+		if ct.isMut {
+			if it, ok := ct.Base.(*InterfaceType); ok {
+				for i := range it.Methods {
+					checkNonMutInterfaceTypes(it.Methods[i].Type, seen)
+				}
+				return
+			}
+		}
+		checkNonMutInterfaceTypes(ct.Base, seen)
 	}
 }
 
@@ -596,6 +675,8 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 			if bad, rpath := ForeignRealmPinnedType(declType, c.pkgPath); bad {
 				panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, declType.String()))
 			}
+			checkCrossingFuncTypesInType(declType, c.pkgPath, "var declaration", map[Type]bool{})
+			checkNonMutInterfaceTypes(declType, map[Type]bool{})
 		}
 		if len(st.Values) == 1 && len(st.NameExprs) > 1 {
 			rhsTypes := c.checkMultiExpr(st.Values[0])
@@ -647,6 +728,8 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 				if bad, rpath := ForeignRealmPinnedType(t, c.pkgPath); bad {
 					panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, t.String()))
 				}
+				checkCrossingFuncTypesInType(t, c.pkgPath, string(st.Name), map[Type]bool{})
+				checkNonMutInterfaceDecl(t)
 			}
 		}
 
@@ -1051,6 +1134,7 @@ func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 			if bad, rpath := ForeignRealmPinnedType(clt, c.pkgPath); bad {
 				panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, clt.String()))
 			}
+			checkNonMutInterfaceTypes(clt, map[Type]bool{})
 		}
 		for i := range ex.Elts {
 			elt := &ex.Elts[i]
@@ -1269,6 +1353,7 @@ func (c *v3Checker) checkTypeAssert(ta *TypeAssertExpr) Type {
 	if bad, rpath := ForeignRealmPinnedType(tt, c.pkgPath); bad {
 		panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, tt.String()))
 	}
+	checkNonMutInterfaceTypes(tt, map[Type]bool{})
 	if ta.IsMut() {
 		// Bucket B: `v.(mut *T)` requires `v : mut any` and mode ∈ {RW, Poly}.
 		if !IsMutType(xt) || !isAnyInterface(xt) {
@@ -1296,11 +1381,13 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 	isCrossing := ft.IsCrossing()
 	isScoped := ft.IsScoped() || (!isCrossing && expected != nil && IsScopedType(expected))
 
-	// Check R3 and return escapability on closure signature.
+	// Check R3, non-mut interfaces, and return escapability on closure signature.
 	for i := range ft.Params {
-		if bad, rpath := ForeignRealmPinnedType(ft.Params[i].Type, c.pkgPath); bad {
-			panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, ft.Params[i].Type.String()))
+		pt := ft.Params[i].Type
+		if bad, rpath := ForeignRealmPinnedType(pt, c.pkgPath); bad {
+			panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, pt.String()))
 		}
+		checkNonMutInterfaceTypes(pt, map[Type]bool{})
 	}
 	for i := range ft.Results {
 		rt := ft.Results[i].Type
@@ -1310,6 +1397,7 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 		if !IsEscapableType(rt) {
 			panic(fmt.Sprintf(refuseV3BoundaryScopedRes, "func literal", rt.String()))
 		}
+		checkNonMutInterfaceTypes(rt, map[Type]bool{})
 	}
 	if isCrossing {
 		checkCrossingFuncTypesInType(ft, c.pkgPath, "func literal", map[Type]bool{})
@@ -1326,6 +1414,12 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 		bodyMode = v3ModeRO
 	}
 	if !isScoped && !isCrossing {
+		for i := range ft.Params {
+			pt := ft.Params[i].Type
+			if ContainsBoundaryMutType(pt) || !IsEscapableType(pt) {
+				panic(fmt.Sprintf(refuseV3ROLitParam, ft.Params[i].Name, pt.String()))
+			}
+		}
 		fl.SetAttribute(ATTR_V3_READONLY, true)
 	}
 
@@ -1386,6 +1480,7 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 		if bad, rpath := ForeignRealmPinnedType(ct, c.pkgPath); bad {
 			panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, ct.String()))
 		}
+		checkNonMutInterfaceTypes(ct, map[Type]bool{})
 		if len(cx.Args) == 1 {
 			at := c.checkExpr(cx.Args[0], ct)
 			if IsEscapableType(ct) && !IsEscapableType(at) {
@@ -1406,6 +1501,7 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 					if bad, rpath := ForeignRealmPinnedType(et, c.pkgPath); bad {
 						panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, et.String()))
 					}
+					checkNonMutInterfaceTypes(et, map[Type]bool{})
 					return []Type{&PointerType{Elt: et, isMut: true}}
 				}
 			case "make":
@@ -1414,6 +1510,7 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 					if bad, rpath := ForeignRealmPinnedType(mt, c.pkgPath); bad {
 						panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, mt.String()))
 					}
+					checkNonMutInterfaceTypes(mt, map[Type]bool{})
 					for _, a := range cx.Args[1:] {
 						c.checkExpr(a, nil)
 					}
@@ -1706,23 +1803,31 @@ func (c *v3Checker) methodRequiresMutReceiver(recvType Type, sx *SelectorExpr) b
 	}
 	switch sx.Path.Type {
 	case VPInterface, VPDerefInterface:
-		// Option A interfaces: on `mut I` (or `ROProject(mut I)`), non-crossing
-		// interface methods require a mutable receiver (so `ROProject(mut I)`
-		// cannot invoke them, and method values `w.M` on `mut I` become `scoped func`).
-		if IsMutType(recvType) || isROFromMutIface(recvType) {
-			if it, ok := baseOf(recvType).(*InterfaceType); ok {
-				for i := range it.Methods {
-					if it.Methods[i].Name == sx.Sel {
-						if mft, ok := baseOf(it.Methods[i].Type).(*FuncType); ok && mft.IsCrossing() {
-							return false
-						}
-						break
+		// Option A interfaces: non-crossing methods on `mut I` / `ROProject(mut I)` or
+		// with `mut`/`scoped` parameters require a mutable interface receiver.
+		if it, ok := baseOf(recvType).(*InterfaceType); ok {
+			for i := range it.Methods {
+				if it.Methods[i].Name == sx.Sel {
+					mft, ok := baseOf(it.Methods[i].Type).(*FuncType)
+					if ok && mft.IsCrossing() {
+						return false
 					}
+					if IsMutType(recvType) || isROFromMutIface(recvType) {
+						return true
+					}
+					if ok {
+						for j := range mft.Params {
+							pt := mft.Params[j].Type
+							if ContainsBoundaryMutType(pt) || !IsEscapableType(pt) {
+								return true
+							}
+						}
+					}
+					return false
 				}
 			}
-			return true
 		}
-		return false
+		return IsMutType(recvType) || isROFromMutIface(recvType)
 	case VPValMethod, VPPtrMethod, VPDerefValMethod, VPDerefPtrMethod:
 		// Look up the method's declared receiver type on the *DeclaredType.
 		dt := unwrapDeclaredType(recvType)

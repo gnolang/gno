@@ -38,7 +38,7 @@ Gno shall meet the **Rust / Swift static-safety standard** for interrealm isolat
 * `mut *T`, `mut []T`, `mut map[K]V`, `mut I`, and `mut any` grant write access.
 * **Coercion:** `mut *T` implicitly coerces to `*T` (and similarly for slices, maps, interfaces, and `mut any -> any`).
 * **Deep (Transitive) Read-Only Projection (`ro(τ)`):** Reading any field, slice element, or map entry through a read-only reference strips `mut` recursively. Copying a read-only struct cannot produce a mutable slice or map (closing the shallow-copy aliasing hazard).
-* **Option A Interfaces:** Interface methods are read-only by default unless declared crossing (`cur realm`) or taking a `mut` receiver (`mut I`). This completely eliminates PR #6495's runtime direct-import trust heuristic.
+* **Option A Interfaces:** Interface methods are read-only by default unless declared crossing (`cur realm`) or taking a `mut` receiver (`mut I`); methods on a non-`mut` interface cannot take `mut` or `scoped` parameters. This completely eliminates PR #6495's runtime direct-import trust heuristic.
 
 ### 3.2 Primitive 2 — Scoped / Non-Escaping Types (`scoped`)
 
@@ -112,7 +112,7 @@ Because Gno is garbage-collected and permits aliasing within a single realm, Rus
 3. **Fresh Allocation:**
    * `new(S)` / `&S{...}` produces `ref mut S` even in `w = RO` (provided `S` is not a foreign realm-pinned type).
 4. **Closures & Method Values:**
-   * `fn_esc` (storable read-only): body checked in `w = RO` with `Esc` captures projected via `ro(·)`.
+   * `fn_esc` (storable read-only): cannot take `mut` or `scoped` parameters; body checked in `w = RO` with `Esc` captures projected via `ro(·)`.
    * `fn_scoped` (lent callback): body checked in current `w` and full `Γ`; return type must satisfy `Esc`.
    * `xfn` (crossing closure): allowed only in `/r/R`; body checked in `RW(R)` with `cur : realm`; captures must satisfy `Esc` and keep their declared mutability; params/returns must satisfy `Crossable`.
    * Method values `x.M`: read-only method -> `fn_esc`; crossing method -> `xfn`; `mut`-receiver method -> `fn_scoped`.

@@ -249,7 +249,7 @@ func v3MethodFuncType(store Store, fv *FuncValue) *FuncType {
 }
 
 // ifaceHidesMutMethod reports whether concrete type xt implements any method
-// of non-empty interface it via a non-crossing `mut` receiver.
+// of non-empty interface it via a non-crossing `mut` receiver or `mut`/`scoped` parameter.
 func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) bool {
 	if it == nil || len(it.Methods) == 0 || xt == nil {
 		return false
@@ -263,9 +263,12 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) bool {
 		mname := it.Methods[i].Name
 		if idx, ok := dt.lookupMethod(mname); ok && int(idx) < len(canon.Methods) {
 			if fv, ok := canon.Methods[idx].V.(*FuncValue); ok && fv != nil {
-				if mft := v3MethodFuncType(store, fv); mft != nil && !mft.IsCrossing() && len(mft.Params) > 0 {
-					if IsMutType(mft.Params[0].Type) {
-						return true
+				if mft := v3MethodFuncType(store, fv); mft != nil && !mft.IsCrossing() {
+					for j := range mft.Params {
+						pt := mft.Params[j].Type
+						if (j == 0 && IsMutType(pt)) || (j > 0 && (ContainsBoundaryMutType(pt) || !IsEscapableType(pt))) {
+							return true
+						}
 					}
 				}
 			}
