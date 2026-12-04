@@ -540,6 +540,10 @@ func (opts *TestOptions) runTestFiles(
 	var m *gno.Machine
 	defer func() {
 		if r := recover(); r != nil {
+			if pe, ok := r.(*gno.PreprocessError); ok {
+				errs = multierr.Append(pe.Unwrap(), errs)
+				return
+			}
 			if st := m.ExceptionStacktrace(); st != "" {
 				errs = multierr.Append(errors.New(st), errs)
 			}
