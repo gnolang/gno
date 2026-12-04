@@ -917,7 +917,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				// NOTE: preprocess it here, so type can
 				// be used to set n.IsMap/IsString and
 				// define key/value.
-				n.X = Preprocess(store, last, n.X).(Expr)
+				n.X = preprocess1(store, last, n.X).(Expr)
 				xt := evalStaticTypeOf(store, last, n.X)
 				if xt == nil {
 					panic("cannot range over nil")
@@ -1067,7 +1067,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 					} else {
 						// evaluate case types.
 						for i, cx := range n.Cases {
-							cx = Preprocess(
+							cx = preprocess1(
 								store, last, cx).(Expr)
 							var ct Type
 							if cxx, ok := cx.(*ConstExpr); ok {
@@ -1104,7 +1104,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 					tt := evalStaticTypeOf(store, last, ss.X)
 					// check or convert case types to tt.
 					for i, cx := range n.Cases {
-						cx = Preprocess(
+						cx = preprocess1(
 							store, last, cx).(Expr)
 						checkOrConvertType(store, last, n, &cx, tt) // #nosec G601
 						n.Cases[i] = cx
@@ -1257,7 +1257,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				// NOTE: TRANS_BLOCK2 ensures after .Init.
 				// Preprocess and convert tag if const.
 				if n.X != nil {
-					n.X = Preprocess(store, last, n.X).(Expr)
+					n.X = preprocess1(store, last, n.X).(Expr)
 					convertIfConst(store, last, n, n.X)
 				}
 			}
@@ -1489,7 +1489,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 						// Mark the uint() conversion as a shift RHS so
 						// doOpCall can assert non-negative at runtime.
 						n2.Right.SetAttribute(ATTR_SHIFT_RHS, true)
-						resn := Preprocess(store, last, n2)
+						resn := preprocess1(store, last, n2)
 						return resn, TRANS_CONTINUE
 					}
 
@@ -2678,7 +2678,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 							}
 						}
 						// recursively preprocess new n.X.
-						n.X = Preprocess(store, last, nx2).(Expr)
+						n.X = preprocess1(store, last, nx2).(Expr)
 					}
 					// nxt2 may not be xt anymore.
 					// (even the dereferenced of xt and nxt2 may not
@@ -5313,7 +5313,7 @@ func convertType(store Store, last BlockNode, n Node, x *Expr, t Type) {
 // convert x to destination type t
 func doConvertType(store Store, last BlockNode, x *Expr, t Type) {
 	cx := Expr(Call(toConstTypeExpr(last, *x, t), *x))
-	cx = Preprocess(store, last, cx).(Expr)
+	cx = preprocess1(store, last, cx).(Expr)
 	*x = cx
 }
 
