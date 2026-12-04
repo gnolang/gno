@@ -247,7 +247,14 @@ import (
 // Re-derived for the mainnet release line, which keeps markdown.gno identical
 // to the source gnoland-1 holds in state, so the CodeFence comment is not in
 // it. With develop's markdown.gno, develop's value above still holds.
-const expectedCrossrealm38Hash = "91649bb8181ca02d61f2880ddb7b5c9f59359d14d8e5a4c2cb429ab7893937b4"
+//
+// Bumped by the Falcon-512 account key: the test env stores
+// authm.DefaultParams() (common_test.go), which gains two appended fields,
+// sig_verify_cost_falcon512 and the activation switch falcon512_enabled
+// (false by default), so the "auth:p" keys in the Merkle root change. No
+// realm or ownership logic moved; master 67e7dbf08 still produces the
+// previous value.
+const expectedCrossrealm38Hash = "4760995436e6b3a02d1bba714b22f996be353915b99db015d1cfadf0847e2b4f"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()

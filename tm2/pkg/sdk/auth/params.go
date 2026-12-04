@@ -21,6 +21,10 @@ const (
 	DefaultTxSizeCostPerByte      int64 = 10
 	DefaultSigVerifyCostED25519   int64 = 590
 	DefaultSigVerifyCostSecp256k1 int64 = 1000
+	// DefaultSigVerifyCostFalcon512 is the ed25519 cost: Falcon-512
+	// verification measured faster than ed25519, and no key is priced below
+	// the cheapest existing one; see tm2/adr/pr6573_falcon512_gas_cost.md.
+	DefaultSigVerifyCostFalcon512 int64 = 590
 
 	DefaultGasPricesChangeCompressor int64 = 10
 	DefaultTargetGasRatio            int64 = 70 //  70% of the MaxGas in a block
@@ -44,11 +48,23 @@ type Params struct {
 	InitialGasPrice           std.GasPrice     `json:"initial_gasprice"`
 	UnrestrictedAddrs         []crypto.Address `json:"unrestricted_addrs" yaml:"unrestricted_addrs"`
 	FeeCollector              crypto.Address   `json:"fee_collector" yaml:"fee_collector"`
+	// Last on purpose: amino's binary encoding numbers fields by position.
+	SigVerifyCostFalcon512 int64 `json:"sig_verify_cost_falcon512" yaml:"sig_verify_cost_falcon512"`
+	// Falcon512Enabled gates the Falcon-512 account key type. While false, the
+	// ante handler rejects any transaction whose signer key is, or contains as
+	// a multisig constituent, a Falcon-512 key, and MsgCreateSession refuses
+	// one as a session key. Off by default: docs/LAWS.md requires a
+	// GovDAO-approved Cryptography Committee review before a new primitive is
+	// used, so a chain turns it on at genesis or through a GovDAO proposal on
+	// auth:p:falcon512_enabled. The zero value is false, so params stored before
+	// the field existed read as disabled. See
+	// tm2/adr/pr6573_falcon512_laws_relation.md.
+	Falcon512Enabled bool `json:"falcon512_enabled" yaml:"falcon512_enabled"`
 }
 
 // NewParams creates a new Params object
 func NewParams(maxMemoBytes, txSigLimit, txSizeCostPerByte,
-	sigVerifyCostED25519, sigVerifyCostSecp256k1, gasPricesChangeCompressor, targetGasRatio int64,
+	sigVerifyCostED25519, sigVerifyCostSecp256k1, sigVerifyCostFalcon512, gasPricesChangeCompressor, targetGasRatio int64,
 	feeCollector crypto.Address,
 ) Params {
 	return Params{
@@ -57,6 +73,7 @@ func NewParams(maxMemoBytes, txSigLimit, txSizeCostPerByte,
 		TxSizeCostPerByte:         txSizeCostPerByte,
 		SigVerifyCostED25519:      sigVerifyCostED25519,
 		SigVerifyCostSecp256k1:    sigVerifyCostSecp256k1,
+		SigVerifyCostFalcon512:    sigVerifyCostFalcon512,
 		GasPricesChangeCompressor: gasPricesChangeCompressor,
 		TargetGasRatio:            targetGasRatio,
 		FeeCollector:              feeCollector,
@@ -76,6 +93,7 @@ func DefaultParams() Params {
 		DefaultTxSizeCostPerByte,
 		DefaultSigVerifyCostED25519,
 		DefaultSigVerifyCostSecp256k1,
+		DefaultSigVerifyCostFalcon512,
 		DefaultGasPricesChangeCompressor,
 		DefaultTargetGasRatio,
 		crypto.AddressFromPreimage([]byte(DefaultFeeCollectorName)),
@@ -92,6 +110,8 @@ func (p Params) String() string {
 	fmt.Fprintf(sb, "TxSizeCostPerByte: %d\n", p.TxSizeCostPerByte)
 	fmt.Fprintf(sb, "SigVerifyCostED25519: %d\n", p.SigVerifyCostED25519)
 	fmt.Fprintf(sb, "SigVerifyCostSecp256k1: %d\n", p.SigVerifyCostSecp256k1)
+	fmt.Fprintf(sb, "SigVerifyCostFalcon512: %d\n", p.SigVerifyCostFalcon512)
+	fmt.Fprintf(sb, "Falcon512Enabled: %t\n", p.Falcon512Enabled)
 	fmt.Fprintf(sb, "GasPricesChangeCompressor: %d\n", p.GasPricesChangeCompressor)
 	fmt.Fprintf(sb, "TargetGasRatio: %d\n", p.TargetGasRatio)
 	fmt.Fprintf(sb, "FeeCollector: %s\n", p.FeeCollector.String())
@@ -122,6 +142,9 @@ func (p Params) Validate() error {
 	}
 	if p.SigVerifyCostSecp256k1 <= 0 {
 		return fmt.Errorf("invalid SECK256k1 signature verification cost: %d", p.SigVerifyCostSecp256k1)
+	}
+	if p.SigVerifyCostFalcon512 <= 0 {
+		return fmt.Errorf("invalid Falcon-512 signature verification cost: %d", p.SigVerifyCostFalcon512)
 	}
 	if p.TxSizeCostPerByte <= 0 {
 		return fmt.Errorf("invalid tx size cost per byte: %d", p.TxSizeCostPerByte)
@@ -214,7 +237,21 @@ func (ak AccountKeeper) GetParams(ctx sdk.Context) Params {
 	// caller (AnteHandler/handlers) hasn't necessarily applied the
 	// gas config that we'd be metering against yet.
 	ak.prmk.GetStruct(ctx.WithGasMeter(nil), "p", &params)
-	return params
+	return params.ApplyLegacyDefaults()
+}
+
+// ApplyLegacyDefaults fills fields added after chains were already running,
+// so a genesis or stored params written before them still validate and do
+// not make Falcon-512 verification free. Exported for tools that must judge a
+// genesis the way the node boots it.
+//
+// Falcon512Enabled is deliberately not filled: its zero value, false, is the
+// intended default for params written before it existed.
+func (p Params) ApplyLegacyDefaults() Params {
+	if p.SigVerifyCostFalcon512 == 0 {
+		p.SigVerifyCostFalcon512 = DefaultSigVerifyCostFalcon512
+	}
+	return p
 }
 
 func (ak AccountKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
@@ -235,6 +272,10 @@ func (ak AccountKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 		params.SigVerifyCostED25519 = sdkparams.MustParamInt64("sig_verify_cost_ed25519", value)
 	case "p:sig_verify_cost_secp256k1":
 		params.SigVerifyCostSecp256k1 = sdkparams.MustParamInt64("sig_verify_cost_secp256k1", value)
+	case "p:sig_verify_cost_falcon512":
+		params.SigVerifyCostFalcon512 = sdkparams.MustParamInt64("sig_verify_cost_falcon512", value)
+	case "p:falcon512_enabled":
+		params.Falcon512Enabled = sdkparams.MustParamBool("falcon512_enabled", value)
 	case "p:gas_price_change_compressor":
 		params.GasPricesChangeCompressor = sdkparams.MustParamInt64("gas_price_change_compressor", value)
 	case "p:target_gas_ratio":

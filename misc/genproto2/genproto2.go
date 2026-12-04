@@ -20,6 +20,7 @@ import (
 	btypes "github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/bitarray"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/falcon512"
 	"github.com/gnolang/gno/tm2/pkg/crypto/hd"
 	"github.com/gnolang/gno/tm2/pkg/crypto/merkle"
 	"github.com/gnolang/gno/tm2/pkg/crypto/multisig"
@@ -54,6 +55,7 @@ func execGen(_ context.Context, _ []string) error {
 		ctypes.Package,
 		mempool.Package,
 		ed25519.Package,
+		falcon512.Package,
 		blockchain.Package,
 		hd.Package,
 		multisig.Package,
