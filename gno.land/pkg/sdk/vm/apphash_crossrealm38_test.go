@@ -247,7 +247,12 @@ import (
 // Re-derived for the mainnet release line, which keeps markdown.gno identical
 // to the source gnoland-1 holds in state, so the CodeFence comment is not in
 // it. With develop's markdown.gno, develop's value above still holds.
-const expectedCrossrealm38Hash = "91649bb8181ca02d61f2880ddb7b5c9f59359d14d8e5a4c2cb429ab7893937b4"
+//
+// Hash bumped by #5679 (encoding/ascii85 + encoding/pem port): new stdlib
+// source shifts the genesis Merkle root. Re-derived after merging master,
+// whose own stdlib changes moved the root too, so neither side's value
+// survives.
+const expectedCrossrealm38Hash = "678a58f4d39f0a7653099e523ea373b2bef60ec5157189235e6a9c2003416394"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()
