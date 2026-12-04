@@ -38,7 +38,7 @@ func TestR3F1ShapesDeployAndBootAgree(t *testing.T) {
 		{"func_type", box + "type Fn func() mut *Box\n", imp + "func use(f ifc.Fn) { f().V = 5 }\n", false},
 		{"slice_elem", box + "type L []mut *Box\n", imp + "func use(l mut ifc.L) { l[0].V = 6 }\n", false},
 		{"mut_iface_decl", "package ifc\ntype S interface{ Set(int) }\ntype MS mut S\n", imp + "func use(s ifc.MS) mut ifc.S { return s }\n", false},
-		{"scoped_func_field", "package ifc\ntype Runner struct{ Run func(scoped func()) }\n", imp + "var x int\nfunc use(cur realm, r ifc.Runner) { r.Run(func() { x = 1 }) }\n", false},
+		{"scoped_func_type", "package ifc\ntype Cb scoped func()\nfunc Run(cb Cb) { cb() }\n", imp + "var x int\nfunc use(cur realm) { ifc.Run(func() { x = 1 }) }\n", false},
 		{"type_alias_mut", box + "type MP = mut *Box\n", imp + "func use(p ifc.MP) { p.V = 7 }\n", false},
 		{"multi_method_iface", box + "type API interface{ Z() int; A() mut *Box }\n", imp + "func use(a ifc.API) { a.A().V = 8 }\n", false},
 		{"control_no_mark", box + "type Holder struct{ B *Box }\n", imp + "func use(h mut *ifc.Holder) { h.B = &ifc.Box{V: 4} }\n", true},
