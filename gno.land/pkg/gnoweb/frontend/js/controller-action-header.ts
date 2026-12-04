@@ -9,12 +9,35 @@ export const ActionModeValues = {
 export type ActionMode =
 	(typeof ActionModeValues)[keyof typeof ActionModeValues];
 
+// Storage can be blocked: the field and the mode still work for this page.
+function load(key: string): string | null {
+	try {
+		return localStorage.getItem(key);
+	} catch {
+		return null;
+	}
+}
+
+function save(key: string, value: string): void {
+	try {
+		localStorage.setItem(key, value);
+	} catch {}
+}
+
 // CONTROLLER
 export class ActionHeaderController extends BaseController {
 	protected connect(): void {
 		this.on("controllers:ready", () => {
 			this._restoreMode();
 			this._restoreAddress();
+		});
+		// An address entered elsewhere on the page, such as a call card's
+		// transaction block: kept and announced as if typed here.
+		this.on("address:set", (event: Event) => {
+			const input = this.getTarget("address") as HTMLInputElement | null;
+			if (!input) return;
+			input.value = (event as CustomEvent).detail.address;
+			input.dispatchEvent(new Event("input", { bubbles: true }));
 		});
 	}
 
@@ -25,7 +48,7 @@ export class ActionHeaderController extends BaseController {
 		updateCallback: (value: string) => void,
 	): void {
 		if (inputElement) {
-			const storedValue = localStorage.getItem(storageKey);
+			const storedValue = load(storageKey);
 			if (storedValue) {
 				inputElement.value = storedValue;
 				updateCallback(storedValue);
@@ -60,7 +83,7 @@ export class ActionHeaderController extends BaseController {
 	private _debouncedAddressUpdate = debounce(
 		(addressInput: HTMLInputElement) => {
 			const address = addressInput.value;
-			localStorage.setItem("actionAddressInput", address);
+			save("actionAddressInput", address);
 			this.dispatch("address:changed", { address });
 		},
 		50,
@@ -71,7 +94,7 @@ export class ActionHeaderController extends BaseController {
 	public updateMode(event: Event): void {
 		const target = event.target as HTMLSelectElement;
 		const mode = target.value as ActionMode;
-		localStorage.setItem("actionCmdMode", mode);
+		save("actionCmdMode", mode);
 
 		// Dispatch event for other controllers to listen
 		this.dispatch("mode:changed", { mode });

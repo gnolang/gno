@@ -86,7 +86,9 @@ func ParseQuery(raw string) (*Query, error) {
 		key = strings.ToLower(strings.TrimSpace(key))
 		// An object ID whose hex starts with a letter has a bare-word key
 		// too; it is text, not an unknown qualifier.
-		if !found || !isQualifierKey(key) || strings.HasPrefix(value, "//") ||
+		// A value starting with "//" is a pasted URL's tail, except a base64
+		// transaction hash, which can start that way.
+		if !found || !isQualifierKey(key) || (strings.HasPrefix(value, "//") && key != "tx") ||
 			state.OIDPattern.MatchString(tok) {
 			text = append(text, tok)
 			continue

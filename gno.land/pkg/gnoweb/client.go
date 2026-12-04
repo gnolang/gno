@@ -139,6 +139,9 @@ type ClientAdapter interface {
 	// queries within its own, smaller pool, so readers' evals cannot starve
 	// the pages, and its failures log at Debug, without the expression.
 	PublicEval(ctx context.Context, pkgPath, expr string) ([]byte, error)
+
+	// LatestHeight reports the height of the node's last committed block.
+	LatestHeight(ctx context.Context) (int64, error)
 }
 
 type rpcClient struct {
@@ -311,6 +314,21 @@ func (c *rpcClient) StatePkg(ctx context.Context, path string, height int64) ([]
 	path = strings.Trim(path, "/")
 	data := fmt.Sprintf("%s/%s", c.domain, path)
 	return c.query(ctx, qpath, []byte(data), height)
+}
+
+// LatestHeight asks the node for its last committed block, within the same
+// cap as every other query.
+func (c *rpcClient) LatestHeight(ctx context.Context) (int64, error) {
+	release, err := acquireRPCSlot(ctx, c.rpcSlots)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	info, err := c.client.ABCIInfo(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("unable to query the node's height: %w", err)
+	}
+	return info.Response.LastBlockHeight, nil
 }
 
 // PackageMeta queries vm/qpkgmeta_json. Always at the latest height: the

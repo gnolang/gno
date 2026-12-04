@@ -36,6 +36,7 @@ type MockPackage struct {
 // MockClient is a mock implementation of the ClientAdapter interface for testing.
 type MockClient struct {
 	Packages map[string]*MockPackage // path -> package
+	Height   int64                   // what LatestHeight reports
 }
 
 var _ ClientAdapter = (*MockClient)(nil)
@@ -47,6 +48,10 @@ func NewMockClient(pkgs ...*MockPackage) *MockClient {
 		mpkgs[pkg.Path] = pkg
 	}
 	return &MockClient{Packages: mpkgs}
+}
+
+func (m *MockClient) LatestHeight(ctx context.Context) (int64, error) {
+	return m.Height, ctx.Err()
 }
 
 // PackageMeta reports the mock's view of a path. A package present in the mock
