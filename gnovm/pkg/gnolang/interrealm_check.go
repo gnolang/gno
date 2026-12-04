@@ -811,18 +811,8 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 		}
 
 	case *DeferStmt:
-		// ADR §3.2: scoped values (realm, scoped func) cannot escape into defer.
-		c.markDirectCall(&st.Call, nil)
-		ft := c.checkExpr(st.Call.Func, nil)
-		if !IsEscapableType(ft) {
-			panic(fmt.Sprintf(refuseV3ScopedEscape, ft.String(), "defer statement"))
-		}
-		for _, arg := range st.Call.Args {
-			at := c.checkExpr(arg, nil)
-			if !IsEscapableType(at) {
-				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "defer argument"))
-			}
-		}
+		// ADR §3.2: check deferred call receivers/args and forbid scoped escapes.
+		c.checkCall(&st.Call, true)
 
 	case *IfStmt:
 		c.blocks = append(c.blocks, st)
@@ -1473,6 +1463,10 @@ func (c *v3Checker) markDirectCall(cx *CallExpr, recvT Type) {
 }
 
 func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
+	return c.checkCall(cx, false)
+}
+
+func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 	// Type conversion `T(x)`.
 	nft := evalStaticTypeOfSafe(c.store, c.curBlock(), cx.Func)
 	if nft != nil && nft.Kind() == TypeKind {
@@ -1591,6 +1585,9 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 		// If this is a non-crossing method call requiring a mut receiver, verify receiver mutability.
 		if calleeFT != nil && !cx.WithCross && c.methodRequiresMutReceiver(recvT, sx) {
 			if !c.receiverIsMutable(sx.X, recvT) {
+				if isDefer && !cx.GetSpan().IsZero() {
+					*c.curNode = cx
+				}
 				panic(fmt.Sprintf(refuseV3WriteReadOnly, sx.String()))
 			}
 		}
@@ -1600,10 +1597,16 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 		calleeRawFT = ft
 		calleeFT, _ = baseOf(ft).(*FuncType)
 	}
+	if isDefer && !IsEscapableType(calleeRawFT) {
+		panic(fmt.Sprintf(refuseV3ScopedEscape, calleeRawFT.String(), "defer statement"))
+	}
 
 	if calleeFT == nil {
 		for _, a := range cx.Args {
-			c.checkExpr(a, nil)
+			at := c.checkExpr(a, nil)
+			if isDefer && !IsEscapableType(at) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "defer argument"))
+			}
 		}
 		return nil
 	}
@@ -1620,7 +1623,10 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 		}
 		// Crossing arg 0 (`cur` or `cross(cur)`): check capture safety on `cur`, then continue.
 		if i == 0 && calleeFT.IsCrossing() {
-			c.checkExpr(arg, gRealmType)
+			at := c.checkExpr(arg, gRealmType)
+			if isDefer && !IsEscapableType(at) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "defer argument"))
+			}
 			continue
 		}
 		var at Type
@@ -1631,12 +1637,18 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 		} else {
 			at = c.checkExpr(arg, paramT)
 		}
+		if isDefer && !IsEscapableType(at) {
+			panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "defer argument"))
+		}
 		if paramT != nil {
 			// Non-scoped parameter cannot accept a scoped value (unless it's realm/scoped func param).
 			if !IsScopedType(paramT) && !IsEscapableType(at) {
 				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "call argument to "+cx.Func.String()))
 			}
 			// Passing a read-only value where mut is required is refused.
+			if isDefer && !cx.GetSpan().IsZero() {
+				*c.curNode = cx
+			}
 			c.checkMutCompat(at, paramT)
 		}
 	}
