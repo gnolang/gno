@@ -1,12 +1,17 @@
-// PKGPATH: gno.land/r/zzc/keepstrangeriface
+// PKGPATH: gno.land/r/demo/keepstrangeriface
 // GNO: 0.10
 package keepstrangeriface
 
-import "gno.land/r/zzc/keep_victim09"
+import "gno.land/r/tests/vm/ifacevictim"
+
+type setter interface {
+	Set(string, any) bool
+}
 
 func main(cur realm) {
-	keep_victim09.AsSetter().Set(99)
+	var s setter = ifacevictim.Tree()
+	s.Set("k", 1)
 }
 
 // Error:
-// cannot modify object owned by another realm from library code (call a crossing function of the owning realm): b<VPBlock(1,0)>.V
+// gno.land/r/demo/keepstrangeriface/v3_keep_stranger_iface_refused.gno:12:6-35: interrealm v3: cannot satisfy non-mut interface gno.land/r/demo/keepstrangeriface.setter with *gno.land/p/nt/avl/v0.Tree because a method requires a mut receiver (use mut gno.land/r/demo/keepstrangeriface.setter)

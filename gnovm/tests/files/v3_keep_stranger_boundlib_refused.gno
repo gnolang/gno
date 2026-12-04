@@ -1,12 +1,13 @@
-// PKGPATH: gno.land/r/zzc/keepstrangerbound
+// PKGPATH: gno.land/r/demo/keepstrangerbound
 // GNO: 0.10
 package keepstrangerbound
 
-import "gno.land/r/zzc/keep_victim09"
+import "gno.land/r/tests/vm/ifacevictim"
 
 func main(cur realm) {
-	keep_victim09.BoundSet()(99)
+	f := ifacevictim.Tree().Set
+	f("k", 1)
 }
 
 // Error:
-// cannot modify object owned by another realm from library code (call a crossing function of the owning realm): b<VPBlock(1,0)>.V
+// gno.land/r/demo/keepstrangerbound/v3_keep_stranger_boundlib_refused.gno:8:7-29: interrealm v3: cannot mutate read-only reference ifacevictim<VPBlock(2,0)>.Tree().Set (requires mut qualifier)

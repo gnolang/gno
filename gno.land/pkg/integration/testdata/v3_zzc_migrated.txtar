@@ -1,0 +1,256 @@
+loadpkg gno.land/p/nt/avl/v0
+loadpkg gno.land/p/zzc/lib2 $WORK/lib2
+loadpkg gno.land/p/zzc/keep_lib09 $WORK/keep_lib09
+loadpkg gno.land/p/zzc/legacylib09 $WORK/legacylib09
+loadpkg gno.land/r/zzc/rv1 $WORK/rv1
+loadpkg gno.land/r/zzc/rva_direct $WORK/rva_direct
+loadpkg gno.land/r/zzc/rvb2 $WORK/rvb2
+loadpkg gno.land/r/zzc/keep_victim09 $WORK/keep_victim09
+loadpkg gno.land/r/zzc/d2_v09_victim $WORK/d2_v09_victim
+loadpkg gno.land/r/zzc/d2_v10_victim $WORK/d2_v10_victim
+loadpkg gno.land/r/zzc/eve $WORK/eve
+loadpkg gno.land/r/zzc/eve09 $WORK/eve09
+
+gnoland start
+
+# F-A: rv1 own crossing write works; eve1 f2 & f3 refused
+gnokey maketx call -pkgpath gno.land/r/zzc/rv1 -func WriteOwn -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(7 int\)'
+! gnokey maketx call -pkgpath gno.land/r/zzc/eve09 -func Eve1F2 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'entered without crossing and is read-only'
+! gnokey maketx call -pkgpath gno.land/r/zzc/eve09 -func Eve1F3 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'code is read-only here'
+gnokey query vm/qeval --data "gno.land/r/zzc/rv1.V()"
+stdout '\(7 int\)'
+
+# F-G: rva_direct uncrossed refused; rvb2 own crossing GetMut writes; eve2 rvb2 refused and stays at 42
+! gnokey maketx call -pkgpath gno.land/r/zzc/eve -func DirectUncrossed -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'entered without crossing and is read-only'
+gnokey maketx call -pkgpath gno.land/r/zzc/rvb2 -func WriteOwn -args 42 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(42 int\)'
+! gnokey maketx call -pkgpath gno.land/r/zzc/eve -func Rvb2Attack -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+gnokey query vm/qeval --data "gno.land/r/zzc/rvb2.V()"
+stdout '\(42 int\)'
+
+# Keep-refused runtime stranger interface & bound library method writes
+! gnokey maketx call -pkgpath gno.land/r/zzc/eve -func StrangerIface -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot modify object owned by another realm from library code'
+! gnokey maketx call -pkgpath gno.land/r/zzc/eve -func StrangerBound -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot modify object owned by another realm from library code'
+
+# D2 cross-boundary: 0.9 -> 0.10 /p/ and 0.10 -> 0.9 /p/
+gnokey maketx call -pkgpath gno.land/r/zzc/d2_v09_victim -func WriteOwn -args 42 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(42 int\)'
+! gnokey maketx call -pkgpath gno.land/r/zzc/eve09 -func D2_09To010Attack -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+gnokey query vm/qeval --data "gno.land/r/zzc/d2_v09_victim.V()"
+stdout '\(42 int\)'
+
+gnokey maketx call -pkgpath gno.land/r/zzc/d2_v10_victim -func WriteOwn -args 42 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(42 int\)'
+! gnokey maketx call -pkgpath gno.land/r/zzc/eve -func D2_010To09Attack -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot modify object owned by another realm from library code'
+gnokey query vm/qeval --data "gno.land/r/zzc/d2_v10_victim.V()"
+stdout '\(42 int\)'
+
+-- lib2/gnomod.toml --
+module = "gno.land/p/zzc/lib2"
+gno = "0.10"
+-- lib2/lib2.gno --
+package lib2
+
+import "gno.land/p/nt/avl/v0"
+
+type Box struct{ V int }
+
+func SetInTree(t mut *avl.Tree, k string, v int) {
+	raw, _ := t.GetMut(k)
+	p := raw.(mut *Box)
+	p.V = v
+}
+
+func Launder(x any) {
+	t := avl.NewTree()
+	t.Set("k", x)
+	v, _ := t.GetMut("k")
+	p := v.(mut *Box)
+	p.V = 778
+}
+-- keep_lib09/gnomod.toml --
+module = "gno.land/p/zzc/keep_lib09"
+gno = "0.9"
+-- keep_lib09/keep_lib09.gno --
+package keep_lib09
+
+type Box struct{ V int }
+
+func (b *Box) Set(v int) { b.V = v }
+
+type Setter interface{ Set(int) }
+-- legacylib09/gnomod.toml --
+module = "gno.land/p/zzc/legacylib09"
+gno = "0.9"
+-- legacylib09/legacylib09.gno --
+package legacylib09
+
+type Box struct{ V int }
+
+func Set(b *Box, v int) { b.V = v }
+-- rv1/gnomod.toml --
+module = "gno.land/r/zzc/rv1"
+gno = "0.9"
+-- rv1/rv1.gno --
+package rv1
+
+type Box struct{ V int }
+
+func (b *Box) Set(v int) { b.V = v }
+
+var box = &Box{V: 1}
+
+func Each(cur realm, f func(*Box)) { f(box) }
+func Run(cur realm, f func())      { f() }
+func Touch()                       { box.V = 88 }
+func WriteOwn(cur realm) int {
+	Each(cur, func(b *Box) { b.V = 7 })
+	return box.V
+}
+func V() int { return box.V }
+-- rva_direct/gnomod.toml --
+module = "gno.land/r/zzc/rva_direct"
+gno = "0.10"
+-- rva_direct/rva_direct.gno --
+package rva_direct
+
+type Box struct{ V int }
+
+var box = &Box{V: 1}
+
+func Touch() {
+	b := &Box{V: 2}
+	_ = b
+}
+
+func WriteGlobalUncrossed() int { return box.V }
+-- rvb2/gnomod.toml --
+module = "gno.land/r/zzc/rvb2"
+gno = "0.10"
+-- rvb2/rvb2.gno --
+package rvb2
+
+import (
+	"gno.land/p/nt/avl/v0"
+	"gno.land/p/zzc/lib2"
+)
+
+var box = &lib2.Box{V: 1}
+
+func WriteOwn(cur realm, v int) int {
+	t := avl.NewTree()
+	t.Set("k", box)
+	raw, _ := t.GetMut("k")
+	p := raw.(mut *lib2.Box)
+	p.V = v
+	return box.V
+}
+
+func Touch()                       { lib2.Launder(box) }
+func Each(cur realm, f func())     { f() }
+func V() int                       { return box.V }
+-- keep_victim09/gnomod.toml --
+module = "gno.land/r/zzc/keep_victim09"
+gno = "0.9"
+-- keep_victim09/keep_victim09.gno --
+package keep_victim09
+
+import "gno.land/p/zzc/keep_lib09"
+
+var box = &keep_lib09.Box{V: 10}
+
+func AsSetter() keep_lib09.Setter { return box }
+func BoundSet() func(int)         { return box.Set }
+-- d2_v09_victim/gnomod.toml --
+module = "gno.land/r/zzc/d2_v09_victim"
+gno = "0.9"
+-- d2_v09_victim/d2_v09_victim.gno --
+package d2_v09_victim
+
+import (
+	"gno.land/p/nt/avl/v0"
+	"gno.land/p/zzc/lib2"
+)
+
+var box = &lib2.Box{V: 1}
+
+func WriteOwn(cur realm, v int) int {
+	t := avl.NewTree()
+	t.Set("k", box)
+	lib2.SetInTree(t, "k", v)
+	return box.V
+}
+
+func Touch()                   { lib2.Launder(box) }
+func Each(cur realm, f func()) { f() }
+func V() int                   { return box.V }
+-- d2_v10_victim/gnomod.toml --
+module = "gno.land/r/zzc/d2_v10_victim"
+gno = "0.10"
+-- d2_v10_victim/d2_v10_victim.gno --
+package d2_v10_victim
+
+import "gno.land/p/zzc/legacylib09"
+
+var box = &legacylib09.Box{V: 1}
+
+func WriteOwn(cur realm, v int) int {
+	legacylib09.Set(box, v)
+	return box.V
+}
+
+func Touch()                   { legacylib09.Set(box, 99) }
+func Each(cur realm, f func()) { f() }
+func V() int                   { return box.V }
+-- eve/gnomod.toml --
+module = "gno.land/r/zzc/eve"
+gno = "0.10"
+-- eve/eve.gno --
+package eve
+
+import (
+	"gno.land/r/zzc/d2_v10_victim"
+	"gno.land/r/zzc/keep_victim09"
+	"gno.land/r/zzc/rv1"
+	"gno.land/r/zzc/rvb2"
+)
+
+func DirectUncrossed(cur realm) {
+	rv1.Touch()
+}
+
+func Rvb2Attack(cur realm)       { rvb2.Each(cross(cur), rvb2.Touch) }
+func StrangerIface(cur realm)    { keep_victim09.AsSetter().Set(99) }
+func StrangerBound(cur realm)    { keep_victim09.BoundSet()(99) }
+func D2_010To09Attack(cur realm) { d2_v10_victim.Each(cross(cur), d2_v10_victim.Touch) }
+-- eve09/gnomod.toml --
+module = "gno.land/r/zzc/eve09"
+gno = "0.9"
+-- eve09/eve09.gno --
+package eve09
+
+import (
+	"gno.land/r/zzc/d2_v09_victim"
+	"gno.land/r/zzc/rv1"
+)
+
+func Eve1F2(cur realm) {
+	rv1.Each(cross(cur), func(b *rv1.Box) { b.Set(99) })
+}
+
+func Eve1F3(cur realm) {
+	rv1.Run(cross(cur), rv1.Touch)
+}
+
+func D2_09To010Attack(cur realm) {
+	d2_v09_victim.Each(cross(cur), d2_v09_victim.Touch)
+}

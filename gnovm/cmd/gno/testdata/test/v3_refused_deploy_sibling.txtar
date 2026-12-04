@@ -1,0 +1,49 @@
+gno test -v ./rv_fe_bad ./eve_fe
+stderr '\?\s+\./rv_fe_bad\s+\[no test files\]'
+stderr '=== RUN   \./eve_fe/a_refused_deploy_filetest\.gno'
+stderr '--- PASS: \./eve_fe/a_refused_deploy_filetest\.gno'
+stderr '=== RUN   \./eve_fe/b_sibling_runs_filetest\.gno'
+stderr '--- PASS: \./eve_fe/b_sibling_runs_filetest\.gno'
+
+-- rv_fe_bad/gnomod.toml --
+module = "gno.land/r/zzc/rv_fe_bad"
+gno = "0.10"
+-- rv_fe_bad/rv_fe_bad.gno --
+package rv_fe_bad
+
+type Box struct{ V int }
+
+func (b *Box) Set(v int) { b.V = v }
+-- eve_fe/gnomod.toml --
+module = "gno.land/r/zzc/eve_fe"
+gno = "0.10"
+-- eve_fe/eve_fe.gno --
+package eve_fe
+-- eve_fe/a_refused_deploy_filetest.gno --
+// PKGPATH: gno.land/r/zzc/eve_fe_a
+package eve_fe_a
+
+import "gno.land/r/zzc/rv_fe_bad"
+
+func main(cur realm) {
+	b := &rv_fe_bad.Box{V: 1}
+	b.Set(2)
+}
+
+// Error:
+// gno.land/r/zzc/rv_fe_bad/rv_fe_bad.gno:5:28-31: interrealm v3: cannot mutate read-only reference b<VPBlock(1,0)>.V (requires mut qualifier)
+-- eve_fe/b_sibling_runs_filetest.gno --
+// PKGPATH: gno.land/r/zzc/eve_fe_b
+package eve_fe_b
+
+func main(cur realm) {
+	println("sibling ran: true")
+}
+
+// Output:
+// sibling ran: true
+-- gnowork.toml --
+use = [
+	"./rv_fe_bad",
+	"./eve_fe",
+]
