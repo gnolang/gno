@@ -17,14 +17,18 @@ import (
 // doc. go/doc leaves a note's body in Doc when the note lives inside the package
 // comment, so without this the same text would render both inline and in the
 // dedicated Bugs section. Floating BUG notes (absent from PackageDoc) are kept.
+//
+// PackageDoc is Markdown while each note is raw comment text, so both are
+// first reduced to the text a reader sees (see plainMarkdown and plainNote).
 func bugsNotInDoc(bugs []string, packageDoc string) []string {
 	if len(bugs) == 0 {
 		return nil
 	}
+	plainDoc := plainMarkdown(packageDoc)
 	var out []string
 	scanned := 0
 	for _, b := range bugs {
-		note := strings.TrimSpace(b)
+		note := plainNote(b)
 		// A search can compare the whole note at each byte of the doc: Go's
 		// Rabin-Karp fallback hashes with a fixed prime, so a note can match
 		// the hash of every window. A shorter note costs an IndexByte call
@@ -33,18 +37,99 @@ func bugsNotInDoc(bugs []string, packageDoc string) []string {
 		// of the budget is kept unchecked, shown twice at worst, and charges
 		// nothing.
 		cost := 0
-		if len(note) <= len(packageDoc) {
-			cost = len(packageDoc) * max(len(note), 64)
+		if len(note) <= len(plainDoc) {
+			cost = len(plainDoc) * max(len(note), 64)
 		}
 		if scanned+cost <= maxBugScanBytes {
 			scanned += cost
-			if strings.Contains(packageDoc, note) {
+			if strings.Contains(plainDoc, note) {
 				continue
 			}
 		}
 		out = append(out, b)
 	}
 	return out
+}
+
+// plainMarkdown reduces Markdown written by go/doc/comment's printer, which
+// qdoc uses for PackageDoc, to the form plainNote gives a raw note: escapes
+// undone, links reduced to their text, brackets dropped and every run of white
+// space made one space. That printer turns a paragraph's line breaks into
+// spaces, escapes every literal backslash, and writes code blocks as lines
+// starting with a tab, unescaped, so outside those lines a backslash always
+// escapes the byte after it. It runs in one pass over the doc.
+func plainMarkdown(md string) string {
+	var b strings.Builder
+	b.Grow(len(md))
+	space, code, links := false, false, 0
+	for i := 0; i < len(md); i++ {
+		c := md[i]
+		if i == 0 || md[i-1] == '\n' {
+			code = c == '\t'
+		}
+		switch {
+		case isDocSpace(c):
+			space = true
+			continue
+		case code:
+		case c == '\\' && i+1 < len(md):
+			i++
+			c = md[i]
+		case c == '[':
+			links++
+		case c == ']' && links > 0 && i+1 < len(md) && md[i+1] == '(':
+			// Skip the link's "(url)": the reader sees only its text.
+			links--
+			depth := 0
+			for i++; i < len(md) && md[i] != '\n'; i++ {
+				if md[i] == '(' {
+					depth++
+				} else if md[i] == ')' {
+					if depth--; depth == 0 {
+						break
+					}
+				}
+			}
+		}
+		if c == '[' || c == ']' {
+			continue
+		}
+		if space && b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		space = false
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// plainNote reduces a raw BUG note to the form plainMarkdown gives the package
+// doc: brackets dropped, since a doc link such as [Foo] renders as its text
+// alone, and every run of white space made one space.
+func plainNote(note string) string {
+	var b strings.Builder
+	b.Grow(len(note))
+	space := false
+	for i := 0; i < len(note); i++ {
+		c := note[i]
+		switch {
+		case isDocSpace(c):
+			space = true
+			continue
+		case c == '[' || c == ']':
+			continue
+		}
+		if space && b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		space = false
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func isDocSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
 // maxBugScanBytes bounds the work bugsNotInDoc does in all, counted in byte
