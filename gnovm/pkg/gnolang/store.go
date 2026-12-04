@@ -621,6 +621,9 @@ func (ds *defaultStore) loadObjectSafe(oid ObjectID) Object {
 		// Restore-path gas (e.g. ComputeMapKey rebuilding a map's vmap):
 		// metered against this store's tx meter. See ComputeMapKey's doc.
 		_ = fillTypesOfValue(ds.gasMeter, ds, oo)
+		if pv, ok := oo.(*PackageValue); ok {
+			restoreV3PackageBlockMarks(ds, pv)
+		}
 		return oo
 	}
 	return nil
@@ -864,6 +867,7 @@ func (ds *defaultStore) GetTypeSafe(tid TypeID) Type {
 			ds.cacheTypes[tid] = tt
 			// after setting in cache, fill tt.
 			fillType(ds, tt)
+			restoreV3DeclaredTypeMarks(ds, tt)
 			return tt
 		}
 	}
@@ -1194,6 +1198,21 @@ func splitProdAllButProd(mpkg *std.MemPackage) (prod, allButProd *std.MemPackage
 // It returns nil if the package could not be found.
 func (ds *defaultStore) GetMemPackage(path string) *std.MemPackage {
 	return ds.getMemPackage(path, false)
+}
+
+// peekMemPackageNoGas reads a stored MemPackage without charging gas or
+// triggering GetPackage recursion; used on cold stores lacking cacheNodes.
+func (ds *defaultStore) peekMemPackageNoGas(path string) *std.MemPackage {
+	if ds.iavlStore == nil || len(path) > std.PkgPathLimit {
+		return nil
+	}
+	bz := ds.iavlStore.Get(nil, []byte(backendPackagePathKey(path)))
+	if bz == nil {
+		return nil
+	}
+	var mpkg *std.MemPackage
+	amino.MustUnmarshal(bz, &mpkg)
+	return mpkg
 }
 
 func (ds *defaultStore) getMemPackage(path string, isRetry bool) *std.MemPackage {

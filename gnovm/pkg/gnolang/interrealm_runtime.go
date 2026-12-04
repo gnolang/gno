@@ -273,3 +273,253 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) bool {
 	}
 	return false
 }
+
+// v3PackageNodeForRestore returns pkgPath's PackageNode when opted into 0.10,
+// rebuilding it without gas on cold stores where cacheNodes has not booted.
+func v3PackageNodeForRestore(ds *defaultStore, pkgPath string) *PackageNode {
+	if ds == nil || pkgPath == "" || pkgPath == uversePkgPath {
+		return nil
+	}
+	if bn, ok := ds.cacheNodes.Get(PackageNodeLocation(pkgPath)); ok {
+		if pn, ok := bn.(*PackageNode); ok && pn.GetAttribute(ATTR_INTERREALM_V3) == true {
+			return pn
+		}
+		return nil
+	}
+	mpkg := ds.peekMemPackageNoGas(pkgPath)
+	if mpkg == nil || !MemPackageIsInterrealmV3(mpkg) {
+		return nil
+	}
+	return ensureColdPackageNodeNoGas(ds, pkgPath)
+}
+
+func ensureColdPackageNodeNoGas(ds *defaultStore, pkgPath string) *PackageNode {
+	if bn, ok := ds.cacheNodes.Get(PackageNodeLocation(pkgPath)); ok {
+		pn, _ := bn.(*PackageNode)
+		return pn
+	}
+	mpkg := ds.peekMemPackageNoGas(pkgPath)
+	if mpkg == nil {
+		return nil
+	}
+	mpkg = MPFProd.FilterMemPackage(mpkg)
+	fork := ds.BeginTransaction(nil, nil, nil, nil)
+	m := NewMachineWithOptions(MachineOptions{Store: fork})
+	defer m.Release()
+	fset := m.ParseMemPackage(mpkg)
+	for _, fn := range fset.Files {
+		for _, d := range fn.Decls {
+			if id, ok := d.(*ImportDecl); ok {
+				ensureColdPackageNodeNoGas(ds, id.PkgPath)
+			}
+		}
+	}
+	fork = ds.BeginTransaction(nil, nil, nil, nil)
+	m2 := NewMachineWithOptions(MachineOptions{Store: fork})
+	defer m2.Release()
+	pn := NewPackageNode(Name(mpkg.Name), mpkg.Path, fset)
+	if MemPackageIsInterrealmV3(mpkg) {
+		pn.SetAttribute(ATTR_INTERREALM_V3, true)
+	}
+	fork.SetBlockNode(pn)
+	PredefineFileSet(fork, pn, fset)
+	for _, fn := range fset.Files {
+		fn = Preprocess(fork, pn, fn).(*FileNode)
+		SaveBlockNodes(fork, fn)
+	}
+	if pn.FileSet == nil {
+		pn.FileSet = fset
+	}
+	ds.SetBlockNode(pn)
+	for _, fn := range fset.Files {
+		SaveBlockNodes(ds, fn)
+	}
+	return pn
+}
+
+// restoreV3DeclaredTypeMarks rebuilds mut/scoped marks on a store-decoded 0.10
+// DeclaredType from its PackageNode StaticBlock without changing persisted bytes.
+func restoreV3DeclaredTypeMarks(ds *defaultStore, tt Type) {
+	dt, ok := tt.(*DeclaredType)
+	if !ok || dt == nil || dt.v3MarksRestored || !dt.ParentLoc.IsZero() {
+		return
+	}
+	dt.v3MarksRestored = true
+	pn := v3PackageNodeForRestore(ds, dt.PkgPath)
+	if pn == nil {
+		return
+	}
+	idx, ok := pn.GetLocalIndex(dt.Name)
+	if !ok || int(idx) >= len(pn.StaticBlock.Values) {
+		return
+	}
+	srcDT, ok := pn.StaticBlock.Values[idx].GetType().(*DeclaredType)
+	if !ok || srcDT == nil {
+		return
+	}
+	restoreV3TypeMarks(ds, dt, srcDT, true, map[Type]bool{})
+}
+
+// restoreV3PackageBlockMarks rebuilds mut/scoped marks on exported type aliases
+// and package-slot types when a 0.10 PackageValue is decoded from the store.
+func restoreV3PackageBlockMarks(ds *defaultStore, pv *PackageValue) {
+	if ds == nil || pv == nil {
+		return
+	}
+	pn := v3PackageNodeForRestore(ds, pv.PkgPath)
+	if pn == nil {
+		return
+	}
+	blk := pv.GetBlock(ds)
+	if blk == nil {
+		return
+	}
+	for i := 0; i < len(blk.Values) && i < len(pn.StaticBlock.Values); i++ {
+		if tvv, ok := blk.Values[i].V.(TypeValue); ok && tvv.Type != nil {
+			if srcT := pn.StaticBlock.Values[i].GetType(); srcT != nil {
+				tvv.Type = restoreV3TypeMarks(ds, tvv.Type, srcT, false, map[Type]bool{})
+				blk.Values[i].V = tvv
+			}
+		}
+		if blk.Values[i].T != nil && i < len(pn.StaticBlock.Types) && pn.StaticBlock.Types[i] != nil {
+			blk.Values[i].T = restoreV3TypeMarks(ds, blk.Values[i].T, pn.StaticBlock.Types[i], false, map[Type]bool{})
+		}
+	}
+}
+
+func restoreV3TypeMarks(ds *defaultStore, dst, src Type, topLevel bool, seen map[Type]bool) Type {
+	if dst == nil || src == nil {
+		return dst
+	}
+	switch dt := dst.(type) {
+	case *DeclaredType:
+		st, ok := src.(*DeclaredType)
+		if !ok || st == nil {
+			return dst
+		}
+		if !topLevel {
+			restoreV3DeclaredTypeMarks(ds, dt.Canonical())
+			if st.isMut && !dt.isMut {
+				return WithMut(dt)
+			}
+			return dst
+		}
+		if seen[dt] {
+			return dt
+		}
+		seen[dt] = true
+		dt.isMut = st.isMut
+		dt.Base = restoreV3TypeMarks(ds, dt.Base, st.Base, false, seen)
+		for i := range dt.Methods {
+			mv, _ := dt.Methods[i].V.(*FuncValue)
+			if mv == nil {
+				continue
+			}
+			if idx, ok := st.lookupMethod(mv.Name); ok && int(idx) < len(st.Methods) {
+				sm := st.Methods[idx]
+				dt.Methods[i].T = restoreV3TypeMarks(ds, dt.Methods[i].T, sm.T, false, seen)
+				if smv, ok := sm.V.(*FuncValue); ok && smv != nil {
+					mv.Type = restoreV3TypeMarks(ds, mv.Type, smv.Type, false, seen)
+				}
+			}
+		}
+		return dt
+	case *PointerType:
+		st, ok := src.(*PointerType)
+		if !ok || seen[dt] {
+			return dst
+		}
+		seen[dt] = true
+		dt.isMut = st.isMut
+		dt.Elt = restoreV3TypeMarks(ds, dt.Elt, st.Elt, false, seen)
+		return dt
+	case *SliceType:
+		st, ok := src.(*SliceType)
+		if !ok || seen[dt] {
+			return dst
+		}
+		seen[dt] = true
+		dt.isMut = st.isMut
+		dt.Elt = restoreV3TypeMarks(ds, dt.Elt, st.Elt, false, seen)
+		return dt
+	case *ArrayType:
+		st, ok := src.(*ArrayType)
+		if !ok || seen[dt] {
+			return dst
+		}
+		seen[dt] = true
+		dt.Elt = restoreV3TypeMarks(ds, dt.Elt, st.Elt, false, seen)
+		return dt
+	case *MapType:
+		st, ok := src.(*MapType)
+		if !ok || seen[dt] {
+			return dst
+		}
+		seen[dt] = true
+		dt.isMut = st.isMut
+		dt.Key = restoreV3TypeMarks(ds, dt.Key, st.Key, false, seen)
+		dt.Value = restoreV3TypeMarks(ds, dt.Value, st.Value, false, seen)
+		return dt
+	case *StructType:
+		st, ok := src.(*StructType)
+		if !ok || seen[dt] {
+			return dst
+		}
+		seen[dt] = true
+		for i := 0; i < len(dt.Fields) && i < len(st.Fields); i++ {
+			dt.Fields[i].Type = restoreV3TypeMarks(ds, dt.Fields[i].Type, st.Fields[i].Type, false, seen)
+		}
+		return dt
+	case *InterfaceType:
+		st, ok := src.(*InterfaceType)
+		if !ok || seen[dt] {
+			return dst
+		}
+		seen[dt] = true
+		if (dt.isMut != st.isMut || dt.roFromMut != st.roFromMut) && len(dt.Methods) == 0 {
+			cp := *dt
+			cp.isMut = st.isMut
+			cp.roFromMut = st.roFromMut
+			return &cp
+		}
+		dt.isMut = st.isMut
+		dt.roFromMut = st.roFromMut
+		for i := range dt.Methods {
+			id := dt.Methods[i].idName(dt.PkgPath)
+			for j := range st.Methods {
+				if st.Methods[j].idName(st.PkgPath) == id {
+					dt.Methods[i].Type = restoreV3TypeMarks(ds, dt.Methods[i].Type, st.Methods[j].Type, false, seen)
+					break
+				}
+			}
+		}
+		return dt
+	case *FuncType:
+		st, ok := src.(*FuncType)
+		if !ok || seen[dt] {
+			return dst
+		}
+		seen[dt] = true
+		dt.isScoped = st.isScoped
+		dt.bound = nil
+		for i := 0; i < len(dt.Params) && i < len(st.Params); i++ {
+			dt.Params[i].Type = restoreV3TypeMarks(ds, dt.Params[i].Type, st.Params[i].Type, false, seen)
+		}
+		for i := 0; i < len(dt.Results) && i < len(st.Results); i++ {
+			dt.Results[i].Type = restoreV3TypeMarks(ds, dt.Results[i].Type, st.Results[i].Type, false, seen)
+		}
+		return dt
+	case *tupleType:
+		st, ok := src.(*tupleType)
+		if !ok || seen[dt] {
+			return dst
+		}
+		seen[dt] = true
+		for i := 0; i < len(dt.Elts) && i < len(st.Elts); i++ {
+			dt.Elts[i] = restoreV3TypeMarks(ds, dt.Elts[i], st.Elts[i], false, seen)
+		}
+		return dt
+	default:
+		return dst
+	}
+}
