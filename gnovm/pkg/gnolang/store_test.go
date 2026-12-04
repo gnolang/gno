@@ -76,6 +76,8 @@ func TestTransactionStore(t *testing.T) {
 	// for it first.
 	helloA.(*DeclaredType).GetPkgID()
 	stA.(*DeclaredType).GetPkgID()
+	// v3MarksRestored is an in-memory flag set on decode; it is not part of the type.
+	stA.(*DeclaredType).v3MarksRestored = helloA.(*DeclaredType).v3MarksRestored
 	assert.Equal(t, stA, helloA)
 }
 
