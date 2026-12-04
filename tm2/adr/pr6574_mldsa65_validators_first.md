@@ -67,9 +67,10 @@ through `valset:proposed` parsing.
   `privval/upstream/protoio.go`. gnokms (amino, 1 MiB limit) is the shorter
   path. A remote signer adds one round trip per sign, which does not grow
   with the validator set. A hardware KMS may not support ML-DSA-65 at all.
-- **Key generation.** `gnoland secrets init` cannot create an ML-DSA-65
-  validator key yet (https://github.com/gnolang/gno/pull/6574#issuecomment-7390154015).
-  Follow-up: teach it the key type.
+- **Key generation.** Done: `gnoland secrets init --key-type mldsa65`
+  writes an ML-DSA-65 `priv_validator_key.json` that the local signer loads
+  and signs with, and `secrets get` and `secrets verify` read it. The default
+  stays `ed25519`. Still open: the remote signers, tmkms and gnokms, above.
 - **p2p SecretConnection.** The handshake is X25519 plus an ed25519 node key.
   A validator with an ML-DSA-65 consensus key still has a classical node
   identity and a classically protected transport. Replacing the handshake
