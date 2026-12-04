@@ -1045,6 +1045,27 @@ func main() {
 	res, err := env.vmk.Run(ctx, msg2)
 	assert.NoError(t, err)
 	assert.Equal(t, "hello world!\n", res)
+	commitAndAssertRunNodesDropped(t, env, ctx, msg2.Package.Path)
+
+	addr2 := crypto.AddressFromPreimage([]byte("addr2"))
+	env.acck.SetAccount(env.ctx, env.acck.NewAccountWithAddress(env.ctx, addr2))
+	body := files[1].Body
+	for _, tc := range []struct {
+		caller crypto.Address
+		file   std.MemFile
+	}{
+		{addr, std.MemFile{Name: "script.gno", Body: body}},
+		{addr, std.MemFile{Name: "script.gno", Body: "\n\n" + body}},
+		{addr, std.MemFile{Name: "other.gno", Body: body}},
+		{addr2, std.MemFile{Name: "script.gno", Body: body}},
+	} {
+		ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
+		msg := NewMsgRun(tc.caller, coins, []*std.MemFile{&tc.file})
+		res, err := env.vmk.Run(ctx, msg)
+		require.NoError(t, err)
+		assert.Equal(t, "hello world!\n", res)
+		commitAndAssertRunNodesDropped(t, env, ctx, msg.Package.Path)
+	}
 }
 
 // Ephemeral (/e/) run realms cannot mint sub-realm identities.
@@ -1178,6 +1199,28 @@ func main(cur realm) {
 	res, err := env.vmk.Run(ctx, msg2)
 	assert.NoError(t, err)
 	assert.Equal(t, "hello world\n", res)
+
+	commitAndAssertRunNodesDropped(t, env, ctx, msg2.Package.Path)
+	assert.NotNil(t, env.vmk.gnoStore.GetBlockNodeSafe(gnolang.PackageNodeLocation(pkgPath)))
+
+	ctx = env.vmk.MakeGnoTransactionStore(env.ctx)
+	res, err = env.vmk.Run(ctx, NewMsgRun(addr, coins, files))
+	assert.NoError(t, err)
+	assert.Equal(t, "hello world\n", res)
+}
+
+func commitAndAssertRunNodesDropped(t *testing.T, env testEnv, ctx sdk.Context, runPath string) {
+	t.Helper()
+	pn := env.vmk.getGnoTransactionStore(ctx).GetBlockNodeSafe(gnolang.PackageNodeLocation(runPath))
+	require.NotNil(t, pn)
+	locs := []gnolang.Location{pn.GetLocation()}
+	for _, fn := range pn.(*gnolang.PackageNode).FileSet.Files {
+		locs = append(locs, fn.GetLocation())
+	}
+	env.vmk.CommitGnoTransactionStore(ctx)
+	for _, loc := range locs {
+		assert.True(t, env.vmk.gnoStore.GetBlockNodeSafe(loc) == nil, "ephemeral node published: %v", loc)
+	}
 }
 
 func TestVMKeeperRunImportPrivate(t *testing.T) {
@@ -1378,6 +1421,49 @@ func Echo(cur realm, msg string) string {
 	res, err = env.vmk.Call(ctx, msg2)
 	require.NoError(t, err)
 	assert.Equal(t, `("echo:hello world" string)`+"\n\n", res)
+}
+
+// A restarting node re-preprocesses every stored package, so packages each
+// admitted under maxAllocTx must still boot when together they are over it.
+// Not parallel: it lowers maxAllocTx.
+func TestVMKeeperReinitializeOverAllocCap(t *testing.T) {
+	prev := maxAllocTx
+	maxAllocTx = 2_000_000
+	t.Cleanup(func() { maxAllocTx = prev })
+
+	env := setupTestEnv()
+	addr := crypto.AddressFromPreimage([]byte("addr1"))
+	env.acck.SetAccount(env.ctx, env.acck.NewAccountWithAddress(env.ctx, addr))
+	env.bankk.SetCoins(env.ctx, addr, initialBalance)
+
+	// Preprocess charges 384 bytes per new(i) call site, so each package
+	// charges about 770 KB at boot: under the cap alone, over it together
+	// even without the stdlibs.
+	sites := strings.Repeat("new(i),", 2000)
+	var paths []string
+	for i := range 3 {
+		pkgPath := fmt.Sprintf("gno.land/r/test/p%d", i)
+		files := []*std.MemFile{
+			{Name: "a.gno", Body: fmt.Sprintf("package p%d\n\ntype i int\n\nfunc F(cur realm) int { return len([]*i{%s}) }\n", i, sites)},
+			{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(pkgPath)},
+		}
+		txCtx := env.vmk.MakeGnoTransactionStore(env.ctx)
+		require.NoError(t, env.vmk.AddPackage(txCtx, NewMsgAddPackage(addr, pkgPath, files)))
+		env.vmk.CommitGnoTransactionStore(txCtx)
+		paths = append(paths, pkgPath)
+	}
+
+	env.vmk.gnoStore = nil
+	mcw := env.ctx.MultiStore().MultiCacheWrap()
+	require.NotPanics(t, func() { env.vmk.Initialize(log.NewNoopLogger(), mcw) })
+	mcw.MultiWrite()
+
+	for _, pkgPath := range paths {
+		txCtx := env.vmk.MakeGnoTransactionStore(env.ctx)
+		res, err := env.vmk.Call(txCtx, NewMsgCall(addr, nil, pkgPath, "F", nil))
+		require.NoError(t, err)
+		assert.Equal(t, "(2000 int)\n\n", res)
+	}
 }
 
 func Test_loadStdlibPackage(t *testing.T) {
@@ -3731,6 +3817,12 @@ func TestVMKeeperQueryEvalBignumGas(t *testing.T) {
 			require.Contains(t, strings.ToLower(qerr.Error()), "gas")
 		})
 	}
+
+	// An error naming a folded constant gives its bit length past the cap, so
+	// a free query cannot make the node write out its digits.
+	constant := "1" + strings.Repeat("<<10000", 100)
+	_, qerr := env.vmk.QueryEval(env.ctx, pkgPath, "func() int { "+constant+" = 1; return 0 }()")
+	require.ErrorContains(t, qerr, "cannot assign to (const (<bigint, bits=1000001> <untyped> bigint))")
 }
 
 // TestVMKeeperQueryEvalExtremeExponent pins qeval on literals near big.Float's 2^31 exponent limit.

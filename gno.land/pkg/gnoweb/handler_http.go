@@ -1468,6 +1468,14 @@ func (h *HTTPHandler) GetDirectoryView(ctx context.Context, gnourl *weburl.GnoUR
 	})
 	if slices.Contains(files, ReadmeFileName) {
 		g.Go(func() error {
+			// A render panic leaves the page without its README: net/http's
+			// recovery does not reach this goroutine.
+			defer func() {
+				if p := recover(); p != nil {
+					h.Logger.Error("render README.md", "path", pkgPath, "panic", p)
+				}
+			}()
+
 			readme, _, _ = h.renderReadme(ctx, gnourl, pkgPath, pr)
 			return nil
 		})
@@ -1640,6 +1648,8 @@ func clientErrorMessage(err error, height int64) (int, string) {
 		return http.StatusRequestTimeout, err.Error()
 	case errors.Is(err, ErrClientBadRequest):
 		return http.StatusBadRequest, "bad request"
+	case errors.Is(err, ErrClientResponseTooLarge):
+		return http.StatusBadGateway, "upstream response too large"
 	default:
 		// ErrClientResponse + unknown errors. Hide internals.
 		return http.StatusInternalServerError, "internal error"
@@ -2071,6 +2081,13 @@ func (h *HTTPHandler) GetOverviewView(ctx context.Context, gnourl *weburl.GnoURL
 	g.Go(func() error {
 		// A missing or unrenderable README must not fail the whole overview;
 		// the error is intentionally dropped so the page degrades to no README.
+		// A render panic too: net/http's recovery does not reach this goroutine.
+		defer func() {
+			if p := recover(); p != nil {
+				h.Logger.Error("render README.md", "path", pkgPath, "panic", p)
+			}
+		}()
+
 		readme, _, readmeLen = h.renderReadme(gctx, gnourl, pkgPath, pr)
 		return nil
 	})

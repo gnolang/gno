@@ -1590,8 +1590,9 @@ func newRealRendererHandler(t *testing.T, client *stubClient, rendererLog io.Wri
 	return h
 }
 
-// bigDoc is 120 KB of code blocks, which render about 3 MB of HTML.
-var bigDoc = strings.Repeat("```\nx\n```\n\n", 11000)
+// bigDoc is 600 KB of empty list items, which render 3 MB of HTML. Unlike
+// code blocks, their size does not depend on the page's highlight budget.
+var bigDoc = strings.Repeat("-\n", 300_000)
 
 // docFuncs returns n functions documented by src.
 func docFuncs(n int, src string) []*doc.JSONFunc {
@@ -2470,6 +2471,84 @@ func TestHTTPHandler_GetOverviewView_DegradedOnListPathsFailure(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rr.Code, "a ListPaths failure must not fail the overview")
 	assert.Contains(t, rr.Body.String(), "foo.gno")
+}
+
+// readmePanicRenderer panics while rendering a README, as goldmark can on
+// input it does not expect.
+type readmePanicRenderer struct{ rawRenderer }
+
+func (r readmePanicRenderer) RenderRealm(w io.Writer, u *weburl.GnoURL, src []byte, ctx gnoweb.RealmRenderContext) (md.RealmMeta, error) {
+	if ctx.File == gnoweb.ReadmeFileName {
+		panic("README render")
+	}
+	return r.rawRenderer.RenderRealm(w, u, src, ctx)
+}
+
+// The overview renders its README off the request goroutine, where net/http's
+// recovery does not reach: a panic there must cost the README, not gnoweb.
+func TestHTTPHandler_GetOverviewView_DegradedOnReadmePanic(t *testing.T) {
+	t.Parallel()
+	client := &stubClient{
+		listFilesFunc: func(ctx context.Context, path string) ([]string, error) {
+			return []string{"foo.gno", "README.md"}, nil
+		},
+		docFunc: func(ctx context.Context, path string) (*doc.JSONDocumentation, error) {
+			return &doc.JSONDocumentation{}, nil
+		},
+		fileFunc: func(ctx context.Context, path, filename string) ([]byte, gnoweb.FileMeta, error) {
+			if filename == "README.md" {
+				return []byte("# Foo readme\n"), gnoweb.FileMeta{}, nil
+			}
+			return nil, gnoweb.FileMeta{}, gnoweb.ErrClientFileNotFound
+		},
+		listPathsFunc: func(ctx context.Context, prefix string, limit int) ([]string, error) {
+			return nil, nil
+		},
+	}
+
+	cfg := newTestHandlerConfig(t, client)
+	cfg.Renderer = readmePanicRenderer{}
+	handler, err := gnoweb.NewHTTPHandler(slog.New(slog.NewTextHandler(&testingLogger{t}, nil)), cfg)
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/r/demo/foo$source", nil))
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), "foo.gno")
+	assert.NotContains(t, rr.Body.String(), "Foo readme")
+}
+
+// A README that panics the renderer leaves a package's directory view without
+// it: the README renders in its own goroutine, out of net/http's recovery.
+func TestHTTPHandler_GetDirectoryView_DegradedOnReadmePanic(t *testing.T) {
+	t.Parallel()
+	client := &stubClient{
+		listFilesFunc: func(ctx context.Context, path string) ([]string, error) {
+			return []string{"foo.gno", "README.md"}, nil
+		},
+		docFunc: func(ctx context.Context, path string) (*doc.JSONDocumentation, error) {
+			return &doc.JSONDocumentation{}, nil
+		},
+		fileFunc: func(ctx context.Context, path, filename string) ([]byte, gnoweb.FileMeta, error) {
+			if filename == "README.md" {
+				return []byte("# Foo readme\n"), gnoweb.FileMeta{}, nil
+			}
+			return nil, gnoweb.FileMeta{}, gnoweb.ErrClientFileNotFound
+		},
+	}
+
+	cfg := newTestHandlerConfig(t, client)
+	cfg.Renderer = readmePanicRenderer{}
+	handler, err := gnoweb.NewHTTPHandler(slog.New(slog.NewTextHandler(&testingLogger{t}, nil)), cfg)
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/p/demo/foo/", nil))
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), "foo.gno")
+	assert.NotContains(t, rr.Body.String(), "Foo readme")
 }
 
 // TestHTTPHandler_UserView_ListPathsLimitBounded — a single GET /u/<name>

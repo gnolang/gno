@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -259,6 +260,32 @@ func TestClient_SendRequest(t *testing.T) {
 		require.ErrorAs(t, err, &rpcErr)
 		assert.Equal(t, -32600, rpcErr.Code)
 	})
+
+	t.Run("null response", func(t *testing.T) {
+		t.Parallel()
+
+		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, err := w.Write([]byte(`null`))
+			require.NoError(t, err)
+		})
+
+		server := createTestServer(t, handler)
+
+		c, err := NewClient(server.URL)
+		require.NoError(t, err)
+
+		ctx, cancelFn := context.WithTimeout(context.Background(), time.Second*5)
+		defer cancelFn()
+
+		request := types.RPCRequest{
+			JSONRPC: "2.0",
+			ID:      types.JSONRPCStringID("id"),
+		}
+
+		resp, err := c.SendRequest(ctx, request)
+		assert.Nil(t, resp)
+		assert.ErrorIs(t, err, ErrNullResponse)
+	})
 }
 
 func TestClient_SendBatchRequest(t *testing.T) {
@@ -328,6 +355,94 @@ func TestClient_SendBatchRequest(t *testing.T) {
 		assert.Equal(t, request.JSONRPC, resp.JSONRPC)
 		assert.Nil(t, resp.Result)
 		assert.Nil(t, resp.Error)
+	}
+}
+
+func TestClient_SendBatchRequest_nullResponse(t *testing.T) {
+	t.Parallel()
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, err := w.Write([]byte(`null`))
+		require.NoError(t, err)
+	})
+
+	server := createTestServer(t, handler)
+
+	c, err := NewClient(server.URL)
+	require.NoError(t, err)
+
+	ctx, cancelFn := context.WithTimeout(context.Background(), time.Second*5)
+	defer cancelFn()
+
+	// An empty batch matches the zero responses `null` decodes to
+	resps, err := c.SendBatch(ctx, types.RPCRequests{})
+	assert.Nil(t, resps)
+	assert.ErrorIs(t, err, ErrNullResponse)
+}
+
+// A client with a response size limit takes a body of exactly that size and
+// refuses a longer one without waiting for it to end. A limit of 0 or less
+// reads any size.
+func TestClient_responseSizeLimit(t *testing.T) {
+	t.Parallel()
+
+	request := types.RPCRequest{
+		JSONRPC: "2.0",
+		ID:      types.JSONRPCStringID("id"),
+	}
+	response := types.RPCResponse{JSONRPC: "2.0", ID: request.ID}
+
+	for _, tc := range []struct {
+		name     string
+		response any
+		send     func(context.Context, *Client) error
+	}{
+		{
+			name:     "request",
+			response: response,
+			send: func(ctx context.Context, c *Client) error {
+				_, err := c.SendRequest(ctx, request)
+				return err
+			},
+		},
+		{
+			name:     "batch",
+			response: types.RPCResponses{response, response},
+			send: func(ctx context.Context, c *Client) error {
+				_, err := c.SendBatch(ctx, types.RPCRequests{request, request})
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			body, err := json.Marshal(tc.response)
+			require.NoError(t, err)
+
+			complete := createTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write(body)
+			}))
+			// The same body, never ended: only a client that stops reading returns.
+			unended := createTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write(body)
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			}))
+
+			ctx, cancelFn := context.WithTimeout(context.Background(), time.Second*5)
+			defer cancelFn()
+
+			for _, limit := range []int64{int64(len(body)), 0, -1, math.MaxInt64} {
+				c, err := NewClient(complete.URL, WithMaxResponseBytes(limit))
+				require.NoError(t, err)
+				require.NoError(t, tc.send(ctx, c), "limit %d", limit)
+			}
+
+			c, err := NewClient(unended.URL, WithMaxResponseBytes(int64(len(body)-1)))
+			require.NoError(t, err)
+			require.ErrorIs(t, tc.send(ctx, c), ErrResponseTooLarge)
+		})
 	}
 }
 
