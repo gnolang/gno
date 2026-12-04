@@ -1,0 +1,186 @@
+loadpkg gno.land/p/nt/avl/v0
+loadpkg gno.land/p/zzr/lib2 $WORK/lib2
+loadpkg gno.land/p/zzr/lnd $WORK/lnd
+loadpkg gno.land/p/zzr/old9 $WORK/old9
+loadpkg gno.land/r/zzr/rvs2 $WORK/rvs2
+loadpkg gno.land/r/zzr/rvs $WORK/rvs
+loadpkg gno.land/r/zzr/rv9 $WORK/rv9
+loadpkg gno.land/r/zzr/eve $WORK/eve
+
+gnoland start
+
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func Plain -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func Lit -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func Scoped -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func Old9Setter -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot modify object owned by another realm from library code'
+! gnokey maketx run test1 $WORK/run/launder.gno -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test
+stderr 'cannot assert mut'
+! gnokey maketx run test1 $WORK/run/old9.gno -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test
+stderr 'cannot modify object owned by another realm from library code'
+gnokey query vm/qeval --data "gno.land/r/zzr/rvs2.V()"
+stdout '\(1 int\)'
+gnokey query vm/qeval --data "gno.land/r/zzr/rvs.V()"
+stdout '\(1 int\)'
+gnokey query vm/qeval --data "gno.land/r/zzr/rv9.V()"
+stdout '\(1 int\)'
+
+gnoland restart
+
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func Plain -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func Lit -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func Scoped -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func Old9Setter -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot modify object owned by another realm from library code'
+! gnokey maketx run test1 $WORK/run/launder.gno -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test
+stderr 'cannot assert mut'
+! gnokey maketx run test1 $WORK/run/old9.gno -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test
+stderr 'cannot modify object owned by another realm from library code'
+gnokey query vm/qeval --data "gno.land/r/zzr/rvs2.V()"
+stdout '\(1 int\)'
+gnokey query vm/qeval --data "gno.land/r/zzr/rvs.V()"
+stdout '\(1 int\)'
+gnokey query vm/qeval --data "gno.land/r/zzr/rv9.V()"
+stdout '\(1 int\)'
+
+-- lib2/gnomod.toml --
+module = "gno.land/p/zzr/lib2"
+gno = "0.10"
+-- lib2/lib2.gno --
+package lib2
+
+type Box struct{ V int }
+-- lnd/gnomod.toml --
+module = "gno.land/p/zzr/lnd"
+gno = "0.10"
+-- lnd/lnd.gno --
+package lnd
+
+import (
+	"gno.land/p/nt/avl/v0"
+	"gno.land/p/zzr/lib2"
+)
+
+func Launder(b *lib2.Box) {
+	t := avl.NewTree()
+	t.Set("k", b)
+	v, _ := t.GetMut("k")
+	p := v.(mut *lib2.Box)
+	p.V = 778
+}
+-- old9/gnomod.toml --
+module = "gno.land/p/zzr/old9"
+gno = "0.9"
+-- old9/old9.gno --
+package old9
+
+import "gno.land/p/zzr/lib2"
+
+func Set(b *lib2.Box, v int) { b.V = v }
+-- rvs2/gnomod.toml --
+module = "gno.land/r/zzr/rvs2"
+gno = "0.10"
+-- rvs2/rvs2.gno --
+package rvs2
+
+import (
+	"gno.land/p/zzr/lib2"
+	"gno.land/p/zzr/lnd"
+)
+
+var box = &lib2.Box{V: 1}
+
+func touch() { lnd.Launder(box) }
+
+var hook func()
+
+var hook2 = func() { lnd.Launder(box) }
+
+func init() { hook = touch }
+
+func Hook() func()             { return hook }
+func Hook2() func()            { return hook2 }
+func Each(cur realm, f func()) { f() }
+func V() int                   { return box.V }
+-- rvs/gnomod.toml --
+module = "gno.land/r/zzr/rvs"
+gno = "0.10"
+-- rvs/rvs.gno --
+package rvs
+
+import (
+	"gno.land/p/zzr/lib2"
+	"gno.land/p/zzr/lnd"
+)
+
+var box = &lib2.Box{V: 1}
+
+func touch(f scoped func()) { lnd.Launder(box) }
+
+var hook func(scoped func())
+
+func init() { hook = touch }
+
+func Hook() func(scoped func())             { return hook }
+func Each(cur realm, f func(scoped func())) { f(func() {}) }
+func V() int                                { return box.V }
+-- rv9/gnomod.toml --
+module = "gno.land/r/zzr/rv9"
+gno = "0.10"
+-- rv9/rv9.gno --
+package rv9
+
+import (
+	"gno.land/p/zzr/lib2"
+	"gno.land/p/zzr/old9"
+)
+
+var box = &lib2.Box{V: 1}
+
+func touch(f scoped func()) { old9.Set(box, 779) }
+
+var hook func(scoped func())
+
+func init() { hook = touch }
+
+func Hook() func(scoped func())             { return hook }
+func Each(cur realm, f func(scoped func())) { f(func() {}) }
+func V() int                                { return box.V }
+-- eve/gnomod.toml --
+module = "gno.land/r/zzr/eve"
+gno = "0.10"
+-- eve/eve.gno --
+package eve
+
+import (
+	"gno.land/r/zzr/rv9"
+	"gno.land/r/zzr/rvs"
+	"gno.land/r/zzr/rvs2"
+)
+
+func Plain(cur realm)      { rvs2.Each(cross(cur), rvs2.Hook()) }
+func Lit(cur realm)        { rvs2.Each(cross(cur), rvs2.Hook2()) }
+func Scoped(cur realm)     { rvs.Each(cross(cur), rvs.Hook()) }
+func Old9Setter(cur realm) { rv9.Each(cross(cur), rv9.Hook()) }
+-- run/launder.gno --
+package main
+
+import "gno.land/r/zzr/rvs"
+
+func main(cur realm) {
+	rvs.Each(cross(cur), rvs.Hook())
+}
+-- run/old9.gno --
+package main
+
+import "gno.land/r/zzr/rv9"
+
+func main(cur realm) {
+	rv9.Each(cross(cur), rv9.Hook())
+}
