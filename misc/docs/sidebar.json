@@ -49,6 +49,7 @@
           "resources/gno-testing",
           "resources/realms",
           "resources/gno-interrealm",
+          "resources/gno-diagnostics",
           "resources/gno-interrealm-v2",
           "resources/gno-security",
           "resources/gno-security-guide",

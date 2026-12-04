@@ -54,6 +54,7 @@ Learn about core concepts found in Gno.land & Gno.
 - [Testing Gno](resources/gno-testing.md) - Learn how to run and test Gno code locally using the built-in testing framework.
 - [Working with Realms](resources/realms.md) - Working with realms and environment variables.
 - [Interrealm Specification](resources/gno-interrealm.md) - How inter-realm communication works, and how the design got here.
+- [Diagnostics: codes and `gno explain`](resources/gno-diagnostics.md) - Stable error codes, `gno lint -format=human|json`, and how to add a code.
 - [Interrealm Specification v2](resources/gno-interrealm-v2.md) - The standalone specification as implemented at current HEAD. Supersedes the above where they disagree.
 - [Security: threat-class taxonomy](resources/gno-security.md) - The numbered threat classes referenced from `// SECURITY (Class-N …)` comments across the codebase.
 - [Security guide for realm authors](resources/gno-security-guide.md) - Long-form companion to the taxonomy: cross-realm attack vectors and the defensive patterns for each.

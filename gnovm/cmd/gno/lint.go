@@ -32,6 +32,7 @@ type lintCmd struct {
 	verbose    bool
 	rootDir    string
 	autoGnomod bool
+	format     string
 	// min_confidence: minimum confidence of a problem to print it
 	// (default 0.8) auto-fix: apply suggested fixes automatically.
 }
@@ -58,6 +59,7 @@ func (c *lintCmd) RegisterFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&c.verbose, "v", false, "verbose output when lintning")
 	fs.StringVar(&c.rootDir, "root-dir", rootdir, "clone location of github.com/gnolang/gno (gno tries to guess it)")
 	fs.BoolVar(&c.autoGnomod, "auto-gnomod", true, "auto-generate gnomod.toml file if not already present")
+	fs.StringVar(&c.format, "format", formatText, "issue output: text (one line each), human (source and help), or json (one object per line)")
 }
 
 func execLint(cmd *lintCmd, args []string, io commands.IO) error {
@@ -65,6 +67,14 @@ func execLint(cmd *lintCmd, args []string, io commands.IO) error {
 	if len(args) == 0 {
 		return flag.ErrHelp
 	}
+
+	if cmd.format == "" {
+		cmd.format = formatText
+	}
+	if !validFormat(cmd.format) {
+		return fmt.Errorf("invalid -format %q: want text, human or json", cmd.format)
+	}
+	io = issueIO{IO: io, sink: &issueSink{WriteCloser: io.Err(), format: cmd.format}}
 
 	// Guess opts.RootDir.
 	if cmd.rootDir == "" {
@@ -164,7 +174,7 @@ func execLint(cmd *lintCmd, args []string, io commands.IO) error {
 				Location:   fpath,
 				Msg:        err.Error(),
 			}
-			io.ErrPrintln(issue)
+			emitIssue(io.Err(), issue)
 			hasError = true
 			return commands.ExitCodeError(1)
 		}
@@ -199,7 +209,7 @@ func execLint(cmd *lintCmd, args []string, io commands.IO) error {
 				Location:   dir,
 				Msg:        err.Error(),
 			}
-			io.ErrPrintln(issue)
+			emitIssue(io.Err(), issue)
 			hasError = true
 			// Skip the remaining lint steps: type-checking would only
 			// cascade-fail on the same mismatched package name.
@@ -500,7 +510,7 @@ func lintRenderSignature(io commands.IO, pkg *types.Package, fset *token.FileSet
 		}
 
 		err := fmt.Errorf("invalid signature for the realm's Render function; must be `func Render(string) string` or `func Render(cur realm, string) string`")
-		fmt.Fprintln(io.Err(), gnoIssue{
+		emitIssue(io.Err(), gnoIssue{
 			Code:       gnoLintError,
 			Msg:        err.Error(),
 			Confidence: 1,
@@ -511,3 +521,12 @@ func lintRenderSignature(io commands.IO, pkg *types.Package, fset *token.FileSet
 
 	return nil
 }
+
+// issueIO routes Err() through an issueSink so every issue printed during
+// lint uses the chosen -format.
+type issueIO struct {
+	commands.IO
+	sink *issueSink
+}
+
+func (o issueIO) Err() goio.WriteCloser { return o.sink }

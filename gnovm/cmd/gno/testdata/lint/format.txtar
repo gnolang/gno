@@ -1,0 +1,72 @@
+# gno lint -format: text keeps the historic bytes; human and json add the
+# stable code, help, fix and doc link.
+
+! gno lint ./alpha
+cmp stderr text.golden
+
+! gno lint -format=human ./alpha
+cmp stderr human.golden
+
+! gno lint -format=json ./alpha
+cmp stderr json.golden
+
+! gno lint -format=yaml ./alpha
+stderr 'invalid -format "yaml"'
+
+-- gnowork.toml --
+-- alpha/gnomod.toml --
+module = "gno.land/r/test/alpha"
+gno = "0.9"
+
+-- alpha/alpha.gno --
+package alpha
+
+import (
+	"strings"
+
+	"gno.land/r/test/beta"
+)
+
+func Do(cur realm) {
+	beta.Set(1)
+}
+
+-- beta/gnomod.toml --
+module = "gno.land/r/test/beta"
+gno = "0.9"
+
+-- beta/beta.gno --
+package beta
+
+var x int
+
+func Set(cur realm, v int) { x = v }
+
+-- text.golden --
+alpha/alpha.gno:10:12: not enough arguments in call to beta.Set
+	have (number)
+	want (beta.realm, int) (code=gnoTypeCheckError)
+alpha/alpha.gno:4:2: "strings" imported and not used (code=gnoTypeCheckError)
+-- human.golden --
+error[GNO2007]: not enough arguments in call to beta.Set
+	have (number)
+	want (beta.realm, int)
+  --> alpha/alpha.gno:10:12
+   |
+10 | 	beta.Set(1)
+   | 	          ^
+  = help: pass `cur` (stay) or `cross(cur)` (enter the callee's realm) as the first argument
+  = fix (maybe-incorrect): enter the callee's realm with `cross(cur)`
+  = note: run `gno explain GNO2007` for details
+  = see: https://github.com/gnolang/gno/blob/master/docs/resources/gno-interrealm.md#realm-context-rules
+error[GNO1001]: "strings" imported and not used
+  --> alpha/alpha.gno:4:2
+  |
+4 | 	"strings"
+  | 	^
+  = help: remove the import
+  = fix (machine-applicable): remove the import
+  = note: run `gno explain GNO1001` for details
+-- json.golden --
+{"kind":"gnoTypeCheckError","code":"GNO2007","severity":"error","message":"not enough arguments in call to beta.Set\n\thave (number)\n\twant (beta.realm, int)","location":"alpha/alpha.gno:10:12","span":{"file":"alpha/alpha.gno","line":10,"col":12},"title":"crossing call without a realm argument","help":["pass `cur` (stay) or `cross(cur)` (enter the callee's realm) as the first argument"],"fixes":[{"title":"enter the callee's realm with `cross(cur)`","applicability":"maybe-incorrect","edits":[{"span":{"file":"alpha/alpha.gno","line":10,"col":11,"end_line":10,"end_col":11},"new_text":"cross(cur), "}]}],"doc_url":"https://github.com/gnolang/gno/blob/master/docs/resources/gno-interrealm.md#realm-context-rules"}
+{"kind":"gnoTypeCheckError","code":"GNO1001","severity":"error","message":"\"strings\" imported and not used","location":"alpha/alpha.gno:4:2","span":{"file":"alpha/alpha.gno","line":4,"col":2},"title":"import is not used","help":["remove the import"],"fixes":[{"title":"remove the import","applicability":"machine-applicable","edits":[{"span":{"file":"alpha/alpha.gno","line":4,"col":1,"end_line":5,"end_col":1},"new_text":""}]}]}
