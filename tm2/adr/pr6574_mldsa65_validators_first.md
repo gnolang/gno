@@ -57,8 +57,19 @@ through `valset:proposed` parsing.
 
 - **Remote signer (tmkms, gnokms).** `privval` and the upstream signer
   config pin ed25519 (`AllowedKMSPubKeys`, the signer's own connection key).
-  A KMS must sign 3309-byte votes, and a hardware KMS may not support
-  ML-DSA-65 at all. Measured next: sign latency through the remote signer.
+  Measured with tmkms 0.15.0 over a Unix socket (https://github.com/gnolang/gno/pull/6574#issuecomment-7390154015): with ed25519 the
+  remote path is not slower (0.42 ms node-side vote sign against 0.99 ms
+  locally, same block time). For ML-DSA-65 it breaks on key type, not size:
+  tmkms softsign has no ML-DSA key, the privval `PublicKey` oneof has only
+  ed25519 and secp256k1 (`PubKeyFromProto` stops the node at start), and
+  tmkms checks that a signature is 64 bytes. A signed-vote response grows
+  from about 195 B to 3.4 KB, under the 10 KB limit in
+  `privval/upstream/protoio.go`. gnokms (amino, 1 MiB limit) is the shorter
+  path. A remote signer adds one round trip per sign, which does not grow
+  with the validator set. A hardware KMS may not support ML-DSA-65 at all.
+- **Key generation.** `gnoland secrets init` cannot create an ML-DSA-65
+  validator key yet (https://github.com/gnolang/gno/pull/6574#issuecomment-7390154015).
+  Follow-up: teach it the key type.
 - **p2p SecretConnection.** The handshake is X25519 plus an ed25519 node key.
   A validator with an ML-DSA-65 consensus key still has a classical node
   identity and a classically protected transport. Replacing the handshake
@@ -125,13 +136,20 @@ PR hedges consensus and pays for it in every block.
   before any real use.
 - Gossip: every vote is about 3.4 KB instead of about 0.2 KB, for every
   round, to every peer. Measured on running networks of 4, 10 and 30
-  validators (https://github.com/gnolang/gno/pull/6574#issuecomment-7383139863):
-  vote bytes sent per node grow about 15x, CPU per node about 3.8x and block
-  time 8% at 30, and the consensus WAL write rate follows the gossip. This,
-  more than the commit size, is the cost validators-first has to answer, by
-  signature aggregation or a bounded peer count, before real use.
+  validators (https://github.com/gnolang/gno/pull/6574#issuecomment-7383139863): vote bytes sent per node grow about 15x, CPU per node
+  about 3.8x and block time 8% at 30, and the consensus WAL write rate
+  follows the gossip. This, more than the commit size, is the cost
+  validators-first has to answer before real use. Vote traffic follows peers
+  per node, not the validator count (https://github.com/gnolang/gno/pull/6574#issuecomment-7390154015): a node receives each vote from
+  about 0.9 of its peers. At 30 validators, ~10 peers instead of a full mesh
+  cut ML-DSA-65 vote traffic about 3x (5.09 to 1.77 MB per node per height)
+  for +4% block time against ed25519, with no missed precommit; a ring costs
+  +55%. Loopback only, so real link latency adds to each hop. A bounded peer
+  count is therefore a workable gossip story. Aggregation was not tested.
 - **Re-keying needs a sign-state reset.** A live move from ed25519 to
   ML-DSA-65 and back works through `valopers.UpdateSigningKey` with no missed
   block, but a node whose key changed refuses to start until its sign state is
-  reset (`state signature verification failed using signer public key`). The
-  operator runbook must reset the privval sign state together with the key.
+  reset (`state signature verification failed using signer public key`),
+  seen on the devnet (https://github.com/gnolang/gno/pull/6574#issuecomment-7383139863); the rotation used 400 to 490 M gas. The node
+  must reset its privval sign state when the key changes, and the operator
+  runbook must do it together with the key.

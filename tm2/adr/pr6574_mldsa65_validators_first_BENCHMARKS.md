@@ -65,12 +65,54 @@ the difference between rows is the tx size charge (10 gas per byte). Tx bytes
 agree with #6537's gas ADR (210 and 5 380). Ante time is mostly the store,
 not the signature.
 
+## Running networks (measured by louis14448, not by the files above)
+
+Local counter patch on tree `0f5d8fde3`, reported in two PR comments:
+https://github.com/gnolang/gno/pull/6574#issuecomment-7383139863 (Docker devnet, 4, 10 and 30 validators, all ed25519 against all
+ML-DSA-65) and https://github.com/gnolang/gno/pull/6574#issuecomment-7390154015 (tmkms and peer count). Not reproducible from this
+branch alone; louis14448 offered the commands.
+
+| 30 validators, loopback | peers / node | vote bytes / node / height | duplicates per vote | block time |
+|---|---:|---:|---:|---:|
+| ed25519, full mesh | 29 | 385 KB | 26.8 | 5.42 s |
+| ML-DSA-65, full mesh | 29 | 5.09 MB | 24.6 | 6.02 s |
+| ML-DSA-65 | 9.3 | 1.77 MB | 8.0 | 5.62 s |
+| ML-DSA-65 | 5.6 | 1.06 MB | 4.8 | 5.83 s |
+| ML-DSA-65 | 3.9 | 0.68 MB | 3.3 | 6.01 s |
+| ML-DSA-65 | 2 (ring) | 0.31 MB | 1.5 | 8.42 s |
+
+- Vote gossip is about 15x the commit cost. Vote messages sent per node per
+  height are about 0.9 * 2N * d (d = peers); a vote message is 225 B
+  (ed25519) or 3 471 B (ML-DSA-65). At 100 validators with 10 peers: ~6 MB
+  per node per height, extrapolated.
+- At 30 validators, all ML-DSA-65, full mesh: block time +8%, CPU per node
+  about 3.8x. Duplicates skip verify but are still decoded and written to
+  the WAL. At 4 and 10 validators block time does not change.
+- ~10 peers cut vote traffic about 3x for +4% block time against ed25519.
+  Fewer peers cost latency, not votes (no missed precommit, no round above 0).
+- Remote signer, tmkms 0.15.0 softsign, ed25519 only: vote sign 0.42 ms
+  node-side against 0.99 ms local, same block time, 0 missed precommits.
+  tmkms and the privval `PublicKey` oneof have no ML-DSA-65; gnokms is the
+  shorter path. Adds ~0.4 ms of signing and one round trip per sign.
+- A live re-key from ed25519 to ML-DSA-65 and back worked with no missed
+  block; the node must reset its sign state when the key changes.
+- Not covered: real WAN latency and bandwidth, sentries, blocks with
+  transactions, light client verify time, more than 30 ML-DSA-65 validators,
+  aggregation.
+
+`types.MaxVoteBytes` (242) is the ed25519 bound and nothing enforces it;
+`types.MaxVoteBytesMLDSA65` (3 488) is the ML-DSA-65 bound, and
+`TestMaxVoteBytes` pins both. The largest vote received on the 30-node run
+was 3 472 B, under `MaxSignatureSize` and the 4 333 B vote channel capacity.
+
 ## Next benchmarks, not run
 
-- [ ] Vote gossip bandwidth per validator per height, ed25519 vs ML-DSA-65,
-      on a local multi-node net.
+- [x] Vote gossip bandwidth per validator per height, ed25519 vs ML-DSA-65,
+      on a local multi-node net (see Running networks).
 - [ ] Block time with 150 validators, all ML-DSA-65, with realistic latency.
-- [ ] Remote signer (tmkms or gnokms) sign latency for a 3309-byte vote.
+- [ ] Remote signer sign latency for a 3309-byte vote: tmkms cannot (no
+      ML-DSA-65), so gnokms. Only the ed25519 tmkms baseline is measured.
+- [ ] Vote gossip with bounded peers and real link latency; aggregation.
 - [ ] Light client header verification over a trust period with valset
       changes.
 - [ ] Fast sync throughput: blocks carry 518 KB of commit each at 150
