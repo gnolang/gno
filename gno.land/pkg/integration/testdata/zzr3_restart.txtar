@@ -1,0 +1,148 @@
+# r3: marks act the same after restart, with positive controls and A1/A3/A4.
+
+loadpkg gno.land/p/nt/avl/v0
+loadpkg gno.land/p/zzr/lib2 $WORK/lib2
+loadpkg gno.land/p/zzr/lnd $WORK/lnd
+loadpkg gno.land/r/zzr/vic $WORK/vic
+loadpkg gno.land/r/zzr/rvs $WORK/rvs
+loadpkg gno.land/r/zzr/eve $WORK/eve
+
+gnoland start
+
+gnokey maketx call -pkgpath gno.land/r/zzr/vic -func Inc -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout 'OK!'
+gnokey query vm/qeval --data "gno.land/r/zzr/vic.V()"
+stdout '\(2 int\)'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func A1 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func A3 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func A4 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+gnokey query vm/qeval --data "gno.land/r/zzr/vic.V()"
+stdout '\(2 int\)'
+gnokey maketx call -pkgpath gno.land/r/zzr/rvs -func Touch -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout 'OK!'
+gnokey query vm/qeval --data "gno.land/r/zzr/rvs.V()"
+stdout '\(778 int\)'
+gnokey maketx call -pkgpath gno.land/r/zzr/rvs -func Reset -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout 'OK!'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func Scoped -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+gnokey query vm/qeval --data "gno.land/r/zzr/rvs.V()"
+stdout '\(1 int\)'
+
+gnoland restart
+
+gnokey maketx call -pkgpath gno.land/r/zzr/vic -func Inc -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout 'OK!'
+gnokey query vm/qeval --data "gno.land/r/zzr/vic.V()"
+stdout '\(3 int\)'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func A1 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func A3 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func A4 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+gnokey query vm/qeval --data "gno.land/r/zzr/vic.V()"
+stdout '\(3 int\)'
+gnokey maketx call -pkgpath gno.land/r/zzr/rvs -func Touch -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout 'OK!'
+gnokey query vm/qeval --data "gno.land/r/zzr/rvs.V()"
+stdout '\(778 int\)'
+gnokey maketx call -pkgpath gno.land/r/zzr/rvs -func Reset -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout 'OK!'
+! gnokey maketx call -pkgpath gno.land/r/zzr/eve -func Scoped -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot assert mut'
+gnokey query vm/qeval --data "gno.land/r/zzr/rvs.V()"
+stdout '\(1 int\)'
+
+-- lib2/gnomod.toml --
+module = "gno.land/p/zzr/lib2"
+gno = "0.10"
+-- lib2/lib2.gno --
+package lib2
+
+type Box struct{ V int }
+
+-- lnd/gnomod.toml --
+module = "gno.land/p/zzr/lnd"
+gno = "0.10"
+-- lnd/lnd.gno --
+package lnd
+
+import (
+	"gno.land/p/nt/avl/v0"
+	"gno.land/p/zzr/lib2"
+)
+
+func Launder(b *lib2.Box) {
+	t := avl.NewTree()
+	t.Set("k", b)
+	v, _ := t.GetMut("k")
+	p := v.(mut *lib2.Box)
+	p.V = 778
+}
+
+func MkHack() func(*lib2.Box) { return func(b *lib2.Box) { Launder(b) } }
+
+type L struct{}
+
+func (L) Launder(b *lib2.Box) { Launder(b) }
+
+-- vic/gnomod.toml --
+module = "gno.land/r/zzr/vic"
+gno = "0.10"
+-- vic/vic.gno --
+package vic
+
+import "gno.land/p/zzr/lib2"
+
+var box = &lib2.Box{V: 1}
+
+func Each(cur realm, f func(*lib2.Box)) { f(box) }
+func EachAny(cur realm, f func(any))    { f(box) }
+func V() int                            { return box.V }
+func Inc(cur realm)                     { box.V++ }
+
+-- rvs/gnomod.toml --
+module = "gno.land/r/zzr/rvs"
+gno = "0.10"
+-- rvs/rvs.gno --
+package rvs
+
+import (
+	"gno.land/p/zzr/lib2"
+	"gno.land/p/zzr/lnd"
+)
+
+var box = &lib2.Box{V: 1}
+
+func touch(f scoped func()) { lnd.Launder(box) }
+
+var hook func(scoped func())
+
+func init() { hook = touch }
+
+func Hook() func(scoped func())             { return hook }
+func Each(cur realm, f func(scoped func())) { f(func() {}) }
+func Touch(cur realm)                       { touch(func() {}) }
+func V() int                                { return box.V }
+func Reset(cur realm)                       { box.V = 1 }
+
+-- eve/gnomod.toml --
+module = "gno.land/r/zzr/eve"
+gno = "0.10"
+-- eve/eve.gno --
+package eve
+
+import (
+	"gno.land/p/zzr/lnd"
+	"gno.land/r/zzr/rvs"
+	"gno.land/r/zzr/vic"
+)
+
+func A1(cur realm)     { vic.Each(cross(cur), lnd.Launder) }
+func A3(cur realm)     { vic.Each(cross(cur), lnd.MkHack()) }
+func A4(cur realm)     { vic.Each(cross(cur), lnd.L{}.Launder) }
+func Scoped(cur realm) { rvs.Each(cross(cur), rvs.Hook()) }
