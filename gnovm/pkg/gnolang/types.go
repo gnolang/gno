@@ -1545,8 +1545,9 @@ type DeclaredType struct {
 	// orig points to the canonical *DeclaredType when this instance is a
 	// `mut` or `ROProject` clone, so method tables always resolve against
 	// the canonical declaration.
-	isMut bool
-	orig  *DeclaredType
+	isMut           bool
+	v3MarksRestored bool
+	orig            *DeclaredType
 }
 
 func (dt *DeclaredType) IsMut() bool { return dt.isMut }
