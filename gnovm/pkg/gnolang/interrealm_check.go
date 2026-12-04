@@ -1444,19 +1444,16 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 	return ft
 }
 
-func (c *v3Checker) markDirectCall(cx *CallExpr, recvT Type) {
+func (c *v3Checker) markDirectCall(cx *CallExpr) {
 	switch fx := cx.Func.(type) {
 	case *NameExpr:
-		if fx.Name != "" && fx.Name != blankIdentifier {
-			if _, isLocal, _ := c.lookupVar(fx.Name); !isLocal {
-				vp := c.pn.GetPathForName(c.store, fx.Name)
-				if vp.Type == VPBlock && isDeclaredFuncAt(c.pn, vp.Index) {
-					cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
-				}
+		if fx.Name != "" && fx.Name != blankIdentifier && fx.Path.Type == VPBlock && fx.Path.Depth > 0 {
+			if _, isLocal, _ := c.lookupVar(fx.Name); !isLocal && isDeclaredFuncAt(c.pn, fx.Path.Index) {
+				cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
 			}
 		}
 	case *SelectorExpr:
-		if fx.Path.IsMethod() && (fx.Path.Type != VPInterface && fx.Path.Type != VPDerefInterface || IsMutType(recvT)) {
+		if fx.Path.IsMethod() {
 			cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
 		}
 	}
@@ -1580,7 +1577,7 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 	if sx, ok := cx.Func.(*SelectorExpr); ok {
 		ft, recvT := c.checkSelector(sx, true)
 		calleeRawFT = ft
-		c.markDirectCall(cx, recvT)
+		c.markDirectCall(cx)
 		calleeFT, _ = baseOf(ft).(*FuncType)
 		// If this is a non-crossing method call requiring a mut receiver, verify receiver mutability.
 		if calleeFT != nil && !cx.WithCross && c.methodRequiresMutReceiver(recvT, sx) {
@@ -1592,7 +1589,7 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 			}
 		}
 	} else {
-		c.markDirectCall(cx, nil)
+		c.markDirectCall(cx)
 		ft := c.checkExpr(cx.Func, nil)
 		calleeRawFT = ft
 		calleeFT, _ = baseOf(ft).(*FuncType)

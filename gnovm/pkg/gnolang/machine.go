@@ -2730,21 +2730,21 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		numValues = len(m.Values) - cx.NumArgs - 1
 	}
 	fr := Frame{
-		Source:        cx,
-		NumOps:        len(m.Ops),
-		NumValues:     numValues,
-		NumExprs:      len(m.Exprs),
-		NumStmts:      len(m.Stmts),
-		NumBlocks:     len(m.Blocks),
-		Func:          fv,
-		Receiver:      recv,
-		NumArgs:       cx.NumArgs,
-		IsVarg:        cx.Varg,
-		LastPackage:   m.Package,
-		LastRealm:     m.Realm,
-		LastViewOnly:  m.viewOnly,
-		LastViewRealm: m.viewRealm,
-		LastViewS3:    m.viewS3,
+		Source:         cx,
+		NumOps:         len(m.Ops),
+		NumValues:      numValues,
+		NumExprs:       len(m.Exprs),
+		NumStmts:       len(m.Stmts),
+		NumBlocks:      len(m.Blocks),
+		Func:           fv,
+		Receiver:       recv,
+		NumArgs:        cx.NumArgs,
+		IsVarg:         cx.Varg,
+		LastPackage:    m.Package,
+		LastRealm:      m.Realm,
+		LastViewOnly:   m.viewOnly,
+		LastViewRealm:  m.viewRealm,
+		LastViewS3:     m.viewS3,
 		LastScratch:    m.Alloc.scratch,
 		LastViewHold:   m.Alloc.viewHoldID,
 		LastCrossing:   m.curCrossing,
@@ -2786,8 +2786,8 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 	m.Package = pv
 
 	f := callFacts{cx: cx, fv: fv, pv: pv, withCross: withCross,
-		realmPkg:  IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath),
-		last:      fr.LastPackage, recvSet: recv.IsDefined(), bindPID: bindPID,
+		realmPkg: IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath),
+		last:     fr.LastPackage, recvSet: recv.IsDefined(), bindPID: bindPID,
 		v3Checked: isV3Call(m.Store, fr.LastPackage, fv)}
 	if !withCross && !fv.IsCrossing() && f.realmPkg {
 		assertBorrowedRealm(pv.PkgPath, pv.GetRealm())
@@ -2861,6 +2861,8 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 					scopedBMV = bmv.v3ScopedBMV && cs.kind == startKeep
 				}
 			}
+			// Cross-package calls already take decideCallStart's startReadOnly/borrow rules;
+			// fr.LastPackage == pv keeps direct-call inheritance scoped to the callee's package.
 			directOwn := fr.LastPackage == pv && cx != nil && cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true
 			ro := src.GetAttribute(ATTR_V3_READONLY) == true ||
 				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV)
