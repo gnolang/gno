@@ -335,7 +335,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # Every release starts as a pre-release, the final one included: it
-          # is published days before the chain switches to it, and until then
+          # is published before the chain switches to it, and until then
           # the release the chain runs keeps "Latest" and misc/install.sh's
           # default. misc/release/promote-release.sh makes a final a full
           # release and Latest (RELEASING.md, "Publishing early, promoting once

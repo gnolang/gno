@@ -39,7 +39,7 @@ func codeLines(t *testing.T, rel string) []string {
 	return lines
 }
 
-// A final release is published days before the chain it is for switches to
+// A final release is published before the chain it is for switches to
 // it, so neither release workflow may make it the release operators land on:
 // GitHub's "Latest", misc/install.sh's default and the CLI images' latest stay
 // on the release the chain runs until promote-release.sh moves them, once the

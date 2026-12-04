@@ -115,7 +115,7 @@ runs, and the two are not the same thing:
 misc/release/cut-release.sh v1.6.0 --commit <code-commit>
 
 # the cut itself. A final is cut once its last candidate has passed on the
-# testnet, before mainnet's halt height is chosen: the tag records none
+# testnet; the tag records no halt height
 misc/release/cut-release.sh v1.6.0 --commit <code-commit> --push
 ```
 
@@ -138,7 +138,7 @@ corresponds to something that has gone wrong before. All but one are refusals:
    reported `develop`, satisfied no `halt_min_version`, and were not
    reproducible from the tag, until the `v1.2.0` release replaced them; this
    check is what catches that class of mistake before validators download it.
-6. **The upgrade ledger passes `upgrades check`, and an entry it has for the version names the commit being tagged** (`misc/deployments/<chain>.gno.land/upgrades.json`). The check is the one CI runs: the ledger validates and its `UPGRADES.md` is current. The entry is written once the chain runs the release (see [Release pages and the upgrade ledger](#release-pages-and-the-upgrade-ledger)), so a version without one only warns. The script reads the ledger from the checkout it runs in, not from the commit it tags. A release candidate only warns, since the final release cut after it, on its commit, is checked the same way; a final release with a ledger that fails the check, or whose entry names another commit, is refused. A chain with no `upgrades.json` skips this check.
+6. **The upgrade ledger passes `upgrades check`, and an entry it has for the version names the commit being tagged** (`misc/deployments/<chain>.gno.land/upgrades.json`). The check is the one CI runs: the ledger validates and its `UPGRADES.md` is current. The entry is written after the cut (see [Release pages and the upgrade ledger](#release-pages-and-the-upgrade-ledger)), so a version without one only warns. The script reads the ledger from the checkout it runs in, not from the commit it tags. A release candidate only warns, since the final release cut after it, on its commit, is checked the same way; a final release with a ledger that fails the check, or whose entry names another commit, is refused. A chain with no `upgrades.json` skips this check.
 
 Pushing a `v*` tag triggers
 [`release / chain-tag`](.github/workflows/release-chain-tag.yml), which builds
@@ -200,11 +200,11 @@ The release binaries are not reproducible from the tag (they are built without `
 
 ### Rehearse on the testnet first
 
-The testnet runs the same binary as mainnet; only the genesis balances and the on-chain transactions differ. Every mainnet release is therefore first cut as a release candidate on the same commit (`cut-release.sh v1.6.0-rc.1 --commit <code-commit> --push`), deployed to the testnet the way mainnet will take it, and checked there. A patch is switched to node by node; a coordinated upgrade goes through `set-halt` naming the rc, and the rehearsal checks that the halt fires, an early start is refused and blocks are produced after the restart. Either way, the nodes report the rc, and a fresh node syncs from genesis on the versions the testnet's ledger names and then on the rc, each binary with `GNOROOT` at its own tag. A fix means a new commit, through its own pull request, and `rc.2`. Only then is the final tag cut, on the same commit as the last rc.
+The testnet runs the same binary as mainnet; only the genesis balances and the on-chain transactions differ. Every mainnet release is therefore first cut as a release candidate on the same commit (`cut-release.sh v1.6.0-rc.1 --commit <code-commit> --push`), deployed to the testnet the way mainnet will take it, and checked there. A patch is switched to node by node; a coordinated upgrade goes through `set-halt` naming the rc, and the rehearsal checks that the halt fires, an early start is refused and blocks are produced after the restart. Either way, the nodes report the rc, and a fresh node syncs from genesis on the versions the testnet's ledger names and then on the rc, each binary with `GNOROOT` at its own tag. A fix means a new commit, through its own pull request, and `rc.2`. Only then is the final tag cut, on the same commit as the last rc. Upgrades never overlap: until mainnet runs a release, or skips it, no other release is started; a fix found on the way ships as that upgrade's next candidate.
 
 ### Publishing early, promoting once the switch is set
 
-A final release is cut and published as soon as its last candidate has passed on the testnet, days before mainnet switches to it, so operators can fetch and check its binaries and images ahead of the switch. Nothing a release publishes names a halt height: not the tag, the binaries or the images. The height goes only where it can be edited (the release notes, the release's tracking issue, the announcement to operators): marked as an estimate until the halt proposal has executed, then replaced by the height the chain holds.
+A final release is cut and published as soon as its last candidate has passed on the testnet, so operators can fetch and check its binaries and images ahead of the switch. Nothing a release publishes names a halt height: not the tag, the binaries or the images. The height goes only where it can be edited (the release notes, the release's tracking issue, the announcement to operators): marked as an estimate until the halt proposal has executed, then replaced by the height the chain holds.
 
 Published that early, a final must not be what operators land on by default. `release / chain-tag` therefore publishes every release as a GitHub pre-release, the final one included, and `release / docker` pushes no `latest` image tag: GitHub's "Latest" release, `misc/install.sh`'s default and the CLI images' `latest` stay on the release mainnet runs. Once mainnet's switch is set (for a coordinated upgrade, once the halt proposal has executed; for a rolling one, on the agreed day), promote the final:
 
@@ -213,7 +213,7 @@ misc/release/promote-release.sh v1.7.0          # dry run: every check, nothing 
 misc/release/promote-release.sh v1.7.0 --push
 ```
 
-It points `latest` at the release's images for the four CLI tools, then makes the release a full release and GitHub's "Latest". A promotion only moves forward from the highest full release, which is not always the highest tag: a patch to the running line is promoted while the next MINOR waits for its halt. The script refuses a release candidate, a MAJOR (a new network, which mainnet never schedules), any release below mainnet's floor (its `halt_min_version`, read from its RPC: a node on such a release stops at the halt), and a MINOR until a halt proposal has set the floor on its line, so a final mainnet skips stays a pre-release for good. A fix cut once the halt is scheduled, such as `v1.8.1` over a `v1.8.0` floor, is promoted in place of the release it fixes. When to promote a PATCH to the highest full release's line is the release manager's call.
+It points `latest` at the release's images for the four CLI tools, then makes the release a full release and GitHub's "Latest". A promotion only moves forward from the highest full release. The script refuses a release candidate, a MAJOR (a new network, which mainnet never schedules), any release below mainnet's floor (its `halt_min_version`, read from its RPC: a node on such a release stops at the halt), and a MINOR until a halt proposal has set the floor on its line, so a final mainnet skips stays a pre-release for good. A fix cut once the halt is scheduled, such as `v1.8.1` over a `v1.8.0` floor, is promoted in place of the release it fixes. When to promote a PATCH to the highest full release's line is the release manager's call.
 
 Should mainnet skip a release after its promotion, cancel its halt with `govdao-exec.sh set-halt 0`, which clears mainnet's floor, mark the release a pre-release again, and promote the release the chain runs, which puts `latest` back on its images and gives it Latest. While the halt stands, the script refuses the release the chain runs: it is below the floor.
 
@@ -221,6 +221,8 @@ Should mainnet skip a release after its promotion, cancel its halt with `govdao-
 gh release edit <skipped> --repo gnolang/gno --prerelease
 misc/release/promote-release.sh <running> --push
 ```
+
+A rolling release withdrawn after its promotion is undone the same way, without a halt to cancel, and its ledger entry and the `VALIDATOR.md` examples naming it go back in one commit (see [Release pages and the upgrade ledger](#release-pages-and-the-upgrade-ledger)). Supervisors that installed it keep it until their operator acts.
 
 ### Container images
 
@@ -235,7 +237,7 @@ Two kinds of release page, one job each:
 - `vX.Y.Z` is a binary you can run: the CI-built binaries and `CHECKSUMS.txt`, for a coordinated upgrade the `halt_min_version` and, once the halt proposal has executed, the halt height that made it live, the eight image URLs, and the changelog. The workflow attaches the binaries with generated notes; the rest is written by hand.
 
 `misc/deployments/<chain>.gno.land/upgrades.json` is the ledger: one entry per
-version the network has run — the genesis, one per coordinated halt, and one
+version the network runs or has run — the genesis, one per coordinated halt, and one
 per rolling patch (`kind: rolling`: no halt, no floor, no proposal, same MINOR
 as its predecessor) — with commit, halt height and time, `halt_min_version`,
 GovDAO proposal, image digest, and a per-platform map of binary downloads with
@@ -251,11 +253,11 @@ go run ./misc/deployments/upgrades render misc/deployments/mainnet.gno.land   # 
 go run ./misc/deployments/upgrades check  misc/deployments/mainnet.gno.land   # what CI runs
 ```
 
-Add the entry once the chain runs the release — after the halt for a coordinated upgrade, once validators run it for a rolling one — when everything it records is known: the halt height and the proposal once the proposal has executed, the halt time once the chain has halted, the image digest and binaries once CI has built the release. A complete entry renders no *(pending)* cell. Render, and port both files to `master`. A testnet's ledger names what it ran, release candidates included. Every halt proposal names the version being released — `set-halt.sh` refuses a value the node cannot parse and an empty one, which would leave the restart gate off, and a floor the version `REMOTE` runs already meets, which would refuse that version's restarts before the halt and gate nothing after it.
+A supervisor that reads the ledger installs a rolling release from its entry, and follows the entries to sync a new node from genesis, so add an entry, complete, when such a tool may use it. On a testnet, add it once the testnet's nodes run the candidate, after the halt for a coordinated upgrade, and a fresh node has synced from genesis to the tip, ending on the candidate: nothing replays a testnet's history beforehand. On mainnet, add a coordinated upgrade's entry after the halt, once its halt time is known: a supervisor takes a node across a new halt from the halt proposal, without an entry. Add a rolling release's in the same step as its promotion on the agreed switch day, before the nodes switch, with the `VALIDATOR.md` examples naming it, so a supervisor installs it in its next daily window. Everything an entry records is known by then: the halt height and the proposal once the proposal has executed, the halt time once the chain has halted, the image digest and binaries once CI has built the release. A complete entry renders no *(pending)* cell. Render, and port both files to `master`. A testnet's ledger names what it ran, release candidates included. Every halt proposal names the version being released — `set-halt.sh` refuses a value the node cannot parse and an empty one, which would leave the restart gate off, and a floor the version `REMOTE` runs already meets, which would refuse that version's restarts before the halt and gate nothing after it.
 
 ### Coordinated upgrades
 
-For a MINOR bump, the release is only half of it: validators have to stop at the same height and come back on the new binary. The height is chosen once the release is published, and a GovDAO proposal sets it, with `halt_min_version` naming the release:
+For a MINOR bump, the release is only half of it: validators have to stop at the same height and come back on the new binary. A GovDAO proposal sets the height, with `halt_min_version` naming the release. When it is voted is the release manager's call: before the testnet has upgraded, or minutes before the height:
 
 ```sh
 misc/deployments/mainnet.gno.land/govdao-exec.sh set-halt 120000 v1.6.0
