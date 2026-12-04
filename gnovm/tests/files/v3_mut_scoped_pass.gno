@@ -4,7 +4,7 @@ package v3mutscopedpass
 
 import (
 	"gno.land/p/nt/avl/v0"
-	"gno.land/r/zzc/d2_v10_victim"
+	"gno.land/r/tests/vm/s3uprobe"
 )
 
 type Box struct {
@@ -42,8 +42,8 @@ func withScoped(cb scoped func(int), x int) {
 var saved = &Box{V: 1}
 
 func main(cur realm) {
-	bumpPtr(saved, 4)        // 5
-	withScoped(saved.add, 5) // 10
+	bumpPtr(saved, 4)                           // 5
+	withScoped(func(d int) { saved.add(d) }, 5) // 10
 	var ai mut adder = saved
 	viaMutIface(ai, 2) // 12
 
@@ -60,7 +60,7 @@ func main(cur realm) {
 	got.add(8) // 20
 
 	caught := revive(func() {
-		d2_v10_victim.Each(cross(cur), d2_v10_victim.Touch)
+		s3uprobe.Add(cross(cur), func() { panic("boom") })
 	})
 
 	println("box:", saved.V, "slice:", s[0], s[1], "map:", m["a"], len(m), "revive:", caught != nil)

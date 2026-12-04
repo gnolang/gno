@@ -230,10 +230,26 @@ func checkMutAssertOwner(m *Machine, xv *TypedValue) bool {
 	return owner == m.Realm.ID
 }
 
+// v3MethodFuncType returns fv's unbound *FuncType with 0.10 mut/scoped
+// qualifiers preserved even when DeclaredType.Methods was decoded from store.
+func v3MethodFuncType(store Store, fv *FuncValue) *FuncType {
+	if fv == nil {
+		return nil
+	}
+	if store != nil {
+		if fd, ok := fv.GetSource(store).(*FuncDecl); ok && fd != nil && fd.IsMethod {
+			if rft, ok1 := getTypeSafe(&fd.Recv).(FieldType); ok1 {
+				if bft, ok2 := getTypeSafe(&fd.Type).(*FuncType); ok2 && bft != nil {
+					return bft.UnboundType(rft)
+				}
+			}
+		}
+	}
+	return fv.GetType(store)
+}
+
 // ifaceHidesMutMethod reports whether concrete type xt implements any method
-// of non-empty interface it via a non-crossing `mut` receiver. Under Option A
-// interfaces (F-G Route 1), such a concrete value may only satisfy `mut I`,
-// never plain read-only `I`.
+// of non-empty interface it via a non-crossing `mut` receiver.
 func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) bool {
 	if it == nil || len(it.Methods) == 0 || xt == nil {
 		return false
@@ -247,7 +263,7 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) bool {
 		mname := it.Methods[i].Name
 		if idx, ok := dt.lookupMethod(mname); ok && int(idx) < len(canon.Methods) {
 			if fv, ok := canon.Methods[idx].V.(*FuncValue); ok && fv != nil {
-				if mft := fv.GetType(store); mft != nil && !mft.IsCrossing() && len(mft.Params) > 0 {
+				if mft := v3MethodFuncType(store, fv); mft != nil && !mft.IsCrossing() && len(mft.Params) > 0 {
 					if IsMutType(mft.Params[0].Type) {
 						return true
 					}

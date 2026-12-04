@@ -513,8 +513,12 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 		// Non-crossing function in a realm runs in RO mode.
 		mode = v3ModeRO
 	}
-	if mode == v3ModeRO && !hasMutOrScopedParam {
-		fd.SetAttribute(ATTR_V3_READONLY, true)
+	if mode == v3ModeRO {
+		if hasMutOrScopedParam {
+			fd.SetAttribute(ATTR_V3_RO_IF_VALUE, true)
+		} else {
+			fd.SetAttribute(ATTR_V3_READONLY, true)
+		}
 	}
 
 	c := &v3Checker{
@@ -725,6 +729,7 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 
 	case *DeferStmt:
 		// ADR §3.2: scoped values (realm, scoped func) cannot escape into defer.
+		c.markDirectCall(&st.Call, nil)
 		ft := c.checkExpr(st.Call.Func, nil)
 		if !IsEscapableType(ft) {
 			panic(fmt.Sprintf(refuseV3ScopedEscape, ft.String(), "defer statement"))
@@ -1204,6 +1209,16 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 	case VPValMethod, VPPtrMethod, VPDerefValMethod, VPDerefPtrMethod, VPInterface, VPDerefInterface:
 		ft := evalStaticTypeOfSafe(c.store, c.curBlock(), sx)
 		bft, ok := baseOf(ft).(*FuncType)
+		if sx.Path.Type != VPInterface && sx.Path.Type != VPDerefInterface {
+			if dt := unwrapDeclaredType(xt); dt != nil {
+				if idx, ok2 := dt.lookupMethod(sx.Sel); ok2 {
+					fv := dt.Canonical().Methods[idx].V.(*FuncValue)
+					if mft := v3MethodFuncType(c.store, fv); mft != nil {
+						bft, ok = mft.BoundType(), true
+					}
+				}
+			}
+		}
 		if !ok || bft == nil {
 			return ft, xt
 		}
@@ -1344,6 +1359,24 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 	return ft
 }
 
+func (c *v3Checker) markDirectCall(cx *CallExpr, recvT Type) {
+	switch fx := cx.Func.(type) {
+	case *NameExpr:
+		if fx.Name != "" && fx.Name != blankIdentifier {
+			if _, isLocal, _ := c.lookupVar(fx.Name); !isLocal {
+				vp := c.pn.GetPathForName(c.store, fx.Name)
+				if vp.Type == VPBlock && isDeclaredFuncAt(c.pn, vp.Index) {
+					cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
+				}
+			}
+		}
+	case *SelectorExpr:
+		if fx.Path.IsMethod() && (fx.Path.Type != VPInterface && fx.Path.Type != VPDerefInterface || IsMutType(recvT)) {
+			cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
+		}
+	}
+}
+
 func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 	// Type conversion `T(x)`.
 	nft := evalStaticTypeOfSafe(c.store, c.curBlock(), cx.Func)
@@ -1453,6 +1486,7 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 	var calleeFT *FuncType
 	if sx, ok := cx.Func.(*SelectorExpr); ok {
 		ft, recvT := c.checkSelector(sx, true)
+		c.markDirectCall(cx, recvT)
 		calleeFT, _ = baseOf(ft).(*FuncType)
 		// If this is a non-crossing method call requiring a mut receiver, verify receiver mutability.
 		if calleeFT != nil && !cx.WithCross && c.methodRequiresMutReceiver(recvT, sx) {
@@ -1461,6 +1495,7 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 			}
 		}
 	} else {
+		c.markDirectCall(cx, nil)
 		ft := c.checkExpr(cx.Func, nil)
 		calleeFT, _ = baseOf(ft).(*FuncType)
 	}
@@ -1648,7 +1683,7 @@ func (c *v3Checker) methodRequiresMutReceiver(recvType Type, sx *SelectorExpr) b
 		}
 		if idx, ok := dt.lookupMethod(sx.Sel); ok {
 			fv := dt.Canonical().Methods[idx].V.(*FuncValue)
-			if mft := fv.GetType(c.store); mft != nil && len(mft.Params) > 0 {
+			if mft := v3MethodFuncType(c.store, fv); mft != nil && len(mft.Params) > 0 {
 				return IsMutType(mft.Params[0].Type)
 			}
 		}

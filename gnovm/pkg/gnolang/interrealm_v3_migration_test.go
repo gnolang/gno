@@ -1,12 +1,16 @@
 package gnolang
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/gnolang/gno/tm2/pkg/db/memdb"
 	"github.com/gnolang/gno/tm2/pkg/std"
+	"github.com/gnolang/gno/tm2/pkg/store/dbadapter"
+	storetypes "github.com/gnolang/gno/tm2/pkg/store/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -657,4 +661,380 @@ func AttackMustPanic(cur realm) {
 		}()
 		assert.Contains(t, panicked, "object is owned by another realm")
 	})
+}
+
+// TestInterrealmV3R2_1UnmarkedROValues verifies R2-1 across function values,
+// bound method values (x.m), and method expressions (T.m) via both GetMut and 0.9 setters.
+func TestInterrealmV3R2_1UnmarkedROValues(t *testing.T) {
+	store := wgNewStore()
+
+	pkgLib10 := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "lnd10",
+		Path: "gno.land/p/demo/lnd10",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/p/demo/lnd10")},
+			{Name: "lnd10.gno", Body: `package lnd10
+
+type Box struct{ V int }
+
+type Bag struct{ v any }
+
+func NewBag() mut *Bag              { return &Bag{} }
+func (b mut *Bag) Put(x any)        { b.v = x }
+func (b mut *Bag) GetMut() mut any  { return b.v }
+
+func Launder(x *Box, v int) {
+	bg := NewBag()
+	bg.Put(x)
+	p := bg.GetMut().(mut *Box)
+	p.V = v
+}
+`},
+		},
+	}
+
+	pkgOld9 := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "old9",
+		Path: "gno.land/p/demo/old9",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: "module = \"gno.land/p/demo/old9\"\ngno = \"0.9\"\n"},
+			{Name: "old9.gno", Body: `package old9
+
+import "gno.land/p/demo/lnd10"
+
+func Set(b *lnd10.Box, v int) { b.V = v }
+`},
+		},
+	}
+
+	pkgVictim := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "rvs",
+		Path: "gno.land/r/demo/rvs",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/r/demo/rvs")},
+			{Name: "rvs.gno", Body: `package rvs
+
+import (
+	"gno.land/p/demo/lnd10"
+	"gno.land/p/demo/old9"
+)
+
+var box10 = &lnd10.Box{V: 1}
+var box09 = &lnd10.Box{V: 1}
+var directBox = &lnd10.Box{V: 10}
+
+type holder struct{ tag int }
+type mholder struct{ V int }
+
+var hGlobal = &holder{tag: 1}
+
+func touchFn10(cb scoped func())           { lnd10.Launder(box10, 778); cb() }
+func touchFn09(cb scoped func())           { old9.Set(box09, 779); cb() }
+func touchMut10(b mut *lnd10.Box)          { lnd10.Launder(box10, 780); b.V = 99 }
+func touchMut09(b mut *lnd10.Box)          { old9.Set(box09, 781); b.V = 99 }
+func (h *holder) touch10(cb scoped func()) { lnd10.Launder(box10, 782); cb() }
+func (h *holder) touch09(cb scoped func()) { old9.Set(box09, 783); cb() }
+func (m mut *mholder) mutRecv10(d int)     { lnd10.Launder(box10, 784); m.V += d }
+func (m mut *mholder) mutRecv09(d int)     { old9.Set(box09, 785); m.V += d }
+func directHelper(b mut *lnd10.Box, cb scoped func()) {
+	b.V += 5
+	cb()
+}
+func (h *holder) directMethod(b mut *lnd10.Box, cb scoped func()) {
+	b.V += 7
+	cb()
+}
+
+type slot struct {
+	f10 func(scoped func())
+	f09 func(scoped func())
+	b10 func(scoped func())
+	b09 func(scoped func())
+	t10 func(*holder, scoped func())
+	t09 func(*holder, scoped func())
+}
+
+var (
+	varF10 = touchFn10
+	varF09 = touchFn09
+	varB10 = hGlobal.touch10
+	varB09 = hGlobal.touch09
+	varT10 = (*holder).touch10
+	varT09 = (*holder).touch09
+	stSlot = slot{
+		f10: touchFn10, f09: touchFn09,
+		b10: hGlobal.touch10, b09: hGlobal.touch09,
+		t10: (*holder).touch10, t09: (*holder).touch09,
+	}
+	mpF10 = map[string]func(scoped func()){"k": touchFn10, "b": hGlobal.touch10}
+	mpF09 = map[string]func(scoped func()){"k": touchFn09, "b": hGlobal.touch09}
+	mpT10 = map[string]func(*holder, scoped func()){"t": (*holder).touch10}
+	mpT09 = map[string]func(*holder, scoped func()){"t": (*holder).touch09}
+	slF10 = []func(scoped func()){touchFn10, hGlobal.touch10}
+	slF09 = []func(scoped func()){touchFn09, hGlobal.touch09}
+	slT10 = []func(*holder, scoped func()){(*holder).touch10}
+	slT09 = []func(*holder, scoped func()){(*holder).touch09}
+)
+
+func GetF10() func(scoped func())          { return touchFn10 }
+func GetF09() func(scoped func())          { return touchFn09 }
+func GetB10() func(scoped func())          { return hGlobal.touch10 }
+func GetB09() func(scoped func())          { return hGlobal.touch09 }
+func GetT10() func(*holder, scoped func()) { return (*holder).touch10 }
+func GetT09() func(*holder, scoped func()) { return (*holder).touch09 }
+
+func Each(cur realm, f func(scoped func()))           { f(func() {}) }
+func EachT(cur realm, f func(*holder, scoped func())) { f(hGlobal, func() {}) }
+
+func callMutVal(f func(mut *lnd10.Box), b mut *lnd10.Box)   { f(b) }
+func callScopedVal(f scoped func(int), d int)               { f(d) }
+func callMutTVal(f func(mut *mholder, int), m mut *mholder) { f(m, 3) }
+
+// RunInternalValueProbes covers mut-param/mut-receiver function, bound x.m, and T.m values passed as args/vars.
+func RunInternalValueProbes(cur realm, which int) {
+	mh := &mholder{V: 1}
+	switch which {
+	case 0:
+		callMutVal(touchMut10, directBox)
+	case 1:
+		callMutVal(touchMut09, directBox)
+	case 2:
+		f := touchMut10
+		f(directBox)
+	case 3:
+		callScopedVal(mh.mutRecv10, 3)
+	case 4:
+		callScopedVal(mh.mutRecv09, 3)
+	case 5:
+		callMutTVal((mut *mholder).mutRecv10, mh)
+	case 6:
+		callMutTVal((mut *mholder).mutRecv09, mh)
+	case 7:
+		varF10(func() {})
+	case 8:
+		varF09(func() {})
+	case 9:
+		varB10(func() {})
+	case 10:
+		varB09(func() {})
+	case 11:
+		varT10(hGlobal, func() {})
+	case 12:
+		varT09(hGlobal, func() {})
+	case 13:
+		stSlot.f10(func() {})
+	case 14:
+		stSlot.f09(func() {})
+	case 15:
+		stSlot.b10(func() {})
+	case 16:
+		stSlot.b09(func() {})
+	case 17:
+		stSlot.t10(hGlobal, func() {})
+	case 18:
+		stSlot.t09(hGlobal, func() {})
+	case 19:
+		mpF10["k"](func() {})
+	case 20:
+		mpF09["k"](func() {})
+	case 21:
+		mpF10["b"](func() {})
+	case 22:
+		mpF09["b"](func() {})
+	case 23:
+		mpT10["t"](hGlobal, func() {})
+	case 24:
+		mpT09["t"](hGlobal, func() {})
+	case 25:
+		slF10[0](func() {})
+	case 26:
+		slF09[0](func() {})
+	case 27:
+		slF10[1](func() {})
+	case 28:
+		slF09[1](func() {})
+	case 29:
+		slT10[0](hGlobal, func() {})
+	case 30:
+		slT09[0](hGlobal, func() {})
+	}
+}
+
+// DirectAndLiteralOK verifies direct own-realm calls and scoped literals still write.
+func DirectAndLiteralOK(cur realm) int {
+	mh := &mholder{V: 2}
+	directHelper(directBox, func() { directBox.V += 3 })
+	hGlobal.directMethod(directBox, func() { directBox.V += 4 })
+	callScopedVal(func(d int) { mh.V += d; directBox.V += mh.V }, 6)
+	return directBox.V
+}
+
+func V10() int { return box10.V }
+func V09() int { return box09.V }
+`},
+		},
+	}
+
+	pkgEve := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "eve",
+		Path: "gno.land/r/demo/eve",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/r/demo/eve")},
+			{Name: "eve.gno", Body: `package eve
+
+import "gno.land/r/demo/rvs"
+
+func AttackGetterF10(cur realm) { rvs.Each(cross(cur), rvs.GetF10()) }
+func AttackGetterF09(cur realm) { rvs.Each(cross(cur), rvs.GetF09()) }
+func AttackGetterB10(cur realm) { rvs.Each(cross(cur), rvs.GetB10()) }
+func AttackGetterB09(cur realm) { rvs.Each(cross(cur), rvs.GetB09()) }
+func AttackGetterT10(cur realm) { rvs.EachT(cross(cur), rvs.GetT10()) }
+func AttackGetterT09(cur realm) { rvs.EachT(cross(cur), rvs.GetT09()) }
+`},
+		},
+	}
+
+	for _, mp := range []*std.MemPackage{pkgLib10, pkgOld9, pkgVictim, pkgEve} {
+		errMsg := wgDeploy(store, mp)
+		require.Empty(t, errMsg, "deploy %s failed: %s", mp.Path, errMsg)
+	}
+
+	// 1. Positive control: direct calls and scoped function literals keep working.
+	mRvs := NewMachineWithOptions(MachineOptions{PkgPath: "gno.land/r/demo/rvs", Store: store})
+	defer mRvs.Release()
+	xOK := Call(X("DirectAndLiteralOK"))
+	mRvs.MaybeInjectCurForEval(xOK)
+	resOK := mRvs.Eval(xOK)
+	require.Len(t, resOK, 1)
+	assert.Equal(t, int64(37), resOK[0].GetInt())
+
+	// 2. Stranger getter/arg attacks across F, bound x.m, and T.m (both 0.10 GetMut and 0.9 setter).
+	for _, tc := range []struct {
+		fn      string
+		wantSub string
+	}{
+		{"AttackGetterF10", "cannot assert mut"},
+		{"AttackGetterF09", "cannot modify object owned by another realm from library code"},
+		{"AttackGetterB10", "cannot assert mut"},
+		{"AttackGetterB09", "cannot modify object owned by another realm from library code"},
+		{"AttackGetterT10", "cannot assert mut"},
+		{"AttackGetterT09", "cannot modify object owned by another realm from library code"},
+	} {
+		t.Run(tc.fn, func(t *testing.T) {
+			mEve := NewMachineWithOptions(MachineOptions{PkgPath: "gno.land/r/demo/eve", Store: store})
+			defer mEve.Release()
+			var panicked string
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						panicked = r.(UnhandledPanicError).Error()
+					}
+				}()
+				x := Call(X(tc.fn))
+				mEve.MaybeInjectCurForEval(x)
+				mEve.Eval(x)
+			}()
+			assert.Contains(t, panicked, tc.wantSub)
+		})
+	}
+
+	// 3. All 31 var/struct/map/slice/arg probes across function, bound x.m, and T.m values must refuse.
+	for i := 0; i <= 30; i++ {
+		i := i
+		name := "Probe_" + string(rune('A'+i/10)) + string(rune('0'+i%10))
+		t.Run(name, func(t *testing.T) {
+			mp := NewMachineWithOptions(MachineOptions{PkgPath: "gno.land/r/demo/rvs", Store: store})
+			defer mp.Release()
+			var panicked string
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						panicked = r.(UnhandledPanicError).Error()
+					}
+				}()
+				arg := string(rune('0' + i%10))
+				if i >= 10 { arg = string(rune('0'+i/10)) + arg }
+				x := mp.MustParseExpr("RunInternalValueProbes(" + arg + ")")
+				mp.MaybeInjectCurForEval(x)
+				mp.Eval(x)
+			}()
+			require.NotEmpty(t, panicked, "probe %d must be refused", i)
+		})
+	}
+
+	// Verify box10.V and box09.V remained untouched at 1.
+	assert.Equal(t, int64(1), mRvs.Eval(Call(X("V10")))[0].GetInt())
+	assert.Equal(t, int64(1), mRvs.Eval(Call(X("V09")))[0].GetInt())
+}
+
+// Method mut/scoped qualifiers on 0.10 DeclaredTypes must survive store reload
+// when a fresh Store reconstructs nodes via PreprocessAllFilesAndSaveBlockNodes.
+func TestInterrealmV3MethodQualifiersSurviveStoreDecode(t *testing.T) {
+	t.Parallel()
+
+	tm2Store := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{})
+	st1 := NewStore(nil, tm2Store, tm2Store)
+
+	bagPkg := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "bag",
+		Path: "gno.land/p/demo/bag",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/p/demo/bag")},
+			{Name: "bag.gno", Body: "package bag\ntype Bag struct{ v any }\nfunc New() mut *Bag { return &Bag{} }\nfunc (b mut *Bag) Put(x any) { b.v = x }\nfunc (b mut *Bag) GetMut() mut any { return b.v }\n"},
+		},
+	}
+	vicPkg := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "vic",
+		Path: "gno.land/r/demo/vic",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/r/demo/vic")},
+			{Name: "vic.gno", Body: "package vic\nimport \"gno.land/p/demo/bag\"\nvar g = bag.New()\nfunc Bag() *bag.Bag { return g }\n"},
+		},
+	}
+	require.Empty(t, wgDeploy(st1, bagPkg))
+	require.Empty(t, wgDeploy(st1, vicPkg))
+
+	st2 := NewStore(nil, tm2Store, tm2Store)
+	mBoot := NewMachineWithOptions(MachineOptions{Store: st2, Output: io.Discard})
+	mBoot.PreprocessAllFilesAndSaveBlockNodes()
+	mBoot.Release()
+
+	badIface := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "badiface",
+		Path: "gno.land/r/demo/badiface",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/r/demo/badiface")},
+			{Name: "b.gno", Body: "package badiface\nimport \"gno.land/r/demo/vic\"\ntype putter interface{ Put(any) }\nfunc F(cur realm) { var p putter = vic.Bag(); p.Put(1) }\n"},
+		},
+	}
+	assert.Contains(t, wgDeploy(st2, badIface), "cannot satisfy non-mut interface")
+
+	badBound := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "badbound",
+		Path: "gno.land/r/demo/badbound",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/r/demo/badbound")},
+			{Name: "b.gno", Body: "package badbound\nimport \"gno.land/r/demo/vic\"\nfunc F(cur realm) { f := vic.Bag().Put; f(1) }\n"},
+		},
+	}
+	assert.Contains(t, wgDeploy(st2, badBound), "cannot mutate read-only reference")
+
+	goodMut := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "goodmut",
+		Path: "gno.land/r/demo/goodmut",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/r/demo/goodmut")},
+			{Name: "g.gno", Body: "package goodmut\nimport \"gno.land/p/demo/bag\"\ntype Box struct{ V int }\nfunc F(cur realm) int { b := bag.New(); b.Put(&Box{V: 9}); p := b.GetMut().(mut *Box); p.V = 12; return p.V }\n"},
+		},
+	}
+	require.Empty(t, wgDeploy(st2, goodMut))
 }

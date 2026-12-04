@@ -2854,8 +2854,11 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		m.v3Epoch = 0
 		m.Alloc.v3Epoch = 0
 	} else if !fv.IsNative() && !m.testRunnerCall() {
-		if src := fv.GetSource(m.Store); src != nil && src.GetAttribute(ATTR_V3_READONLY) == true {
-			if !m.v3ReadOnly {
+		if src := fv.GetSource(m.Store); src != nil {
+			ro := src.GetAttribute(ATTR_V3_READONLY) == true ||
+				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true &&
+					(fr.LastPackage != pv || cx == nil || cx.GetAttribute(ATTR_V3_DIRECT_CALL) != true))
+			if ro && !m.v3ReadOnly {
 				m.v3ReadOnly = true
 				m.v3Epoch = nextScratch()
 				m.Alloc.v3Epoch = m.v3Epoch
