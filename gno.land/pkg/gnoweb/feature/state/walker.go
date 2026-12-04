@@ -312,6 +312,11 @@ func decodeTypedValueAt(depth int, name string, tv gno.TypedValue) StateNode {
 		return decodePrimitive(name, tName, pt, tv)
 	}
 
+	// A declared string type, address among them, comes as a RefType.
+	if sv, ok := tv.V.(gno.StringValue); ok {
+		return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: quoteString(string(sv))}
+	}
+
 	// Struct (inline).
 	if sv, ok := tv.V.(*gno.StructValue); ok {
 		return decodeStruct(depth, name, tName, typeID, bt, sv)
@@ -670,8 +675,15 @@ func decodePointer(depth int, name, tName, typeID string, pv gno.PointerValue) S
 			PointerIndex: intPtr(pv.Index),
 		}
 	}
-	if pv.TV != nil {
-		child := decodeTypedValueAt(depth+1, "*", *pv.TV)
+	tv := pv.TV
+	if tv == nil {
+		// An inline Base holds the value at Index, as a stored one does.
+		if v, err := pointedTo(pv.Base, intPtr(pv.Index)); err == nil {
+			tv = &v.(*gno.HeapItemValue).Value
+		}
+	}
+	if tv != nil {
+		child := decodeTypedValueAt(depth+1, "*", *tv)
 		return StateNode{
 			Name: name, Type: tName, Kind: KindPointer,
 			Expandable: true, Children: []StateNode{child},

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/feature/state"
 )
 
 const (
@@ -29,16 +31,23 @@ const (
 	// what a preview shows; the rest is cut with a visible marker.
 	maxEvalResultBytes = 64 << 10 // 64 KiB
 
+	// maxEvalTreeBytes caps a result shown as a tree, whose markup repeats
+	// each value; a larger one is answered as text.
+	maxEvalTreeBytes = 4 * maxEvalResultBytes
+
+	// evalFormatTree asks for the result as the state explorer's tree.
+	evalFormatTree = "tree"
+
 	// evalCutMarker ends a cut result, with the bytes kept and the total.
-	evalCutMarker = "… (truncated: first %d of %d bytes shown)"
+	evalCutMarker = state.CutMarker
 
 	// evalCacheTTL is how long an answer is reused. The chain moves one block
 	// at a time, so a few seconds keeps previews current while every reader
 	// of a popular Actions page costs the node one query per function.
 	evalCacheTTL = 3 * time.Second
 
-	// evalCacheSize bounds the cached answers; with the result and
-	// expression caps above, it bounds the cache to a few tens of MiB.
+	// evalCacheSize bounds the cached answers; with the result, tree and
+	// expression caps above, it bounds the cache to under 100 MiB.
 	evalCacheSize = 256
 
 	// maxEvalsInFlight bounds the evals started and not answered, those
@@ -70,11 +79,13 @@ func (h *Handler) EvalHandler() http.Handler {
 type evalRequest struct {
 	PkgPath    string `json:"pkg_path"`
 	Expression string `json:"expression"`
+	Format     string `json:"format,omitempty"`
 }
 
 // evalResponse is the JSON response for the eval endpoint.
 type evalResponse struct {
 	Result string `json:"result,omitempty"`
+	HTML   string `json:"html,omitempty"`
 	Error  string `json:"error,omitempty"`
 }
 
@@ -126,8 +137,13 @@ func (h *Handler) serveEval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Format != "" && req.Format != evalFormatTree {
+		writeJSON(w, http.StatusBadRequest, evalResponse{Error: "unknown format"})
+		return
+	}
+
 	pkgPath := RelPath(h.deps.Domain, req.PkgPath)
-	key := evalKey(pkgPath, req.Expression)
+	key := evalKey(req.Format, pkgPath, req.Expression)
 
 	// Only a query that reaches the node is charged: a cached answer costs
 	// nothing, so readers behind one address (a proxy gnoweb is not told
@@ -143,26 +159,27 @@ func (h *Handler) serveEval(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	start := time.Now()
-	result, err := h.eval(ctx, key, pkgPath, req.Expression)
+	a := h.eval(ctx, key, pkgPath, req.Expression, req.Format == evalFormatTree)
 	took := time.Since(start)
 
-	h.deps.Logger.Debug("playground eval result", "took", took, "error", err)
+	h.deps.Logger.Debug("playground eval result", "took", took, "error", a.err)
 
 	switch {
-	case err == nil:
-		writeJSON(w, http.StatusOK, evalResponse{Result: result})
-	case errors.Is(err, ErrEvalTimeout):
+	case a.err == nil:
+		writeJSON(w, http.StatusOK, evalResponse{Result: a.result, HTML: a.html})
+	case errors.Is(a.err, ErrEvalTimeout):
 		writeJSON(w, http.StatusGatewayTimeout, evalResponse{Error: ErrEvalTimeout.Error()})
-	case errors.Is(err, ErrEvalUnavailable):
+	case errors.Is(a.err, ErrEvalUnavailable):
 		writeJSON(w, http.StatusBadGateway, evalResponse{Error: ErrEvalUnavailable.Error()})
 	default:
-		writeJSON(w, http.StatusOK, evalResponse{Error: err.Error()})
+		writeJSON(w, http.StatusOK, evalResponse{Error: a.err.Error()})
 	}
 }
 
 // evalAnswer is what the node answered for one expression.
 type evalAnswer struct {
 	result  string
+	html    string
 	err     error
 	expires time.Time
 }
@@ -171,9 +188,9 @@ type evalAnswer struct {
 // and sharing one node query between the readers asking at the same time.
 // The query runs detached from the reader who started it, under its own
 // deadline, so a closed tab does not fail the readers waiting on it.
-func (h *Handler) eval(ctx context.Context, key, pkgPath, expr string) (string, error) {
+func (h *Handler) eval(ctx context.Context, key, pkgPath, expr string, tree bool) evalAnswer {
 	if a, ok := h.cachedEval(key); ok {
-		return a.result, a.err
+		return a
 	}
 
 	ch := h.evalGroup.DoChan(key, func() (v any, _ error) {
@@ -193,13 +210,11 @@ func (h *Handler) eval(ctx context.Context, key, pkgPath, expr string) (string, 
 		}
 		qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.deps.Timeout)
 		defer cancel()
-		// The client adds the chain domain and joins pkgPath and the
-		// expression as vm/qeval expects: "gno.land/r/demo/boards.Render("")".
-		res, err := h.deps.Client.Eval(qctx, pkgPath, expr)
-		a := evalAnswer{result: capEvalResult(res), err: err, expires: time.Now().Add(evalCacheTTL)}
+		a := h.query(qctx, pkgPath, expr, tree)
+		a.expires = time.Now().Add(evalCacheTTL)
 		// Only the chain's answer is kept: a node that could not answer
 		// may answer the next reader.
-		if !errors.Is(err, ErrEvalUnavailable) && !errors.Is(err, ErrEvalTimeout) {
+		if !errors.Is(a.err, ErrEvalUnavailable) && !errors.Is(a.err, ErrEvalTimeout) {
 			h.evals.Add(key, a)
 		}
 		return a, nil
@@ -207,17 +222,35 @@ func (h *Handler) eval(ctx context.Context, key, pkgPath, expr string) (string, 
 
 	select {
 	case res := <-ch:
-		a := res.Val.(evalAnswer)
-		return a.result, a.err
+		return res.Val.(evalAnswer)
 	case <-ctx.Done():
-		return "", fmt.Errorf("%w: %w", ErrEvalTimeout, ctx.Err())
+		return evalAnswer{err: fmt.Errorf("%w: %w", ErrEvalTimeout, ctx.Err())}
 	}
 }
 
-// evalKey is the cache key of expr in pkgPath. The length prefix keeps two
-// different pairs from sharing a key.
-func evalKey(pkgPath, expr string) string {
-	return fmt.Sprintf("%d:%s%s", len(pkgPath), pkgPath, expr)
+// query handles the `/_/api/eval` endpoint the the tree and non-tree cases. It
+// asks the node for expr in pkgPath, as a tree if asked and it renders
+// within maxEvalTreeBytes, else as text.
+func (h *Handler) query(ctx context.Context, pkgPath, expr string, tree bool) evalAnswer {
+	if tree {
+		res, err := h.deps.Client.EvalJSON(ctx, pkgPath, expr)
+		if err != nil {
+			return evalAnswer{err: err}
+		}
+		html, err := state.EvalTree(res, "/"+pkgPath, maxEvalResultBytes, maxEvalTreeBytes)
+		if err == nil {
+			return evalAnswer{html: html}
+		}
+		h.deps.Logger.Debug("playground eval tree not shown", "pkg_path", pkgPath, "error", err)
+	}
+	res, err := h.deps.Client.Eval(ctx, pkgPath, expr)
+	return evalAnswer{result: capEvalResult(res), err: err}
+}
+
+// evalKey is the cache key of expr in pkgPath, answered in format. The length
+// prefix keeps two different pairs from sharing a key.
+func evalKey(format, pkgPath, expr string) string {
+	return fmt.Sprintf("%s:%d:%s%s", format, len(pkgPath), pkgPath, expr)
 }
 
 // cachedEval is the answer for key younger than evalCacheTTL, if any.

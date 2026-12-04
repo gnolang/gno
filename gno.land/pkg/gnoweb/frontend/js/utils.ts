@@ -94,22 +94,27 @@ export function findAllInclusive(
 // about the expression and is shown without the "Error:" prefix.
 export interface EvalResult {
 	text: string;
+	// html is the result as the state explorer's tree, when asked for and
+	// gnoweb could show it so.
+	html?: string;
 	isError: boolean;
 	unavailable: boolean;
 }
 
-// postEval evaluates expression in pkgPath through gnoweb's /_/api/eval.
-// signal aborts a request a newer one supersedes.
+// postEval evaluates expression in pkgPath through gnoweb's /_/api/eval,
+// asking for the result as a tree with format "tree". signal aborts a
+// request a newer one supersedes.
 export async function postEval(
 	pkgPath: string,
 	expression: string,
 	signal?: AbortSignal,
+	format?: "tree",
 ): Promise<EvalResult> {
 	try {
 		const response = await fetch("/_/api/eval", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ pkg_path: pkgPath, expression }),
+			body: JSON.stringify({ pkg_path: pkgPath, expression, format }),
 			signal,
 		});
 		const json = await response.json().catch(() => ({}));
@@ -125,6 +130,9 @@ export async function postEval(
 		if (!response.ok) {
 			const text = `Error: HTTP ${status}`;
 			return { text, isError: true, unavailable: false };
+		}
+		if (typeof json.html === "string") {
+			return { text: "", html: json.html, isError: false, unavailable: false };
 		}
 		const text = json.result ?? "";
 		return { text, isError: false, unavailable: false };

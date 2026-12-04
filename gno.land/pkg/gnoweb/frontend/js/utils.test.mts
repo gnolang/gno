@@ -348,11 +348,15 @@ test("postEval sends the expression and sorts the answers", async (t) => {
 		});
 	const cases: [
 		Response | Error,
-		{ text: string; isError: boolean; unavailable: boolean },
+		{ text: string; html?: string; isError: boolean; unavailable: boolean },
 	][] = [
 		[
 			answer(200, { result: '("x" string)' }),
 			{ text: '("x" string)', isError: false, unavailable: false },
+		],
+		[
+			answer(200, { html: "<div></div>" }),
+			{ text: "", html: "<div></div>", isError: false, unavailable: false },
 		],
 		[answer(200, {}), { text: "", isError: false, unavailable: false }],
 		[
@@ -411,5 +415,12 @@ test("postEval sends the expression and sorts the answers", async (t) => {
 	assert.deepEqual(JSON.parse(init.body as string), {
 		pkg_path: "gno.land/r/x",
 		expression: "F(1)",
+	});
+
+	await postEval("gno.land/r/x", "F(1)", undefined, "tree");
+	assert.deepEqual(JSON.parse(calls[calls.length - 1].init.body as string), {
+		pkg_path: "gno.land/r/x",
+		expression: "F(1)",
+		format: "tree",
 	});
 });

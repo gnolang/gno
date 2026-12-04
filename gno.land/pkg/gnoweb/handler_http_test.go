@@ -63,6 +63,10 @@ func (s *stubClient) PublicEval(ctx context.Context, pkgPath, expr string) ([]by
 	return s.Eval(ctx, pkgPath, expr)
 }
 
+func (s *stubClient) PublicEvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error) {
+	return s.Eval(ctx, pkgPath, expr)
+}
+
 func (s *stubClient) Realm(ctx context.Context, path, args string) ([]byte, error) {
 	if s.realmFunc != nil {
 		return s.realmFunc(ctx, path, args)

@@ -787,6 +787,48 @@ func TestDecodePointerInline(t *testing.T) {
 	assert.Equal(t, "7", p.Children[0].Value)
 }
 
+// TestDecodePointerHeapItemBase covers a pointer to an escaped value that is
+// not stored, as eval returns `&T{}`: no TV, its target inline in the Base.
+func TestDecodePointerHeapItemBase(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["p"],
+		"values": [
+			{"T": {"@type": "/gno.PointerType", "Elt": {"@type": "/gno.PrimitiveType", "value": "32"}},
+			 "V": {"@type": "/gno.PointerValue", "TV": null,
+				"Base": {"@type": "/gno.HeapItemValue", "Value": {"T": {"@type": "/gno.PrimitiveType", "value": "32"}, "N": "BwAAAAAAAAA="}},
+				"Index": "0"}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	require.Len(t, nodes[0].Children, 1, "the pointer exposes its target, not nil")
+	assert.Equal(t, "7", nodes[0].Children[0].Value)
+}
+
+// TestDecodeRefTypeString covers a declared string type such as address,
+// whose type comes as a RefType.
+func TestDecodeRefTypeString(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["addr"],
+		"values": [
+			{"T": {"@type": "/gno.RefType", "ID": ".uverse.address"},
+			 "V": {"@type": "/gno.StringValue", "value": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	assert.Equal(t, KindPrimitive, nodes[0].Kind)
+	assert.Equal(t, `"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"`, nodes[0].Value)
+}
+
 // TestDecodeObjectJSON_Map covers the qobject_json path for a MapValue —
 // production hits this when the user navigates to a stored map's page.
 // Distinct from the StructValue path already tested.
