@@ -311,16 +311,34 @@ func handleTx(bz []byte, upaths uniqPaths) error {
 }
 
 // handleQuery processes the query and returns relevant paths.
+//
+// It reads the path the way the node does, so it loads packages for every
+// form the node serves and for no other. Routing drops one leading slash
+// (splitPath in tm2/pkg/sdk/baseapp.go), and .app queries read the second
+// segment. The vm handler parses the raw path again and reads its second
+// segment cut at '?' (queryEndpoint in gno.land/pkg/sdk/vm/handler.go), so
+// the node rejects "/vm/..." but serves "vm/qrender?x".
 func handleQuery(path string, data []byte, upaths uniqPaths) error {
-	switch path {
-	case ".app/simulate":
-		return handleTx(data, upaths)
-	case "vm/qrender", "vm/qfile", "vm/qfuncs", "vm/qeval", "vm/qeval_json":
+	if appPath, ok := strings.CutPrefix(strings.TrimPrefix(path, "/"), ".app/"); ok {
+		if query, _, _ := strings.Cut(appPath, "/"); query == "simulate" {
+			return handleTx(data, upaths)
+		}
+		return fmt.Errorf("unhandled: %q", path)
+	}
+
+	vmPath, ok := strings.CutPrefix(path, "vm/")
+	if !ok {
+		return fmt.Errorf("unhandled: %q", path)
+	}
+	endpoint, _, _ := strings.Cut(vmPath, "/")
+	endpoint, _, _ = strings.Cut(endpoint, "?")
+	switch endpoint {
+	case "qrender", "qfile", "qfuncs", "qeval", "qeval_json":
 		path, _, _ := strings.Cut(string(data), ":") // Cut arguments out
 		upaths.addPath(path)
-	case "vm/qpkg_json", "vm/qdoc":
+	case "qpkg_json", "qdoc":
 		upaths.addPath(string(data))
-	case "vm/qobject", "vm/qobject_json", "vm/qobject_binary", "vm/qtype_json":
+	case "qobject", "qobject_json", "qobject_binary", "qtype_json":
 		// Object/type queries take an ObjectID or type ref, not a package path.
 		// If the object exists in the store, its package is already loaded.
 	default:

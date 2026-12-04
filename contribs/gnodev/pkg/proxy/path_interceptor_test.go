@@ -20,6 +20,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 	"github.com/gnolang/gno/tm2/pkg/log"
+	"github.com/gnolang/gno/tm2/pkg/sdk"
 	"github.com/gnolang/gno/tm2/pkg/std"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -169,6 +170,41 @@ func Incr(cur realm) {
 		select {
 		case paths := <-pathChan:
 			require.Len(t, paths, 1)
+			assert.Equal(t, []string{targetPath}, paths)
+		default:
+			t.Fatal("paths not captured")
+		}
+	})
+
+	t.Run("simulate_leading_slash", func(t *testing.T) {
+		// The node strips one leading slash before routing, so it runs
+		// "/.app/simulate" like ".app/simulate". The proxy must load the
+		// packages the transaction calls in both cases.
+		var tx std.Tx
+		tx.Fee = std.Fee{GasWanted: 5e6, GasFee: std.Coin{Amount: 1e6, Denom: "ugnot"}}
+		tx.Msgs = []std.Msg{vm.NewMsgCall(creator, nil, targetPath, "Incr", nil)}
+
+		bytes, err := tx.GetSignBytes(cfg.Genesis.ChainID, 0, seq)
+		require.NoError(t, err)
+		signature, err := privKey.Sign(bytes)
+		require.NoError(t, err)
+		tx.Signatures = []std.Signature{{PubKey: privKey.PubKey(), Signature: signature}}
+
+		bz, err := amino.Marshal(tx)
+		require.NoError(t, err)
+
+		cli, err := client.NewHTTPClient(interceptor.TargetAddress())
+		require.NoError(t, err)
+
+		res, err := cli.ABCIQuery(context.Background(), "/.app/simulate", bz)
+		require.NoError(t, err)
+		require.Nil(t, res.Response.Error)
+		var result sdk.Result
+		require.NoError(t, amino.Unmarshal(res.Response.Value, &result))
+		assert.NoError(t, result.Error, "the node ran the simulation")
+
+		select {
+		case paths := <-pathChan:
 			assert.Equal(t, []string{targetPath}, paths)
 		default:
 			t.Fatal("paths not captured")
