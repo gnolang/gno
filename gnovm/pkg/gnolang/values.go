@@ -1406,7 +1406,9 @@ func (tv TypedValue) copy(alloc *Allocator, store Store, active map[ObjectID]str
 // These are used for computing map keys.
 // If NaN float32|float64 returns bz unchanged and isNaN=true.
 func (tv *TypedValue) MapKeyBytes(bz []byte) (bz2 []byte, isNaN bool) {
-	switch bt := baseOf(tv.T); bt {
+	bt := baseOf(tv.T)
+	pt, _ := bt.(PrimitiveType)
+	switch pt {
 	case BoolType:
 		if tv.GetBool() {
 			return append(bz, 0x01), false
@@ -1524,11 +1526,29 @@ func (tv *TypedValue) SetInt(n int64) {
 }
 
 func (tv *TypedValue) ConvertGetInt() int64 {
-	var store Store = nil // not used
-	// IntType-only conversion: no allocation occurs, so pass a nil
-	// (no-op) allocator.
-	ConvertTo(nil, store, tv, IntType, false)
-	return tv.GetInt()
+	pt, _ := tv.T.(PrimitiveType)
+	if pt == IntType {
+		return tv.GetInt()
+	}
+	return convertGetIntSlow(tv)
+}
+
+func convertGetIntSlow(tv *TypedValue) int64 {
+	if tv.T != nil {
+		switch tv.T.Kind() {
+		case IntKind:
+			return tv.GetInt()
+		case Int64Kind:
+			return tv.GetInt64()
+		case UintKind:
+			return int64(tv.GetUint())
+		case Uint64Kind:
+			return int64(tv.GetUint64())
+		}
+	}
+	v := *tv
+	ConvertTo(nil, nil, &v, IntType, false)
+	return v.GetInt()
 }
 
 func (tv *TypedValue) GetInt() int64 {
