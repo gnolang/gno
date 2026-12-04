@@ -122,6 +122,7 @@ func setupDevNodeConfig(
 	config.ChainID = cfg.chainId
 	config.TMConfig.Consensus.CreateEmptyBlocks = cfg.emptyBlocks
 	config.TMConfig.Consensus.CreateEmptyBlocksInterval = time.Duration(cfg.emptyBlocksInterval) * time.Second
+	config.EnableGasProfiler = !cfg.staging // see NodeConfig.EnableGasProfiler
 
 	// other listeners
 	config.TMConfig.P2P.ListenAddress = defaultLocalAppConfig.nodeP2PListenerAddr
