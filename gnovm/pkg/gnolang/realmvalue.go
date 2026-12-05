@@ -8,14 +8,18 @@ import (
 )
 
 // Realm value rule: outside realm a, no value of a's struct or array types
-// may appear (variables, fields, parameters, results, expressions); only
+// may appear (variables, fields, parameters, results, expressions, and a
+// method value or deferred call that keeps a copy of its receiver); only
 // pointers and interfaces reach them. A value is always its holder's.
+
+const holdOutsideRealm = "cannot hold a value of %s outside its realm"
 
 func newRealmValueInfo() *types.Info {
 	return &types.Info{
 		Types:     map[ast.Expr]types.TypeAndValue{},
 		Defs:      map[*ast.Ident]types.Object{},
 		Implicits: map[ast.Node]types.Object{},
+		Uses:      map[*ast.Ident]types.Object{}, // method values; `cur, x := ...` assigns cur
 	}
 }
 
@@ -25,12 +29,13 @@ func newRealmValueInfo() *types.Info {
 func checkRealmValues(fset *token.FileSet, files []*ast.File, info *types.Info, own *types.Package, pkgPath string) []error {
 	self := realmSelf{own, pkgPath}
 	var errs []error
-	report := func(pos token.Pos, t types.Type) {
-		errs = append(errs, types.Error{
-			Fset: fset, Pos: pos,
-			Msg: fmt.Sprintf("cannot hold a value of %s outside its realm (use a pointer)", t),
-		})
+	reportf := func(pos token.Pos, format string, args ...any) {
+		errs = append(errs, types.Error{Fset: fset, Pos: pos, Msg: fmt.Sprintf(format, args...)})
 	}
+	report := func(pos token.Pos, t types.Type) {
+		reportf(pos, holdOutsideRealm+" (use a pointer)", t)
+	}
+	called := map[ast.Expr]bool{} // the function of each call made where it stands
 	for _, f := range files {
 		var stack []ast.Node
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -70,6 +75,31 @@ func checkRealmValues(fset *token.FileSet, files []*ast.File, info *types.Info, 
 				if obj := info.Implicits[x]; obj != nil {
 					if t := foreignRealmValue(obj.Type(), self); t != nil {
 						report(x.Pos(), t)
+					}
+				}
+			case *ast.CallExpr:
+				switch parent.(type) {
+				case *ast.DeferStmt, *ast.GoStmt: // evaluates its receiver early
+				default:
+					called[ast.Unparen(x.Fun)] = true
+				}
+			case *ast.SelectorExpr:
+				// a method value or deferred call keeps a copy of a value receiver
+				if t := valueReceiver(x, info, self); t != nil && !called[x] {
+					reportf(x.Sel.Pos(), holdOutsideRealm+": method %s keeps a copy of its receiver until called (call it directly, or inside a func literal)", t, x.Sel.Name)
+				}
+			case *ast.RangeStmt:
+				// `for k, v = range x` copies each key and element into existing places
+				if x.Tok == token.ASSIGN {
+					ts := rangeTypes(info.TypeOf(x.X))
+					for i, e := range [2]ast.Expr{x.Key, x.Value} {
+						if id, ok := e.(*ast.Ident); e == nil || ok && id.Name == "_" {
+							continue
+						}
+						// a place of that very type is judged as an expression below
+						if t := foreignRealmValue(ts[i], self); t != nil && !types.Identical(info.TypeOf(e), ts[i]) {
+							report(e.Pos(), t)
+						}
 					}
 				}
 			}
@@ -155,10 +185,47 @@ func exemptRealmValueUse(x ast.Expr, parent ast.Node, info *types.Info) bool {
 	return false
 }
 
+// valueReceiver returns the foreign realm type a method selected by x takes by
+// value (nil for fields, functions, pointer receivers and interface methods).
+func valueReceiver(x *ast.SelectorExpr, info *types.Info, self realmSelf) types.Type {
+	fn, ok := info.Uses[x.Sel].(*types.Func)
+	if !ok {
+		return nil
+	}
+	recv := fn.Signature().Recv()
+	if recv == nil || info.Types[x.X].IsType() {
+		return nil // a function, or a method expression (binds no receiver)
+	}
+	return foreignRealmValue(recv.Type(), self)
+}
+
+// rangeTypes are the types a range clause assigns to its key and value.
+func rangeTypes(t types.Type) [2]types.Type {
+	if t == nil {
+		return [2]types.Type{}
+	}
+	switch u := derefType(t).Underlying().(type) { // only a pointer to an array ranges
+	case *types.Array:
+		return [2]types.Type{nil, u.Elem()}
+	case *types.Slice:
+		return [2]types.Type{nil, u.Elem()}
+	case *types.Map:
+		return [2]types.Type{u.Key(), u.Elem()}
+	case *types.Chan:
+		return [2]types.Type{u.Elem(), nil}
+	}
+	return [2]types.Type{} // a string yields ints and runes
+}
+
 // realmSelf names the package being checked and the realm it runs in.
 type realmSelf struct {
 	pkg  *types.Package
 	path string
+}
+
+// isForeignRealm reports whether pkg is a realm other than self.
+func (rs realmSelf) isForeignRealm(pkg *types.Package) bool {
+	return pkg != nil && pkg != rs.pkg && pkg.Path() != rs.path && IsRealmPath(pkg.Path())
 }
 
 // foreignRealmValue returns the first realm-declared struct/array type that
@@ -166,9 +233,9 @@ type realmSelf struct {
 func foreignRealmValue(t types.Type, self realmSelf) types.Type {
 	switch u := types.Unalias(t).(type) { // aliases: same verdict whatever gotypesalias says
 	case *types.Named:
-		if pkg := u.Obj().Pkg(); pkg != nil && pkg != self.pkg && pkg.Path() != self.path && IsRealmPath(pkg.Path()) {
-			switch u.Underlying().(type) {
-			case *types.Struct, *types.Array:
+		switch u.Underlying().(type) {
+		case *types.Struct, *types.Array:
+			if self.isForeignRealm(u.Obj().Pkg()) {
 				return u
 			}
 		}
@@ -186,6 +253,9 @@ func foreignRealmValue(t types.Type, self realmSelf) types.Type {
 		return foreignRealmValue(u.Elem(), self)
 	case *types.Struct:
 		for field := range u.Fields() {
+			if !field.Exported() && self.isForeignRealm(field.Pkg()) {
+				return u // an unexported field ties an unnamed struct to its realm
+			}
 			if ft := foreignRealmValue(field.Type(), self); ft != nil {
 				return ft
 			}

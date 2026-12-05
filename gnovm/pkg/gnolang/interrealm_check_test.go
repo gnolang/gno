@@ -64,6 +64,7 @@ type Vault struct {
 
 var GlobalVault = &Vault{Bal: 100}
 var Arr = [2]int{1, 2}
+var V = Vault{Bal: 1}
 `
 	fn := m.MustParseFile("vault.gno", src)
 	pn := NewPackageNode("vault", "gno.land/r/alice/vault", &FileSet{Files: []*FileNode{fn}})
@@ -189,6 +190,16 @@ func ReadBal(v *vault.Vault) int { return v.Bal }
 			src: `package app
 import "gno.land/r/alice/vault"
 func Bad(cur realm) { vault.Arr[0] = 5 }
+`,
+			wantErrSub: "cannot mutate another package's variable",
+		},
+		{
+			name:    "foreign_var_field_write_refused",
+			pkgPath: "gno.land/r/bob/app",
+			deps:    []*PackageNode{alice},
+			src: `package app
+import "gno.land/r/alice/vault"
+func Bad(cur realm) { vault.V.Bal = 5 }
 `,
 			wantErrSub: "cannot mutate another package's variable",
 		},

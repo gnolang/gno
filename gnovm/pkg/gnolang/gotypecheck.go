@@ -583,8 +583,6 @@ func (gimp *gnoImporter) typeCheckMemPackage(mpkg *std.MemPackage, wtests *bool,
 	var info *types.Info
 	if mpkg.Path == gimp.pkgPath {
 		info = newRealmValueInfo()
-		// `cur, x := ...` ASSIGNS cur, so it lands here, not in Defs.
-		info.Uses = map[*ast.Ident]types.Object{}
 	}
 	if info != nil && gimp.lintInfo != nil {
 		info.Selections = map[*ast.SelectorExpr]*types.Selection{}

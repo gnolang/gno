@@ -59,7 +59,7 @@ const (
 	refuseV3BoundaryMutRecv     = "interrealm v3 (Law B1): exported non-crossing realm method %s cannot have mut receiver %s (add cur realm to make it crossing)"
 	refuseV3BoundaryScopedParam = "interrealm v3 (Law B2): exported realm function/crossing signature %s cannot take scoped parameter %s of type %s"
 	refuseV3BoundaryScopedRes   = "interrealm v3 (Law B2): function/crossing signature %s cannot return scoped type %s"
-	refuseV3ForeignRealmValue   = "interrealm v3 (R3): cannot construct, embed, or copy foreign realm %q value type %s outside its defining realm (use pointer *T instead)"
+	refuseV3ForeignRealmValue   = "interrealm v3 (R3): cannot construct, embed, or hold foreign realm %q value type %s outside its defining realm (use pointer *T instead)"
 	refuseV3WriteReadOnly       = "interrealm v3: cannot mutate read-only reference %s (requires mut qualifier)"
 	refuseV3WriteGlobalRO       = "interrealm v3: cannot mutate package global %s in read-only or post-init /p/ mode"
 	refuseV3WriteForeignGlobal  = "interrealm v3: cannot mutate another package's variable %s (only a crossing function of its own realm can)"
@@ -1188,10 +1188,6 @@ func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 			return evalStaticTypeOfSafe(c.store, c.curBlock(), ex)
 		}
 		elem := pt.Elem()
-		// R3: dereferencing a pointer to a foreign realm-pinned struct/array copies it by value.
-		if bad, rpath := ForeignRealmPinnedType(elem, c.pkgPath); bad {
-			panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, elem.String()))
-		}
 		if !IsMutType(pt) {
 			return ROProject(elem)
 		}
@@ -1266,15 +1262,10 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 	// Package selector (`pkg.Sym`).
 	if sx.Path.Type == VPBlock {
 		st := evalStaticTypeOfSafe(c.store, c.curBlock(), sx)
-		if !isCallCallee && st != nil {
-			// Check R3 on foreign package variable reads.
-			if bad, rpath := ForeignRealmPinnedType(st, c.pkgPath); bad {
-				panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, st.String()))
-			}
-			// Foreign package globals always project to read-only.
-			return ROProject(st), nil
+		if isCallCallee {
+			return st, nil
 		}
-		return st, nil
+		return ROProject(st), nil // foreign package globals always project to read-only
 	}
 
 	xt := c.checkExpr(sx.X, nil)
@@ -1341,10 +1332,6 @@ func (c *v3Checker) checkTypeAssert(ta *TypeAssertExpr) Type {
 	tt := evalStaticTypeSafe(c.store, c.curBlock(), ta.Type)
 	if tt == nil {
 		return nil
-	}
-	// R3: cannot assert a foreign realm-pinned value type by value.
-	if bad, rpath := ForeignRealmPinnedType(tt, c.pkgPath); bad {
-		panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, tt.String()))
 	}
 	checkNonMutInterfaceTypes(tt, map[Type]bool{})
 	if ta.IsMut() {

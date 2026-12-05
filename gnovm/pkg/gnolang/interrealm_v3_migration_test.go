@@ -343,16 +343,6 @@ func Bad(cur realm) { _ = &cur }
 		},
 		// --- zrealm_launder_* & R3 family ---
 		{
-			name:    "launder_r3_deref_copy_foreign_realm_struct",
-			pkgPath: "gno.land/r/eve/launder",
-			deps:    []*PackageNode{alice},
-			src: `package launder
-import "gno.land/r/alice/vault"
-func Steal(v *vault.Vault) { _ = *v }
-`,
-			wantErrSub: "R3",
-		},
-		{
 			name:    "launder_r3_embed_foreign_realm_struct",
 			pkgPath: "gno.land/r/eve/launder",
 			deps:    []*PackageNode{alice},
