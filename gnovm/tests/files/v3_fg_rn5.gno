@@ -9,10 +9,10 @@ var saved func()
 
 func each(cb scoped func())    { cb() }
 func mk(p mut *Counter) func() { return func() { each(func() { p.N++ }) } }
-func init()                                     { saved = mk(c) }
-func Saved() func()                             { return saved }
-func Each(cur realm, f func())                  { f() }
-func N() int                                    { return c.N }
+func init()                    { saved = mk(c) }
+func Saved() func()            { return saved }
+func Each(cur realm, f func()) { f() }
+func N() int                   { return c.N }
 
 func main(cur realm) {
 	println("N:", N())

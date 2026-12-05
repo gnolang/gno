@@ -12,7 +12,7 @@ type W interface{ put(b *Box) }
 
 type Bag struct{ v any }
 
-func (b mut *Bag) put(x any)                        { b.v = x }
+func (b mut *Bag) put(x any)       { b.v = x }
 func (b mut *Bag) getMut() mut any { return b.v }
 
 var saved = &Box{V: 1}

@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"go/format"
 	"go/token"
 	"testing"
 )
@@ -139,5 +140,93 @@ func TestMaskUnmaskTypeQualifiersForFmt(t *testing.T) {
 	restored := UnmaskTypeQualifiersFromFmt(masked)
 	if string(restored) != string(src) {
 		t.Fatalf("round-trip mismatch:\ngot:\n%s\nwant:\n%s", restored, src)
+	}
+}
+
+func fmtWithQualifiers(t *testing.T, src string) string {
+	t.Helper()
+	masked, _ := MaskTypeQualifiersForFmt([]byte(src))
+	out, err := format.Source(masked)
+	if err != nil {
+		t.Fatalf("format: %v\nmasked:\n%s", err, masked)
+	}
+	return string(UnmaskTypeQualifiersFromFmt(out))
+}
+
+// Formatting keeps each qualifier on its type, in every list and position.
+func TestFmtTypeQualifiersStayPut(t *testing.T) {
+	src := `package p
+
+type L struct {
+	// doc
+	mut *Base // trailing
+	n int // n
+	xs []mut *Base
+	f func(mut *Base, ...mut *Base) mut *Base
+}
+
+type F func(mut *Base, mut *L) (mut *Base, mut []int)
+
+func h(a mut *Base, cb scoped func(), xs mut ...int) (mut any, error) {
+	var x mut any = a
+	switch x.(type) {
+	case nil, mut *Base:
+	case mut *L, int:
+	}
+	_ = map[mut *Base]mut map[string]mut *Base{}
+	s := "ᵍᵐ[x] /*__gno_qual_mut__*/x"
+	// ᵍᵐ[x] /*__gno_qual_mut__*/ here
+	_ = (mut *Base)(a)
+	return s, nil
+}
+`
+	want := `package p
+
+type L struct {
+	// doc
+	mut *Base     // trailing
+	n         int // n
+	xs        []mut *Base
+	f         func(mut *Base, ...mut *Base) mut *Base
+}
+
+type F func(mut *Base, mut *L) (mut *Base, mut []int)
+
+func h(a mut *Base, cb scoped func(), xs mut ...int) (mut any, error) {
+	var x mut any = a
+	switch x.(type) {
+	case nil, mut *Base:
+	case mut *L, int:
+	}
+	_ = map[mut *Base]mut map[string]mut *Base{}
+	s := "ᵍᵐ[x] /*__gno_qual_mut__*/x"
+	// ᵍᵐ[x] /*__gno_qual_mut__*/ here
+	_ = (mut *Base)(a)
+	return s, nil
+}
+`
+	got := fmtWithQualifiers(t, src)
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if again := fmtWithQualifiers(t, got); again != got {
+		t.Fatalf("not stable:\n%s", again)
+	}
+}
+
+// Text that only looks like a wrap is left alone, in files without qualifiers too.
+func TestUnmaskLeavesStringsAndComments(t *testing.T) {
+	src := "package p\n\nvar s = \"ᵍᵐ[x] /*__gno_qual_mut__*/x\" // ᵍᵐ[y]\n"
+	if got := string(UnmaskTypeQualifiersFromFmt([]byte(src))); got != src {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// A file that does not parse keeps its positions, so the error points at it.
+func TestMaskTypeQualifiersParseErrorKeepsOffsets(t *testing.T) {
+	src := "package p\n\nfunc f(a mut *T) { x := }\n"
+	masked, ok := MaskTypeQualifiersForFmt([]byte(src))
+	if ok || len(masked) != len(src) {
+		t.Fatalf("ok=%v masked=%q", ok, masked)
 	}
 }
