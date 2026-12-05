@@ -503,6 +503,8 @@ func writeTypeQual(w *meteredWriter, t Type) {
 	case *DeclaredType:
 		if ct.isMut {
 			w.WriteString("mut ")
+		} else if ct.orig != nil && ct.orig != ct {
+			w.WriteString("read-only ") // ROProject clone: same name, fields lose mut
 		}
 	case *FuncType:
 		if ct.isScoped {
