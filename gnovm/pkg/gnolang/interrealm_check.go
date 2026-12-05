@@ -62,6 +62,7 @@ const (
 	refuseV3ForeignRealmValue   = "interrealm v3 (R3): cannot construct, embed, or copy foreign realm %q value type %s outside its defining realm (use pointer *T instead)"
 	refuseV3WriteReadOnly       = "interrealm v3: cannot mutate read-only reference %s (requires mut qualifier)"
 	refuseV3WriteGlobalRO       = "interrealm v3: cannot mutate package global %s in read-only or post-init /p/ mode"
+	refuseV3WriteForeignGlobal  = "interrealm v3: cannot mutate another package's variable %s (only a crossing function of its own realm can)"
 	refuseV3ROToMut             = "interrealm v3: cannot pass or assign read-only value of type %s where %s (mut) is required"
 	refuseV3ScopedEscape        = "interrealm v3 (R2/R4): scoped value of type %s cannot escape its lexical call frame (%s)"
 	refuseV3MutAssertOnRO       = "interrealm v3: cannot perform mutable type assertion %s on read-only interface %s (requires mut any)"
@@ -998,7 +999,9 @@ func (c *v3Checker) checkWritableLHS(lhs Expr) bool {
 
 	case *SelectorExpr:
 		if lx.Path.Type == VPBlock {
-			// External package global (already rejected by preprocess, double-checked here).
+			if c.isForeignPkgSel(lx) { // through any path; preprocess refuses only `pkg.X = v`
+				panic(fmt.Sprintf(refuseV3WriteForeignGlobal, lx.String()))
+			}
 			if c.curFrame().mode != v3ModeRW {
 				panic(fmt.Sprintf(refuseV3WriteGlobalRO, lx.String()))
 			}
@@ -1776,6 +1779,9 @@ func (c *v3Checker) isPlaceMutable(x Expr) bool {
 		}
 		return IsMutType(xt)
 	case *SelectorExpr:
+		if ex.Path.Type == VPBlock {
+			return false // a package variable by selector: read-only, as in checkSelector
+		}
 		xt := c.exprReceiverType(ex.X)
 		if xt != nil && xt.Kind() == PointerKind {
 			return IsMutType(xt)
@@ -1786,6 +1792,18 @@ func (c *v3Checker) isPlaceMutable(x Expr) bool {
 	default:
 		return false
 	}
+}
+
+// isForeignPkgSel reports whether sx (a VPBlock selector) names another
+// package's member; an own global in a closure preprocessed early (a range
+// or switch header) arrives as `pkg.X` too.
+func (c *v3Checker) isForeignPkgSel(sx *SelectorExpr) bool {
+	cx, ok := sx.X.(*ConstExpr)
+	if !ok {
+		return true
+	}
+	ref, ok := cx.V.(RefValue)
+	return !ok || ref.PkgPath != c.pkgPath
 }
 
 func (c *v3Checker) receiverIsMutable(recvExpr Expr, recvType Type) bool {
