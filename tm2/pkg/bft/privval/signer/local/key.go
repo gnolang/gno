@@ -8,7 +8,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
-	"github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519mldsa65"
 	"github.com/gnolang/gno/tm2/pkg/errors"
 	osm "github.com/gnolang/gno/tm2/pkg/os"
 )
@@ -96,8 +96,11 @@ func LoadFileKey(filePath string) (*FileKey, error) {
 // Supported validator key types.
 const (
 	KeyTypeEd25519 = "ed25519"
-	KeyTypeMLDSA65 = "mldsa65"
-	DefaultKeyType = KeyTypeEd25519
+	// KeyTypeEd25519MLDSA65 is the composite post-quantum validator key: a
+	// signature needs both an ed25519 and an ML-DSA-65 signature to verify.
+	// Standalone ML-DSA-65 is not offered for validators.
+	KeyTypeEd25519MLDSA65 = "ed25519-mldsa65"
+	DefaultKeyType        = KeyTypeEd25519
 )
 
 // ErrUnknownKeyType is returned for an unsupported key type.
@@ -110,17 +113,17 @@ func GenerateFileKey() *FileKey {
 }
 
 // GenerateFileKeyOfType generates a new random FileKey of the given type
-// (KeyTypeEd25519 or KeyTypeMLDSA65). An empty type means the default.
+// (KeyTypeEd25519 or KeyTypeEd25519MLDSA65). An empty type means the default.
 func GenerateFileKeyOfType(keyType string) (*FileKey, error) {
 	var privKey crypto.PrivKey
 
 	switch keyType {
 	case "", KeyTypeEd25519:
 		privKey = ed25519.GenPrivKey()
-	case KeyTypeMLDSA65:
-		privKey = mldsa65.GenPrivKey()
+	case KeyTypeEd25519MLDSA65:
+		privKey = ed25519mldsa65.GenPrivKey()
 	default:
-		return nil, fmt.Errorf("%w %q, expected %s or %s", ErrUnknownKeyType, keyType, KeyTypeEd25519, KeyTypeMLDSA65)
+		return nil, fmt.Errorf("%w %q, expected %s or %s", ErrUnknownKeyType, keyType, KeyTypeEd25519, KeyTypeEd25519MLDSA65)
 	}
 
 	return &FileKey{

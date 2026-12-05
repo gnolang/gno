@@ -8,7 +8,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
-	"github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519mldsa65"
 	osm "github.com/gnolang/gno/tm2/pkg/os"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -198,7 +198,8 @@ func TestGenerateFileKeyOfType(t *testing.T) {
 	}{
 		{"default", "", ed25519.PrivKeyEd25519{}, false},
 		{"ed25519", KeyTypeEd25519, ed25519.PrivKeyEd25519{}, false},
-		{"mldsa65", KeyTypeMLDSA65, mldsa65.PrivKeyMLDSA65{}, false},
+		{"ed25519-mldsa65", KeyTypeEd25519MLDSA65, ed25519mldsa65.PrivKeyEd25519MLDSA65{}, false},
+		{"standalone mldsa65 refused", "mldsa65", nil, true},
 		{"unknown", "rsa", nil, true},
 	}
 

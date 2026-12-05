@@ -11,6 +11,7 @@ import (
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519mldsa65"
 	"github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
 	"github.com/gnolang/gno/tm2/pkg/events"
 	"github.com/gnolang/gno/tm2/pkg/log"
@@ -19,8 +20,8 @@ import (
 )
 
 var (
-	ed25519ValType = amino.GetTypeURL(ed25519.PubKeyEd25519{})
-	mldsa65ValType = amino.GetTypeURL(mldsa65.PubKeyMLDSA65{})
+	ed25519ValType   = amino.GetTypeURL(ed25519.PubKeyEd25519{})
+	compositeValType = amino.GetTypeURL(ed25519mldsa65.PubKeyEd25519MLDSA65{})
 )
 
 func valUpdate(pub crypto.PubKey, power int64) abci.ValidatorUpdate {
@@ -38,34 +39,42 @@ func runEndBlockerAllowing(t *testing.T, mock *endBlockerParamsMock, allowed ...
 	return eb(ctx, abci.RequestEndBlock{})
 }
 
-// A validator re-keys its consensus key from ed25519 to ML-DSA-65 through
-// the existing valset:proposed path: the proposal swaps the old entry for the
-// new one, the EndBlocker emits the removal and the addition, and the chain
-// accepts it only when its consensus params list ML-DSA-65.
-func TestEndBlocker_RekeyValidatorToMLDSA65(t *testing.T) {
+// A validator re-keys its consensus key from ed25519 to the composite
+// ed25519 + ML-DSA-65 key through the existing valset:proposed path (the one
+// valopers.UpdateSigningKey and r/gnops/valkeys.Activate end in): the
+// proposal swaps the old entry for the new one, the EndBlocker emits the
+// removal and the addition, and the chain accepts it only when its consensus
+// params list the composite type. A standalone ML-DSA-65 key is refused.
+func TestEndBlocker_RekeyValidatorToComposite(t *testing.T) {
 	t.Parallel()
 
 	oldKey := ed25519.GenPrivKeyFromSecret([]byte("rekey-old")).PubKey()
-	newKey := mldsa65.GenPrivKeyFromSecret([]byte("rekey-new")).PubKey()
+	composite := ed25519mldsa65.GenPrivKeyFromSecret([]byte("rekey-new")).PubKey()
+	standalone := mldsa65.GenPrivKeyFromSecret([]byte("rekey-new")).PubKey()
 	others := []abci.ValidatorUpdate{
 		valUpdate(ed25519.GenPrivKeyFromSecret([]byte("rekey-b")).PubKey(), 10),
 		valUpdate(ed25519.GenPrivKeyFromSecret([]byte("rekey-c")).PubKey(), 10),
 	}
 	current := append([]abci.ValidatorUpdate{valUpdate(oldKey, 10)}, others...)
-	proposed := append([]abci.ValidatorUpdate{valUpdate(newKey, 10)}, others...)
 
 	tests := []struct {
 		name     string
+		newKey   crypto.PubKey
 		allowed  []string
 		accepted bool
 	}{
-		{"default allow-list refuses ML-DSA-65", []string{ed25519ValType}, false},
-		{"allow-list with ML-DSA-65 accepts", []string{ed25519ValType, mldsa65ValType}, true},
+		{"default allow-list refuses the composite", composite, []string{ed25519ValType}, false},
+		{"allow-list with the composite accepts", composite, []string{ed25519ValType, compositeValType}, true},
+		// No chain can list standalone ML-DSA-65: genesis and consensus param
+		// updates both go through ValidateConsensusParams, which refuses it
+		// (TestValidatorParamsComposite in tm2/pkg/bft/types).
+		{"standalone ML-DSA-65 refused next to the composite", standalone, []string{ed25519ValType, compositeValType}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
+			proposed := append([]abci.ValidatorUpdate{valUpdate(tt.newKey, 10)}, others...)
 			st := &valsetState{
 				current:  serializeUpdates(current),
 				proposed: serializeUpdates(proposed),
@@ -86,9 +95,9 @@ func TestEndBlocker_RekeyValidatorToMLDSA65(t *testing.T) {
 			}
 			require.Len(t, byAddr, 2, "one removal, one addition")
 			assert.Equal(t, int64(0), byAddr[oldKey.Address()].Power, "old ed25519 key removed")
-			added := byAddr[newKey.Address()]
-			assert.Equal(t, int64(10), added.Power, "new ML-DSA-65 key added")
-			assert.True(t, newKey.Equals(added.PubKey))
+			added := byAddr[tt.newKey.Address()]
+			assert.Equal(t, int64(10), added.Power, "new composite key added")
+			assert.True(t, tt.newKey.Equals(added.PubKey))
 
 			require.Len(t, st.currentWrites, 1)
 			assert.ElementsMatch(t, serializeUpdates(proposed), st.currentWrites[0])
@@ -96,12 +105,12 @@ func TestEndBlocker_RekeyValidatorToMLDSA65(t *testing.T) {
 	}
 }
 
-// The valset:proposed write itself parses a 1952-byte ML-DSA-65 key from its
+// The valset:proposed write itself parses a 1984-byte composite key from its
 // bech32 entry, so the re-key reaches the EndBlocker at all.
-func TestParseValidatorUpdate_MLDSA65(t *testing.T) {
+func TestParseValidatorUpdate_Composite(t *testing.T) {
 	t.Parallel()
 
-	pub := mldsa65.GenPrivKeyFromSecret([]byte("parse")).PubKey()
+	pub := ed25519mldsa65.GenPrivKeyFromSecret([]byte("parse")).PubKey()
 	entries := serializeUpdates([]abci.ValidatorUpdate{valUpdate(pub, 7)})
 	got, err := abci.ParseValidatorUpdates(entries)
 	require.NoError(t, err)
@@ -111,11 +120,11 @@ func TestParseValidatorUpdate_MLDSA65(t *testing.T) {
 	assert.Equal(t, entries, abci.EncodeValidatorUpdates(got))
 }
 
-// A genesis may start with ML-DSA-65 validators when it lists the type.
-func TestInitChainer_GenesisValidatorMLDSA65(t *testing.T) {
+// A genesis may start with composite validators when it lists the type.
+func TestInitChainer_GenesisValidatorComposite(t *testing.T) {
 	t.Parallel()
 
-	pub := mldsa65.GenPrivKeyFromSecret([]byte("genesis")).PubKey()
+	pub := ed25519mldsa65.GenPrivKeyFromSecret([]byte("genesis")).PubKey()
 	newReq := func(allowed ...string) abci.RequestInitChain {
 		return abci.RequestInitChain{
 			ChainID: "dev",
@@ -136,7 +145,7 @@ func TestInitChainer_GenesisValidatorMLDSA65(t *testing.T) {
 
 	t.Run("listed", func(t *testing.T) {
 		t.Parallel()
-		resp := newApp(t).InitChain(newReq(ed25519ValType, mldsa65ValType))
+		resp := newApp(t).InitChain(newReq(ed25519ValType, compositeValType))
 		assert.True(t, resp.IsOK(), "resp is not OK: %v", resp)
 	})
 

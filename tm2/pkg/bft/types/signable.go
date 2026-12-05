@@ -2,15 +2,16 @@ package types
 
 import (
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
-	"github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519mldsa65"
 )
 
 // MaxSignatureSize is a maximum allowed signature size for the Proposal
-// and Vote. It covers every key type validatorPubKeyTypeURLs knows, so an
-// ML-DSA-65 validator's 3309-byte signature passes ValidateBasic; whether
-// the signature is valid is still checked against the validator's key.
+// and Vote. It covers every key type validatorPubKeyTypeURLs knows, so a
+// composite ed25519 + ML-DSA-65 validator's 3373-byte signature passes
+// ValidateBasic; whether the signature is valid is still checked against the
+// validator's key.
 // XXX: secp256k1 does not have Size nor MaxSize defined.
-const MaxSignatureSize = max(ed25519.SignatureSize, 64, mldsa65.SignatureSize)
+const MaxSignatureSize = max(ed25519.SignatureSize, 64, ed25519mldsa65.SignatureSize)
 
 // Signable is an interface for all signable things.
 // It typically removes signatures before serializing.

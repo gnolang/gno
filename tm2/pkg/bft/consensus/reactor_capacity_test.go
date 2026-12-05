@@ -142,7 +142,7 @@ func TestChannelCapacityFitsLargestMessage(t *testing.T) {
 	capacity := map[byte]int{
 		StateChannel:       1284,
 		DataChannel:        66560,
-		VoteChannel:        4333, // an ML-DSA-65 signature, 3309 bytes, plus msgFieldsBytes
+		VoteChannel:        4397, // a composite ed25519 + ML-DSA-65 signature, 3373 bytes, plus msgFieldsBytes
 		VoteSetBitsChannel: 2594,
 	}
 	largest := largestMessages(t)

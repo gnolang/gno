@@ -60,7 +60,7 @@ func (c *secretsInitCfg) RegisterFlags(fs *flag.FlagSet) {
 		&c.keyType,
 		"key-type",
 		signer.DefaultKeyType,
-		fmt.Sprintf("validator key type: %s or %s", signer.KeyTypeEd25519, signer.KeyTypeMLDSA65),
+		fmt.Sprintf("validator key type: %s or %s", signer.KeyTypeEd25519, signer.KeyTypeEd25519MLDSA65),
 	)
 }
 

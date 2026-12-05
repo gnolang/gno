@@ -11,7 +11,7 @@ import (
 	bft "github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/commands"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
-	"github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519mldsa65"
 	"github.com/gnolang/gno/tm2/pkg/p2p/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -249,7 +249,8 @@ func TestSecrets_Init_KeyType(t *testing.T) {
 	}{
 		{"default pins ed25519", nil, ed25519.PrivKeyEd25519{}, ""},
 		{"explicit ed25519", []string{"--key-type", "ed25519"}, ed25519.PrivKeyEd25519{}, ""},
-		{"mldsa65", []string{"--key-type", "mldsa65"}, mldsa65.PrivKeyMLDSA65{}, ""},
+		{"ed25519-mldsa65", []string{"--key-type", "ed25519-mldsa65"}, ed25519mldsa65.PrivKeyEd25519MLDSA65{}, ""},
+		{"standalone mldsa65 refused", []string{"--key-type", "mldsa65"}, nil, "unknown key type"},
 		{"unknown", []string{"--key-type", "rsa"}, nil, "unknown key type"},
 	}
 

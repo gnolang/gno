@@ -11,7 +11,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
-	"github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519mldsa65"
 	"github.com/gnolang/gno/tm2/pkg/crypto/tmhash"
 )
 
@@ -289,7 +289,7 @@ func TestMaxVoteBytes(t *testing.T) {
 		max  int
 	}{
 		{"ed25519", NewMockPV(), MaxVoteBytes},
-		{"mldsa65", NewMockPVWithPrivKey(mldsa65.GenPrivKey()), MaxVoteBytesMLDSA65},
+		{"ed25519-mldsa65", NewMockPVWithPrivKey(ed25519mldsa65.GenPrivKey()), MaxVoteBytesEd25519MLDSA65},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
