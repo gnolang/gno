@@ -534,32 +534,48 @@ func ContainsMLDSA65(pubkey crypto.PubKey) bool {
 
 // SatisfiableByMLDSA65Only reports whether ML-DSA-65 signatures alone can
 // satisfy pubkey: it is an ML-DSA-65 key, or a multisig with at least
-// threshold constituents that are. A key for which this is false and
-// ContainsMLDSA65 is true is a hybrid: every way to sign with it needs a curve
-// signature too. Call it on a key whose structure is already bounded
-// (multisig ValidateStructure) or built locally.
+// threshold constituents that are. Call it on a key whose structure is
+// already bounded (multisig ValidateStructure) or built locally.
 func SatisfiableByMLDSA65Only(pubkey crypto.PubKey) bool {
+	return satisfiableBy(pubkey, true)
+}
+
+// SatisfiableWithoutMLDSA65 reports whether curve signatures alone can
+// satisfy pubkey, the mirror of SatisfiableByMLDSA65Only. A key holding an
+// ML-DSA-65 constituent for which both are false is a hybrid: every way to
+// sign with it needs an ML-DSA-65 signature and a curve signature. Signing
+// is monotone, so "every satisfying set of signers holds an ML-DSA-65 leaf"
+// is "the curve leaves alone do not satisfy it", and the same the other way.
+func SatisfiableWithoutMLDSA65(pubkey crypto.PubKey) bool {
+	return satisfiableBy(pubkey, false)
+}
+
+// satisfiableBy reports whether the leaves that are ML-DSA-65 keys (mldsa
+// true) or the leaves that are not (mldsa false) can meet pubkey's threshold
+// on their own.
+func satisfiableBy(pubkey crypto.PubKey, mldsa bool) bool {
 	switch pk := pubkey.(type) {
 	case mldsa65.PubKeyMLDSA65:
-		return true
+		return mldsa
 	case multisig.PubKeyMultisigThreshold:
 		var n uint
 		for _, sub := range pk.PubKeys {
-			if SatisfiableByMLDSA65Only(sub) {
+			if satisfiableBy(sub, mldsa) {
 				n++
 			}
 		}
 		return n >= pk.K
 	}
-	return false
+	return !mldsa
 }
 
 // CheckMLDSA65Adoption returns the error for binding pubkey to an account or
 // a session, or nil. Keys holding no ML-DSA-65 constituent always pass. One
 // that does needs adoption enabled, verification not halted, and, unless
 // standalone keys are allowed, the hybrid shape: no way to satisfy it with
-// ML-DSA-65 signatures alone. Only adoption checks the shape, so allowing
-// standalone keys and later disallowing them strands nobody.
+// ML-DSA-65 signatures alone, and none with curve signatures alone. Only
+// adoption checks the shape, so allowing standalone keys and later
+// disallowing them strands nobody.
 func CheckMLDSA65Adoption(pubkey crypto.PubKey, params Params) error {
 	// The key may come from an untrusted tx: bound the walks below first,
 	// as DefaultSigVerificationGasConsumer does before its own.
@@ -578,9 +594,9 @@ func CheckMLDSA65Adoption(pubkey crypto.PubKey, params Params) error {
 	if params.MLDSA65VerifyHalted {
 		return errMLDSA65Halted()
 	}
-	if !params.MLDSA65StandaloneAllowed && SatisfiableByMLDSA65Only(pubkey) {
+	if !params.MLDSA65StandaloneAllowed && (SatisfiableByMLDSA65Only(pubkey) || SatisfiableWithoutMLDSA65(pubkey)) {
 		return std.ErrInvalidPubKey(
-			"ML-DSA-65 key must be a hybrid: a multisig that also requires a curve signature (auth param mldsa65_standalone_allowed is false)")
+			"ML-DSA-65 key must be a hybrid: a multisig that requires both an ML-DSA-65 and a curve signature (auth param mldsa65_standalone_allowed is false)")
 	}
 	return nil
 }

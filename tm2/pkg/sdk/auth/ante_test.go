@@ -878,6 +878,42 @@ func TestAnteHandlerHybridMLDSA65Multisig(t *testing.T) {
 	checkInvalidTx(t, anteHandler, ctx, signed(2, 0, 1), false, std.InvalidPubKeyError{})
 }
 
+// A 2-of-3 of two curve keys and an ML-DSA-65 key holds an ML-DSA-65 leaf,
+// yet its two curve leaves meet the threshold without it: an ECDLP break
+// opens it. With standalone keys disallowed it is not a hybrid, so its first
+// signature, which the curve leaves alone make valid, is refused and the key
+// is not bound.
+func TestAnteHandlerMLDSA65CurveOnlySubsetRefused(t *testing.T) {
+	t.Parallel()
+
+	env := setupTestEnv()
+	ctx := withMLDSA65Enabled(env.ctx, true)
+	anteHandler := NewAnteHandler(env.acck, env.bankk, DefaultSigVerificationGasConsumer, defaultAnteOptions())
+
+	privs := []crypto.PrivKey{secp256k1.GenPrivKey(), ed25519.GenPrivKey(), mldsa65.GenPrivKey()}
+	pubs := []crypto.PubKey{privs[0].PubKey(), privs[1].PubKey(), privs[2].PubKey()}
+	key := multisig.NewPubKeyMultisigThreshold(2, pubs)
+	addr := key.Address()
+	acc := env.acck.NewAccountWithAddress(ctx, addr)
+	acc.SetCoins(tu.NewTestCoins())
+	env.acck.SetAccount(ctx, acc)
+
+	tx := std.NewTx([]std.Msg{tu.NewTestMsg(addr)}, std.NewFee(200000, std.NewCoin("atom", 150)), nil, "")
+	bz, err := tx.GetSignBytes(ctx.ChainID(), acc.GetAccountNumber(), 0)
+	require.NoError(t, err)
+	ms := multisig.NewMultisig(len(pubs))
+	for _, i := range []int{0, 1} {
+		sig, err := privs[i].Sign(bz)
+		require.NoError(t, err)
+		require.NoError(t, ms.AddSignatureFromPubKey(sig, pubs[i], pubs))
+	}
+	tx.Signatures = []std.Signature{{PubKey: key, Signature: ms.Marshal()}}
+	require.True(t, key.VerifyBytes(bz, ms.Marshal()), "the curve leaves alone satisfy the key")
+
+	checkInvalidTx(t, anteHandler, ctx, tx, false, std.InvalidPubKeyError{})
+	assert.Nil(t, env.acck.GetAccount(ctx, addr).GetPubKey())
+}
+
 // The adoption rules, over the key shapes a first-time signer or a session
 // creator can present and each combination of the three switches. Only the
 // hybrid shapes pass with standalone keys disallowed, the default.
@@ -917,7 +953,11 @@ func TestCheckMLDSA65Adoption(t *testing.T) {
 		{"1-of-2 ed25519 or ml-dsa", ms(1, ed, ml), false},
 		{"2-of-3 with two ml-dsa", ms(2, ed, ml, ml2), false},
 		{"3-of-3 with two ml-dsa", ms(3, ed, ml, ml2), true},
-		{"1-of-2 ed25519 or hybrid", ms(1, ed, hybrid), true},
+		{"2-of-3 with two curve keys", ms(2, ed, secp, ml), false},
+		{"2-of-3 with two secp256k1", ms(2, secp, secp256k1.GenPrivKey().PubKey(), ml), false},
+		{"3-of-3 with two curve keys", ms(3, ed, secp, ml), true},
+		{"1-of-2 ed25519 or hybrid", ms(1, ed, hybrid), false},
+		{"2-of-2 ed25519 and hybrid", ms(2, ed, hybrid), true},
 		{"1-of-2 ml-dsa or hybrid", ms(1, ml, hybrid), false},
 		{"2-of-2 ml-dsa and hybrid", ms(2, ml, hybrid), true},
 	}

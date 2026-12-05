@@ -31,7 +31,7 @@ before they existed, separate adoption from verification:
 | Param | Governs | While at its default |
 |---|---|---|
 | `mldsa65_enabled` | **Adoption**: binding a key that is or holds an ML-DSA-65 key to an account (its first tx, genesis replay) or creating one as a session key | No such key enters state |
-| `mldsa65_standalone_allowed` | **Shape at adoption**: whether a key ML-DSA-65 signatures alone can satisfy is adopted | Hybrid-only: a key is adopted only if every way to meet its threshold needs a curve signature |
+| `mldsa65_standalone_allowed` | **Shape at adoption**: whether a key ML-DSA-65 signatures alone can satisfy is adopted | Hybrid-only: a key is adopted only if every way to meet its threshold needs both an ML-DSA-65 signature and a curve signature |
 | `mldsa65_verify_halted` | **Verification**: the emergency stop | ML-DSA-65 signatures verify for every bound key |
 
 Adoption is checked by `auth.CheckMLDSA65Adoption`, in the ante handler where
@@ -55,11 +55,18 @@ This PR is a hedge: the point is that an ECDLP break does not open the
 account, not that ML-DSA-65 replaces the curve. `LAWS.md:131` and `:166` ask
 for the new key to be strictly additive for 5 and 7 years. So the default,
 `mldsa65_standalone_allowed = false`, enforces that shape at adoption:
-`auth.SatisfiableByMLDSA65Only` walks the multisig tree, and a key is refused
-when ML-DSA-65 leaves alone can reach its threshold. A 2-of-2 of a curve key
-and an ML-DSA-65 key passes; a standalone ML-DSA-65 key, a 1-of-2 of either,
-or a 2-of-3 with two ML-DSA-65 leaves do not. Admitting the standalone form
-is a separate, later GovDAO act, after the Committee rules on it.
+`auth.SatisfiableByMLDSA65Only` and `auth.SatisfiableWithoutMLDSA65` walk the
+multisig tree, and a key is refused when ML-DSA-65 leaves alone, or curve
+leaves alone, can reach its threshold. Signing is monotone, so this is exactly
+"every set of signers that satisfies the key holds at least one ML-DSA-65 leaf
+and at least one curve leaf". A 2-of-2 of a curve key and an ML-DSA-65 key
+passes; a standalone ML-DSA-65 key, a 1-of-2 of either, a 2-of-3 with two
+ML-DSA-65 leaves, or a 2-of-3 with two curve leaves do not: the last one holds
+an ML-DSA-65 key that no signature needs, so an ECDLP break would open it
+(`TestAnteHandlerMLDSA65CurveOnlySubsetRefused`). Admitting the standalone
+form is a separate, later GovDAO act, after the Committee rules on it; it
+waives the whole shape check, both directions, since a key the curve leaves
+alone satisfy is then no weaker than a plain curve key.
 
 ### Pausing adoption and recovering
 
@@ -80,6 +87,13 @@ is a separate, later GovDAO act, after the Committee rules on it.
   standalone account to protect. The sequence for a break: pause adoption,
   announce, let owners move funds while verification is on, and halt only if
   verification itself is the problem.
+- **The halt is one-sided on purpose**: there is no switch for the curve
+  side. A break of ECDLP is the case this PR hedges against, and a hybrid
+  already survives it, because its ML-DSA-65 signature is still required.
+  Halting curve verification would freeze those hybrids, which are the safe
+  accounts, and every classical account and validator with them. Classical
+  accounts are protected by migrating them, which is the migration ADR's
+  scope, not by a switch here.
 - **Recovering a halted account**: lift the halt once a fixed binary ships.
   If verification can never be trusted again, a binary upgrade can let a
   hybrid sign with its curve leaves alone from a set height; that is consensus
@@ -144,7 +158,7 @@ Limits of the gate, stated so nobody reads more into it:
 | 113-118 | Study address length and hash function with cryptographers | Not addressed. Addresses stay 20-byte truncated SHA-256. |
 | 121-123 | GovDAO may disable key reuse and freeze accounts without a commit | Not addressed. |
 | 124-130 | Users may keep secp256k1 addresses; no forced adoption of unproven algorithms | Consistent. The type is opt-in and nothing is deprecated. |
-| 131-132 | New quantum-proof key systems must be strictly additive to the usual system until proven by industry for 5 years | **Enforced by default.** A standalone ML-DSA-65 account would replace the curve key instead of adding to it, so it is not adopted while `mldsa65_standalone_allowed` is false, the default. FIPS 204 was published in August 2024, so the 5 years end in 2029. Adopted keys are hybrids, such as a 2-of-2 `PubKeyMultisigThreshold` of a curve key and an ML-DSA-65 key (`TestAnteHandlerHybridMLDSA65Multisig`, `TestCheckMLDSA65Adoption`, `TestMLDSA65SessionKeyAdoption`). |
+| 131-132 | New quantum-proof key systems must be strictly additive to the usual system until proven by industry for 5 years | **Enforced by default.** A standalone ML-DSA-65 account would replace the curve key instead of adding to it, so it is not adopted while `mldsa65_standalone_allowed` is false, the default. FIPS 204 was published in August 2024, so the 5 years end in 2029. Adopted keys are hybrids, such as a 2-of-2 `PubKeyMultisigThreshold` of a curve key and an ML-DSA-65 key (`TestAnteHandlerHybridMLDSA65Multisig`, `TestAnteHandlerMLDSA65CurveOnlySubsetRefused`, `TestCheckMLDSA65Adoption`, `TestMLDSA65SessionKeyAdoption`). |
 | 136-148 | Validators: pluggable quantum-proof crypto in Tendermint2 with NT,LLC | Not addressed. `ValidatorParams.PubKeyTypeURLs` accepts ed25519 only. |
 | 156-161 | New primitives or implementations need a GovDAO-approved Cryptography Committee | **Enforced as an activation gate. Approval pending** (see Approval status). No such committee has reviewed ML-DSA-65 or circl yet, so the type ships disabled (`mldsa65_enabled = false`) and no ML-DSA-65 key is adopted on a chain until its governance enables it. On gno.land that proposal is meant to follow the Committee's approval. The code holds the key type off; it cannot judge the review itself, so the order of the two acts is GovDAO's to keep. |
 | 163-164 | A need not met by the existing software | Met: no key type today survives an ECDLP break. |
