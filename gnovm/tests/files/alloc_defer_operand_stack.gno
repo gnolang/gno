@@ -38,9 +38,9 @@ func main() {
 }
 
 // Output:
-// nil func: Allocator{maxBytes:100000000, bytes:9992}
+// nil func: Allocator{maxBytes:100000000, bytes:10014}
 // invalid defer function call: typeval{int64}
-// not func: Allocator{maxBytes:100000000, bytes:10472}
+// not func: Allocator{maxBytes:100000000, bytes:10494}
 
 // TypeCheckError:
 // main/alloc_defer_operand_stack.gno:32:8: defer requires function call, not conversion int64(x) (value of type int64)
