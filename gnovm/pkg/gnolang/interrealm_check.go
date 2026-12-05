@@ -1,0 +1,2079 @@
+package gnolang
+
+import (
+	"fmt"
+	"strings"
+)
+
+// EnableInterrealmV3Check forces the Interrealm v3 static type checker and
+// mut/scoped parser on for all packages (used only by tests exercising global
+// checker-on mode; production packages opt in per-package via gno = "0.10" in
+// gnomod.toml per ADR D2).
+var EnableInterrealmV3Check = false
+
+// shouldCheckInterrealmV3 reports whether fn/pn opted into Interrealm v3 static
+// checking (either via gno = "0.10" in gnomod.toml, a // GNO: 0.10 file
+// directive, or the test-only EnableInterrealmV3Check switch).
+func shouldCheckInterrealmV3(pn *PackageNode, fn *FileNode) bool {
+	if EnableInterrealmV3Check {
+		return true
+	}
+	if fn != nil && fn.GetAttribute(ATTR_INTERREALM_V3) == true {
+		return true
+	}
+	if pn != nil && pn.GetAttribute(ATTR_INTERREALM_V3) == true {
+		return true
+	}
+	return false
+}
+
+// isPackageV3 reports whether pkgPath belongs to a package opted into Interrealm v3.
+func isPackageV3(store Store, pkgPath string) bool {
+	if EnableInterrealmV3Check {
+		return true
+	}
+	if store == nil || pkgPath == "" {
+		return false
+	}
+	pn, ok := store.GetBlockNodeSafe(PackageNodeLocation(pkgPath)).(*PackageNode)
+	return ok && pn.GetAttribute(ATTR_INTERREALM_V3) == true
+}
+
+// isV3Call reports whether both the calling package and the callee function
+// belong to Interrealm v3 (0.10) packages, allowing static `scoped func`
+// checking to replace the legacy `byValueReadOnly` loan guard.
+func isV3Call(store Store, caller *PackageValue, fv *FuncValue) bool {
+	if EnableInterrealmV3Check {
+		return true
+	}
+	if caller == nil || fv == nil {
+		return false
+	}
+	return isPackageV3(store, caller.PkgPath) && isPackageV3(store, fv.PkgPath)
+}
+
+// Interrealm v3 static & Bucket B diagnostic messages.
+const (
+	refuseV3BoundaryMutParam    = "interrealm v3 (Law B1): exported realm function/crossing signature %s cannot take mut parameter %s of type %s"
+	refuseV3BoundaryMutResult   = "interrealm v3 (Law B1): exported realm function/crossing signature %s cannot return mut type %s"
+	refuseV3BoundaryMutRecv     = "interrealm v3 (Law B1): exported non-crossing realm method %s cannot have mut receiver %s (add cur realm to make it crossing)"
+	refuseV3BoundaryScopedParam = "interrealm v3 (Law B2): exported realm function/crossing signature %s cannot take scoped parameter %s of type %s"
+	refuseV3BoundaryScopedRes   = "interrealm v3 (Law B2): function/crossing signature %s cannot return scoped type %s"
+	refuseV3ForeignRealmValue   = "interrealm v3 (R3): cannot construct, embed, or hold foreign realm %q value type %s outside its defining realm (use pointer *T instead)"
+	refuseV3WriteReadOnly       = "interrealm v3: cannot mutate read-only reference %s (requires mut qualifier)"
+	refuseV3WriteGlobalRO       = "interrealm v3: cannot mutate package global %s in read-only or post-init /p/ mode"
+	refuseV3WriteForeignGlobal  = "interrealm v3: cannot mutate another package's variable %s (only a crossing function of its own realm can)"
+	refuseV3ROToMut             = "interrealm v3: cannot pass or assign read-only value of type %s where %s (mut) is required"
+	refuseV3ScopedEscape        = "interrealm v3 (R2/R4): scoped value of type %s cannot escape its lexical call frame (%s)"
+	refuseV3MutAssertOnRO       = "interrealm v3: cannot perform mutable type assertion %s on read-only interface %s (requires mut any)"
+	refuseV3MutAssertInRO       = "interrealm v3: cannot perform mutable type assertion %s in read-only mode (requires crossing RW or /p/ Poly mode)"
+	refuseV3NonMutIfaceParam    = "interrealm v3: non-mut interface method %s cannot take mut or scoped parameter %s of type %s (use mut interface)"
+	refuseV3ROLitParam          = "interrealm v3: read-only func literal cannot take mut or scoped parameter %s of type %s (use scoped func)"
+	v3ErrMutAssertOwner         = "interrealm v3: cannot assert mut %s: object is owned by another realm"
+)
+
+type v3WriteMode uint8
+
+const (
+	v3ModeRO   v3WriteMode = iota // Non-crossing realm func or escapable closure
+	v3ModeRW                      // Crossing realm func/method, init(), or xfn
+	v3ModePoly                    // Post-init /p/ or stdlib function
+)
+
+// checkInterrealmV3File runs the two-pass Interrealm v3 static checker on a
+// preprocessed FileNode:
+//   - Pass 1 (O(|Decls|)): Boundary Laws B1/B2 and R3 on package declarations.
+//   - Pass 2 (O(|AST|)):   Intraprocedural body check per function.
+func checkInterrealmV3File(store Store, pn *PackageNode, fn *FileNode) {
+	if pn == nil || fn == nil {
+		return
+	}
+	pkgPath := pn.PkgPath
+	if pkgPath == "" || pkgPath == uversePkgPath || pkgPath == TestingBasePkgPath || strings.HasPrefix(pkgPath, ".") {
+		return
+	}
+
+	var curNode Node = fn
+	defer doRecoverV3([]BlockNode{pn, fn}, &curNode)
+
+	// Pass 1: Package boundary laws (B1, B2) and R3 on declarations.
+	checkInterrealmV3Decls(store, pn, fn, &curNode)
+
+	// Pass 2: Intraprocedural body/initializer checks for every package-level
+	// var initializer and function/method body in fn.
+	for _, d := range fn.Decls {
+		curNode = d
+		switch decl := d.(type) {
+		case *ValueDecl:
+			checkInterrealmV3PkgValueDecl(store, pn, fn, decl, &curNode)
+		case *FuncDecl:
+			if decl.Body != nil {
+				checkInterrealmV3Func(store, pn, fn, decl, &curNode)
+			}
+		}
+	}
+}
+
+func doRecoverV3(stack []BlockNode, np *Node) {
+	if r := recover(); r != nil {
+		if _, ok := r.(*PreprocessError); ok {
+			panic(r)
+		}
+		last := stack[len(stack)-1]
+		loc := last.GetLocation()
+		if np != nil && *np != nil && !(*np).GetSpan().IsZero() {
+			loc.SetSpanOverride((*np).GetSpan())
+		}
+		var err error
+		if rerr, ok := r.(error); ok {
+			err = fmt.Errorf("%s: %w", loc.String(), rerr)
+		} else {
+			err = fmt.Errorf("%s: %v", loc.String(), r)
+		}
+		panic(&PreprocessError{
+			err:   err,
+			stack: stack,
+		})
+	}
+}
+
+func checkInterrealmV3PkgValueDecl(store Store, pn *PackageNode, fn *FileNode, vd *ValueDecl, curNode *Node) {
+	if vd == nil || vd.Const || len(vd.Values) == 0 {
+		return
+	}
+	*curNode = vd
+	c := &v3Checker{
+		store:   store,
+		pn:      pn,
+		fn:      fn,
+		pkgPath: pn.PkgPath,
+		blocks:  []BlockNode{pn, fn},
+		curNode: curNode,
+	}
+	c.pushScope()
+	c.frames = append(c.frames, v3FuncFrame{
+		scopeStart: 0,
+		mode:       v3ModeRW,
+	})
+
+	var declType Type
+	if vd.Type != nil {
+		declType = evalStaticTypeSafe(store, fn, vd.Type)
+		checkNonMutInterfaceTypes(declType, map[Type]bool{})
+	}
+	if len(vd.Values) == 1 && len(vd.NameExprs) > 1 {
+		rhsTypes := c.checkMultiExpr(vd.Values[0])
+		for i, nx := range vd.NameExprs {
+			var rt Type
+			if i < len(rhsTypes) {
+				rt = rhsTypes[i]
+			}
+			if !IsEscapableType(rt) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "package variable "+string(nx.Name)))
+			}
+			vt := declType
+			if vt == nil && nx.Name != blankIdentifier {
+				vt = pn.GetStaticTypeOf(store, nx.Name)
+			}
+			if vt != nil {
+				c.checkMutCompat(rt, vt)
+			}
+		}
+		return
+	}
+	for i, val := range vd.Values {
+		vt := declType
+		varName := "_"
+		if i < len(vd.NameExprs) {
+			varName = string(vd.NameExprs[i].Name)
+			if vt == nil && vd.NameExprs[i].Name != blankIdentifier {
+				vt = pn.GetStaticTypeOf(store, vd.NameExprs[i].Name)
+			}
+		}
+		rt := c.checkExpr(val, vt)
+		if !IsEscapableType(rt) {
+			panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "package variable "+varName))
+		}
+		if vt != nil {
+			c.checkMutCompat(rt, vt)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Pass 1: Package Boundary Laws (B1, B2) & R3 on Type/Var/Func Declarations
+// ---------------------------------------------------------------------------
+
+func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode *Node) {
+	pkgPath := pn.PkgPath
+	isRealmPkg := IsRealmPath(pkgPath)
+
+	for _, d := range fn.Decls {
+		*curNode = d
+		switch decl := d.(type) {
+		case *TypeDecl:
+			if decl.Name == blankIdentifier {
+				continue
+			}
+			t := evalStaticTypeSafe(store, pn, decl.Type)
+			if t == nil {
+				continue
+			}
+			// R3: cannot define or alias a type containing a foreign realm struct/array by value.
+			if bad, rpath := ForeignRealmPinnedType(t, pkgPath); bad {
+				panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, t.String()))
+			}
+			// Check crossing function types; allow top-level interface decls used via `mut I`.
+			checkCrossingFuncTypesInType(t, pkgPath, string(decl.Name), map[Type]bool{})
+			checkNonMutInterfaceDecl(t)
+
+		case *ValueDecl:
+			if decl.Const {
+				continue
+			}
+			for _, nx := range decl.NameExprs {
+				if nx.Name == blankIdentifier {
+					continue
+				}
+				vt := pn.GetStaticTypeOf(store, nx.Name)
+				if vt == nil {
+					continue
+				}
+				// R3 on globals.
+				if bad, rpath := ForeignRealmPinnedType(vt, pkgPath); bad {
+					panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, vt.String()))
+				}
+				// Scoped types (realm, scoped func) cannot live in globals.
+				if !IsEscapableType(vt) {
+					panic(fmt.Sprintf(refuseV3ScopedEscape, vt.String(), "package variable "+string(nx.Name)))
+				}
+				checkCrossingFuncTypesInType(vt, pkgPath, string(nx.Name), map[Type]bool{})
+				checkNonMutInterfaceTypes(vt, map[Type]bool{})
+			}
+
+		case *FuncDecl:
+			ft, ok := evalStaticTypeSafe(store, fn, &decl.Type).(*FuncType)
+			if !ok || ft == nil {
+				continue
+			}
+			exported := isUpper(string(decl.Name))
+			isBoundary := (isRealmPkg && exported) || ft.IsCrossing()
+
+			// Check method receiver if method.
+			if decl.IsMethod {
+				if rft, ok := getTypeSafe(&decl.Recv).(FieldType); ok && rft.Type != nil {
+					rt := rft.Type
+					if bad, rpath := ForeignRealmPinnedType(rt, pkgPath); bad {
+						panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, rt.String()))
+					}
+					if isBoundary && IsMutType(rt) {
+						// Law B1 exception: crossing method on own realm's receiver type may have mut receiver.
+						if !ft.IsCrossing() || recvNamedPkgPath(rt) != pkgPath {
+							panic(fmt.Sprintf(refuseV3BoundaryMutRecv, decl.Name, rt.String()))
+						}
+					}
+					checkNonMutInterfaceTypes(rt, map[Type]bool{})
+				}
+			}
+
+			// Check parameters.
+			start := 0
+			if ft.IsCrossing() {
+				start = 1 // param 0 is `cur realm`
+			}
+			for i := start; i < len(ft.Params); i++ {
+				pt := ft.Params[i].Type
+				if pt == nil {
+					continue
+				}
+				if bad, rpath := ForeignRealmPinnedType(pt, pkgPath); bad {
+					panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, pt.String()))
+				}
+				if isBoundary {
+					if ContainsBoundaryMutType(pt) {
+						panic(fmt.Sprintf(refuseV3BoundaryMutParam, decl.Name, ft.Params[i].Name, pt.String()))
+					}
+					if !IsEscapableType(pt) {
+						panic(fmt.Sprintf(refuseV3BoundaryScopedParam, decl.Name, ft.Params[i].Name, pt.String()))
+					}
+				}
+				checkCrossingFuncTypesInType(pt, pkgPath, string(decl.Name), map[Type]bool{})
+				checkNonMutInterfaceTypes(pt, map[Type]bool{})
+			}
+
+			// Check results.
+			for _, rf := range ft.Results {
+				rt := rf.Type
+				if rt == nil {
+					continue
+				}
+				if bad, rpath := ForeignRealmPinnedType(rt, pkgPath); bad {
+					panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, rt.String()))
+				}
+				// No function may return a scoped type (realm or scoped func).
+				if !IsEscapableType(rt) {
+					panic(fmt.Sprintf(refuseV3BoundaryScopedRes, decl.Name, rt.String()))
+				}
+				if isBoundary && ContainsBoundaryMutType(rt) {
+					panic(fmt.Sprintf(refuseV3BoundaryMutResult, decl.Name, rt.String()))
+				}
+				checkCrossingFuncTypesInType(rt, pkgPath, string(decl.Name), map[Type]bool{})
+				checkNonMutInterfaceTypes(rt, map[Type]bool{})
+			}
+		}
+	}
+}
+
+func checkCrossingFuncTypesInType(t Type, pkgPath, ctxName string, seen map[Type]bool) {
+	if t == nil || seen[t] {
+		return
+	}
+	seen[t] = true
+	switch ct := t.(type) {
+	case *FuncType:
+		if ct.IsCrossing() {
+			for i := 1; i < len(ct.Params); i++ {
+				pt := ct.Params[i].Type
+				if ContainsBoundaryMutType(pt) {
+					panic(fmt.Sprintf(refuseV3BoundaryMutParam, ctxName, ct.Params[i].Name, pt.String()))
+				}
+				if !IsEscapableType(pt) {
+					panic(fmt.Sprintf(refuseV3BoundaryScopedParam, ctxName, ct.Params[i].Name, pt.String()))
+				}
+				if bad, rpath := ForeignRealmPinnedType(pt, pkgPath); bad {
+					panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, pt.String()))
+				}
+			}
+			for _, rf := range ct.Results {
+				rt := rf.Type
+				if ContainsBoundaryMutType(rt) {
+					panic(fmt.Sprintf(refuseV3BoundaryMutResult, ctxName, rt.String()))
+				}
+				if !IsEscapableType(rt) {
+					panic(fmt.Sprintf(refuseV3BoundaryScopedRes, ctxName, rt.String()))
+				}
+				if bad, rpath := ForeignRealmPinnedType(rt, pkgPath); bad {
+					panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, rt.String()))
+				}
+			}
+		}
+		for i := range ct.Params {
+			checkCrossingFuncTypesInType(ct.Params[i].Type, pkgPath, ctxName, seen)
+		}
+		for i := range ct.Results {
+			checkCrossingFuncTypesInType(ct.Results[i].Type, pkgPath, ctxName, seen)
+		}
+	case *PointerType:
+		checkCrossingFuncTypesInType(ct.Elt, pkgPath, ctxName, seen)
+	case *SliceType:
+		checkCrossingFuncTypesInType(ct.Elt, pkgPath, ctxName, seen)
+	case *ArrayType:
+		checkCrossingFuncTypesInType(ct.Elt, pkgPath, ctxName, seen)
+	case *MapType:
+		checkCrossingFuncTypesInType(ct.Key, pkgPath, ctxName, seen)
+		checkCrossingFuncTypesInType(ct.Value, pkgPath, ctxName, seen)
+	case *StructType:
+		for i := range ct.Fields {
+			checkCrossingFuncTypesInType(ct.Fields[i].Type, pkgPath, ctxName, seen)
+		}
+	case *InterfaceType:
+		for i := range ct.Methods {
+			checkCrossingFuncTypesInType(ct.Methods[i].Type, pkgPath, ctxName, seen)
+		}
+	case *DeclaredType:
+		checkCrossingFuncTypesInType(ct.Base, pkgPath, ctxName, seen)
+	}
+}
+
+// checkNonMutInterfaceDecl checks nested types inside a `type I ...` declaration
+// while allowing `type I interface { ... }` itself so callers can form `mut I`.
+func checkNonMutInterfaceDecl(t Type) {
+	if it, ok := baseOf(t).(*InterfaceType); ok {
+		seen := map[Type]bool{t: true, it: true}
+		for i := range it.Methods {
+			checkNonMutInterfaceTypes(it.Methods[i].Type, seen)
+		}
+		return
+	}
+	checkNonMutInterfaceTypes(t, map[Type]bool{})
+}
+
+func checkNonMutInterfaceTypes(t Type, seen map[Type]bool) {
+	if t == nil || seen[t] {
+		return
+	}
+	seen[t] = true
+	switch ct := t.(type) {
+	case *InterfaceType:
+		if !ct.isMut && !ct.roFromMut {
+			for i := range ct.Methods {
+				m := &ct.Methods[i]
+				if mft, ok := baseOf(m.Type).(*FuncType); ok && !mft.IsCrossing() {
+					for j := range mft.Params {
+						pt := mft.Params[j].Type
+						if ContainsBoundaryMutType(pt) || !IsEscapableType(pt) {
+							panic(fmt.Sprintf(refuseV3NonMutIfaceParam, m.Name, mft.Params[j].Name, pt.String()))
+						}
+					}
+				}
+				checkNonMutInterfaceTypes(m.Type, seen)
+			}
+		} else {
+			for i := range ct.Methods {
+				checkNonMutInterfaceTypes(ct.Methods[i].Type, seen)
+			}
+		}
+	case *FuncType:
+		for i := range ct.Params {
+			checkNonMutInterfaceTypes(ct.Params[i].Type, seen)
+		}
+		for i := range ct.Results {
+			checkNonMutInterfaceTypes(ct.Results[i].Type, seen)
+		}
+	case *PointerType:
+		checkNonMutInterfaceTypes(ct.Elt, seen)
+	case *SliceType:
+		checkNonMutInterfaceTypes(ct.Elt, seen)
+	case *ArrayType:
+		checkNonMutInterfaceTypes(ct.Elt, seen)
+	case *MapType:
+		checkNonMutInterfaceTypes(ct.Key, seen)
+		checkNonMutInterfaceTypes(ct.Value, seen)
+	case *StructType:
+		for i := range ct.Fields {
+			checkNonMutInterfaceTypes(ct.Fields[i].Type, seen)
+		}
+	case *DeclaredType:
+		if ct.isMut {
+			if it, ok := ct.Base.(*InterfaceType); ok {
+				for i := range it.Methods {
+					checkNonMutInterfaceTypes(it.Methods[i].Type, seen)
+				}
+				return
+			}
+		}
+		checkNonMutInterfaceTypes(ct.Base, seen)
+	}
+}
+
+func recvNamedPkgPath(rt Type) string {
+	if pt, ok := rt.(*PointerType); ok {
+		rt = pt.Elt
+	}
+	if dt, ok := rt.(*DeclaredType); ok {
+		return dt.PkgPath
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------------------
+// Pass 2: Intraprocedural Body Check
+// ---------------------------------------------------------------------------
+
+type v3VarBinding struct {
+	typ     Type
+	isLocal bool
+}
+
+type v3FuncFrame struct {
+	scopeStart int
+	mode       v3WriteMode
+	isScoped   bool // true for scoped func(...) closure body
+	isCrossing bool // true for xfn crossing closure/func body
+	hasMutRecv bool // true for a FuncDecl method with a `mut` receiver
+	results    []FieldType
+}
+
+type v3Checker struct {
+	store   Store
+	pn      *PackageNode
+	fn      *FileNode
+	pkgPath string
+	scopes  []map[Name]v3VarBinding
+	frames  []v3FuncFrame
+	blocks  []BlockNode
+	curNode *Node
+}
+
+func (c *v3Checker) curFrame() *v3FuncFrame {
+	return &c.frames[len(c.frames)-1]
+}
+
+func (c *v3Checker) curBlock() BlockNode {
+	return c.blocks[len(c.blocks)-1]
+}
+
+func (c *v3Checker) pushScope() {
+	c.scopes = append(c.scopes, make(map[Name]v3VarBinding))
+}
+
+func (c *v3Checker) popScope() {
+	c.scopes = c.scopes[:len(c.scopes)-1]
+}
+
+func (c *v3Checker) bind(name Name, t Type) {
+	if name == "" || name == blankIdentifier {
+		return
+	}
+	c.scopes[len(c.scopes)-1][name] = v3VarBinding{typ: t, isLocal: true}
+}
+
+// lookupVar searches lexical scopes from innermost to outermost.
+// Returns (binding, found, defScope).
+func (c *v3Checker) lookupVar(name Name) (v3VarBinding, bool, int) {
+	for i := len(c.scopes) - 1; i >= 0; i-- {
+		if b, ok := c.scopes[i][name]; ok {
+			return b, true, i
+		}
+	}
+	return v3VarBinding{}, false, -1
+}
+
+// captureVarInfo inspects EVERY enclosing closure boundary between defScope
+// and the current frame (closing F-G rn5 multi-frame scoped-inside-escaping
+// capture).
+func (c *v3Checker) captureVarInfo(name Name, b v3VarBinding, defScope int, checkEsc bool) (effType Type, fromOuter bool, canWriteVar bool) {
+	effType = b.typ
+	canWriteVar = true
+	for f := 1; f < len(c.frames); f++ {
+		fr := &c.frames[f]
+		if fr.scopeStart <= defScope {
+			continue
+		}
+		fromOuter = true
+		if !fr.isScoped {
+			if checkEsc && !IsEscapableType(b.typ) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, b.typ.String(), "closure capture of "+string(name)))
+			}
+			if !fr.isCrossing {
+				canWriteVar = false
+				effType = ROProject(effType)
+			}
+		}
+	}
+	return effType, fromOuter, canWriteVar
+}
+
+func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncDecl, curNode *Node) {
+	*curNode = fd
+	ft, ok := evalStaticTypeSafe(store, fn, &fd.Type).(*FuncType)
+	if !ok || ft == nil {
+		return
+	}
+	pkgPath := pn.PkgPath
+	mode := v3ModeRO
+	isInit := strings.HasPrefix(string(fd.Name), "init.")
+	var hasMutRecv bool
+	var recvType Type
+	if fd.IsMethod {
+		if rft, ok := getTypeSafe(&fd.Recv).(FieldType); ok {
+			recvType = rft.Type
+			hasMutRecv = IsMutType(rft.Type)
+		}
+	}
+	hasMutOrScopedParam := hasMutRecv
+	if !hasMutOrScopedParam {
+		for _, p := range ft.Params {
+			if ContainsBoundaryMutType(p.Type) || !IsEscapableType(p.Type) {
+				hasMutOrScopedParam = true
+				break
+			}
+		}
+	}
+	switch {
+	case isInit:
+		// Both /r/ and /p/ init() run in RW(P).
+		mode = v3ModeRW
+	case ft.IsCrossing():
+		mode = v3ModeRW
+	case !IsRealmPath(pkgPath):
+		// Post-init /p/ or stdlib function runs in Poly mode.
+		mode = v3ModePoly
+	default:
+		// Non-crossing function in a realm runs in RO mode.
+		mode = v3ModeRO
+	}
+	if mode == v3ModeRO {
+		if hasMutOrScopedParam {
+			fd.SetAttribute(ATTR_V3_RO_IF_VALUE, true)
+		} else {
+			fd.SetAttribute(ATTR_V3_READONLY, true)
+		}
+	}
+
+	c := &v3Checker{
+		store:   store,
+		pn:      pn,
+		fn:      fn,
+		pkgPath: pkgPath,
+		blocks:  []BlockNode{pn, fn, fd},
+		curNode: curNode,
+	}
+	c.pushScope()
+	c.frames = append(c.frames, v3FuncFrame{
+		scopeStart: 0,
+		mode:       mode,
+		isCrossing: ft.IsCrossing(),
+		hasMutRecv: hasMutRecv,
+		results:    ft.Results,
+	})
+
+	// Bind receiver, params, named results.
+	if fd.IsMethod && fd.Recv.Name != "" && recvType != nil {
+		c.bind(fd.Recv.Name, recvType)
+	}
+	for _, p := range ft.Params {
+		c.bind(p.Name, p.Type)
+	}
+	for _, r := range ft.Results {
+		if r.Name != "" && !strings.HasPrefix(string(r.Name), ".") {
+			c.bind(r.Name, r.Type)
+		}
+	}
+
+	c.checkBody(fd.Body)
+}
+
+func (c *v3Checker) checkBody(body []Stmt) {
+	for _, s := range body {
+		c.checkStmt(s)
+	}
+}
+
+func (c *v3Checker) checkStmt(s Stmt) {
+	if s == nil {
+		return
+	}
+	prevNode := *c.curNode
+	if !s.GetSpan().IsZero() {
+		*c.curNode = s
+	}
+	c.checkStmtInner(s)
+	*c.curNode = prevNode
+}
+
+func (c *v3Checker) checkStmtInner(s Stmt) {
+	switch st := s.(type) {
+	case *BlockStmt:
+		c.blocks = append(c.blocks, st)
+		c.pushScope()
+		c.checkBody(st.Body)
+		c.popScope()
+		c.blocks = c.blocks[:len(c.blocks)-1]
+
+	case *DeclStmt:
+		for _, sub := range st.Body {
+			c.checkStmt(sub)
+		}
+
+	case *ValueDecl:
+		if st.Const {
+			return
+		}
+		var declType Type
+		if st.Type != nil {
+			declType = evalStaticTypeSafe(c.store, c.curBlock(), st.Type)
+			if bad, rpath := ForeignRealmPinnedType(declType, c.pkgPath); bad {
+				panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, declType.String()))
+			}
+			checkCrossingFuncTypesInType(declType, c.pkgPath, "var declaration", map[Type]bool{})
+			checkNonMutInterfaceTypes(declType, map[Type]bool{})
+		}
+		if len(st.Values) == 1 && len(st.NameExprs) > 1 {
+			rhsTypes := c.checkMultiExpr(st.Values[0])
+			for i, nx := range st.NameExprs {
+				var rt Type
+				if i < len(rhsTypes) {
+					rt = rhsTypes[i]
+				}
+				eff := rt
+				if declType != nil {
+					if IsEscapableType(declType) && !IsEscapableType(rt) {
+						panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "var declaration "+string(nx.Name)))
+					}
+					c.checkMutCompat(rt, declType)
+					eff = declType
+				}
+				c.bind(nx.Name, eff)
+			}
+		} else {
+			for i, nx := range st.NameExprs {
+				var rt Type
+				if i < len(st.Values) {
+					rt = c.checkExpr(st.Values[i], declType)
+				}
+				eff := rt
+				if declType != nil {
+					if i < len(st.Values) {
+						if IsEscapableType(declType) && !IsEscapableType(rt) {
+							panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "var declaration "+string(nx.Name)))
+						}
+						c.checkMutCompat(rt, declType)
+						eff = declType
+					} else if _, isSlice := baseOf(declType).(*SliceType); isSlice {
+						// A zero-initialized local `var s []T` starts as nil (cap == 0,
+						// no backing array), so appending allocates freshly unless a
+						// read-only slice is later assigned to s (checked at assignment).
+						eff = WithMut(declType)
+					} else {
+						eff = declType
+					}
+				}
+				c.bind(nx.Name, eff)
+			}
+		}
+
+	case *TypeDecl:
+		if st.Name != blankIdentifier {
+			if t := evalStaticTypeSafe(c.store, c.curBlock(), st.Type); t != nil {
+				if bad, rpath := ForeignRealmPinnedType(t, c.pkgPath); bad {
+					panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, t.String()))
+				}
+				checkCrossingFuncTypesInType(t, c.pkgPath, string(st.Name), map[Type]bool{})
+				checkNonMutInterfaceDecl(t)
+			}
+		}
+
+	case *AssignStmt:
+		if st.Op == DEFINE {
+			if len(st.Rhs) == 1 && len(st.Lhs) > 1 {
+				rhsTypes := c.checkMultiExpr(st.Rhs[0])
+				for i, lx := range st.Lhs {
+					if nx, ok := lx.(*NameExpr); ok && i < len(rhsTypes) {
+						c.bind(nx.Name, rhsTypes[i])
+					}
+				}
+			} else {
+				for i, lx := range st.Lhs {
+					var rt Type
+					if i < len(st.Rhs) {
+						rt = c.checkExpr(st.Rhs[i], nil)
+					}
+					if nx, ok := lx.(*NameExpr); ok {
+						c.bind(nx.Name, rt)
+					}
+				}
+			}
+			return
+		}
+		// Non-DEFINE assignment (=, +=, -=, etc.): check writability of every LHS.
+		if len(st.Rhs) == 1 && len(st.Lhs) > 1 {
+			rhsTypes := c.checkMultiExpr(st.Rhs[0])
+			for i, lx := range st.Lhs {
+				var rt Type
+				if i < len(rhsTypes) {
+					rt = rhsTypes[i]
+				}
+				c.checkAssignPair(lx, rt)
+			}
+		} else {
+			for i, lx := range st.Lhs {
+				lhsType := c.lhsExpectedType(lx)
+				var rt Type
+				if i < len(st.Rhs) {
+					rt = c.checkExpr(st.Rhs[i], lhsType)
+				}
+				c.checkAssignPair(lx, rt)
+			}
+		}
+
+	case *IncDecStmt:
+		c.checkWritableLHS(st.X)
+
+	case *ExprStmt:
+		c.checkExpr(st.X, nil)
+
+	case *ReturnStmt:
+		results := c.curFrame().results
+		if len(st.Results) == 1 && len(results) > 1 {
+			rhsTypes := c.checkMultiExpr(st.Results[0])
+			for i, rt := range rhsTypes {
+				if !IsEscapableType(rt) {
+					panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "return statement"))
+				}
+				if i < len(results) {
+					c.checkReturnMutCompat(rt, results[i].Type)
+				}
+			}
+		} else {
+			for i, rx := range st.Results {
+				var exp Type
+				if i < len(results) {
+					exp = results[i].Type
+				}
+				rt := c.checkExpr(rx, exp)
+				if !IsEscapableType(rt) {
+					panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "return statement"))
+				}
+				if exp != nil {
+					c.checkReturnMutCompat(rt, exp)
+				}
+			}
+		}
+
+	case *DeferStmt:
+		// ADR §3.2: check deferred call receivers/args and forbid scoped escapes.
+		c.checkCall(&st.Call, true)
+
+	case *IfStmt:
+		c.blocks = append(c.blocks, st)
+		c.pushScope()
+		if st.Init != nil {
+			c.checkStmt(st.Init)
+		}
+		if st.Cond != nil {
+			c.checkExpr(st.Cond, nil)
+		}
+		c.blocks = append(c.blocks, &st.Then)
+		c.pushScope()
+		c.checkBody(st.Then.Body)
+		c.popScope()
+		c.blocks = c.blocks[:len(c.blocks)-1]
+		if len(st.Else.Body) > 0 {
+			c.blocks = append(c.blocks, &st.Else)
+			c.pushScope()
+			c.checkBody(st.Else.Body)
+			c.popScope()
+			c.blocks = c.blocks[:len(c.blocks)-1]
+		}
+		c.popScope()
+		c.blocks = c.blocks[:len(c.blocks)-1]
+
+	case *ForStmt:
+		c.blocks = append(c.blocks, st)
+		c.pushScope()
+		if st.Init != nil {
+			c.checkStmt(st.Init)
+		}
+		if st.Cond != nil {
+			c.checkExpr(st.Cond, nil)
+		}
+		if st.Post != nil {
+			c.checkStmt(st.Post)
+		}
+		c.checkBody(st.Body)
+		c.popScope()
+		c.blocks = c.blocks[:len(c.blocks)-1]
+
+	case *RangeStmt:
+		c.blocks = append(c.blocks, st)
+		c.pushScope()
+		xt := c.checkExpr(st.X, nil)
+		kt, vt := rangeKeyValueTypes(xt)
+		if xt != nil && !IsMutType(xt) {
+			kt = ROProject(kt)
+			vt = ROProject(vt)
+		}
+		if st.Op == DEFINE {
+			if nx, ok := st.Key.(*NameExpr); ok && kt != nil {
+				c.bind(nx.Name, kt)
+			}
+			if nx, ok := st.Value.(*NameExpr); ok && vt != nil {
+				c.bind(nx.Name, vt)
+			}
+		} else {
+			if st.Key != nil {
+				c.checkAssignPair(st.Key, kt)
+			}
+			if st.Value != nil {
+				c.checkAssignPair(st.Value, vt)
+			}
+		}
+		c.checkBody(st.Body)
+		c.popScope()
+		c.blocks = c.blocks[:len(c.blocks)-1]
+
+	case *SwitchStmt:
+		c.blocks = append(c.blocks, st)
+		c.pushScope()
+		if st.Init != nil {
+			c.checkStmt(st.Init)
+		}
+		var tagType Type
+		if st.X != nil {
+			tagType = c.checkExpr(st.X, nil)
+		}
+		for i := range st.Clauses {
+			cl := &st.Clauses[i]
+			c.blocks = append(c.blocks, cl)
+			c.pushScope()
+			if st.IsTypeSwitch {
+				c.checkTypeSwitchMutCases(st, cl, tagType)
+			}
+			if st.IsTypeSwitch && st.VarName != "" {
+				if len(cl.Cases) == 1 {
+					if ct, ok := cl.Cases[0].(*constTypeExpr); ok && ct.Type != nil {
+						caseT := ct.Type
+						if !IsMutType(tagType) {
+							caseT = ROProject(caseT)
+						}
+						c.bind(st.VarName, caseT)
+					} else {
+						c.bind(st.VarName, tagType)
+					}
+				} else {
+					c.bind(st.VarName, tagType)
+				}
+			} else {
+				for _, cx := range cl.Cases {
+					c.checkExpr(cx, nil)
+				}
+			}
+			c.checkBody(cl.Body)
+			c.popScope()
+			c.blocks = c.blocks[:len(c.blocks)-1]
+		}
+		c.popScope()
+		c.blocks = c.blocks[:len(c.blocks)-1]
+	}
+}
+
+func (c *v3Checker) checkAssignPair(lhs Expr, rhsType Type) {
+	if nx, ok := lhs.(*NameExpr); ok && nx.Name == blankIdentifier {
+		return
+	}
+	isHeapOrOuter := c.checkWritableLHS(lhs)
+	if isHeapOrOuter && !IsEscapableType(rhsType) {
+		panic(fmt.Sprintf(refuseV3ScopedEscape, rhsType.String(), "assignment to heap, global, or outer variable"))
+	}
+	lhsType := c.lhsExpectedType(lhs)
+	if lhsType != nil {
+		// Assigning a scoped value into any escapable slot (e.g. `func()`, `any`,
+		// or non-scoped interface) strips `scoped` and is an escape!
+		if IsEscapableType(lhsType) && !IsEscapableType(rhsType) {
+			panic(fmt.Sprintf(refuseV3ScopedEscape, rhsType.String(), "assignment to "+lhsType.String()))
+		}
+		c.checkMutCompat(rhsType, lhsType)
+	}
+}
+
+// checkWritableLHS verifies that lhs is a legal write target and returns true
+// if the target resides on the heap, in a package global, or in an outer
+// function's frame (which forbids storing non-escapable scoped values).
+func (c *v3Checker) checkWritableLHS(lhs Expr) bool {
+	if lhs != nil && !lhs.GetSpan().IsZero() {
+		*c.curNode = lhs
+	}
+	switch lx := lhs.(type) {
+	case *NameExpr:
+		if lx.Name == blankIdentifier {
+			return false
+		}
+		if b, found, defScope := c.lookupVar(lx.Name); found {
+			if b.typ == gRealmType {
+				panic("cannot reassign the crossing `cur` parameter")
+			}
+			_, fromOuter, canWriteVar := c.captureVarInfo(lx.Name, b, defScope, true)
+			if fromOuter {
+				if !canWriteVar {
+					// fn_esc cannot mutate outer captured variables (even inside nested scoped literals).
+					panic(fmt.Sprintf(refuseV3WriteReadOnly, lx.String()))
+				}
+				return true
+			}
+			return false
+		}
+		// Package-level global variable.
+		if c.curFrame().mode != v3ModeRW {
+			panic(fmt.Sprintf(refuseV3WriteGlobalRO, lx.Name))
+		}
+		return true
+
+	case *StarExpr:
+		pt := c.checkExpr(lx.X, nil)
+		if !IsMutType(pt) {
+			panic(fmt.Sprintf(refuseV3WriteReadOnly, lx.String()))
+		}
+		return true
+
+	case *IndexExpr:
+		xt := c.checkExpr(lx.X, nil)
+		kt := c.checkExpr(lx.Index, nil)
+		switch bt := baseOf(xt).(type) {
+		case *MapType:
+			if !IsMutType(xt) {
+				panic(fmt.Sprintf(refuseV3WriteReadOnly, lx.String()))
+			}
+			if bt.Key != nil {
+				if !IsEscapableType(kt) {
+					panic(fmt.Sprintf(refuseV3ScopedEscape, kt.String(), "map key"))
+				}
+				c.checkMutCompat(kt, bt.Key)
+			}
+			return true
+		case *SliceType, *PointerType:
+			if !IsMutType(xt) {
+				panic(fmt.Sprintf(refuseV3WriteReadOnly, lx.String()))
+			}
+			return true
+		case *ArrayType:
+			return c.checkWritableLHS(lx.X)
+		}
+		return true
+
+	case *SelectorExpr:
+		if lx.Path.Type == VPBlock {
+			if c.isForeignPkgSel(lx) { // through any path; preprocess refuses only `pkg.X = v`
+				panic(fmt.Sprintf(refuseV3WriteForeignGlobal, lx.String()))
+			}
+			if c.curFrame().mode != v3ModeRW {
+				panic(fmt.Sprintf(refuseV3WriteGlobalRO, lx.String()))
+			}
+			return true
+		}
+		xt := c.checkExpr(lx.X, nil)
+		if xt != nil && xt.Kind() == PointerKind {
+			if !IsMutType(xt) {
+				panic(fmt.Sprintf(refuseV3WriteReadOnly, lx.String()))
+			}
+			return true
+		}
+		// Value struct field write: base struct must itself be writable.
+		return c.checkWritableLHS(lx.X)
+
+	default:
+		return false
+	}
+}
+
+func (c *v3Checker) lhsExpectedType(lhs Expr) Type {
+	switch lx := lhs.(type) {
+	case *NameExpr:
+		if lx.Name == blankIdentifier {
+			return nil
+		}
+		if b, found, _ := c.lookupVar(lx.Name); found {
+			return b.typ
+		}
+		return c.pn.GetStaticTypeOf(c.store, lx.Name)
+	case *IndexExpr:
+		if xt := c.checkExpr(lx.X, nil); xt != nil {
+			return indexElemType(xt)
+		}
+	case *StarExpr:
+		if pt := c.checkExpr(lx.X, nil); pt != nil && pt.Kind() == PointerKind {
+			return pt.Elem()
+		}
+	case *SelectorExpr:
+		if lx.Path.Type != VPBlock {
+			if xt := c.checkExpr(lx.X, nil); xt != nil {
+				if pt, ok := baseOf(xt).(*PointerType); ok {
+					xt = pt.Elem()
+				}
+				if st, ok := baseOf(xt).(*StructType); ok {
+					for i := range st.Fields {
+						if st.Fields[i].Name == lx.Sel {
+							return st.Fields[i].Type
+						}
+					}
+				}
+			}
+		}
+	}
+	return evalStaticTypeOfSafe(c.store, c.curBlock(), lhs)
+}
+
+func (c *v3Checker) checkMultiExpr(x Expr) []Type {
+	switch ex := x.(type) {
+	case *CallExpr:
+		return c.checkCallMulti(ex)
+	case *TypeAssertExpr:
+		t := c.checkTypeAssert(ex)
+		return []Type{t, BoolType}
+	case *IndexExpr:
+		t := c.checkExpr(ex, nil)
+		return []Type{t, BoolType}
+	default:
+		return []Type{c.checkExpr(ex, nil)}
+	}
+}
+
+func (c *v3Checker) checkExpr(x Expr, expected Type) Type {
+	if x == nil {
+		return nil
+	}
+	prevNode := *c.curNode
+	if !x.GetSpan().IsZero() {
+		*c.curNode = x
+	}
+	t := c.checkExprInner(x, expected)
+	*c.curNode = prevNode
+	return t
+}
+
+func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
+	switch ex := x.(type) {
+	case *ConstExpr:
+		if ex.V == nil && ex.T != nil {
+			switch baseOf(ex.T).(type) {
+			case *PointerType, *SliceType, *MapType, *InterfaceType:
+				return WithMut(ex.T)
+			}
+		}
+		return ex.T
+	case *constTypeExpr:
+		return gTypeType
+	case *BasicLitExpr:
+		return evalStaticTypeOfSafe(c.store, c.curBlock(), ex)
+
+	case *NameExpr:
+		if ex.Name == blankIdentifier || ex.Name == "nil" {
+			return nil
+		}
+		if b, found, defScope := c.lookupVar(ex.Name); found {
+			effType, _, _ := c.captureVarInfo(ex.Name, b, defScope, true)
+			return effType
+		}
+		// Package-level variable or function.
+		if gt := c.pn.GetStaticTypeOf(c.store, ex.Name); gt != nil {
+			if c.curFrame().mode == v3ModeRW {
+				// In RW(P), same-package globals keep their mutable capability.
+				return promoteOwnedGlobal(gt)
+			}
+			// In RO or Poly, package globals project to read-only.
+			return ROProject(gt)
+		}
+		return evalStaticTypeOfSafe(c.store, c.curBlock(), ex)
+
+	case *RefExpr:
+		xt := c.checkExpr(ex.X, nil)
+		if !IsEscapableType(xt) {
+			panic(fmt.Sprintf(refuseV3ScopedEscape, xt.String(), "address-of (&)"))
+		}
+		// Fresh composite literal `&T{...}` is always `mut *T` (even in RO mode).
+		if _, isComp := ex.X.(*CompositeLitExpr); isComp {
+			return &PointerType{Elt: xt, isMut: true}
+		}
+		// Taking address of a local variable or writable place yields `mut *T`;
+		// taking address of a read-only place yields read-only `*T`.
+		if c.isPlaceMutable(ex.X) {
+			return &PointerType{Elt: xt, isMut: true}
+		}
+		return &PointerType{Elt: ROProject(xt), isMut: false}
+
+	case *CompositeLitExpr:
+		clt := evalStaticTypeSafe(c.store, c.curBlock(), ex.Type)
+		if clt == nil && expected != nil {
+			clt = expected
+			if clt.Kind() == PointerKind {
+				clt = clt.Elem()
+			}
+		}
+		if clt != nil {
+			if bad, rpath := ForeignRealmPinnedType(clt, c.pkgPath); bad {
+				panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, clt.String()))
+			}
+			checkNonMutInterfaceTypes(clt, map[Type]bool{})
+		}
+		for i := range ex.Elts {
+			elt := &ex.Elts[i]
+			var valExp Type
+			if clt != nil {
+				switch bt := baseOf(clt).(type) {
+				case *StructType:
+					if elt.Key != nil {
+						if knx, ok := elt.Key.(*NameExpr); ok {
+							for j := range bt.Fields {
+								if bt.Fields[j].Name == knx.Name {
+									valExp = bt.Fields[j].Type
+									break
+								}
+							}
+						}
+					} else if i < len(bt.Fields) {
+						valExp = bt.Fields[i].Type
+					}
+				case *SliceType:
+					valExp = bt.Elt
+				case *ArrayType:
+					valExp = bt.Elt
+				case *MapType:
+					kt := c.checkExpr(elt.Key, bt.Key)
+					if !IsEscapableType(kt) {
+						panic(fmt.Sprintf(refuseV3ScopedEscape, kt.String(), "map literal key"))
+					}
+					if bt.Key != nil {
+						c.checkMutCompat(kt, bt.Key)
+					}
+					valExp = bt.Value
+				}
+			} else if elt.Key != nil {
+				c.checkExpr(elt.Key, nil)
+			}
+			vt := c.checkExpr(elt.Value, valExp)
+			if !IsEscapableType(vt) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, vt.String(), "composite literal"))
+			}
+			if valExp != nil {
+				if isAnyInterface(valExp) && !IsEscapableType(vt) {
+					panic(fmt.Sprintf(refuseV3ScopedEscape, vt.String(), "composite literal any element"))
+				}
+				c.checkMutCompat(vt, valExp)
+			}
+		}
+		if clt == nil {
+			return nil
+		}
+		// Fresh slice and map literals are mutable (`mut []T`, `mut map[K]V`).
+		switch baseOf(clt).(type) {
+		case *SliceType, *MapType:
+			return WithMut(clt)
+		}
+		return clt
+
+	case *StarExpr:
+		pt := c.checkExpr(ex.X, nil)
+		if pt == nil || pt.Kind() != PointerKind {
+			return evalStaticTypeOfSafe(c.store, c.curBlock(), ex)
+		}
+		elem := pt.Elem()
+		if !IsMutType(pt) {
+			return ROProject(elem)
+		}
+		return elem
+
+	case *IndexExpr:
+		xt := c.checkExpr(ex.X, nil)
+		c.checkExpr(ex.Index, nil)
+		if xt == nil {
+			return nil
+		}
+		elem := indexElemType(xt)
+		if !IsMutType(xt) {
+			return ROProject(elem)
+		}
+		return elem
+
+	case *SliceExpr:
+		xt := c.checkExpr(ex.X, nil)
+		c.checkExpr(ex.Low, nil)
+		c.checkExpr(ex.High, nil)
+		c.checkExpr(ex.Max, nil)
+		if xt == nil {
+			return nil
+		}
+		if xt.Kind() == StringKind {
+			return xt
+		}
+		if xt.Kind() == ArrayKind {
+			return &SliceType{Elt: xt.Elem(), isMut: c.isPlaceMutable(ex.X)}
+		}
+		if xt.Kind() == PointerKind && xt.Elem().Kind() == ArrayKind {
+			return &SliceType{Elt: xt.Elem().Elem(), isMut: IsMutType(xt)}
+		}
+		return xt
+
+	case *SelectorExpr:
+		t, _ := c.checkSelector(ex, false)
+		return t
+
+	case *TypeAssertExpr:
+		return c.checkTypeAssert(ex)
+
+	case *BinaryExpr:
+		c.checkExpr(ex.Left, nil)
+		c.checkExpr(ex.Right, nil)
+		return evalStaticTypeOfSafe(c.store, c.curBlock(), ex)
+
+	case *UnaryExpr:
+		c.checkExpr(ex.X, nil)
+		return evalStaticTypeOfSafe(c.store, c.curBlock(), ex)
+
+	case *FuncLitExpr:
+		return c.checkFuncLit(ex, expected)
+
+	case *CallExpr:
+		res := c.checkCallMulti(ex)
+		if len(res) == 1 {
+			return res[0]
+		}
+		if len(res) > 1 {
+			return &tupleType{Elts: res}
+		}
+		return nil
+
+	default:
+		return evalStaticTypeOfSafe(c.store, c.curBlock(), ex)
+	}
+}
+
+func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Type) {
+	// Package selector (`pkg.Sym`).
+	if sx.Path.Type == VPBlock {
+		st := evalStaticTypeOfSafe(c.store, c.curBlock(), sx)
+		if isCallCallee {
+			return st, nil
+		}
+		return ROProject(st), nil // foreign package globals always project to read-only
+	}
+
+	xt := c.checkExpr(sx.X, nil)
+	if xt == nil {
+		return evalStaticTypeOfSafe(c.store, c.curBlock(), sx), nil
+	}
+
+	switch sx.Path.Type {
+	case VPValMethod, VPPtrMethod, VPDerefValMethod, VPDerefPtrMethod, VPInterface, VPDerefInterface:
+		ft := evalStaticTypeOfSafe(c.store, c.curBlock(), sx)
+		bft, ok := baseOf(ft).(*FuncType)
+		if sx.Path.Type != VPInterface && sx.Path.Type != VPDerefInterface {
+			if dt := unwrapDeclaredType(xt); dt != nil {
+				if idx, ok2 := dt.lookupMethod(sx.Sel); ok2 {
+					fv := dt.Canonical().Methods[idx].V.(*FuncValue)
+					if mft := v3MethodFuncType(c.store, fv); mft != nil {
+						bft, ok = mft.BoundType(), true
+					}
+				}
+			}
+		}
+		if !ok || bft == nil {
+			return ft, xt
+		}
+		// Determine whether this method requires a mutable receiver.
+		needsMutRecv := c.methodRequiresMutReceiver(xt, sx)
+		if !isCallCallee {
+			// Method value `x.M` (ADR §6.2 rule 4):
+			// - Crossing method -> xfn (escapable)
+			// - Mut-receiver method -> scoped func (non-escaping! Solves PR #6495 Limit #4)
+			// - Read-only method -> fn_esc (escapable)
+			if bft.IsCrossing() {
+				return bft, xt
+			}
+			if needsMutRecv {
+				if !c.receiverIsMutable(sx.X, xt) {
+					panic(fmt.Sprintf(refuseV3WriteReadOnly, sx.String()))
+				}
+				sx.SetAttribute(ATTR_V3_SCOPED_BMV, true)
+				cp := *bft
+				cp.isScoped = true
+				return &cp, xt
+			}
+			return bft, xt
+		}
+		return bft, xt
+
+	default:
+		// Struct field access.
+		ft := evalStaticTypeOfSafe(c.store, c.curBlock(), sx)
+		if ft == nil {
+			return nil, xt
+		}
+		// Deep read-only projection: reading a field through a read-only pointer strips `mut`.
+		if xt.Kind() == PointerKind && !IsMutType(xt) {
+			return ROProject(ft), xt
+		}
+		return ft, xt
+	}
+}
+
+// checkTypeSwitchMutCases gives each `case mut T` the rules of `x.(mut T)`.
+func (c *v3Checker) checkTypeSwitchMutCases(st *SwitchStmt, cl *SwitchClauseStmt, tagType Type) {
+	for _, cx := range cl.Cases {
+		ct, ok := cx.(*constTypeExpr)
+		if !ok || ct.Type == nil || !IsMutType(ct.Type) {
+			continue
+		}
+		*c.curNode = cx
+		desc := fmt.Sprintf("%s.(mut %s)", st.X.String(), ct.Type.String())
+		if !IsMutType(tagType) || !isAnyInterface(tagType) {
+			xstr := "<nil>"
+			if tagType != nil {
+				xstr = tagType.String()
+			}
+			panic(fmt.Sprintf(refuseV3MutAssertOnRO, desc, xstr))
+		}
+		if c.curFrame().mode == v3ModeRO {
+			panic(fmt.Sprintf(refuseV3MutAssertInRO, desc))
+		}
+	}
+}
+
+func (c *v3Checker) checkTypeAssert(ta *TypeAssertExpr) Type {
+	xt := c.checkExpr(ta.X, nil)
+	tt := evalStaticTypeSafe(c.store, c.curBlock(), ta.Type)
+	if tt == nil {
+		return nil
+	}
+	checkNonMutInterfaceTypes(tt, map[Type]bool{})
+	if ta.IsMut() {
+		// Bucket B: `v.(mut *T)` requires `v : mut any` and mode ∈ {RW, Poly}.
+		if !IsMutType(xt) || !isAnyInterface(xt) {
+			xstr := "<nil>"
+			if xt != nil {
+				xstr = xt.String()
+			}
+			panic(fmt.Sprintf(refuseV3MutAssertOnRO, ta.String(), xstr))
+		}
+		if c.curFrame().mode == v3ModeRO {
+			panic(fmt.Sprintf(refuseV3MutAssertInRO, ta.String()))
+		}
+		return WithMut(tt)
+	}
+	// Plain `v.(T)` is always read-only.
+	return ROProject(tt)
+}
+
+func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
+	ft, ok := evalStaticTypeSafe(c.store, c.curBlock(), &fl.Type).(*FuncType)
+	if !ok || ft == nil {
+		return nil
+	}
+
+	isCrossing := ft.IsCrossing()
+	isScoped := ft.IsScoped() || (!isCrossing && expected != nil && IsScopedType(expected))
+
+	// Check R3, non-mut interfaces, and return escapability on closure signature.
+	for i := range ft.Params {
+		pt := ft.Params[i].Type
+		if bad, rpath := ForeignRealmPinnedType(pt, c.pkgPath); bad {
+			panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, pt.String()))
+		}
+		checkNonMutInterfaceTypes(pt, map[Type]bool{})
+	}
+	for i := range ft.Results {
+		rt := ft.Results[i].Type
+		if bad, rpath := ForeignRealmPinnedType(rt, c.pkgPath); bad {
+			panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, rt.String()))
+		}
+		if !IsEscapableType(rt) {
+			panic(fmt.Sprintf(refuseV3BoundaryScopedRes, "func literal", rt.String()))
+		}
+		checkNonMutInterfaceTypes(rt, map[Type]bool{})
+	}
+	if isCrossing {
+		checkCrossingFuncTypesInType(ft, c.pkgPath, "func literal", map[Type]bool{})
+	}
+
+	// Determine write mode for the closure body.
+	var bodyMode v3WriteMode
+	switch {
+	case isCrossing:
+		bodyMode = v3ModeRW
+	case isScoped:
+		bodyMode = c.curFrame().mode
+	default:
+		bodyMode = v3ModeRO
+	}
+	if !isScoped && !isCrossing {
+		for i := range ft.Params {
+			pt := ft.Params[i].Type
+			if ContainsBoundaryMutType(pt) || !IsEscapableType(pt) {
+				panic(fmt.Sprintf(refuseV3ROLitParam, ft.Params[i].Name, pt.String()))
+			}
+		}
+		fl.SetAttribute(ATTR_V3_READONLY, true)
+	}
+
+	c.blocks = append(c.blocks, fl)
+	scopeStart := len(c.scopes)
+	c.pushScope()
+	c.frames = append(c.frames, v3FuncFrame{
+		scopeStart: scopeStart,
+		mode:       bodyMode,
+		isScoped:   isScoped,
+		isCrossing: isCrossing,
+		results:    ft.Results,
+	})
+	for _, p := range ft.Params {
+		c.bind(p.Name, p.Type)
+	}
+	for _, r := range ft.Results {
+		if r.Name != "" && !strings.HasPrefix(string(r.Name), ".") {
+			c.bind(r.Name, r.Type)
+		}
+	}
+	c.checkBody(fl.Body)
+	c.frames = c.frames[:len(c.frames)-1]
+	c.popScope()
+	c.blocks = c.blocks[:len(c.blocks)-1]
+
+	if isScoped && !ft.isScoped {
+		cp := *ft
+		cp.isScoped = true
+		return &cp
+	}
+	return ft
+}
+
+func (c *v3Checker) markDirectCall(cx *CallExpr) {
+	switch fx := cx.Func.(type) {
+	case *NameExpr:
+		if fx.Name != "" && fx.Name != blankIdentifier && fx.Path.Type == VPBlock {
+			// Path.Depth of a package-level name from the current block;
+			// IfCaseStmt and SwitchClauseStmt blocks are not counted.
+			d := len(c.blocks)
+			for _, b := range c.blocks[1:] {
+				if fauxChildBlockNode(b) {
+					d--
+				}
+			}
+			names := c.pn.GetBlockNames()
+			pkgLevel := int(fx.Path.Depth) == d &&
+				int(fx.Path.Index) < len(names) && names[fx.Path.Index] == fx.Name
+			if pkgLevel {
+				if _, isLocal, _ := c.lookupVar(fx.Name); !isLocal && isDeclaredFuncAt(c.pn, fx.Path.Index) {
+					cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
+				}
+			}
+		}
+	case *SelectorExpr:
+		if fx.Path.IsMethod() {
+			cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
+		}
+	}
+}
+
+func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
+	return c.checkCall(cx, false)
+}
+
+// convYieldsMut reports whether T(x) is writable: it allocates (string to slice,
+// or nil), or it aliases a writable x and neither type has mut below its top,
+// since a writable alias must keep its element types.
+func convYieldsMut(ct, at Type, x Expr) bool {
+	switch baseOf(ct).(type) {
+	case *SliceType, *PointerType, *MapType:
+	default:
+		return false
+	}
+	switch {
+	case at == nil: // untyped nil
+		nx, ok := x.(*ConstExpr)
+		return ok && nx.IsUndefined()
+	case at.Kind() == StringKind: // string to []byte or []rune
+		return true
+	}
+	return IsMutType(at) && !innerHasMut(at) && !innerHasMut(ct)
+}
+
+// innerHasMut reports whether a pointer, slice or map type has mut below its top.
+func innerHasMut(t Type) bool {
+	switch bt := baseOf(t).(type) {
+	case *PointerType, *SliceType:
+		return ContainsMutType(bt.Elem())
+	case *MapType:
+		return ContainsMutType(bt.Key) || ContainsMutType(bt.Value)
+	}
+	return false
+}
+
+func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
+	// Type conversion `T(x)`.
+	nft := evalStaticTypeOfSafe(c.store, c.curBlock(), cx.Func)
+	if nft != nil && nft.Kind() == TypeKind {
+		ct := evalStaticTypeSafe(c.store, c.curBlock(), cx.Func)
+		if bad, rpath := ForeignRealmPinnedType(ct, c.pkgPath); bad {
+			panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, ct.String()))
+		}
+		checkNonMutInterfaceTypes(ct, map[Type]bool{})
+		if len(cx.Args) == 1 {
+			at := c.checkExpr(cx.Args[0], ct)
+			if IsEscapableType(ct) && !IsEscapableType(at) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "conversion to "+ct.String()))
+			}
+			if convYieldsMut(ct, at, cx.Args[0]) {
+				return []Type{WithMut(ct)}
+			}
+			// Non-mut pointer/slice/map conversions that fail convYieldsMut project
+			// to read-only; explicit mut targets must pass invariant checkMutCompat.
+			switch baseOf(ct).(type) {
+			case *SliceType, *PointerType, *MapType:
+				if !IsMutType(ct) {
+					roCt := ROProject(ct)
+					c.checkMutCompat(at, roCt)
+					return []Type{roCt}
+				}
+			}
+			c.checkMutCompat(at, ct)
+		}
+		return []Type{ct}
+	}
+
+	// Check uverse builtins (new, make, append, copy, delete, panic).
+	if k, ok := cx.Func.(*ConstExpr); ok {
+		if fv := k.GetFunc(); fv != nil && fv.PkgPath == uversePkgPath {
+			switch fv.Name {
+			case "new":
+				if len(cx.Args) == 1 {
+					et := evalStaticTypeSafe(c.store, c.curBlock(), cx.Args[0])
+					if bad, rpath := ForeignRealmPinnedType(et, c.pkgPath); bad {
+						panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, et.String()))
+					}
+					checkNonMutInterfaceTypes(et, map[Type]bool{})
+					return []Type{&PointerType{Elt: et, isMut: true}}
+				}
+			case "make":
+				if len(cx.Args) >= 1 {
+					mt := evalStaticTypeSafe(c.store, c.curBlock(), cx.Args[0])
+					if bad, rpath := ForeignRealmPinnedType(mt, c.pkgPath); bad {
+						panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, mt.String()))
+					}
+					checkNonMutInterfaceTypes(mt, map[Type]bool{})
+					for _, a := range cx.Args[1:] {
+						c.checkExpr(a, nil)
+					}
+					return []Type{WithMut(mt)}
+				}
+			case "panic":
+				if len(cx.Args) == 1 {
+					at := c.checkExpr(cx.Args[0], nil)
+					if !IsEscapableType(at) {
+						panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "panic argument"))
+					}
+				}
+				return nil
+			case "delete":
+				if len(cx.Args) == 2 {
+					mt := c.checkExpr(cx.Args[0], nil)
+					c.checkExpr(cx.Args[1], nil)
+					if mt != nil && !IsMutType(mt) {
+						panic(fmt.Sprintf(refuseV3WriteReadOnly, cx.Args[0].String()))
+					}
+				}
+				return nil
+			case "copy":
+				if len(cx.Args) == 2 {
+					dt := c.checkExpr(cx.Args[0], nil)
+					st := c.checkExpr(cx.Args[1], nil)
+					if dt != nil && !IsMutType(dt) {
+						panic(fmt.Sprintf(refuseV3WriteReadOnly, cx.Args[0].String()))
+					}
+					if dt != nil && st != nil && st.Kind() == SliceKind {
+						srcElem := st.Elem()
+						if !IsMutType(st) {
+							srcElem = ROProject(srcElem)
+						}
+						c.checkMutCompat(srcElem, dt.Elem())
+					}
+				}
+				return []Type{IntType}
+			case "append":
+				if len(cx.Args) >= 1 {
+					st := c.checkExpr(cx.Args[0], nil)
+					if st != nil && !IsMutType(st) {
+						panic(fmt.Sprintf(refuseV3WriteReadOnly, cx.Args[0].String()))
+					}
+					var eltExp Type
+					if st != nil {
+						eltExp = st.Elem()
+					}
+					for _, a := range cx.Args[1:] {
+						argExp := eltExp
+						if cx.Varg {
+							argExp = nil
+						}
+						at := c.checkExpr(a, argExp)
+						if !IsEscapableType(at) {
+							panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "append element"))
+						}
+						if eltExp != nil {
+							if cx.Varg {
+								if at != nil && at.Kind() == SliceKind {
+									srcElem := at.Elem()
+									if !IsMutType(at) {
+										srcElem = ROProject(srcElem)
+									}
+									c.checkMutCompat(srcElem, eltExp)
+								}
+							} else {
+								c.checkMutCompat(at, eltExp)
+							}
+						}
+					}
+					return []Type{WithMut(st)}
+				}
+			case "cross":
+				// `cross(cur)` is valid as arg 0 of a crossing call; check `cur`
+				// so non-scoped closures cannot capture `cur` via `cross(cur)`.
+				if len(cx.Args) == 1 {
+					c.checkExpr(cx.Args[0], gRealmType)
+				}
+				return []Type{gRealmType}
+			case "revive":
+				// `revive(fn)` invokes `fn` synchronously and never stores it.
+				if len(cx.Args) == 1 {
+					c.checkExpr(cx.Args[0], &FuncType{isScoped: true})
+				}
+				return []Type{&InterfaceType{}}
+			}
+		}
+	}
+
+	// Regular, method, or interface call.
+	var calleeRawFT Type
+	var calleeFT *FuncType
+	if sx, ok := cx.Func.(*SelectorExpr); ok {
+		ft, recvT := c.checkSelector(sx, true)
+		calleeRawFT = ft
+		c.markDirectCall(cx)
+		calleeFT, _ = baseOf(ft).(*FuncType)
+		// If this is a non-crossing method call requiring a mut receiver, verify receiver mutability.
+		if calleeFT != nil && !cx.WithCross && c.methodRequiresMutReceiver(recvT, sx) {
+			if !c.receiverIsMutable(sx.X, recvT) {
+				if isDefer && !cx.GetSpan().IsZero() {
+					*c.curNode = cx
+				}
+				panic(fmt.Sprintf(refuseV3WriteReadOnly, sx.String()))
+			}
+		}
+	} else {
+		c.markDirectCall(cx)
+		ft := c.checkExpr(cx.Func, nil)
+		calleeRawFT = ft
+		calleeFT, _ = baseOf(ft).(*FuncType)
+	}
+	if isDefer && !IsEscapableType(calleeRawFT) {
+		panic(fmt.Sprintf(refuseV3ScopedEscape, calleeRawFT.String(), "defer statement"))
+	}
+
+	if calleeFT == nil {
+		for _, a := range cx.Args {
+			at := c.checkExpr(a, nil)
+			if isDefer && !IsEscapableType(at) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "defer argument"))
+			}
+		}
+		return nil
+	}
+
+	// Check call arguments against parameter types.
+	preservesMode := c.calleePreservesMode(cx, calleeRawFT)
+	hasVarg := calleeFT.HasVarg()
+	for i, arg := range cx.Args {
+		var paramT Type
+		if hasVarg && !cx.Varg && i >= len(calleeFT.Params)-1 {
+			paramT = calleeFT.Params[len(calleeFT.Params)-1].Type.Elem()
+		} else if i < len(calleeFT.Params) {
+			paramT = calleeFT.Params[i].Type
+		}
+		// Crossing arg 0 (`cur` or `cross(cur)`): check capture safety on `cur`, then continue.
+		if i == 0 && calleeFT.IsCrossing() {
+			at := c.checkExpr(arg, gRealmType)
+			if isDefer && !IsEscapableType(at) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "defer argument"))
+			}
+			continue
+		}
+		var at Type
+		if paramT != nil && !IsEscapableType(paramT) && !preservesMode {
+			c.frames = append(c.frames, v3FuncFrame{scopeStart: len(c.scopes), mode: v3ModeRO})
+			at = c.checkExpr(arg, paramT)
+			c.frames = c.frames[:len(c.frames)-1]
+		} else {
+			at = c.checkExpr(arg, paramT)
+		}
+		if isDefer && !IsEscapableType(at) {
+			panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "defer argument"))
+		}
+		if paramT != nil {
+			// Non-scoped parameter cannot accept a scoped value (unless it's realm/scoped func param).
+			if !IsScopedType(paramT) && !IsEscapableType(at) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "call argument to "+cx.Func.String()))
+			}
+			// Passing a read-only value where mut is required is refused.
+			if isDefer && !cx.GetSpan().IsZero() {
+				*c.curNode = cx
+			}
+			c.checkMutCompat(at, paramT)
+		}
+	}
+
+	res := make([]Type, len(calleeFT.Results))
+	for i := range calleeFT.Results {
+		res[i] = calleeFT.Results[i].Type
+	}
+	return res
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+func (c *v3Checker) calleePreservesMode(cx *CallExpr, calleeFT Type) bool {
+	if IsScopedType(calleeFT) || cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true {
+		return true
+	}
+	sx, ok := cx.Func.(*SelectorExpr)
+	if !ok || sx.Path.Type != VPBlock {
+		return false
+	}
+	pn := c.selectorPackageNode(sx)
+	return pn != nil && !IsRealmPath(pn.PkgPath) && isDeclaredFuncAt(pn, sx.Path.Index)
+}
+
+func (c *v3Checker) selectorPackageNode(sx *SelectorExpr) *PackageNode {
+	switch x := sx.X.(type) {
+	case *ConstExpr:
+		switch v := x.V.(type) {
+		case *PackageValue:
+			pn, _ := v.GetBlock(c.store).GetSource(c.store).(*PackageNode)
+			return pn
+		case RefValue:
+			if v.PkgPath != "" && c.store != nil {
+				pn, _ := c.store.GetBlockNodeSafe(PackageNodeLocation(v.PkgPath)).(*PackageNode)
+				return pn
+			}
+		case *PackageNode:
+			return v
+		}
+	case *NameExpr:
+		if p, ok := x.GetAttribute(ATTR_PACKAGE_PATH).(string); ok && c.store != nil {
+			pn, _ := c.store.GetBlockNodeSafe(PackageNodeLocation(p)).(*PackageNode)
+			return pn
+		}
+	}
+	return nil
+}
+
+func isROFromMutIface(t Type) bool {
+	if it, ok := baseOf(t).(*InterfaceType); ok {
+		return it.roFromMut
+	}
+	return false
+}
+
+func (c *v3Checker) checkReturnMutCompat(actual, expected Type) {
+	if c.curFrame().hasMutRecv && isAnyInterface(expected) && IsMutType(expected) && isAnyInterface(actual) {
+		// Only a method on a `mut` receiver (e.g. `avl.Tree.GetMut`) may
+		// project an internal `any` slot out as `mut any`; D1 (`m.v3ReadOnly`)
+		// enforces at runtime that `v.(mut *T)` cannot write any realm-owned
+		// object while read-only code runs.
+		return
+	}
+	c.checkMutCompat(actual, expected)
+}
+
+func (c *v3Checker) checkMutCompat(actual, expected Type) {
+	if actual == nil || expected == nil {
+		return
+	}
+	// Option A interface satisfaction (F-G Route 1) + method signature mut/scoped check.
+	if it, ok := baseOf(expected).(*InterfaceType); ok && len(it.Methods) > 0 {
+		if _, actIface := baseOf(actual).(*InterfaceType); !actIface {
+			if mname, reason, bad := ifaceMethodMutMismatch(c.store, it, actual, IsMutType(expected), IsMutType(actual)); bad {
+				if !IsMutType(expected) && reason == "requires a mut receiver or takes a mut/scoped parameter" {
+					panic(fmt.Sprintf(
+						"interrealm v3: cannot satisfy non-mut interface %s with %s because method %s %s (use mut %s)",
+						expected.String(), actual.String(), mname, reason, expected.String()))
+				}
+				panic(fmt.Sprintf(
+					"interrealm v3: cannot satisfy interface %s with %s because method %s %s",
+					expected.String(), actual.String(), mname, reason))
+			}
+		} else if !IsMutType(expected) && (IsMutType(actual) || isROFromMutIface(actual)) {
+			panic(fmt.Sprintf(
+				"interrealm v3: cannot convert mutable interface %s to non-mut interface %s",
+				actual.String(), expected.String()))
+		}
+	}
+	if IsMutType(expected) && !IsMutType(actual) {
+		panic(fmt.Sprintf(refuseV3ROToMut, actual.String(), expected.String()))
+	}
+	if !v3TypeMutCompat(c.store, actual, expected, false, nil) {
+		panic(fmt.Sprintf(
+			"interrealm v3: incompatible mut/scoped qualifiers assigning %s to %s",
+			qualTypeString(actual), qualTypeString(expected)))
+	}
+}
+
+func (c *v3Checker) isPlaceMutable(x Expr) bool {
+	switch ex := x.(type) {
+	case *NameExpr:
+		if b, found, defScope := c.lookupVar(ex.Name); found {
+			_, fromOuter, canWriteVar := c.captureVarInfo(ex.Name, b, defScope, false)
+			if fromOuter {
+				return canWriteVar
+			}
+			return true
+		}
+		return c.curFrame().mode == v3ModeRW
+	case *StarExpr:
+		pt := c.exprReceiverType(ex.X)
+		return IsMutType(pt)
+	case *IndexExpr:
+		xt := c.exprReceiverType(ex.X)
+		if xt != nil && xt.Kind() == ArrayKind {
+			return c.isPlaceMutable(ex.X)
+		}
+		return IsMutType(xt)
+	case *SelectorExpr:
+		if ex.Path.Type == VPBlock {
+			return false // a package variable by selector: read-only, as in checkSelector
+		}
+		xt := c.exprReceiverType(ex.X)
+		if xt != nil && xt.Kind() == PointerKind {
+			return IsMutType(xt)
+		}
+		return c.isPlaceMutable(ex.X)
+	case *CompositeLitExpr:
+		return true
+	default:
+		return false
+	}
+}
+
+// isForeignPkgSel reports whether sx (a VPBlock selector) names another
+// package's member; an own global in a closure preprocessed early (a range
+// or switch header) arrives as `pkg.X` too.
+func (c *v3Checker) isForeignPkgSel(sx *SelectorExpr) bool {
+	cx, ok := sx.X.(*ConstExpr)
+	if !ok {
+		return true
+	}
+	ref, ok := cx.V.(RefValue)
+	return !ok || ref.PkgPath != c.pkgPath
+}
+
+func (c *v3Checker) receiverIsMutable(recvExpr Expr, recvType Type) bool {
+	if IsMutType(recvType) {
+		return true
+	}
+	// Auto-addressed `&localVar` synthesized by preprocess for pointer-receiver methods.
+	if rx, ok := recvExpr.(*RefExpr); ok {
+		return c.isPlaceMutable(rx.X)
+	}
+	return false
+}
+
+func (c *v3Checker) exprReceiverType(x Expr) Type {
+	if nx, ok := x.(*NameExpr); ok {
+		if b, found, defScope := c.lookupVar(nx.Name); found {
+			effType, _, _ := c.captureVarInfo(nx.Name, b, defScope, false)
+			return effType
+		}
+		if gt := c.pn.GetStaticTypeOf(c.store, nx.Name); gt != nil {
+			if c.curFrame().mode == v3ModeRW {
+				return promoteOwnedGlobal(gt)
+			}
+			return ROProject(gt)
+		}
+	}
+	if rx, ok := x.(*RefExpr); ok {
+		et := c.exprReceiverType(rx.X)
+		return &PointerType{Elt: et, isMut: c.isPlaceMutable(rx.X)}
+	}
+	return evalStaticTypeOfSafe(c.store, c.curBlock(), x)
+}
+
+func (c *v3Checker) methodRequiresMutReceiver(recvType Type, sx *SelectorExpr) bool {
+	if recvType == nil {
+		return false
+	}
+	switch sx.Path.Type {
+	case VPInterface, VPDerefInterface:
+		// Option A interfaces: non-crossing methods on `mut I` / `ROProject(mut I)` or
+		// with `mut`/`scoped` parameters require a mutable interface receiver.
+		if it, ok := baseOf(recvType).(*InterfaceType); ok {
+			for i := range it.Methods {
+				if it.Methods[i].Name == sx.Sel {
+					mft, ok := baseOf(it.Methods[i].Type).(*FuncType)
+					if ok && mft.IsCrossing() {
+						return false
+					}
+					if IsMutType(recvType) || isROFromMutIface(recvType) {
+						return true
+					}
+					if ok {
+						for j := range mft.Params {
+							pt := mft.Params[j].Type
+							if ContainsBoundaryMutType(pt) || !IsEscapableType(pt) {
+								return true
+							}
+						}
+					}
+					return false
+				}
+			}
+		}
+		return IsMutType(recvType) || isROFromMutIface(recvType)
+	case VPValMethod, VPPtrMethod, VPDerefValMethod, VPDerefPtrMethod:
+		// Look up the method's declared receiver type on the *DeclaredType.
+		dt := unwrapDeclaredType(recvType)
+		if dt == nil {
+			return false
+		}
+		if idx, ok := dt.lookupMethod(sx.Sel); ok {
+			fv := dt.Canonical().Methods[idx].V.(*FuncValue)
+			if mft := v3MethodFuncType(c.store, fv); mft != nil && len(mft.Params) > 0 {
+				return IsMutType(mft.Params[0].Type)
+			}
+		}
+	}
+	return false
+}
+
+func unwrapDeclaredType(t Type) *DeclaredType {
+	if pt, ok := t.(*PointerType); ok {
+		t = pt.Elt
+	}
+	if dt, ok := t.(*DeclaredType); ok {
+		return dt
+	}
+	return nil
+}
+
+// promoteOwnedGlobal returns gt with top-level mutability when accessed inside
+// its own package's RW(P) mode (e.g. `var m = map[string]int{}` or `var t *Tree`
+// declared as a package variable owned by the realm).
+func promoteOwnedGlobal(gt Type) Type {
+	switch baseOf(gt).(type) {
+	case *PointerType, *SliceType, *MapType, *InterfaceType:
+		return WithMut(gt)
+	default:
+		return gt
+	}
+}
+
+func isAnyInterface(t Type) bool {
+	if t == nil {
+		return false
+	}
+	it, ok := baseOf(t).(*InterfaceType)
+	return ok && it.IsEmptyInterface()
+}
+
+func indexElemType(xt Type) Type {
+	if xt == nil {
+		return nil
+	}
+	if xt.Kind() == PointerKind {
+		xt = xt.Elem()
+	}
+	switch bt := baseOf(xt).(type) {
+	case *SliceType:
+		return bt.Elt
+	case *ArrayType:
+		return bt.Elt
+	case *MapType:
+		return bt.Value
+	case PrimitiveType:
+		if bt.Kind() == StringKind {
+			return Uint8Type
+		}
+	}
+	return nil
+}
+
+func evalStaticTypeSafe(store Store, bn BlockNode, x Expr) (res Type) {
+	if x == nil {
+		return nil
+	}
+	defer func() { _ = recover() }()
+	return evalStaticType(store, bn, x)
+}
+
+func evalStaticTypeOfSafe(store Store, bn BlockNode, x Expr) (res Type) {
+	if x == nil {
+		return nil
+	}
+	defer func() { _ = recover() }()
+	return evalStaticTypeOf(store, bn, x)
+}
+
+func getTypeSafe(x Expr) (res Type) {
+	if x == nil {
+		return nil
+	}
+	defer func() { _ = recover() }()
+	return getType(x)
+}

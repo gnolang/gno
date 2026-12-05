@@ -105,7 +105,7 @@ Add one method to the `realm` interface:
 //   - does not contain NUL bytes
 //   - length ≤ 256 bytes
 //
-// Sub-tokens cannot be persisted (refusePersistRealmHIV applies; see
+// Sub-tokens cannot be persisted (refusePersistHIV applies; see
 // "Cross-time validation" for the isOriginRealmHIV carve-out that must
 // exclude sub-tokens).
 //
@@ -538,7 +538,7 @@ transaction — fails the check because its parent's HIV is no longer
 the topmost Cur. Capture *across* transactions is impossible outright:
 sub-tokens cannot be persisted.
 
-On that persistence guarantee: `refusePersistRealmHIV`
+On that persistence guarantee: `refusePersistHIV`
 (`uverse.go:270-277`, fired in the save walk at `realm.go:985-991`) is
 type-keyed on the `.grealm` type and therefore covers sub-tokens
 automatically — **except** the `isOriginRealmHIV` carve-out

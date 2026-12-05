@@ -187,7 +187,7 @@ func lendBenchStore(tb testing.TB) Store {
 	store := NewStore(nil, backend, backend)
 	avlDir := filepath.Join("..", "..", "..", "examples", "gno.land", "p", "nt", "avl", "v0")
 	var avlFiles []*std.MemFile
-	for _, name := range []string{"node.gno", "tree.gno"} {
+	for _, name := range []string{"gnomod.toml", "node.gno", "tree.gno"} {
 		body, err := os.ReadFile(filepath.Join(avlDir, name))
 		if err != nil {
 			tb.Fatal(err)

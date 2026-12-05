@@ -42,6 +42,7 @@ type Allocator struct {
 	// scratch numbers the active read-only stretch (0: none); objects
 	// allocated in it carry the number and it may write them while unreal.
 	scratch uint32
+	v3Epoch uint32 // Interrealm v3 D1 read-only stretch epoch (0: none)
 	// viewHoldID is the realm whose values code may hold while view-only
 	// (setViewOnly clears currentRealmID): the realm current on entry.
 	viewHoldID PkgID
@@ -665,12 +666,12 @@ func (alloc *Allocator) stripMaker(tv TypedValue, hold PkgID) TypedValue {
 	case *FuncValue:
 		alloc.AllocateFunc()
 		cp := *cv
-		cp.ObjectInfo = ObjectInfo{scratch: alloc.scratch}
+		cp.ObjectInfo = ObjectInfo{scratch: alloc.scratch, v3Epoch: alloc.v3Epoch}
 		tv.V = &cp
 	case *BoundMethodValue:
 		alloc.AllocateBoundMethod()
 		cp := *cv
-		cp.ObjectInfo = ObjectInfo{scratch: alloc.scratch}
+		cp.ObjectInfo = ObjectInfo{scratch: alloc.scratch, v3Epoch: alloc.v3Epoch, v3ScopedBMV: cv.v3ScopedBMV}
 		tv.V = &cp
 	}
 	return tv
@@ -956,6 +957,7 @@ func checkedDefaultTypedValue(alloc *Allocator, t Type) TypedValue {
 func (alloc *Allocator) stampPkgID(oi *ObjectInfo, t Type) {
 	if alloc != nil {
 		oi.scratch = alloc.scratch
+		oi.v3Epoch = alloc.v3Epoch
 	}
 	if pid := getDeclaredPkgID(t); pid.IsRealmPkg() {
 		oi.SetPkgID(pid)

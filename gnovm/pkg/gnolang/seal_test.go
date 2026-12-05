@@ -362,3 +362,13 @@ func TestSealWalksTupleElements(t *testing.T) {
 	require.False(t, elt.pkgID.IsZero(), "tuple element pkgID left unsealed")
 	require.NotEqual(t, uint8(0), elt.comparable, "tuple element comparable left unsealed")
 }
+
+// TestSealUversePin pins gPinType and gPinPtrType among sealUverseTypes' roots:
+// no uverse name reaches them, so unsealed, concurrent pin users race to fill
+// their typeid. Cleared first so a test that already filled them hides nothing.
+func TestSealUversePin(t *testing.T) {
+	gPinType.typeid, gPinPtrType.typeid = "", ""
+	sealUverseTypes()
+	require.False(t, gPinType.typeid.IsZero(), "gPinType typeid left unsealed")
+	require.False(t, gPinPtrType.typeid.IsZero(), "gPinPtrType typeid left unsealed")
+}

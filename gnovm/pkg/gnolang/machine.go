@@ -69,7 +69,14 @@ type Machine struct {
 	// curCrossing is the active crossing call. Not stored: a reloaded value
 	// comes back with nil.
 	curCrossing *crossingCall
-	lends       map[*FuncValue]*lendTag // loans of literals written in place
+	lends       map[*FuncValue]*lendTag // loans of literals written in place (legacy 0.9)
+
+	// crossOwners records the Interrealm v3 Crossing Stamp owner for fresh
+	// (unreal) objects that crossed a realm boundary during this tx. Kept off
+	// ObjectInfo.ID.PkgID so FinalizeRealmTransaction and AppHash are unaffected.
+	crossOwners map[Object]PkgID
+	v3ReadOnly  bool   // Interrealm v3 D1: true while a v3ModeRO body runs
+	v3Epoch     uint32 // Interrealm v3 D1: epoch of the active v3ReadOnly stretch
 
 	// Configuration
 	Output   io.Writer
@@ -429,6 +436,9 @@ func (m *Machine) PreprocessAllFilesAndSaveBlockNodes() {
 		mpkg = MPFProd.FilterMemPackage(mpkg)
 		fset := m.ParseMemPackage(mpkg)
 		pn := NewPackageNode(Name(mpkg.Name), mpkg.Path, fset)
+		if MemPackageIsInterrealmV3(mpkg) {
+			pn.SetAttribute(ATTR_INTERREALM_V3, true)
+		}
 		m.Store.SetBlockNode(pn)
 		PredefineFileSet(m.Store, pn, fset)
 		for _, fn := range fset.Files {
@@ -551,6 +561,9 @@ func (m *Machine) runMemPackage(mpkg *std.MemPackage, save, overrides bool, prio
 		}
 		m.Store.SetBlockNode(pn)
 		m.Store.SetCachePackage(pv)
+	}
+	if MemPackageIsInterrealmV3(mpkg) {
+		pn.SetAttribute(ATTR_INTERREALM_V3, true)
 	}
 	m.SetActivePackage(pv)
 	// run files.
@@ -757,6 +770,12 @@ func (m *Machine) PreprocessFiles(pkgName, pkgPath string, fset *FileSet, save, 
 		}
 	}
 	pn := NewPackageNode(Name(pkgName), pkgPath, fset)
+	for _, fn := range fset.Files {
+		if fn.GetAttribute(ATTR_INTERREALM_V3) == true {
+			pn.SetAttribute(ATTR_INTERREALM_V3, true)
+			break
+		}
+	}
 	pv := pn.NewPackage(m.Alloc)
 	pb := pv.GetBlock(m.Store)
 	m.SetActivePackage(pv)
@@ -827,6 +846,12 @@ func (m *Machine) runFileDecls(withOverrides bool, fns ...*FileNode) []TypedValu
 	pv := m.Package
 	pb := pv.GetBlock(m.Store)
 	pn := pb.GetSource(m.Store).(*PackageNode)
+	for _, fn := range fns {
+		if fn.GetAttribute(ATTR_INTERREALM_V3) == true {
+			pn.SetAttribute(ATTR_INTERREALM_V3, true)
+			break
+		}
+	}
 	fs := &FileSet{Files: fns}
 	fdeclared := map[Name]struct{}{}
 	if pn.FileSet == nil {
@@ -2705,29 +2730,31 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		numValues = len(m.Values) - cx.NumArgs - 1
 	}
 	fr := Frame{
-		Source:        cx,
-		NumOps:        len(m.Ops),
-		NumValues:     numValues,
-		NumExprs:      len(m.Exprs),
-		NumStmts:      len(m.Stmts),
-		NumBlocks:     len(m.Blocks),
-		Func:          fv,
-		Receiver:      recv,
-		NumArgs:       cx.NumArgs,
-		IsVarg:        cx.Varg,
-		LastPackage:   m.Package,
-		LastRealm:     m.Realm,
-		LastViewOnly:  m.viewOnly,
-		LastViewRealm: m.viewRealm,
-		LastViewS3:    m.viewS3,
-		LastScratch:   m.Alloc.scratch,
-		LastViewHold:  m.Alloc.viewHoldID,
-		LastCrossing:  m.curCrossing,
-		WithCross:     withCross,
-		DidCrossing:   false,
-		Defers:        nil,
-		IsDefer:       isDefer,
-		LastException: m.Exception,
+		Source:         cx,
+		NumOps:         len(m.Ops),
+		NumValues:      numValues,
+		NumExprs:       len(m.Exprs),
+		NumStmts:       len(m.Stmts),
+		NumBlocks:      len(m.Blocks),
+		Func:           fv,
+		Receiver:       recv,
+		NumArgs:        cx.NumArgs,
+		IsVarg:         cx.Varg,
+		LastPackage:    m.Package,
+		LastRealm:      m.Realm,
+		LastViewOnly:   m.viewOnly,
+		LastViewRealm:  m.viewRealm,
+		LastViewS3:     m.viewS3,
+		LastScratch:    m.Alloc.scratch,
+		LastViewHold:   m.Alloc.viewHoldID,
+		LastCrossing:   m.curCrossing,
+		LastV3ReadOnly: m.v3ReadOnly,
+		LastV3Epoch:    m.v3Epoch,
+		WithCross:      withCross,
+		DidCrossing:    false,
+		Defers:         nil,
+		IsDefer:        isDefer,
+		LastException:  m.Exception,
 	}
 	if debug {
 		if m.Package == nil {
@@ -2760,7 +2787,8 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 
 	f := callFacts{cx: cx, fv: fv, pv: pv, withCross: withCross,
 		realmPkg: IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath),
-		last:     fr.LastPackage, recvSet: recv.IsDefined(), bindPID: bindPID}
+		last:     fr.LastPackage, recvSet: recv.IsDefined(), bindPID: bindPID,
+		v3Checked: isV3Call(m.Store, fr.LastPackage, fv)}
 	if !withCross && !fv.IsCrossing() && f.realmPkg {
 		assertBorrowedRealm(pv.PkgPath, pv.GetRealm())
 	} else if !withCross && !fv.IsCrossing() {
@@ -2820,6 +2848,32 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		m.setCrossing(&crossingCall{})
 	default:
 		m.applyCallStart(cs)
+	}
+	if cs.kind == startCross {
+		m.v3ReadOnly = false
+		m.v3Epoch = 0
+		m.Alloc.v3Epoch = 0
+	} else if !fv.IsNative() && !m.testRunnerCall() {
+		if src := fv.GetSource(m.Store); src != nil {
+			scopedBMV := false
+			if !isDefer && recv.IsDefined() && fr.NumValues >= 0 && fr.NumValues < len(m.Values) {
+				if bmv, ok := m.Values[fr.NumValues].V.(*BoundMethodValue); ok && bmv != nil {
+					// Lift RO_IF_VALUE only when decideCallStart kept caller authority (a 0.9
+					// realm hop re-entering without crossing gets startReadOnly, not startKeep).
+					scopedBMV = bmv.v3ScopedBMV && cs.kind == startKeep
+				}
+			}
+			// Cross-package calls already take decideCallStart's startReadOnly/borrow rules;
+			// fr.LastPackage == pv keeps direct-call inheritance scoped to the callee's package.
+			directOwn := fr.LastPackage == pv && cx != nil && cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true
+			ro := src.GetAttribute(ATTR_V3_READONLY) == true ||
+				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV)
+			if ro && !m.v3ReadOnly {
+				m.v3ReadOnly = true
+				m.v3Epoch = nextScratch()
+				m.Alloc.v3Epoch = m.v3Epoch
+			}
+		}
 	}
 }
 
@@ -3014,6 +3068,9 @@ func (m *Machine) restoreRealmState(fr *Frame) {
 	}
 	m.Alloc.scratch = fr.LastScratch
 	m.Alloc.viewHoldID = fr.LastViewHold
+	m.v3ReadOnly = fr.LastV3ReadOnly
+	m.v3Epoch = fr.LastV3Epoch
+	m.Alloc.v3Epoch = fr.LastV3Epoch
 	m.setCrossing(fr.LastCrossing)
 }
 
@@ -3372,6 +3429,25 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
 	} else if !m.viewOnly {
 		return false
 	}
+	if m.v3ReadOnly {
+		if m.TestMode && m.Package != nil && m.Package.PkgPath == TestingBasePkgPath {
+			return false
+		}
+		if rv, ok := tv.V.(RefValue); ok && rv.PkgPath != "" {
+			return ownPkgID.IsZero()
+		}
+		obj := scratchObject(tv)
+		if obj == nil {
+			return false
+		}
+		if !obj.GetIsReal() && obj.GetObjectInfo().v3Epoch == m.v3Epoch {
+			return false
+		}
+		if !ownPkgID.IsZero() && obj.GetObjectID().PkgID == ownPkgID {
+			return false
+		}
+		return true
+	}
 	//  - tv is scratch of the active read-only entry
 	if m.viewOnly && m.scratchOwn(scratchObject(tv)) {
 		return false
@@ -3407,6 +3483,20 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
 func (m *Machine) isExternalRealm(base Value) bool {
 	if m.Realm == nil && !m.viewOnly {
 		return false
+	}
+	if m.v3ReadOnly {
+		obj, ok := base.(Object)
+		if !ok {
+			return false
+		}
+		if !obj.GetIsReal() && obj.GetObjectInfo().v3Epoch == m.v3Epoch {
+			return false
+		}
+		oid := obj.GetObjectID()
+		if m.Package != nil && m.Package.PkgID.IsStdlibPkg() && oid.PkgID == m.Package.PkgID {
+			return false
+		}
+		return true
 	}
 	obj, ok := base.(Object)
 	if !ok {

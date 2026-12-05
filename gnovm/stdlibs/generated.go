@@ -446,6 +446,23 @@ var nativeFuncs = [...]NativeFunc{
 		},
 	},
 	{
+		"chain/banker",
+		"bankerPin",
+		[]gno.FieldTypeExpr{},
+		[]gno.FieldTypeExpr{
+			{NameExpr: *gno.Nx("r0"), Type: gno.X("any")},
+		},
+		true,
+		0,
+		func(m *gno.Machine) {
+			r0 := libs_chain_banker.X_bankerPin(
+				m,
+			)
+
+			m.PushValue(r0)
+		},
+	},
+	{
 		"chain/markdown",
 		"StripBidiAndZeroWidth",
 		[]gno.FieldTypeExpr{

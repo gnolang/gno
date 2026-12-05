@@ -105,6 +105,7 @@ const (
 	TRANS_TYPE_TYPE
 	TRANS_FILE_BODY
 	TRANS_FUNCHANDLE_X
+	TRANS_MUTTYPE_X
 )
 
 // Transform node `n` of `ftype`/`index` in context `ns` during `stage`.
@@ -353,6 +354,11 @@ func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc 
 			if stopOrSkip(nc, c) {
 				return
 			}
+		}
+	case *MutTypeExpr:
+		cnn.X = transcribe(t, nns, TRANS_MUTTYPE_X, 0, cnn.X, &c).(Expr)
+		if stopOrSkip(nc, c) {
+			return
 		}
 	case *AssignStmt:
 		for idx := range cnn.Lhs {

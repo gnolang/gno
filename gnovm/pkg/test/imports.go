@@ -351,7 +351,11 @@ func LoadImports(store gno.Store, mpkg *std.MemPackage, abortOnError bool) (err 
 				case *gno.TypedValue:
 					err = errors.New(v.String())
 				case *gno.PreprocessError:
-					err = &stackWrappedError{v.Unwrap(), debug.Stack()}
+					if isRuntimePreprocessErr(v) {
+						err = &stackWrappedError{v.Unwrap(), debug.Stack()}
+					} else {
+						err = v
+					}
 				case gno.UnhandledPanicError:
 					err = v
 				case error:

@@ -159,6 +159,9 @@ func (x SliceExpr) String() string {
 }
 
 func (x StarExpr) String() string {
+	if x.isMut {
+		return fmt.Sprintf("mut *(%s)", x.X)
+	}
 	return fmt.Sprintf("*(%s)", x.X)
 }
 
@@ -223,12 +226,21 @@ func (x ArrayTypeExpr) String() string {
 
 func (x SliceTypeExpr) String() string {
 	if x.Vrd {
+		if x.isMut {
+			return fmt.Sprintf("mut ...%s", x.Elt)
+		}
 		return fmt.Sprintf("...%s", x.Elt)
+	}
+	if x.isMut {
+		return fmt.Sprintf("mut []%s", x.Elt)
 	}
 	return fmt.Sprintf("[]%s", x.Elt)
 }
 
 func (x InterfaceTypeExpr) String() string {
+	if x.isMut {
+		return fmt.Sprintf("mut interface { %v }", x.Methods)
+	}
 	return fmt.Sprintf("interface { %v }", x.Methods)
 }
 
@@ -254,15 +266,25 @@ func (x FuncTypeExpr) String() string {
 	if 0 < len(x.Results) {
 		results = " " + x.Results.String()
 	}
+	if x.isScoped {
+		return fmt.Sprintf("scoped func(%s)%s", params, results)
+	}
 	return fmt.Sprintf("func(%s)%s", params, results)
 }
 
 func (x MapTypeExpr) String() string {
+	if x.isMut {
+		return fmt.Sprintf("mut map[%s] %s", x.Key, x.Value)
+	}
 	return fmt.Sprintf("map[%s] %s", x.Key, x.Value)
 }
 
 func (x StructTypeExpr) String() string {
 	return fmt.Sprintf("struct { %v }", x.Fields)
+}
+
+func (x MutTypeExpr) String() string {
+	return fmt.Sprintf("mut %s", x.X)
 }
 
 func (x AssignStmt) String() string {

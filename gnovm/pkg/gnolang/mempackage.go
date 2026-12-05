@@ -1049,6 +1049,7 @@ func (m *Machine) ParseMemPackageAsType(mpkg *std.MemPackage, mptype MemPackageT
 	mptype.Validate(pkgPath)
 	mpkg.Type.(MemPackageType).AssertCompatible(mpkg.Path, mptype)
 	fset = &FileSet{}
+	pkgV3 := MemPackageIsInterrealmV3(mpkg)
 	var errs error
 	for _, mfile := range mpkg.Files {
 		fname := mfile.Name
@@ -1082,7 +1083,8 @@ func (m *Machine) ParseMemPackageAsType(mpkg *std.MemPackage, mptype MemPackageT
 		// NOTE: the above is (almost) duplicated in ReadMemPackageFromList().
 		//--------------------------------------------------------------------------------
 		// Parse the file.
-		n, err := m.ParseFile(mfile.Name, mfile.Body)
+		fileV3 := pkgV3 || ((mptype.IsFiletests() || strings.HasSuffix(fname, "_filetest.gno")) && HasInterrealmV3Directive(mfile.Body))
+		n, err := m.ParseFileVersion(mfile.Name, mfile.Body, fileV3)
 		if err != nil {
 			errs = multierr.Append(errs, err)
 			continue
@@ -1107,13 +1109,15 @@ func (m *Machine) ParseMemPackageAsType(mpkg *std.MemPackage, mptype MemPackageT
 func (m *Machine) ParseMemPackageTests(mpkg *std.MemPackage) (tset, itset *FileSet, itfiles, ftfiles []*std.MemFile) {
 	tset = &FileSet{}
 	itset = &FileSet{}
+	pkgV3 := MemPackageIsInterrealmV3(mpkg)
 	var errs error
 	for _, mfile := range mpkg.Files {
 		if !strings.HasSuffix(mfile.Name, ".gno") {
 			continue // skip this file.
 		}
 
-		n, err := m.ParseFile(mfile.Name, mfile.Body)
+		fileV3 := pkgV3 || (strings.HasSuffix(mfile.Name, "_filetest.gno") && HasInterrealmV3Directive(mfile.Body))
+		n, err := m.ParseFileVersion(mfile.Name, mfile.Body, fileV3)
 		if err != nil {
 			errs = multierr.Append(errs, err)
 			continue

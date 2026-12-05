@@ -113,7 +113,7 @@ func (opts *TestOptions) runFiletest(fname string, source []byte, tgs gno.Store,
 				dir.Content = actual
 				updated = true
 			} else {
-				if dir.Name == DirectiveError {
+				if dir.Name == DirectiveError && !result.PreprocessErr {
 					returnErr = multierr.Append(
 						returnErr,
 						fmt.Errorf("%s diff:\n%s\nstacktrace:\n%s\nstack:\n%v",
@@ -140,6 +140,8 @@ func (opts *TestOptions) runFiletest(fname string, source []byte, tgs gno.Store,
 					Name:    DirectiveError,
 					Content: "",
 				})
+			} else if result.PreprocessErr {
+				return "", m.GasMeter.GasConsumed(), storageDiffs, fmt.Errorf("%s", result.Error)
 			} else {
 				return "", m.GasMeter.GasConsumed(), storageDiffs, fmt.Errorf("unexpected panic: %s\noutput:\n%s\nstacktrace:\n%s\nstack:\n%v",
 					result.Error, result.Output, result.GnoStacktrace, string(result.GoPanicStack))
@@ -334,7 +336,8 @@ type runResult struct {
 	// Set if there was a panic within gno code.
 	GnoStacktrace string
 	// Set if this was recovered from a panic.
-	GoPanicStack []byte
+	GoPanicStack  []byte
+	PreprocessErr bool
 }
 
 func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content []byte, opslog io.Writer, tcheck bool) (rr runResult) {
@@ -364,6 +367,9 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 		},
 	}, abortOnError); err != nil {
 		// NOTE: we perform this here, so we can capture the runResult.
+		if pe, ok := err.(*gno.PreprocessError); ok && !isRuntimePreprocessErr(pe) {
+			return runResult{Error: pe.Unwrap().Error(), PreprocessErr: true}
+		}
 		if swe, ok := err.(*stackWrappedError); ok {
 			return runResult{Error: err.Error(), GoPanicStack: swe.stack}
 		}
@@ -385,6 +391,10 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 				rr.Error = v.Sprint(m)
 			case *gno.PreprocessError:
 				rr.Error = v.Unwrap().Error()
+				if !isRuntimePreprocessErr(v) {
+					rr.PreprocessErr = true
+					rr.GoPanicStack = nil
+				}
 			case gno.UnhandledPanicError:
 				rr.Error = v.Error()
 				rr.GnoStacktrace = m.ExceptionStacktrace()
@@ -412,13 +422,18 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 		if strings.HasSuffix(pkgPath, "_test") {
 			mptype = gno.MPUserIntegration
 		}
+		fileV3 := opts.pkgV3 || gno.HasInterrealmV3Directive(string(content)) || gno.EnableInterrealmV3Check
+		gnomodBody := gno.GenGnoModLatest(pkgPath)
+		if fileV3 {
+			gnomodBody = gno.GenGnoModV3(pkgPath)
+		}
 		// Construct mem package for single filetest.
 		mpkg := &std.MemPackage{
 			Type: mptype,
 			Name: string(pkgName),
 			Path: pkgPath,
 			Files: []*std.MemFile{
-				{Name: "gnomod.toml", Body: gno.GenGnoModLatest(pkgPath)},
+				{Name: "gnomod.toml", Body: gnomodBody},
 				{Name: fname, Body: string(content)},
 			},
 		}
@@ -438,7 +453,7 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 			}
 		}
 		// Must parse before set pn&pv.
-		fn := m.MustParseFile(fname, string(content))
+		fn := m.MustParseFileVersion(fname, string(content), fileV3)
 		// Construct throwaway package and parse file.
 		pn := gno.NewPackageNode(pkgName, pkgPath, &gno.FileSet{})
 		pv := pn.NewPackage(m.Alloc)
@@ -452,6 +467,11 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 	} else { // Realm case.
 		gno.DisableDebug() // until main call.
 
+		fileV3 := opts.pkgV3 || gno.HasInterrealmV3Directive(string(content)) || gno.EnableInterrealmV3Check
+		gnomodBody := gno.GenGnoModLatest(pkgPath)
+		if fileV3 {
+			gnomodBody = gno.GenGnoModV3(pkgPath)
+		}
 		// Save package using realm crawl procedure.
 		// Realms are always MPUserProd because they need to be stored
 		mpkg := &std.MemPackage{
@@ -459,7 +479,7 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 			Name: string(pkgName),
 			Path: pkgPath,
 			Files: []*std.MemFile{
-				{Name: "gnomod.toml", Body: gno.GenGnoModLatest(pkgPath)},
+				{Name: "gnomod.toml", Body: gnomodBody},
 				{Name: fname, Body: string(content)},
 			},
 		}
