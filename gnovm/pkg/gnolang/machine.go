@@ -2901,6 +2901,7 @@ func (m *Machine) PopFrameAndReturn() {
 	} else if fr.IsDefer {
 		pfr := m.PeekCallFrame(1)
 		m.Exception = pfr.LastException // may or may not be nil
+		m.Exception.unlinkNext()
 	}
 }
 
@@ -3438,6 +3439,7 @@ func (m *Machine) Recover() *Exception {
 	// return value of D's call to recover will be the value passed to the
 	// call of panic.
 	ex := m.Exception
+	ex.Previous.unlinkNext()
 	// If D returns normally, without starting a new panic, the panicking
 	// sequence stops. In that case, the state of functions called between
 	// G and the call to panic is discarded, and normal execution resumes.
