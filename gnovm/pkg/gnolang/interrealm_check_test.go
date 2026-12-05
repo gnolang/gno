@@ -441,6 +441,115 @@ func Good(a mut any) {
 `,
 			wantErrSub: "",
 		},
+		// A writable alias keeps its element types: a slot is read and written.
+		{
+			name:    "Conv_alias_dropping_elem_mut_is_read_only",
+			pkgPath: "gno.land/p/demo/lib",
+			src: `package lib
+type T struct { N int }
+type Ptrs []*T
+func Bad(a mut []mut *T, ro *T) {
+	b := Ptrs(a)
+	b[0] = ro
+	a[0].N = 1
+}
+`,
+			wantErrSub: "read-only reference",
+		},
+		{
+			name:    "Conv_alias_adding_elem_mut_is_read_only",
+			pkgPath: "gno.land/p/demo/lib",
+			src: `package lib
+type T struct { N int }
+type MPtrs []mut *T
+func Bad(a mut []*T) {
+	b := MPtrs(a)
+	b[0].N = 1
+}
+`,
+			wantErrSub: "read-only reference",
+		},
+		{
+			name:    "Conv_alias_dropping_field_mut_is_read_only",
+			pkgPath: "gno.land/p/demo/lib",
+			src: `package lib
+type T struct { N int }
+type Box struct { P mut *T }
+type View struct { P *T }
+func Bad(p mut *Box, ro *T) {
+	v := (*View)(p)
+	v.P = ro
+	p.P.N = 1
+}
+`,
+			wantErrSub: "read-only reference",
+		},
+		{
+			name:    "Conv_alias_adding_map_value_mut_is_read_only",
+			pkgPath: "gno.land/p/demo/lib",
+			src: `package lib
+type T struct { N int }
+type MM map[string]mut *T
+func Bad(m mut map[string]*T) {
+	w := MM(m)
+	w["k"].N = 1
+}
+`,
+			wantErrSub: "read-only reference",
+		},
+		{
+			name:    "Conv_alias_adding_map_key_mut_is_read_only",
+			pkgPath: "gno.land/p/demo/lib",
+			src: `package lib
+type T struct { N int }
+type MK map[mut *T]int
+func Bad(m mut map[*T]int) {
+	w := MK(m)
+	for k := range w {
+		k.N = 1
+	}
+}
+`,
+			wantErrSub: "read-only reference",
+		},
+		{
+			name:    "Conv_to_interface_stays_read_only",
+			pkgPath: "gno.land/p/demo/lib",
+			src: `package lib
+type T struct { N int }
+func Bad(p mut *T) {
+	a := any(p)
+	q := a.(mut *T)
+	q.N = 1
+}
+`,
+			wantErrSub: "on read-only interface",
+		},
+		// A := local from a writable conversion is mut, as after make; a typed var is not.
+		{
+			name:    "Conv_local_is_mut_like_make",
+			pkgPath: "gno.land/p/demo/lib",
+			src: `package lib
+func trim(b []byte) []byte { return b[1:] }
+func F(s string) {
+	b := []byte(s)
+	b = trim(b)
+}
+`,
+			wantErrSub: "cannot pass or assign read-only value",
+		},
+		{
+			name:    "Conv_typed_var_stays_read_only",
+			pkgPath: "gno.land/p/demo/lib",
+			src: `package lib
+func trim(b []byte) []byte { return b[1:] }
+func F(s string) {
+	var b []byte = []byte(s)
+	b = trim(b)
+}
+`,
+			wantErrSub: "",
+		},
 	}
 
 	for _, tc := range tests {

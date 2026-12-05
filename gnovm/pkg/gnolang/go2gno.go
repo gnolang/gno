@@ -683,10 +683,14 @@ func (st *go2gnoState) go2gno(gon ast.Node, fileComments []*ast.CommentGroup) (n
 		}
 		return ax
 	case *ast.Ellipsis:
-		return &SliceTypeExpr{
+		sx := &SliceTypeExpr{
 			Elt: st.toExpr(gon.Elt),
 			Vrd: true,
 		}
+		if q, _ := st.qualAt(gon); q == parser.TypeQualMut {
+			sx.isMut = true
+		}
+		return sx
 	case *ast.InterfaceType:
 		ix := &InterfaceTypeExpr{
 			Methods: st.toFieldsFromList(gon.Methods),

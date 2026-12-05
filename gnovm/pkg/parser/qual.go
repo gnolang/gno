@@ -12,7 +12,7 @@ type TypeQual uint8
 const (
 	TypeQualNone TypeQual = iota
 	// TypeQualMut marks a mutable reference/interface type (`mut *T`, `mut []T`,
-	// `mut map[K]V`, `mut any`, `mut I`, `mut pkg.I`, `mut interface{...}`).
+	// `mut ...T`, `mut map[K]V`, `mut any`, `mut I`, `mut pkg.I`, `mut interface{...}`).
 	TypeQualMut
 	// TypeQualScoped marks a non-escaping function type (`scoped func(...)`).
 	TypeQualScoped
@@ -33,7 +33,7 @@ type scannedTok struct {
 //   - stripped: source bytes with `mut`/`scoped` qualifiers blanked to spaces
 //     (returns src unchanged without allocating when no qualifiers are present).
 //   - quals: map from the byte offset of the qualified type's starting token
-//     (e.g. `*`, `[`, `map`, `interface`, `func`, or identifier) to its TypeQual.
+//     (e.g. `*`, `[`, `...`, `map`, `interface`, `func`, or identifier) to its TypeQual.
 func ScanTypeQualifiers(src []byte) (stripped []byte, quals map[int]TypeQual) {
 	// Fast path: check if "mut" or "scoped" appears anywhere in src before
 	// running go/scanner.
@@ -91,9 +91,9 @@ func ScanTypeQualifiers(src []byte) (stripped []byte, quals map[int]TypeQual) {
 			next := toks[i+1]
 			isQual := false
 			switch next.tok {
-			case token.MUL:
-				// `mut *T` — verify token after `*` can start a type so
-				// `mut * 2` is not mistaken for a pointer type.
+			case token.MUL, token.ELLIPSIS:
+				// `mut *T` or `mut ...T`: the next token must start a type, so
+				// neither `mut * 2` nor a spread `f(mut...)` is taken for a qualifier.
 				if i+2 < len(toks) && canStartType(toks[i+2].tok) {
 					isQual = true
 				}
