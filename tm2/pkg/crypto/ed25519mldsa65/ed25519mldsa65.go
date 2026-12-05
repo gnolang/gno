@@ -27,8 +27,7 @@ const (
 const Domain = "gno.land/tm2/crypto/ed25519mldsa65/v1\x00"
 
 func domainMsg(msg []byte) []byte {
-	buf := make([]byte, 0, len(Domain)+len(msg))
-	return append(append(buf, Domain...), msg...)
+	return append([]byte(Domain), msg...)
 }
 
 // -------------------------------------
