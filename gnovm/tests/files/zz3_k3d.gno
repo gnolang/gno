@@ -6,7 +6,9 @@ type Box struct{ V int }
 
 var box = &Box{V: 1}
 
-type doer interface{ do(f scoped func()) }
+type doer interface {
+	do(f scoped func())
+}
 
 type T struct{}
 

@@ -126,3 +126,18 @@ func TestScanTypeQualifiers(t *testing.T) {
 		})
 	}
 }
+
+func TestMaskUnmaskTypeQualifiersForFmt(t *testing.T) {
+	src := []byte("package p\n\ntype T struct{}\n\nfunc (t mut *T) Set(cb scoped func(), xs mut ...string) (mut any, bool) {\n\t_ = (mut *T)(nil)\n\treturn nil, false\n}\n")
+	masked, ok := MaskTypeQualifiersForFmt(src)
+	if !ok {
+		t.Fatal("expected qualifiers to be masked")
+	}
+	if string(masked) == string(src) {
+		t.Fatal("expected masked source to differ from input")
+	}
+	restored := UnmaskTypeQualifiersFromFmt(masked)
+	if string(restored) != string(src) {
+		t.Fatalf("round-trip mismatch:\ngot:\n%s\nwant:\n%s", restored, src)
+	}
+}

@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"bytes"
 	"go/scanner"
 	"go/token"
 )
@@ -188,4 +189,68 @@ func containsQualBytes(src []byte) bool {
 		}
 	}
 	return false
+}
+
+const (
+	fmtMutMarker    = "/*__gno_qual_mut__*/"
+	fmtScopedMarker = "/*__gno_qual_scoped__*/"
+)
+
+// MaskTypeQualifiersForFmt replaces `mut` and `scoped` type qualifiers with
+// block-comment markers so go/parser and go/format preserve them in place.
+func MaskTypeQualifiersForFmt(src []byte) ([]byte, bool) {
+	stripped, quals := ScanTypeQualifiers(src)
+	if len(quals) == 0 {
+		return src, false
+	}
+	// Recover qualifier spans from the diff between src and stripped.
+	var out bytes.Buffer
+	out.Grow(len(src) + len(quals)*len(fmtScopedMarker))
+	i := 0
+	for i < len(src) {
+		if src[i] != stripped[i] {
+			start := i
+			for i < len(src) && src[i] != stripped[i] {
+				i++
+			}
+			word := string(src[start:i])
+			marker := fmtMutMarker
+			if word == "scoped" {
+				marker = fmtScopedMarker
+			}
+			// Swallow horizontal spaces immediately after the qualifier so
+			// UnmaskTypeQualifiersFromFmt restores a single separating space.
+			for i < len(src) && (src[i] == ' ' || src[i] == '	') {
+				i++
+			}
+			out.WriteString(marker)
+			continue
+		}
+		out.WriteByte(src[i])
+		i++
+	}
+	return out.Bytes(), true
+}
+
+// UnmaskTypeQualifiersFromFmt restores `mut` and `scoped` qualifiers from
+// markers emitted by MaskTypeQualifiersForFmt after go/format.
+func UnmaskTypeQualifiersFromFmt(src []byte) []byte {
+	if !bytes.Contains(src, []byte("/*__gno_qual_")) {
+		return src
+	}
+	out := src
+	for _, pair := range [][2]string{
+		{fmtMutMarker, "mut "},
+		{fmtScopedMarker, "scoped "},
+	} {
+		// go/format puts a space before a block comment after '(', '*', or ']';
+		// strip that space when restoring the qualifier.
+		for _, prefix := range []string{"(", "*", "]"} {
+			out = bytes.ReplaceAll(out, []byte(prefix+" "+pair[0]+" "), []byte(prefix+pair[1]))
+			out = bytes.ReplaceAll(out, []byte(prefix+" "+pair[0]), []byte(prefix+pair[1]))
+		}
+		out = bytes.ReplaceAll(out, []byte(pair[0]+" "), []byte(pair[1]))
+		out = bytes.ReplaceAll(out, []byte(pair[0]), []byte(pair[1]))
+	}
+	return out
 }

@@ -515,8 +515,8 @@ type StarExpr struct { // *X
 	isMut bool // Interrealm v3: `mut *T` (not serialized)
 }
 
-func (x *StarExpr) IsMut() bool     { return x.isMut }
-func (x *StarExpr) SetMut(v bool)   { x.isMut = v }
+func (x *StarExpr) IsMut() bool   { return x.isMut }
+func (x *StarExpr) SetMut(v bool) { x.isMut = v }
 
 // A FuncHandleExpr wraps a declared non-crossing function or method
 // expression used as a value; each evaluation makes a handle, a FuncValue
@@ -1433,7 +1433,6 @@ func (pn *PackageNode) directImports(withTests bool) map[string]bool {
 	atomic.StorePointer(cache, unsafe.Pointer(&c))
 	return c
 }
-
 
 func (pn *PackageNode) importsOf(store Store, withTests bool) map[string]bool {
 	cache := &pn.importTree

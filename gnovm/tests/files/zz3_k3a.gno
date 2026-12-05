@@ -6,7 +6,9 @@ type Box struct{ V int }
 
 var box = &Box{V: 1}
 
-type doer interface{ do(b mut *Box) }
+type doer interface {
+	do(b mut *Box)
+}
 
 type T struct{}
 
@@ -19,4 +21,4 @@ func main(cur realm) {
 }
 
 // Error:
-// gno.land/r/demo/zz3k3a/zz3_k3a.gno:16:6-18: interrealm v3: non-mut interface method do cannot take mut or scoped parameter b of type *gno.land/r/demo/zz3k3a.Box (use mut interface)
+// gno.land/r/demo/zz3k3a/zz3_k3a.gno:18:6-18: interrealm v3: non-mut interface method do cannot take mut or scoped parameter b of type *gno.land/r/demo/zz3k3a.Box (use mut interface)

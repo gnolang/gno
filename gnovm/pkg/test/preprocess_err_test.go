@@ -75,5 +75,4 @@ func TestRuntimePreprocessErrCallSites(t *testing.T) {
 	rrDiag := optsDiag.runTest(nil, "gno.land/p/demo/p", "p.gno", src, nil, false)
 	assert.True(t, rrDiag.PreprocessErr)
 	assert.Empty(t, rrDiag.GoPanicStack)
-
 }

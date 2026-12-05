@@ -16,6 +16,9 @@ import (
 
 	"github.com/gnolang/gno/gnovm/pkg/gnoenv"
 	"github.com/gnolang/gno/gnovm/pkg/gnofmt"
+	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
+	"github.com/gnolang/gno/gnovm/pkg/gnomod"
+	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 	"github.com/gnolang/gno/gnovm/pkg/test"
 	"github.com/gnolang/gno/tm2/pkg/commands"
 	"github.com/rogpeppe/go-internal/diff"
@@ -325,8 +328,25 @@ func isUnderAnyRoot(dir string, roots []string) bool {
 }
 
 func fmtFormatFile(file string, io commands.IO) []byte {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		io.ErrPrintfln("format error: %s", err.Error())
+		return nil
+	}
+	allowQuals := gno.HasInterrealmV3Directive(string(raw))
+	if !allowQuals {
+		modpath := filepath.Join(filepath.Dir(file), "gnomod.toml")
+		if modData, merr := os.ReadFile(modpath); merr == nil {
+			if mod, perr := gnomod.ParseBytes(modpath, modData); perr == nil && mod.GetGno() == gno.GnoVerInterrealmV3 {
+				allowQuals = true
+			}
+		}
+	}
+	if allowQuals {
+		raw, _ = gnoparser.MaskTypeQualifiersForFmt(raw)
+	}
 	fset := token.NewFileSet()
-	node, err := parser.ParseFile(fset, file, nil, parser.AllErrors|parser.ParseComments)
+	node, err := parser.ParseFile(fset, file, raw, parser.AllErrors|parser.ParseComments)
 	if err != nil {
 		fmtPrintScannerError(err, io)
 		return nil
@@ -338,7 +358,7 @@ func fmtFormatFile(file string, io commands.IO) []byte {
 		return nil
 	}
 
-	return buf.Bytes()
+	return gnoparser.UnmaskTypeQualifiersFromFmt(buf.Bytes())
 }
 
 func fmtPrintScannerError(err error, io commands.IO) bool {

@@ -23,27 +23,27 @@ type Frame struct {
 	NumBlocks int  // number of blocks in stack
 
 	// call frame
-	Func          *FuncValue    // function value
-	Receiver      TypedValue    // if bound method
-	NumArgs       int           // number of arguments in call
-	IsVarg        bool          // is form fncall(???, vargs...)
-	LastPackage   *PackageValue // previous frame's package
-	LastRealm     *Realm        // previous frame's realm
-	LastViewOnly  bool          // previous frame's Machine.viewOnly
-	LastViewRealm *Realm        // previous frame's Machine.viewRealm
-	LastViewS3    bool          // previous frame's Machine.viewS3
+	Func           *FuncValue    // function value
+	Receiver       TypedValue    // if bound method
+	NumArgs        int           // number of arguments in call
+	IsVarg         bool          // is form fncall(???, vargs...)
+	LastPackage    *PackageValue // previous frame's package
+	LastRealm      *Realm        // previous frame's realm
+	LastViewOnly   bool          // previous frame's Machine.viewOnly
+	LastViewRealm  *Realm        // previous frame's Machine.viewRealm
+	LastViewS3     bool          // previous frame's Machine.viewS3
 	LastScratch    uint32        // previous frame's Allocator.scratch
 	LastViewHold   PkgID         // previous frame's Allocator.viewHoldID
 	LastCrossing   *crossingCall // previous frame's Machine.curCrossing
 	LastV3ReadOnly bool          // previous frame's Machine.v3ReadOnly (D1)
 	LastV3Epoch    uint32        // previous frame's Machine.v3Epoch (D1)
 	lendTok        *lendTok      // set when a literal was lent to this frame
-	WithCross     bool          // true if called like cross(fn)(...). expects crossing() after.
-	DidCrossing   bool          // true if crossing() was called.
-	Defers        []Defer       // deferred calls
-	IsDefer       bool          // was func defer called
-	IsRevive      bool          // calling revive()
-	LastException *Exception    // previous m.exception
+	WithCross      bool          // true if called like cross(fn)(...). expects crossing() after.
+	DidCrossing    bool          // true if crossing() was called.
+	Defers         []Defer       // deferred calls
+	IsDefer        bool          // was func defer called
+	IsRevive       bool          // calling revive()
+	LastException  *Exception    // previous m.exception
 
 	// Cur is the captured *.grealm pointer-typed TypedValue for crossing
 	// frames; zero TypedValue for non-crossing frames. Set by doOpPrecall
