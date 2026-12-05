@@ -638,8 +638,8 @@ type SliceType struct {
 	isMut  bool // Interrealm v3 static qualifier (unexported, not persisted).
 }
 
-func (st *SliceType) IsMut() bool     { return st.isMut }
-func (st *SliceType) SetMut(v bool)   { st.isMut = v }
+func (st *SliceType) IsMut() bool   { return st.isMut }
+func (st *SliceType) SetMut(v bool) { st.isMut = v }
 
 func (st *SliceType) Kind() Kind {
 	return SliceKind

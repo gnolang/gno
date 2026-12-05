@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/gnovm/pkg/gnomod"
 )
 
@@ -52,6 +53,7 @@ type fsPackage struct {
 	name  string
 	dir   string
 	files []string // filenames
+	isV3  bool
 }
 
 // ParsePackage parses package from the given directory.
@@ -98,6 +100,7 @@ func ParsePackage(fset *token.FileSet, root string, dir string) (Package, error)
 	}
 
 	var pkgpath string
+	var isV3 bool
 
 	// Check for a gnomod.toml, in which case it will define the module path
 	modpath := filepath.Join(dir, "gnomod.toml")
@@ -122,6 +125,7 @@ func ParsePackage(fset *token.FileSet, root string, dir string) (Package, error)
 		}
 
 		pkgpath = mod.Module
+		isV3 = mod.GetGno() == gno.GnoVerInterrealmV3
 	default:
 		return nil, fmt.Errorf("unable to read %q: %w", modpath, err)
 	}
@@ -131,6 +135,7 @@ func ParsePackage(fset *token.FileSet, root string, dir string) (Package, error)
 		files: gnofiles,
 		dir:   dir,
 		name:  pkgname,
+		isV3:  isV3,
 	}, nil
 }
 
@@ -159,3 +164,5 @@ func (p *fsPackage) Read(filename string) (io.ReadCloser, error) {
 
 	return file, nil
 }
+
+func (p *fsPackage) isInterrealmV3() bool { return p.isV3 }

@@ -319,4 +319,3 @@ func TestGo2GnoDirectiveGatedToFiletests(t *testing.T) {
 	assert.Equal(t, Name("mut"), sp0.Name)
 	assert.False(t, sp0.Type.(*StarExpr).IsMut())
 }
-

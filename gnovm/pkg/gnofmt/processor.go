@@ -8,9 +8,11 @@ import (
 	"go/printer"
 	"go/token"
 	"io"
+	"os"
 	"path/filepath"
 
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
+	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 	"golang.org/x/tools/go/ast/astutil"
 	"golang.org/x/tools/imports"
 )
@@ -161,6 +163,33 @@ func (p *Processor) FormatFile(file string) ([]byte, error) {
 }
 
 func (p *Processor) parseFile(path string, src any) (file *ast.File, err error) {
+	return p.parseFileMode(path, src, false)
+}
+
+func (p *Processor) parseFileMode(path string, src any, allowQuals bool) (file *ast.File, err error) {
+	var raw []byte
+	switch s := src.(type) {
+	case nil:
+		raw, err = os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("unable to parse file %q: %w", path, err)
+		}
+	case []byte:
+		raw = s
+	case string:
+		raw = []byte(s)
+	case io.Reader:
+		raw, err = io.ReadAll(s)
+		if err != nil {
+			return nil, fmt.Errorf("unable to parse file %q: %w", path, err)
+		}
+	}
+	if raw != nil {
+		if allowQuals || gno.HasInterrealmV3Directive(string(raw)) {
+			raw, _ = gnoparser.MaskTypeQualifiersForFmt(raw)
+		}
+		src = raw
+	}
 	// Parse the source file
 	file, err = parser.ParseFile(p.fset, path, src, parser.ParseComments|parser.AllErrors)
 	if err != nil {
@@ -204,7 +233,7 @@ func (p *Processor) formatNode(file *ast.File, filename string) ([]byte, error) 
 		return nil, fmt.Errorf("unable to format import: %w", err)
 	}
 
-	return ret, nil
+	return gnoparser.UnmaskTypeQualifiersFromFmt(ret), nil
 }
 
 // processPackageFiles processes Gno package files and collects top-level declarations.
@@ -218,12 +247,16 @@ func (p *Processor) processPackageFiles(path string, pkg Package) *parsedPackage
 		decls: make(declMap),
 		files: make(fileMap),
 	}
+	var allowQuals bool
+	if v3p, ok := pkg.(interface{ isInterrealmV3() bool }); ok {
+		allowQuals = v3p.isInterrealmV3()
+	}
 	pkgc.error = ReadWalkPackage(pkg, func(filename string, r io.Reader, err error) error {
 		if err != nil {
 			return fmt.Errorf("unable to read %q: %w", filename, err)
 		}
 
-		file, err := p.parseFile(filename, r)
+		file, err := p.parseFileMode(filename, r, allowQuals)
 		if err != nil {
 			return err
 		}

@@ -280,4 +280,3 @@ func Touch(p mut *Box, q *Box, s mut []int, m mut map[string]int, a mut any, w m
 	assert.True(t, IsScopedType(ft.Params[6].Type), "cb should be scoped func")
 	assert.False(t, IsEscapableType(ft.Params[6].Type), "scoped func is non-escapable")
 }
-
