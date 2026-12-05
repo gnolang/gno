@@ -605,7 +605,11 @@ func (gimp *gnoImporter) typeCheckMemPackage(mpkg *std.MemPackage, wtests *bool,
 	// which LoadStdlib type-checks without admitting anything. By type,
 	// since IsStdlib(path) is also true of a filetest's `main`.
 	if mpkg.Path == gimp.pkgPath && !gimp.onChain && !mpkg.Type.(MemPackageType).IsStdlib() {
-		if err := checkDeclNames(pkg, gofset, pgofs, gmgof, info, prep); err != nil {
+		err := checkDeclNames(pkg, gofset, pgofs, gmgof, info, prep)
+		if err == nil && memPackageReadsQualifiers(mpkg) {
+			err = checkQualifierNames(gofset, pgofs, gmgof, prep)
+		}
+		if err != nil {
 			gimp.Error(err)
 			errs = multierr.Combine(gimp.errors[numErrs:]...)
 			return
@@ -714,6 +718,12 @@ func uniqueDecls(decls map[string]struct{}, gof *ast.File) {
 	gof.Decls = kept
 }
 
+// memPackageReadsQualifiers reports that mpkg's files read `mut` and `scoped`
+// as type qualifiers: a gno 0.10 package, or any package under -v3-check.
+func memPackageReadsQualifiers(mpkg *std.MemPackage) bool {
+	return EnableInterrealmV3Check || MemPackageIsInterrealmV3(mpkg)
+}
+
 // ========================================
 // Go parse the Gno source in mpkg to Go's *token.FileSet and
 // []ast.File with `go/parser`.
@@ -771,7 +781,7 @@ func GoParseMemPackage(mpkg *std.MemPackage, fset *token.FileSet) (
 			parser.DeclarationErrors |
 			parser.SkipObjectResolution
 		var src any = file.Body
-		if EnableInterrealmV3Check || MemPackageIsInterrealmV3(mpkg) ||
+		if memPackageReadsQualifiers(mpkg) ||
 			((mpkg.Type == MPFiletests || strings.HasSuffix(file.Name, "_filetest.gno")) && HasInterrealmV3Directive(file.Body)) {
 			src = gnoparser.StripTypeQualifiers([]byte(file.Body))
 		}
@@ -1072,6 +1082,34 @@ func checkDeclNames(pkg *types.Package, fset *token.FileSet, files []*ast.File, 
 	}
 	return fmt.Errorf("%s: builtin identifiers cannot be shadowed: %s", fset.Position(first.pos), first.name)
 }
+
+// checkQualifierNames treats `mut` and `scoped` as keywords: the scanner
+// blanked every qualifier use, so an identifier still spelled so is a name
+// (declared, imported or referenced), and the first one is refused.
+func checkQualifierNames(fset *token.FileSet, files []*ast.File, builtins *ast.File, prep *goPrep) error {
+	var bad *ast.Ident
+	visit := func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && gnoparser.IsTypeQualifierWord(id.Name) && (bad == nil || id.Pos() < bad.Pos()) {
+			bad = id
+		}
+		return true
+	}
+	for _, f := range files {
+		if f == builtins {
+			continue
+		}
+		ast.Inspect(f, visit)
+		for _, field := range prep.stripped[f] { // main/init's parameter
+			ast.Inspect(field, visit)
+		}
+	}
+	if bad == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: `%s` %s", fset.Position(bad.Pos()), bad.Name, qualifierNameMsg)
+}
+
+const qualifierNameMsg = "is a gno 0.10 type qualifier: it cannot be used as a name"
 
 // isRealmTypeExpr resolves a type expression go/types did not see (a
 // stripped main/init parameter) at package scope, so an alias of realm

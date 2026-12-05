@@ -18,6 +18,10 @@ const (
 	TypeQualScoped
 )
 
+// IsTypeQualifierWord reports a word ScanTypeQualifiers may read as a
+// qualifier; in a gno 0.10 package it names nothing.
+func IsTypeQualifierWord(word string) bool { return word == "mut" || word == "scoped" }
+
 type scannedTok struct {
 	pos int
 	tok token.Token
