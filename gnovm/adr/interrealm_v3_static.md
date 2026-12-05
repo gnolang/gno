@@ -81,6 +81,7 @@ Because Gno is garbage-collected and permits aliasing within a single realm, Rus
 | Crossing method (`R`'s type) | `func (c mut *Counter) Inc(cur realm)` | Caller holds `*R.Counter`, calls `c.Inc(cross(cur))`; crossing upgrades `R`'s receiver to `mut`. |
 | Non-crossing realm func | `func BalanceOf(addr address) int64` | Enters `/r/R` in `RO`; `/r/R` globals project to `ro`. Fresh locals remain `mut`. |
 | Library (`/p/`) mutator | `func (t mut *Tree) Set(k string, v any) bool` | Runs in caller's realm; requires caller to hold `mut *Tree`. |
+| Writable variadic | `func join(elem mut ...string) string` | Callee may write the slice; a spread `join(s...)` needs a `mut` `s`; refused in exported realm signatures (Law B1). |
 | Library (`/p/`) callback | `func (t *Tree) Iterate(s, e string, cb scoped func(string, any) bool)` | `cb` is non-escaping; accepts lent closures and `mut` method values. |
 | Crossing closure (storable) | `var hook func(cur realm, x int)` | Storable in globals/structs; invoked with `hook(cross(cur), x)`. |
 | Read-only closure (storable) | `var fmtFn func(int) string` | Storable; cannot capture `cur` or `mut` refs. |
@@ -114,6 +115,7 @@ Because Gno is garbage-collected and permits aliasing within a single realm, Rus
    * Requires a `mut` place/reference and `Esc(τ_rhs)` for any heap/global/outer-var write.
 3. **Fresh Allocation:**
    * `new(S)` / `&S{...}` produces `ref mut S` even in `w = RO` (provided `S` is not a foreign realm-pinned type).
+   * `T(x)` to a slice, pointer or map type is `mut` when it allocates (string to slice, untyped `nil`), or when `x` is `mut` and neither type has `mut` below its top level; otherwise it is read-only.
 4. **Closures & Method Values:**
    * `fn_esc` (storable read-only): cannot take `mut` or `scoped` parameters; body checked in `w = RO` with `Esc` captures projected via `ro(·)`.
    * `fn_scoped` (lent callback): body checked in current `w` and full `Γ`; return type must satisfy `Esc`.

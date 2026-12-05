@@ -226,6 +226,9 @@ func (x ArrayTypeExpr) String() string {
 
 func (x SliceTypeExpr) String() string {
 	if x.Vrd {
+		if x.isMut {
+			return fmt.Sprintf("mut ...%s", x.Elt)
+		}
 		return fmt.Sprintf("...%s", x.Elt)
 	}
 	if x.isMut {

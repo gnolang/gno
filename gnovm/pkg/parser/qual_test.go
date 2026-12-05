@@ -69,6 +69,29 @@ func TestScanTypeQualifiers(t *testing.T) {
 			wantQuals: 2,
 			wantTypes: []TypeQual{TypeQualMut, TypeQualScoped},
 		},
+		{
+			name:      "mut_variadic_slice",
+			src:       "package p\nfunc F(xs mut ...string) {}\n",
+			wantQuals: 1,
+			wantTypes: []TypeQual{TypeQualMut},
+		},
+		{
+			// A parameter named mut before ...T reads as the qualifier.
+			name:      "mut_variadic_unnamed",
+			src:       "package p\nfunc F(mut ...int) {}\n",
+			wantQuals: 1,
+			wantTypes: []TypeQual{TypeQualMut},
+		},
+		{
+			name:      "mut_identifier_spread_untouched",
+			src:       "package p\nfunc F(xs []int) []int { mut := xs; return append(mut, mut...) }\n",
+			wantQuals: 0,
+		},
+		{
+			name:      "mut_identifier_spread_trailing_comma",
+			src:       "package p\nfunc F(xs ...int) {}\nfunc G(xs []int) { mut := xs; F(mut...,) }\n",
+			wantQuals: 0,
+		},
 	}
 
 	for _, tc := range cases {

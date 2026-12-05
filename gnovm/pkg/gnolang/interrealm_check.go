@@ -1466,6 +1466,36 @@ func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
 	return c.checkCall(cx, false)
 }
 
+// convYieldsMut reports whether T(x) is writable: it allocates (string to slice,
+// or nil), or it aliases a writable x and neither type has mut below its top,
+// since a writable alias must keep its element types.
+func convYieldsMut(ct, at Type, x Expr) bool {
+	switch baseOf(ct).(type) {
+	case *SliceType, *PointerType, *MapType:
+	default:
+		return false
+	}
+	switch {
+	case at == nil: // untyped nil
+		nx, ok := x.(*ConstExpr)
+		return ok && nx.IsUndefined()
+	case at.Kind() == StringKind: // string to []byte or []rune
+		return true
+	}
+	return IsMutType(at) && !innerHasMut(at) && !innerHasMut(ct)
+}
+
+// innerHasMut reports whether a pointer, slice or map type has mut below its top.
+func innerHasMut(t Type) bool {
+	switch bt := baseOf(t).(type) {
+	case *PointerType, *SliceType:
+		return ContainsMutType(bt.Elem())
+	case *MapType:
+		return ContainsMutType(bt.Key) || ContainsMutType(bt.Value)
+	}
+	return false
+}
+
 func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 	// Type conversion `T(x)`.
 	nft := evalStaticTypeOfSafe(c.store, c.curBlock(), cx.Func)
@@ -1479,6 +1509,9 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 			at := c.checkExpr(cx.Args[0], ct)
 			if IsEscapableType(ct) && !IsEscapableType(at) {
 				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "conversion to "+ct.String()))
+			}
+			if convYieldsMut(ct, at, cx.Args[0]) {
+				return []Type{WithMut(ct)}
 			}
 			c.checkMutCompat(at, ct)
 		}

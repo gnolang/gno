@@ -25,6 +25,8 @@ func MutSliceMap(s mut []int, m mut map[string]int) {}
 func MutAnyAndIface(a mut any, w mut Writer, r Writer) {}
 func ScopedCb(cb scoped func(x int) bool) {}
 func MultiParam(a, b mut *Box) {}
+func Variadic(w mut ...string) {}
+func ROVariadic(r ...string) {}
 func AssertMut(a mut any) *Box {
 	p := a.(mut *Box)
 	return p
@@ -88,6 +90,13 @@ func AssertMut(a mut any) *Box {
 	require.Len(t, fd.Type.Params, 2)
 	assert.True(t, fd.Type.Params[0].Type.(*StarExpr).IsMut(), "a should be mut *Box")
 	assert.True(t, fd.Type.Params[1].Type.(*StarExpr).IsMut(), "b should be mut *Box")
+
+	// Variadic: w is mut ...string; ROVariadic: r is ...string.
+	for name, prefix := range map[Name]string{"Variadic": "mut ...", "ROVariadic": "..."} {
+		vx, ok := findFunc(name).Type.Params[0].Type.(*SliceTypeExpr)
+		require.True(t, ok)
+		assert.Equal(t, prefix+vx.Elt.String(), vx.String())
+	}
 
 	// AssertMut: a.(mut *Box) sets TypeAssertExpr.IsMut().
 	fd = findFunc("AssertMut")
