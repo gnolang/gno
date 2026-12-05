@@ -1872,7 +1872,7 @@ func (c *v3Checker) checkMutCompat(actual, expected Type) {
 	if !v3TypeMutCompat(c.store, actual, expected, false, nil) {
 		panic(fmt.Sprintf(
 			"interrealm v3: incompatible mut/scoped qualifiers assigning %s to %s",
-			actual.String(), expected.String()))
+			qualTypeString(actual), qualTypeString(expected)))
 	}
 }
 

@@ -484,3 +484,29 @@ func IsCrossableType(t Type, pkgPath string) bool {
 	}
 	return true
 }
+
+// qualTypeString is t.String() with its mut and scoped qualifiers, for
+// refusal messages; String() leaves them out.
+func qualTypeString(t Type) string {
+	return boundedText(maxTypeTextBytes, func(mw *meteredWriter) {
+		mw.quals = true
+		writeType(mw, t)
+	})
+}
+
+func writeTypeQual(w *meteredWriter, t Type) {
+	switch ct := t.(type) {
+	case *PointerType, *SliceType, *MapType, *InterfaceType:
+		if IsMutType(ct) {
+			w.WriteString("mut ")
+		}
+	case *DeclaredType:
+		if ct.isMut {
+			w.WriteString("mut ")
+		}
+	case *FuncType:
+		if ct.isScoped {
+			w.WriteString("scoped ")
+		}
+	}
+}

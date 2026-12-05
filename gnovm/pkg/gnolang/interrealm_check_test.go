@@ -692,7 +692,7 @@ func Bad(ro *Box) { var w Wrap = struct{ P *Box }{P: ro}; w.P.N = 1 }`,
 			src: `package p
 type Box struct{ N int }
 func Bad(ro *Box, f scoped func(mut *Box)) { var g scoped func(*Box) = f; g(ro) }`,
-			wantSub: "incompatible mut/scoped qualifiers",
+			wantSub: "incompatible mut/scoped qualifiers assigning scoped func(mut *",
 		},
 		{
 			name: "assign_func_contravariant_scoped_escape",

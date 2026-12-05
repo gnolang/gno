@@ -15,4 +15,4 @@ func main(cur realm) {
 }
 
 // Error:
-// gno.land/r/demo/v3convdefmut/v3_conv_defined_mut_refused.gno:13:7-15: interrealm v3: incompatible mut/scoped qualifiers assigning []*gno.land/r/demo/v3convdefmut.Box to gno.land/r/demo/v3convdefmut.MPtrs
+// gno.land/r/demo/v3convdefmut/v3_conv_defined_mut_refused.gno:13:7-15: interrealm v3: incompatible mut/scoped qualifiers assigning mut []*gno.land/r/demo/v3convdefmut.Box to gno.land/r/demo/v3convdefmut.MPtrs

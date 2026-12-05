@@ -80,6 +80,8 @@ type meteredWriter struct {
 	cut     bool
 	left    int
 	clipped bool
+
+	quals bool // print v3 mut/scoped qualifiers; error text only, see qualTypeString
 }
 
 // admit returns how many of m bytes a cut section may still write.
@@ -797,6 +799,9 @@ func (tv TypedValue) writeProtected(w *meteredWriter, seen *seenValues, typeText
 func writeType(w *meteredWriter, t Type) {
 	if w.clipped {
 		return // a cut section is full: leave the rest of the type unvisited
+	}
+	if w.quals {
+		writeTypeQual(w, t)
 	}
 	switch ct := t.(type) {
 	case *PointerType:
