@@ -357,16 +357,26 @@ func WMObserve() (setFile func(string), stop func() WMCounts) {
 		func() WMCounts { callStartHook = nil; return o.WMCounts }
 }
 
-func (o *wmObserver) path(id PkgID) string {
+func (o *wmObserver) path(m *Machine, id PkgID) string {
 	if id.IsZero() {
 		return ""
 	}
 	p, ok := o.paths[id]
 	if !ok {
-		pkgIDFromPkgPathCache.Range(func(k, v any) bool {
-			o.paths[*v.(*PkgID)] = k.(string)
-			return true
-		})
+		// Names come from the stored packages and the packages on the stack;
+		// PkgIDFromPkgPath's cache cannot be listed.
+		name := func(p string) { o.paths[PkgIDFromPkgPath(p)] = p }
+		for p := range m.Store.FindPathsByPrefix("") {
+			name(p)
+		}
+		for i := range m.Frames {
+			if pv := m.Frames[i].LastPackage; pv != nil {
+				name(pv.PkgPath)
+			}
+		}
+		if m.Package != nil {
+			name(m.Package.PkgPath)
+		}
 		if p, ok = o.paths[id]; !ok {
 			p = id.String() // never named: still distinct from every path
 			o.paths[id] = p
@@ -422,12 +432,12 @@ func (o *wmObserver) see(m *Machine, f *callFacts, cs callStart) {
 			o.sample("no model state for %d running calls", n)
 		}
 		// TAKEN FROM VM: the mode below every call, when a run starts.
-		s = &wmState{base: wmFrameMode(callee), baseHold: o.path(callee.callerHold())}
+		s = &wmState{base: wmFrameMode(callee), baseHold: o.path(m, callee.callerHold())}
 		o.states[m] = s
 	case len(s.stack) < n:
 		o.Unaligned++
 		o.sample("model has %d running calls, VM %d", len(s.stack), n)
-		s.base, s.baseHold, s.stack, s.loans = wmFrameMode(callee), o.path(callee.callerHold()), nil, nil
+		s.base, s.baseHold, s.stack, s.loans = wmFrameMode(callee), o.path(m, callee.callerHold()), nil, nil
 	default:
 		s.pop(n)
 	}
@@ -442,8 +452,8 @@ func (o *wmObserver) see(m *Machine, f *callFacts, cs callStart) {
 		}
 	}
 	wf := wmFacts{cross: f.withCross, crossing: f.fv.IsCrossing(), callee: f.pv.PkgPath,
-		form: wmFormOf(f.cx), recv: f.recvSet, binder: o.path(f.bindPID),
-		maker: o.path(f.fv.GetObjectInfo().ID.PkgID), fn: f.fv, foreign: f.haveForeign && f.foreign}
+		form: wmFormOf(f.cx), recv: f.recvSet, binder: o.path(m, f.bindPID),
+		maker: o.path(m, f.fv.GetObjectInfo().ID.PkgID), fn: f.fv, foreign: f.haveForeign && f.foreign}
 	if f.last != nil {
 		wf.caller = f.last.PkgPath
 	}
@@ -505,7 +515,7 @@ func (o *wmObserver) owner(m *Machine, f *callFacts, fr *Frame) (string, bool) {
 		return "", true
 	}
 	if obj := fr.Receiver.GetFirstObject(m.Store); obj != nil && !obj.GetObjectInfo().ID.IsZero() {
-		return o.path(obj.GetObjectInfo().ID.PkgID), false
+		return o.path(m, obj.GetObjectInfo().ID.PkgID), false
 	}
 	return "", false
 }
