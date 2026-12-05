@@ -12,7 +12,7 @@ func (v mut Values) del(key string) { delete(v, key) }
 type Bytes []byte
 
 func copyNil(s []byte) mut []byte { return append([]byte(nil), s...) }
-func runes(s string) []rune                        { r := []rune(s); r[0] = 'X'; return r }
+func runes(s string) []rune       { r := []rune(s); r[0] = 'X'; return r }
 func upper(b mut Bytes)           { bs := []byte(b); bs[0] = 'Z' }
 func named(s mut []byte) Bytes    { b := Bytes(s); b[1] = 'Y'; return b }
 

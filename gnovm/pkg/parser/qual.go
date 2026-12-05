@@ -2,8 +2,12 @@ package parser
 
 import (
 	"bytes"
+	"go/ast"
+	goparser "go/parser"
 	"go/scanner"
 	"go/token"
+	"sort"
+	"strings"
 )
 
 // TypeQual identifies a Gno Interrealm v3 type qualifier immediately preceding
@@ -191,66 +195,175 @@ func containsQualBytes(src []byte) bool {
 	return false
 }
 
+// Names that wrap a qualified type while go/format runs: `mut *T` becomes
+// `ᵍᵐ[*T]`, an index expression the printer keeps in place, and `mut ...T`
+// becomes `...ᵍᵛ[T]`. Each wrap is as wide as its qualifier, so columns align.
 const (
-	fmtMutMarker    = "/*__gno_qual_mut__*/"
-	fmtScopedMarker = "/*__gno_qual_scoped__*/"
+	fmtMutWrap    = "ᵍᵐ"
+	fmtMutVarWrap = "ᵍᵛ"
+	fmtScopedWrap = "ᵍˢᶜᵒᵖ"
+	fmtWrapLead   = "ᵍ"
 )
 
-// MaskTypeQualifiersForFmt replaces `mut` and `scoped` type qualifiers with
-// block-comment markers so go/parser and go/format preserve them in place.
+// MaskTypeQualifiersForFmt rewrites `mut` and `scoped` type qualifiers into
+// the wraps above so go/parser and go/format accept the file. If the file
+// does not parse it returns the source with qualifiers blanked, so the
+// caller's parse reports the real error at the right place.
 func MaskTypeQualifiersForFmt(src []byte) ([]byte, bool) {
 	stripped, quals := ScanTypeQualifiers(src)
 	if len(quals) == 0 {
 		return src, false
 	}
-	// Recover qualifier spans from the diff between src and stripped.
-	var out bytes.Buffer
-	out.Grow(len(src) + len(quals)*len(fmtScopedMarker))
-	i := 0
-	for i < len(src) {
-		if src[i] != stripped[i] {
-			start := i
-			for i < len(src) && src[i] != stripped[i] {
-				i++
-			}
-			word := string(src[start:i])
-			marker := fmtMutMarker
-			if word == "scoped" {
-				marker = fmtScopedMarker
-			}
-			// Swallow horizontal spaces immediately after the qualifier so
-			// UnmaskTypeQualifiersFromFmt restores a single separating space.
-			for i < len(src) && (src[i] == ' ' || src[i] == '	') {
-				i++
-			}
-			out.WriteString(marker)
+	fset := token.NewFileSet()
+	f, err := goparser.ParseFile(fset, "", stripped, goparser.SkipObjectResolution)
+	if err != nil {
+		return stripped, false
+	}
+	base := fset.File(f.Pos()).Base()
+	type edit struct {
+		pos, to, span int // span orders edits sharing a pos
+		closer        bool
+		text          string
+	}
+	var edits []edit
+	// Drop each qualifier word and the blanks after it.
+	for i := 0; i < len(src); {
+		if src[i] == stripped[i] {
+			i++
 			continue
 		}
-		out.WriteByte(src[i])
-		i++
+		j := i
+		for j < len(src) && (src[j] != stripped[j] || src[j] == ' ' || src[j] == '\t') {
+			j++
+		}
+		edits = append(edits, edit{pos: i, to: j})
+		i = j
 	}
+	seen := make(map[int]bool, len(quals))
+	clash := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && strings.HasPrefix(id.Name, fmtWrapLead) {
+			clash = true
+		}
+		x, ok := n.(ast.Expr)
+		if !ok || x == nil {
+			return true
+		}
+		off := int(x.Pos()) - base
+		q, ok := quals[off]
+		if !ok || seen[off] {
+			return true
+		}
+		seen[off] = true
+		start, end, wrap := off, int(x.End())-base, fmtMutWrap
+		if q == TypeQualScoped {
+			wrap = fmtScopedWrap
+		} else if el, ok := x.(*ast.Ellipsis); ok && el.Elt != nil {
+			start, wrap = int(el.Elt.Pos())-base, fmtMutVarWrap
+		}
+		edits = append(edits,
+			edit{pos: start, to: start, span: end - start, text: wrap + "["},
+			edit{pos: end, to: end, span: end - start, closer: true, text: "]"})
+		return true
+	})
+	if clash || len(seen) != len(quals) {
+		return src, false // a wrap name in use, or a stray qualifier: let the caller fail
+	}
+	// At one pos: closers before openers, inner closers first, outer openers first.
+	sort.Slice(edits, func(i, j int) bool {
+		a, b := edits[i], edits[j]
+		if a.pos != b.pos {
+			return a.pos < b.pos
+		}
+		if a.closer != b.closer {
+			return a.closer
+		}
+		if a.closer {
+			return a.span < b.span
+		}
+		return a.span > b.span
+	})
+	var out bytes.Buffer
+	out.Grow(len(stripped) + len(edits)*len(fmtScopedWrap))
+	prev := 0
+	for _, e := range edits {
+		out.Write(stripped[prev:e.pos])
+		out.WriteString(e.text)
+		prev = e.to
+	}
+	out.Write(stripped[prev:])
 	return out.Bytes(), true
 }
 
-// UnmaskTypeQualifiersFromFmt restores `mut` and `scoped` qualifiers from
-// markers emitted by MaskTypeQualifiersForFmt after go/format.
+// UnmaskTypeQualifiersFromFmt undoes MaskTypeQualifiersForFmt on formatted
+// output. It reads tokens, so strings and comments are never changed.
 func UnmaskTypeQualifiersFromFmt(src []byte) []byte {
-	if !bytes.Contains(src, []byte("/*__gno_qual_")) {
+	if !bytes.Contains(src, []byte(fmtWrapLead)) {
 		return src
 	}
-	out := src
-	for _, pair := range [][2]string{
-		{fmtMutMarker, "mut "},
-		{fmtScopedMarker, "scoped "},
-	} {
-		// go/format puts a space before a block comment after '(', '*', or ']';
-		// strip that space when restoring the qualifier.
-		for _, prefix := range []string{"(", "*", "]"} {
-			out = bytes.ReplaceAll(out, []byte(prefix+" "+pair[0]+" "), []byte(prefix+pair[1]))
-			out = bytes.ReplaceAll(out, []byte(prefix+" "+pair[0]), []byte(prefix+pair[1]))
-		}
-		out = bytes.ReplaceAll(out, []byte(pair[0]+" "), []byte(pair[1]))
-		out = bytes.ReplaceAll(out, []byte(pair[0]), []byte(pair[1]))
+	fset := token.NewFileSet()
+	file := fset.AddFile("", fset.Base(), len(src))
+	var s scanner.Scanner
+	s.Init(file, src, nil, 0)
+	type span struct {
+		from, to int
+		text     string
 	}
-	return out
+	var spans []span
+	var stack []bool // per open '[': is it a wrap's bracket
+	prevTok, prevPos := token.ILLEGAL, -1
+	pendingWrap, pendingFrom, pendingEnd, pendingText := false, 0, 0, ""
+	for {
+		pos, tok, lit := s.Scan()
+		if tok == token.EOF {
+			break
+		}
+		off := file.Offset(pos)
+		switch tok {
+		case token.IDENT:
+			pendingWrap = false
+			switch lit {
+			case fmtMutWrap, fmtScopedWrap, fmtMutVarWrap:
+				pendingWrap, pendingFrom, pendingEnd = true, off, off+len(lit)
+				pendingText = "mut "
+				if lit == fmtScopedWrap {
+					pendingText = "scoped "
+				} else if lit == fmtMutVarWrap && prevTok == token.ELLIPSIS {
+					pendingFrom, pendingText = prevPos, "mut ..."
+				}
+			}
+		case token.LBRACK:
+			isWrap := pendingWrap && off == pendingEnd
+			if isWrap {
+				spans = append(spans, span{pendingFrom, off + 1, pendingText})
+			}
+			stack = append(stack, isWrap)
+			pendingWrap = false
+		case token.RBRACK:
+			if n := len(stack); n > 0 {
+				if stack[n-1] {
+					spans = append(spans, span{off, off + 1, ""})
+				}
+				stack = stack[:n-1]
+			}
+			pendingWrap = false
+		default:
+			pendingWrap = false
+		}
+		prevTok, prevPos = tok, off
+	}
+	if len(spans) == 0 {
+		return src
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].from < spans[j].from })
+	var out bytes.Buffer
+	out.Grow(len(src))
+	prev := 0
+	for _, sp := range spans {
+		out.Write(src[prev:sp.from])
+		out.WriteString(sp.text)
+		prev = sp.to
+	}
+	out.Write(src[prev:])
+	return out.Bytes()
 }
