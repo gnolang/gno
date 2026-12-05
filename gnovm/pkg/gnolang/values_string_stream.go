@@ -141,7 +141,7 @@ func newUnmeteredWriter(w io.Writer) *meteredWriter {
 	mw.parent = w
 	mw.n = 0
 	mw.gasMeter = nil
-	mw.cut, mw.clipped = false, false
+	mw.cut, mw.clipped, mw.quals = false, false, false
 	return mw
 }
 
@@ -160,7 +160,7 @@ func newMeteredWriter(w io.Writer, m *Machine) *meteredWriter {
 	mw.parent = w
 	mw.n = 0
 	mw.gasMeter = m.GasMeter
-	mw.cut, mw.clipped = false, false
+	mw.cut, mw.clipped, mw.quals = false, false, false
 	return mw
 }
 
