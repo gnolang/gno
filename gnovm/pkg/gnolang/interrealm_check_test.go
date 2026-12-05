@@ -746,6 +746,34 @@ type Inc interface{ inc() }
 func Bad(ro *Box) { var i mut Inc = &Outer{Box: ro}; i.inc() }`,
 			wantSub: "promoted mut receiver traverses a non-mut embedded pointer",
 		},
+		{
+			name: "assign_mut_map_dropping_value_mut",
+			src: `package p
+type Box struct{ N int }
+func Bad(m mut map[string]mut *Box, ro *Box) { var n mut map[string]*Box = m; n["k"] = ro; m["k"].N = 1 }`,
+			wantSub: "incompatible mut/scoped qualifiers",
+		},
+		{
+			name: "assign_ro_slice_func_elem_mut_param",
+			src: `package p
+type Box struct{ N int }
+func Bad(fs []func(mut *Box), ro *Box) { var g []func(*Box) = fs; g[0](ro) }`,
+			wantSub: "incompatible mut/scoped qualifiers",
+		},
+		{
+			name: "assign_ro_map_func_value_mut_param",
+			src: `package p
+type Box struct{ N int }
+func Bad(fs map[string]func(mut *Box), ro *Box) { var g map[string]func(*Box) = fs; g["k"](ro) }`,
+			wantSub: "incompatible mut/scoped qualifiers",
+		},
+		{
+			name: "assign_mut_iface_method_mut_param",
+			src: `package p
+type Box struct{ N int }
+func Bad(a mut interface{ M(mut *Box) }, ro *Box) { var b mut interface{ M(*Box) } = a; b.M(ro) }`,
+			wantSub: "incompatible mut/scoped qualifiers",
+		},
 	}
 	for _, tc := range refused {
 		t.Run(tc.name, func(t *testing.T) {
