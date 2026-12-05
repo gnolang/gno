@@ -1,0 +1,20 @@
+# An identifier that looks like a qualifier wrap is kept when nothing was masked.
+
+gno fmt -imports=false a.gno
+cmp stdout stdout.golden
+
+gno fmt a.gno
+cmp stdout stdout.golden
+
+-- a.gno --
+package p
+
+var ᵍᵐ = []int{1}
+
+func f() int { return ᵍᵐ[0] }
+-- stdout.golden --
+package p
+
+var ᵍᵐ = []int{1}
+
+func f() int { return ᵍᵐ[0] }

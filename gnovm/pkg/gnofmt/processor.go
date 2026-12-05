@@ -40,6 +40,9 @@ type Processor struct {
 
 	// cache for global parsed package
 	parsedPackage map[string]*parsedPackage // pkgdir -> parsed package
+
+	// files whose mut/scoped qualifiers were masked; only these are unmasked
+	masked map[*ast.File]bool
 }
 
 func NewProcessor(r Resolver) *Processor {
@@ -169,6 +172,7 @@ func (p *Processor) parseFile(path string, src any) (file *ast.File, err error) 
 
 func (p *Processor) parseFileMode(path string, src any, allowQuals bool) (file *ast.File, err error) {
 	var raw []byte
+	masked := false
 	switch s := src.(type) {
 	case nil:
 		raw, err = os.ReadFile(path)
@@ -195,7 +199,7 @@ func (p *Processor) parseFileMode(path string, src any, allowQuals bool) (file *
 			}
 		}
 		if allowQuals || gno.HasInterrealmV3Directive(string(raw)) {
-			raw, _ = gnoparser.MaskTypeQualifiersForFmt(raw)
+			raw, masked = gnoparser.MaskTypeQualifiersForFmt(raw)
 		}
 		src = raw
 	}
@@ -203,6 +207,12 @@ func (p *Processor) parseFileMode(path string, src any, allowQuals bool) (file *
 	file, err = parser.ParseFile(p.fset, path, src, parser.ParseComments|parser.AllErrors)
 	if err != nil {
 		return nil, fmt.Errorf("unable to parse file %q: %w", path, err)
+	}
+	if masked {
+		if p.masked == nil {
+			p.masked = make(map[*ast.File]bool)
+		}
+		p.masked[file] = true
 	}
 
 	return file, nil
@@ -242,6 +252,9 @@ func (p *Processor) formatNode(file *ast.File, filename string) ([]byte, error) 
 		return nil, fmt.Errorf("unable to format import: %w", err)
 	}
 
+	if !p.masked[file] {
+		return ret, nil
+	}
 	return gnoparser.UnmaskTypeQualifiersFromFmt(ret), nil
 }
 
