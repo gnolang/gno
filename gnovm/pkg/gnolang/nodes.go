@@ -156,6 +156,16 @@ const (
 	ATTR_ASSIGN_CONVERT GnoAttribute = "ATTR_ASSIGN_CONVERT"
 	// For top level declarations, a map[Name]struct{} of other dependencies
 	ATTR_DECL_DEPS GnoAttribute = "ATTR_DECL_DEPS"
+	// Interrealm v3 (D2): marks FileNode / PackageNode opted into gno 0.10.
+	ATTR_INTERREALM_V3 GnoAttribute = "ATTR_INTERREALM_V3"
+	// Interrealm v3 (D1): marks FuncDecl / FuncLitExpr checked in read-only mode.
+	ATTR_V3_READONLY GnoAttribute = "ATTR_V3_READONLY"
+	// Interrealm v3 (D1/R2-1): marks RO realm FuncDecl that inherits only on direct own-realm calls.
+	ATTR_V3_RO_IF_VALUE GnoAttribute = "ATTR_V3_RO_IF_VALUE"
+	// Interrealm v3 (D1/R2-1): marks direct own-package function/method CallExprs.
+	ATTR_V3_DIRECT_CALL GnoAttribute = "ATTR_V3_DIRECT_CALL"
+	// Interrealm v3 (R3-2): marks SelectorExpr forming a scoped mut-receiver BoundMethodValue.
+	ATTR_V3_SCOPED_BMV GnoAttribute = "ATTR_V3_SCOPED_BMV"
 )
 
 // Embedded in each Node.
@@ -259,6 +269,7 @@ func (*ChanTypeExpr) assertNode()      {}
 func (*FuncTypeExpr) assertNode()      {}
 func (*MapTypeExpr) assertNode()       {}
 func (*StructTypeExpr) assertNode()    {}
+func (*MutTypeExpr) assertNode()       {}
 func (*constTypeExpr) assertNode()     {}
 func (*AssignStmt) assertNode()        {}
 func (*BlockStmt) assertNode()         {}
@@ -312,6 +323,7 @@ var (
 	_ Node = &FuncTypeExpr{}
 	_ Node = &MapTypeExpr{}
 	_ Node = &StructTypeExpr{}
+	_ Node = &MutTypeExpr{}
 	_ Node = &constTypeExpr{}
 	_ Node = &AssignStmt{}
 	_ Node = &BlockStmt{}
@@ -499,8 +511,12 @@ type SliceExpr struct { // X[Low:High:Max]
 // expression, or a pointer type.
 type StarExpr struct { // *X
 	Attributes
-	X Expr // operand
+	X     Expr // operand
+	isMut bool // Interrealm v3: `mut *T` (not serialized)
 }
+
+func (x *StarExpr) IsMut() bool   { return x.isMut }
+func (x *StarExpr) SetMut(v bool) { x.isMut = v }
 
 // A FuncHandleExpr wraps a declared non-crossing function or method
 // expression used as a value; each evaluation makes a handle, a FuncValue
@@ -520,7 +536,11 @@ type TypeAssertExpr struct { // X.(Type)
 	X     Expr // expression.
 	Type  Expr // asserted type, never nil.
 	HasOK bool // if true, is form: `_, ok := <X>.(<Type>)`.
+	isMut bool // Interrealm v3: `v.(mut *T)` (not serialized)
 }
+
+func (x *TypeAssertExpr) IsMut() bool   { return x.isMut }
+func (x *TypeAssertExpr) SetMut(v bool) { x.isMut = v }
 
 // A UnaryExpr node represents a unary expression. Unary
 // "*" expressions (dereferencing and pointer-types) are
@@ -649,6 +669,7 @@ func (x *ChanTypeExpr) assertTypeExpr()      {}
 func (x *FuncTypeExpr) assertTypeExpr()      {}
 func (x *MapTypeExpr) assertTypeExpr()       {}
 func (x *StructTypeExpr) assertTypeExpr()    {}
+func (x *MutTypeExpr) assertTypeExpr()       {}
 func (x *constTypeExpr) assertTypeExpr()     {}
 
 func (x *FieldTypeExpr) assertExpr()     {}
@@ -659,6 +680,7 @@ func (x *ChanTypeExpr) assertExpr()      {}
 func (x *FuncTypeExpr) assertExpr()      {}
 func (x *MapTypeExpr) assertExpr()       {}
 func (x *StructTypeExpr) assertExpr()    {}
+func (x *MutTypeExpr) assertExpr()       {}
 func (x *constTypeExpr) assertExpr()     {}
 
 var (
@@ -670,6 +692,7 @@ var (
 	_ TypeExpr = &FuncTypeExpr{}
 	_ TypeExpr = &MapTypeExpr{}
 	_ TypeExpr = &StructTypeExpr{}
+	_ TypeExpr = &MutTypeExpr{}
 	_ TypeExpr = &constTypeExpr{}
 )
 
@@ -725,15 +748,23 @@ type ArrayTypeExpr struct {
 
 type SliceTypeExpr struct {
 	Attributes
-	Elt Expr // element type
-	Vrd bool // variadic arg expression
+	Elt   Expr // element type
+	Vrd   bool // variadic arg expression
+	isMut bool // Interrealm v3: `mut []T` (not serialized)
 }
+
+func (x *SliceTypeExpr) IsMut() bool   { return x.isMut }
+func (x *SliceTypeExpr) SetMut(v bool) { x.isMut = v }
 
 type InterfaceTypeExpr struct {
 	Attributes
 	Methods FieldTypeExprs // list of methods
 	Generic Name           // for uverse generics
+	isMut   bool           // Interrealm v3: `mut interface{...}` (not serialized)
 }
+
+func (x *InterfaceTypeExpr) IsMut() bool   { return x.isMut }
+func (x *InterfaceTypeExpr) SetMut(v bool) { x.isMut = v }
 
 type ChanDir int
 
@@ -754,19 +785,34 @@ type ChanTypeExpr struct {
 
 type FuncTypeExpr struct {
 	Attributes
-	Params  FieldTypeExprs // (incoming) parameters, if any.
-	Results FieldTypeExprs // (outgoing) results, if any.
+	Params   FieldTypeExprs // (incoming) parameters, if any.
+	Results  FieldTypeExprs // (outgoing) results, if any.
+	isScoped bool           // Interrealm v3: `scoped func(...)` (not serialized)
 }
+
+func (x *FuncTypeExpr) IsScoped() bool   { return x.isScoped }
+func (x *FuncTypeExpr) SetScoped(v bool) { x.isScoped = v }
 
 type MapTypeExpr struct {
 	Attributes
 	Key   Expr // const
 	Value Expr // value type
+	isMut bool // Interrealm v3: `mut map[K]V` (not serialized)
 }
+
+func (x *MapTypeExpr) IsMut() bool   { return x.isMut }
+func (x *MapTypeExpr) SetMut(v bool) { x.isMut = v }
 
 type StructTypeExpr struct {
 	Attributes
 	Fields FieldTypeExprs // list of field declarations
+}
+
+// MutTypeExpr represents a `mut`-qualified named or selected type expression
+// such as `mut any`, `mut io.Writer`, or `mut MyIface` (not serialized).
+type MutTypeExpr struct {
+	Attributes
+	X Expr // *NameExpr or *SelectorExpr
 }
 
 // Like ConstExpr but for types.

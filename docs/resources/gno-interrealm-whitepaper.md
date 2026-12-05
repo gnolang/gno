@@ -840,7 +840,7 @@ for every row is printed under the table.
 | R2c Only imported library code writes | `gnovm/pkg/gnolang/machine.go:foreignLib`, `trustRoot` | `zrealm_entry_iface*` (27, includes `zrealm_entry_iface.gno`) + `zrealm_import_*` (6) | 33 |
 | R2a-save The refusal at save | `gnovm/pkg/gnolang/machine.go:unstoredWrite`, `markViewWrite`; `gnovm/pkg/gnolang/realm.go:assertNoUncrossedWrite` | `zrealm_s3u_*` | 38 |
 | R3 Types stay home: only pointers cross | `gnovm/pkg/gnolang/alloc.go:checkCopy`, `panicForeignAlloc`; `gnovm/pkg/gnolang/realmvalue.go:checkRealmValues` | `zrealm_fv_*` (71) + `zrealm_value_ban*` (2) | 73 |
-| R4 The ticket stays in its call | `gnovm/pkg/gnolang/uverse.go:refusePersistRealmHIV`; `preprocess.go` (address of `cur`, reassign); `gnovm/stdlibs/chain/banker/banker.gno` | `zrealm_cur_*` (47) + `zrealm_seal*` (6) + `zrealm_sub*` (12) | 65 |
+| R4 The ticket stays in its call | `gnovm/pkg/gnolang/uverse.go:refusePersistHIV`; `preprocess.go` (address of `cur`, reassign); `gnovm/stdlibs/chain/banker/banker.gno` | `zrealm_cur_*` (47) + `zrealm_seal*` (6) + `zrealm_sub*` (12) | 65 |
 | Laundering attempts | the same checks, from the offender side | `zrealm_launder_*` | 83 |
 
 ```
@@ -873,8 +873,8 @@ above are what `ls` prints, so a reviewer can re-run them.
 | R1 | run time | E2 `<path>'s code was entered without crossing and is read-only (call its crossing function): expr` |
 | R1 | run time | E1 `cannot modify object owned by another realm from library code (call a crossing function of the owning realm): expr` |
 | R1 | run time | E3 `cannot directly modify readonly tainted object (write it in a named function of the realm that owns it, during a crossing call into that realm; a /p/ or standard-library package's object cannot be written after its init): expr` |
-| R3 | type check | `cannot hold a value of <T> outside its realm (use a pointer)` (`realmvalue.go`), e.g. `c := *p` |
-| R3 | run time | `cannot copy <T> outside realm <R> (use a pointer)` (`alloc.go:checkCopy`), the only refusal for `err := fvx.Fail()` and `defer p.Val()` |
+| R3 | type check | `cannot hold a value of <T> outside its realm (use a pointer)` (`realmvalue.go`), e.g. `c := *p`; for `f := p.Val` and `defer p.Val()` it adds that the method keeps a copy of its receiver |
+| R3 | run time | `cannot copy <T> outside realm <R> (use a pointer)` (`alloc.go:checkCopy`), the backstop, and the only refusal for `err := fvx.Fail()` and a method value taken through an interface |
 | R3 | run time | `cannot allocate <T> in realm <R>` (`alloc.go:panicForeignAlloc`) |
 | R2a, R2b | run time | E4 `<path>'s code is read-only here: a function value writes only as a literal called where it is written, or passed in place to a plain function of this realm or a /p/ function called by name, while that call runs (otherwise give it a cur realm parameter and call it with cross): expr` |
 | R2a-save | save | `<realm>: an object written by read-only code would be stored (do the write in a crossing function of <realm>, called with cross)` |

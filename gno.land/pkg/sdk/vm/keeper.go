@@ -777,10 +777,10 @@ func checkGnomodConstraints(gm *gnomod.File, mpkg *std.MemPackage, pkgPath strin
 	//
 	// The accepted set mirrors ParseCheckGnoMod's exactly: empty means "default
 	// to latest", which is why it is not rejected here either.
-	if gm.Gno != "" && gm.Gno != gno.GnoVerLatest {
+	if gm.Gno != "" && !gno.IsSupportedGnoVersion(gm.Gno) {
 		return ErrInvalidPackage(fmt.Sprintf(
-			"unsupported gno version %q in gnomod.toml (this chain compiles %q)",
-			gm.Gno, gno.GnoVerLatest))
+			"unsupported gno version %q in gnomod.toml (this chain compiles %q or %q)",
+			gm.Gno, gno.GnoVerLatest, gno.GnoVerInterrealmV3))
 	}
 	return nil
 }

@@ -53,6 +53,16 @@ func (m *Machine) MustReadFile(path string) *FileNode {
 	return n
 }
 
+func (m *Machine) isInterrealmV3Context() bool {
+	if EnableInterrealmV3Check {
+		return true
+	}
+	if m == nil || m.Package == nil || m.Store == nil {
+		return false
+	}
+	return isPackageV3(m.Store, m.Package.PkgPath)
+}
+
 func (m *Machine) MustParseFile(fname string, body string) *FileNode {
 	n, err := m.ParseFile(fname, body)
 	if err != nil {
@@ -61,16 +71,54 @@ func (m *Machine) MustParseFile(fname string, body string) *FileNode {
 	return n
 }
 
+func (m *Machine) MustParseFileVersion(fname string, body string, v3 bool) *FileNode {
+	n, err := m.ParseFileVersion(fname, body, v3)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
+// StripInterrealmV3Qualifiers strips mut and scoped type qualifiers from src.
+func StripInterrealmV3Qualifiers(src []byte) []byte {
+	return parser.StripTypeQualifiers(src)
+}
+
 func (m *Machine) ReadFile(path string) (*FileNode, error) {
 	bz, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return m.ParseFile(path, string(bz))
+	body := string(bz)
+	v3 := m.isInterrealmV3Context() || (strings.HasSuffix(path, "_filetest.gno") && HasInterrealmV3Directive(body))
+	if !v3 && path != "" {
+		dir := "."
+		if idx := strings.LastIndexAny(path, "/\\"); idx >= 0 {
+			if idx == 0 {
+				dir = path[:1]
+			} else {
+				dir = path[:idx]
+			}
+		}
+		v3 = DirIsInterrealmV3(dir)
+	}
+	return m.ParseFileVersion(path, body, v3)
 }
 
 func (m *Machine) ParseExpr(code string) (expr Expr, err error) {
-	x, err := parser.ParseExpr2(code, newParserCallback(m))
+	v3 := m.isInterrealmV3Context()
+	var (
+		fset  = token.NewFileSet()
+		x     ast.Expr
+		quals map[int]parser.TypeQual
+	)
+	if v3 {
+		var stripped []byte
+		stripped, quals = parser.ScanTypeQualifiers([]byte(code))
+		x, err = parser.ParseExprFrom2(fset, "", stripped, 0, newParserCallback(m))
+	} else {
+		x, err = parser.ParseExpr2(code, newParserCallback(m))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -90,10 +138,13 @@ func (m *Machine) ParseExpr(code string) (expr Expr, err error) {
 			return
 		}
 	}()
-	// Use a fset, even if empty, so the spans are set properly.
-	fset := token.NewFileSet()
+	// Preserve empty fset for spans when no mut/scoped qualifiers are present
+	// (matching original ParseExpr2 behavior where ParseExpr spans are :0:0).
+	if len(quals) == 0 {
+		return Go2Gno(token.NewFileSet(), x, nil).(Expr), nil
+	}
 	// parse with Go2Gno.
-	return Go2Gno(fset, x, nil).(Expr), nil
+	return go2gnoWithQuals(fset, x, nil, quals).(Expr), nil
 }
 
 func (m *Machine) MustParseExpr(code string) Expr {
@@ -108,8 +159,19 @@ func (m *Machine) ParseStmts(code string) (stmts []Stmt, err error) {
 	// Go only parses exprs and files,
 	// so wrap in a func body.
 	fset := token.NewFileSet()
+	v3 := m.isInterrealmV3Context()
 	code = fmt.Sprintf("func(){%s}\n", code)
-	x, err := parser.ParseExprFrom2(fset, "<repl>", code, parser.SkipObjectResolution, newParserCallback(m))
+	var (
+		x     ast.Expr
+		quals map[int]parser.TypeQual
+	)
+	if v3 {
+		var stripped []byte
+		stripped, quals = parser.ScanTypeQualifiers([]byte(code))
+		x, err = parser.ParseExprFrom2(fset, "<repl>", stripped, parser.SkipObjectResolution, newParserCallback(m))
+	} else {
+		x, err = parser.ParseExprFrom2(fset, "<repl>", code, parser.SkipObjectResolution, newParserCallback(m))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +196,7 @@ func (m *Machine) ParseStmts(code string) (stmts []Stmt, err error) {
 	// parse with Go2Gno.
 	for _, gostmt := range gostmts {
 		var stmt Stmt
-		nn := Go2Gno(fset, gostmt, nil)
+		nn := go2gnoWithQuals(fset, gostmt, nil, quals)
 		switch nn := nn.(type) {
 		case Stmt:
 			stmt = nn
@@ -205,12 +267,29 @@ func newParserCallback(m *Machine) parser.ParserCallback {
 // resulting AST -- the resulting FileNode is returned, together with any other
 // error (including panics, which are recovered) from [Go2Gno].
 func (m *Machine) ParseFile(fname string, body string) (fn *FileNode, err error) {
+	return m.ParseFileVersion(fname, body, m.isInterrealmV3Context() || (strings.HasSuffix(fname, "_filetest.gno") && HasInterrealmV3Directive(body)))
+}
+
+// ParseFileVersion parses body with Interrealm v3 mut/scoped syntax enabled
+// iff v3 (or EnableInterrealmV3Check) is true; otherwise it parses identically
+// to Go/Gno 0.9 with mut and scoped treated as ordinary identifiers.
+func (m *Machine) ParseFileVersion(fname string, body string, v3 bool) (fn *FileNode, err error) {
 	// Use go parser to parse the body.
 	fs := token.NewFileSet()
 	// TODO(morgan): would be nice to add parser.SkipObjectResolution as we don't
 	// seem to be using its features, but this breaks when testing (specifically redeclaration tests).
 	const parseOpts = parser.ParseComments | parser.DeclarationErrors
-	astf, err := parser.ParseFile2(fs, fname, body, parseOpts, newParserCallback(m))
+	var (
+		astf  *ast.File
+		quals map[int]parser.TypeQual
+	)
+	if v3 || EnableInterrealmV3Check {
+		var stripped []byte
+		stripped, quals = parser.ScanTypeQualifiers([]byte(body))
+		astf, err = parser.ParseFile2(fs, fname, stripped, parseOpts, newParserCallback(m))
+	} else {
+		astf, err = parser.ParseFile2(fs, fname, body, parseOpts, newParserCallback(m))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -233,8 +312,11 @@ func (m *Machine) ParseFile(fname string, body string) (fn *FileNode, err error)
 		}
 	}()
 	// Parse with Go2Gno.
-	fn = Go2Gno(fs, astf, nil).(*FileNode)
+	fn = go2gnoWithQuals(fs, astf, nil, quals).(*FileNode)
 	fn.FileName = fname
+	if v3 || EnableInterrealmV3Check {
+		fn.SetAttribute(ATTR_INTERREALM_V3, true)
+	}
 	return fn, nil
 }
 
@@ -314,10 +396,66 @@ func setSpanFromRightChild(fs *token.FileSet, gon ast.Node, n Node, rightChild N
 // without reading it.
 //
 // Callers must reject untrusted gon with checkCopies first; see maxCopiesPerByte.
-func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (n Node) {
+type go2gnoState struct {
+	fs             *token.FileSet
+	quals          map[int]parser.TypeQual
+	suppressOffset int
+}
+
+func (st *go2gnoState) qualAt(gon ast.Node) (parser.TypeQual, int) {
+	if st == nil || len(st.quals) == 0 || st.fs == nil || gon == nil {
+		return parser.TypeQualNone, -1
+	}
+	pos := gon.Pos()
+	if !pos.IsValid() {
+		return parser.TypeQualNone, -1
+	}
+	f := st.fs.File(pos)
+	if f == nil {
+		return parser.TypeQualNone, -1
+	}
+	off := f.Offset(pos)
+	if off == st.suppressOffset {
+		return parser.TypeQualNone, off
+	}
+	return st.quals[off], off
+}
+
+func isMutTypeExpr(x Expr) bool {
+	switch cx := x.(type) {
+	case *MutTypeExpr:
+		return true
+	case *StarExpr:
+		return cx.isMut
+	case *SliceTypeExpr:
+		return cx.isMut
+	case *MapTypeExpr:
+		return cx.isMut
+	case *InterfaceTypeExpr:
+		return cx.isMut
+	default:
+		return false
+	}
+}
+
+func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) Node {
+	return go2gnoWithQuals(fs, gon, fileComments, nil)
+}
+
+func go2gnoWithQuals(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup, quals map[int]parser.TypeQual) Node {
+	st := &go2gnoState{
+		fs:             fs,
+		quals:          quals,
+		suppressOffset: -1,
+	}
+	return st.go2gno(gon, fileComments)
+}
+
+func (st *go2gnoState) go2gno(gon ast.Node, fileComments []*ast.CommentGroup) (n Node) {
 	if gon == nil {
 		return nil
 	}
+	fs := st.fs
 	if fs != nil {
 		defer func() {
 			if n != nil {
@@ -342,9 +480,16 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 
 	switch gon := gon.(type) {
 	case *ast.ParenExpr:
-		return toExpr(fs, gon.X)
+		return st.toExpr(gon.X)
 	case *ast.Ident:
-		return Nx(toName(gon))
+		nx := Nx(toName(gon))
+		if q, _ := st.qualAt(gon); q == parser.TypeQualMut {
+			if fs != nil {
+				setSpan(fs, gon, nx)
+			}
+			return &MutTypeExpr{X: nx}
+		}
+		return nx
 	case *ast.BasicLit:
 		if gon == nil {
 			return nil
@@ -355,9 +500,9 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 		}
 	case *ast.BinaryExpr:
 		bx := &BinaryExpr{
-			Left:  toExpr(fs, gon.X),
+			Left:  st.toExpr(gon.X),
 			Op:    toWord(gon.Op),
-			Right: toExpr(fs, gon.Y),
+			Right: st.toExpr(gon.Y),
 		}
 		// Two gates because BinaryExpr is the only AST type with
 		// both Pos- and End-recursion (Pos = X.Pos, End = Y.End).
@@ -374,8 +519,8 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 		return bx
 	case *ast.CallExpr:
 		cx := &CallExpr{
-			Func: toExpr(fs, gon.Fun),
-			Args: toExprs(fs, gon.Args),
+			Func: st.toExpr(gon.Fun),
+			Args: st.toExprs(gon.Args),
 			Varg: gon.Ellipsis.IsValid(),
 		}
 		if _, chained := gon.Fun.(*ast.CallExpr); chained {
@@ -384,28 +529,41 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 		return cx
 	case *ast.IndexExpr:
 		ix := &IndexExpr{
-			X:     toExpr(fs, gon.X),
-			Index: toExpr(fs, gon.Index),
+			X:     st.toExpr(gon.X),
+			Index: st.toExpr(gon.Index),
 		}
 		if _, chained := gon.X.(*ast.IndexExpr); chained {
 			setSpanFromLeftChild(fs, gon, ix, ix.X)
 		}
 		return ix
 	case *ast.SelectorExpr:
+		q, off := st.qualAt(gon)
+		prevSuppress := st.suppressOffset
+		if q == parser.TypeQualMut {
+			st.suppressOffset = off
+		}
+		xExpr := st.toExpr(gon.X)
+		st.suppressOffset = prevSuppress
 		sx := &SelectorExpr{
-			X:   toExpr(fs, gon.X),
+			X:   xExpr,
 			Sel: toName(gon.Sel),
 		}
 		if _, chained := gon.X.(*ast.SelectorExpr); chained {
 			setSpanFromLeftChild(fs, gon, sx, sx.X)
 		}
+		if q == parser.TypeQualMut {
+			if fs != nil {
+				setSpan(fs, gon, sx)
+			}
+			return &MutTypeExpr{X: sx}
+		}
 		return sx
 	case *ast.SliceExpr:
 		sx := &SliceExpr{
-			X:    toExpr(fs, gon.X),
-			Low:  toExpr(fs, gon.Low),
-			High: toExpr(fs, gon.High),
-			Max:  toExpr(fs, gon.Max),
+			X:    st.toExpr(gon.X),
+			Low:  st.toExpr(gon.Low),
+			High: st.toExpr(gon.High),
+			Max:  st.toExpr(gon.Max),
 		}
 		if _, chained := gon.X.(*ast.SliceExpr); chained {
 			setSpanFromLeftChild(fs, gon, sx, sx.X)
@@ -413,16 +571,21 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 		return sx
 	case *ast.StarExpr:
 		sx := &StarExpr{
-			X: toExpr(fs, gon.X),
+			X: st.toExpr(gon.X),
+		}
+		if q, _ := st.qualAt(gon); q == parser.TypeQualMut {
+			sx.isMut = true
 		}
 		if _, chained := gon.X.(*ast.StarExpr); chained {
 			setSpanFromRightChild(fs, gon, sx, sx.X)
 		}
 		return sx
 	case *ast.TypeAssertExpr:
+		typeExpr := st.toExpr(gon.Type)
 		tx := &TypeAssertExpr{
-			X:    toExpr(fs, gon.X),
-			Type: toExpr(fs, gon.Type),
+			X:     st.toExpr(gon.X),
+			Type:  typeExpr,
+			isMut: isMutTypeExpr(typeExpr),
 		}
 		if _, chained := gon.X.(*ast.TypeAssertExpr); chained {
 			setSpanFromLeftChild(fs, gon, tx, tx.X)
@@ -434,7 +597,7 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 		}
 		if gon.Op == token.AND {
 			rx := &RefExpr{
-				X: toExpr(fs, gon.X),
+				X: st.toExpr(gon.X),
 			}
 			if _, chained := gon.X.(*ast.UnaryExpr); chained {
 				setSpanFromRightChild(fs, gon, rx, rx.X)
@@ -442,7 +605,7 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 			return rx
 		}
 		ux := &UnaryExpr{
-			X:  toExpr(fs, gon.X),
+			X:  st.toExpr(gon.X),
 			Op: toWord(gon.Op),
 		}
 		if _, chained := gon.X.(*ast.UnaryExpr); chained {
@@ -453,33 +616,33 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 		// If ArrayType with ellipsis for length,
 		// just figure out the length here.
 		return &CompositeLitExpr{
-			Type: toExpr(fs, gon.Type),
-			Elts: toKeyValueExprs(fs, gon.Elts),
+			Type: st.toExpr(gon.Type),
+			Elts: st.toKeyValueExprs(gon.Elts),
 		}
 	case *ast.KeyValueExpr:
 		return &KeyValueExpr{
-			Key:   toExpr(fs, gon.Key),
-			Value: toExpr(fs, gon.Value),
+			Key:   st.toExpr(gon.Key),
+			Value: st.toExpr(gon.Value),
 		}
 	case *ast.FuncLit:
-		type_ := Go2Gno(fs, gon.Type, fileComments).(*FuncTypeExpr)
+		type_ := st.go2gno(gon.Type, fileComments).(*FuncTypeExpr)
 
 		return &FuncLitExpr{
 			Type: *type_,
-			Body: toBody(fs, gon.Body),
+			Body: st.toBody(gon.Body),
 		}
 	case *ast.Field:
 		if len(gon.Names) == 0 {
 			return &FieldTypeExpr{
 				NameExpr: *Nx(""),
-				Type:     toExpr(fs, gon.Type),
-				Tag:      toExpr(fs, gon.Tag),
+				Type:     st.toExpr(gon.Type),
+				Tag:      st.toExpr(gon.Tag),
 			}
 		} else if len(gon.Names) == 1 {
 			return &FieldTypeExpr{
 				NameExpr: *Nx(toName(gon.Names[0])),
-				Type:     toExpr(fs, gon.Type),
-				Tag:      toExpr(fs, gon.Tag),
+				Type:     st.toExpr(gon.Type),
+				Tag:      st.toExpr(gon.Tag),
 			}
 		} else {
 			panicWithPos(
@@ -492,7 +655,7 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 		if _, ok := gon.Len.(*ast.Ellipsis); ok {
 			ax := &ArrayTypeExpr{
 				Len: nil,
-				Elt: toExpr(fs, gon.Elt),
+				Elt: st.toExpr(gon.Elt),
 			}
 			if chained {
 				setSpanFromRightChild(fs, gon, ax, ax.Elt)
@@ -500,8 +663,11 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 			return ax
 		} else if gon.Len == nil {
 			sx := &SliceTypeExpr{
-				Elt: toExpr(fs, gon.Elt),
+				Elt: st.toExpr(gon.Elt),
 				Vrd: false,
+			}
+			if q, _ := st.qualAt(gon); q == parser.TypeQualMut {
+				sx.isMut = true
 			}
 			if chained {
 				setSpanFromRightChild(fs, gon, sx, sx.Elt)
@@ -509,33 +675,48 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 			return sx
 		}
 		ax := &ArrayTypeExpr{
-			Len: toExpr(fs, gon.Len),
-			Elt: toExpr(fs, gon.Elt),
+			Len: st.toExpr(gon.Len),
+			Elt: st.toExpr(gon.Elt),
 		}
 		if chained {
 			setSpanFromRightChild(fs, gon, ax, ax.Elt)
 		}
 		return ax
 	case *ast.Ellipsis:
-		return &SliceTypeExpr{
-			Elt: toExpr(fs, gon.Elt),
+		sx := &SliceTypeExpr{
+			Elt: st.toExpr(gon.Elt),
 			Vrd: true,
 		}
-	case *ast.InterfaceType:
-		return &InterfaceTypeExpr{
-			Methods: toFieldsFromList(fs, gon.Methods),
+		if q, _ := st.qualAt(gon); q == parser.TypeQualMut {
+			sx.isMut = true
 		}
+		return sx
+	case *ast.InterfaceType:
+		ix := &InterfaceTypeExpr{
+			Methods: st.toFieldsFromList(gon.Methods),
+		}
+		if q, _ := st.qualAt(gon); q == parser.TypeQualMut {
+			ix.isMut = true
+		}
+		return ix
 	case *ast.ChanType:
 		panicWithPos("channels are not permitted")
 	case *ast.FuncType:
-		return &FuncTypeExpr{
-			Params:  toFieldsFromList(fs, gon.Params),
-			Results: toFieldsFromList(fs, gon.Results),
+		fx := &FuncTypeExpr{
+			Params:  st.toFieldsFromList(gon.Params),
+			Results: st.toFieldsFromList(gon.Results),
 		}
+		if q, _ := st.qualAt(gon); q == parser.TypeQualScoped {
+			fx.isScoped = true
+		}
+		return fx
 	case *ast.MapType:
 		mx := &MapTypeExpr{
-			Key:   toExpr(fs, gon.Key),
-			Value: toExpr(fs, gon.Value),
+			Key:   st.toExpr(gon.Key),
+			Value: st.toExpr(gon.Value),
+		}
+		if q, _ := st.qualAt(gon); q == parser.TypeQualMut {
+			mx.isMut = true
 		}
 		if _, chained := gon.Value.(*ast.MapType); chained {
 			setSpanFromRightChild(fs, gon, mx, mx.Value)
@@ -543,17 +724,17 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 		return mx
 	case *ast.StructType:
 		return &StructTypeExpr{
-			Fields: toFieldsFromList(fs, gon.Fields),
+			Fields: st.toFieldsFromList(gon.Fields),
 		}
 	case *ast.AssignStmt:
 		return &AssignStmt{
-			Lhs: toExprs(fs, gon.Lhs),
+			Lhs: st.toExprs(gon.Lhs),
 			Op:  toWord(gon.Tok),
-			Rhs: toExprs(fs, gon.Rhs),
+			Rhs: st.toExprs(gon.Rhs),
 		}
 	case *ast.BlockStmt:
 		return &BlockStmt{
-			Body: toBody(fs, gon),
+			Body: st.toBody(gon),
 		}
 	case *ast.BranchStmt:
 		return &BranchStmt{
@@ -562,35 +743,35 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 		}
 	case *ast.DeclStmt:
 		return &DeclStmt{
-			Body: toSimpleDeclStmts(fs, gon.Decl.(*ast.GenDecl)),
+			Body: st.toSimpleDeclStmts(gon.Decl.(*ast.GenDecl)),
 		}
 	case *ast.DeferStmt:
-		cx := toExpr(fs, gon.Call).(*CallExpr)
+		cx := st.toExpr(gon.Call).(*CallExpr)
 		return &DeferStmt{
 			Call: *cx,
 		}
 	case *ast.ExprStmt:
 		return &ExprStmt{
-			X: toExpr(fs, gon.X),
+			X: st.toExpr(gon.X),
 		}
 	case *ast.ForStmt:
 		return &ForStmt{
-			Init: toSimp(fs, gon.Init),
-			Cond: toExpr(fs, gon.Cond),
-			Post: toSimp(fs, gon.Post),
-			Body: toBody(fs, gon.Body),
+			Init: st.toSimp(gon.Init),
+			Cond: st.toExpr(gon.Cond),
+			Post: st.toSimp(gon.Post),
+			Body: st.toBody(gon.Body),
 		}
 	case *ast.IfStmt:
 		thenStmt := IfCaseStmt{
-			Body: toBody(fs, gon.Body),
+			Body: st.toBody(gon.Body),
 		}
 		setSpan(fs, gon.Body, &thenStmt)
 		ess := []Stmt(nil)
 		if gon.Else != nil {
 			if _, ok := gon.Else.(*ast.BlockStmt); ok {
-				ess = Go2Gno(fs, gon.Else, fileComments).(*BlockStmt).Body
+				ess = st.go2gno(gon.Else, fileComments).(*BlockStmt).Body
 			} else {
-				ess = []Stmt{toStmt(fs, gon.Else)}
+				ess = []Stmt{st.toStmt(gon.Else)}
 			}
 		}
 		elseStmt := IfCaseStmt{
@@ -600,48 +781,48 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 			setSpan(fs, gon.Else, &elseStmt)
 		}
 		return &IfStmt{
-			Init: toSimp(fs, gon.Init),
-			Cond: toExpr(fs, gon.Cond),
+			Init: st.toSimp(gon.Init),
+			Cond: st.toExpr(gon.Cond),
 			Then: thenStmt,
 			Else: elseStmt,
 		}
 	case *ast.IncDecStmt:
 		return &IncDecStmt{
-			X:  toExpr(fs, gon.X),
+			X:  st.toExpr(gon.X),
 			Op: toWord(gon.Tok),
 		}
 	case *ast.LabeledStmt:
-		stmt := toStmt(fs, gon.Stmt)
+		stmt := st.toStmt(gon.Stmt)
 		stmt.SetLabel(toName(gon.Label))
 		return stmt
 	case *ast.RangeStmt:
 		return &RangeStmt{
-			X:     toExpr(fs, gon.X),
-			Key:   toExpr(fs, gon.Key),
-			Value: toExpr(fs, gon.Value),
+			X:     st.toExpr(gon.X),
+			Key:   st.toExpr(gon.Key),
+			Value: st.toExpr(gon.Value),
 			Op:    toWord(gon.Tok),
-			Body:  toBody(fs, gon.Body),
+			Body:  st.toBody(gon.Body),
 		}
 	case *ast.ReturnStmt:
 		return &ReturnStmt{
-			Results: toExprs(fs, gon.Results),
+			Results: st.toExprs(gon.Results),
 		}
 	case *ast.TypeSwitchStmt:
 		switch as := gon.Assign.(type) {
 		case *ast.AssignStmt:
 			return &SwitchStmt{
-				Init:         toStmt(fs, gon.Init),
-				X:            toExpr(fs, as.Rhs[0].(*ast.TypeAssertExpr).X),
+				Init:         st.toStmt(gon.Init),
+				X:            st.toExpr(as.Rhs[0].(*ast.TypeAssertExpr).X),
 				IsTypeSwitch: true,
-				Clauses:      toClauses(fs, gon.Body.List),
+				Clauses:      st.toClauses(gon.Body.List),
 				VarName:      toName(as.Lhs[0].(*ast.Ident)),
 			}
 		case *ast.ExprStmt:
 			return &SwitchStmt{
-				Init:         toStmt(fs, gon.Init),
-				X:            toExpr(fs, as.X.(*ast.TypeAssertExpr).X),
+				Init:         st.toStmt(gon.Init),
+				X:            st.toExpr(as.X.(*ast.TypeAssertExpr).X),
 				IsTypeSwitch: true,
-				Clauses:      toClauses(fs, gon.Body.List),
+				Clauses:      st.toClauses(gon.Body.List),
 				VarName:      "",
 			}
 		default:
@@ -649,16 +830,16 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 				reflect.TypeOf(gon.Assign).String())
 		}
 	case *ast.SwitchStmt:
-		x := toExpr(fs, gon.Tag)
+		x := st.toExpr(gon.Tag)
 		if x == nil {
 			// if tag is nil, default to "true"
 			x = Nx(Name("true"))
 		}
 		return &SwitchStmt{
-			Init:         toStmt(fs, gon.Init),
+			Init:         st.toStmt(gon.Init),
 			X:            x,
 			IsTypeSwitch: false,
-			Clauses:      toClauses(fs, gon.Body.List),
+			Clauses:      st.toClauses(gon.Body.List),
 		}
 	case *ast.FuncDecl:
 		isMethod := gon.Recv != nil
@@ -670,13 +851,13 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 			if len(gon.Recv.List) == 0 {
 				panicWithPos("method has no receiver")
 			}
-			recv = *Go2Gno(fs, gon.Recv.List[0], fileComments).(*FieldTypeExpr)
+			recv = *st.go2gno(gon.Recv.List[0], fileComments).(*FieldTypeExpr)
 		}
 		name := toName(gon.Name)
-		type_ := Go2Gno(fs, gon.Type, fileComments).(*FuncTypeExpr)
+		type_ := st.go2gno(gon.Type, fileComments).(*FuncTypeExpr)
 		var body []Stmt
 		if gon.Body != nil {
-			body = Go2Gno(fs, gon.Body, fileComments).(*BlockStmt).Body
+			body = st.go2gno(gon.Body, fileComments).(*BlockStmt).Body
 		}
 		fd := &FuncDecl{
 			IsMethod: isMethod,
@@ -700,9 +881,9 @@ func Go2Gno(fs *token.FileSet, gon ast.Node, fileComments []*ast.CommentGroup) (
 		decls := make([]Decl, 0, len(gon.Decls))
 		for _, d := range gon.Decls {
 			if gd, ok := d.(*ast.GenDecl); ok {
-				decls = append(decls, toDecls(fs, gd)...)
+				decls = append(decls, st.toDecls(gd)...)
 			} else {
-				decls = append(decls, toDecl(fs, d, gon.Comments))
+				decls = append(decls, st.toDecl(d, gon.Comments))
 			}
 		}
 		return &FileNode{
@@ -814,9 +995,9 @@ func toWord(tok token.Token) Word {
 	return token2word[tok]
 }
 
-func toExpr(fs *token.FileSet, gox ast.Expr) Expr {
+func (st *go2gnoState) toExpr(gox ast.Expr) Expr {
 	// TODO: could the language handle this?
-	gnox := Go2Gno(fs, gox, nil)
+	gnox := st.go2gno(gox, nil)
 	if gnox == nil {
 		return nil
 	} else {
@@ -824,19 +1005,19 @@ func toExpr(fs *token.FileSet, gox ast.Expr) Expr {
 	}
 }
 
-func toExprs(fs *token.FileSet, goxs []ast.Expr) (gnoxs Exprs) {
+func (st *go2gnoState) toExprs(goxs []ast.Expr) (gnoxs Exprs) {
 	if len(goxs) == 0 {
 		return nil
 	}
 	gnoxs = make([]Expr, len(goxs))
 	for i, x := range goxs {
-		gnoxs[i] = toExpr(fs, x)
+		gnoxs[i] = st.toExpr(x)
 	}
 	return
 }
 
-func toStmt(fs *token.FileSet, gos ast.Stmt) Stmt {
-	gnos := Go2Gno(fs, gos, nil)
+func (st *go2gnoState) toStmt(gos ast.Stmt) Stmt {
+	gnos := st.go2gno(gos, nil)
 	if gnos == nil {
 		return nil
 	} else {
@@ -844,23 +1025,23 @@ func toStmt(fs *token.FileSet, gos ast.Stmt) Stmt {
 	}
 }
 
-func toStmts(fs *token.FileSet, goss []ast.Stmt) (gnoss Body) {
+func (st *go2gnoState) toStmts(goss []ast.Stmt) (gnoss Body) {
 	gnoss = make([]Stmt, len(goss))
 	for i, x := range goss {
-		gnoss[i] = toStmt(fs, x)
+		gnoss[i] = st.toStmt(x)
 	}
 	return
 }
 
-func toBody(fs *token.FileSet, body *ast.BlockStmt) Body {
+func (st *go2gnoState) toBody(body *ast.BlockStmt) Body {
 	if body == nil {
 		return nil
 	}
-	return toStmts(fs, body.List)
+	return st.toStmts(body.List)
 }
 
-func toSimp(fs *token.FileSet, gos ast.Stmt) Stmt {
-	gnos := Go2Gno(fs, gos, nil)
+func (st *go2gnoState) toSimp(gos ast.Stmt) Stmt {
+	gnos := st.go2gno(gos, nil)
 	if gnos == nil {
 		return nil
 	} else {
@@ -868,8 +1049,8 @@ func toSimp(fs *token.FileSet, gos ast.Stmt) Stmt {
 	}
 }
 
-func toDecl(fs *token.FileSet, god ast.Decl, fileComments []*ast.CommentGroup) Decl {
-	gnod := Go2Gno(fs, god, fileComments)
+func (st *go2gnoState) toDecl(god ast.Decl, fileComments []*ast.CommentGroup) Decl {
+	gnod := st.go2gno(god, fileComments)
 	if gnod == nil {
 		return nil
 	} else {
@@ -877,7 +1058,8 @@ func toDecl(fs *token.FileSet, god ast.Decl, fileComments []*ast.CommentGroup) D
 	}
 }
 
-func toDecls(fs *token.FileSet, gd *ast.GenDecl) (ds Decls) {
+func (st *go2gnoState) toDecls(gd *ast.GenDecl) (ds Decls) {
+	fs := st.fs
 	ds = make([]Decl, 0, len(gd.Specs))
 	/*
 		Within a parenthesized const declaration list the
@@ -893,7 +1075,7 @@ func toDecls(fs *token.FileSet, gd *ast.GenDecl) (ds Decls) {
 		switch s := s.(type) {
 		case *ast.TypeSpec:
 			name := toName(s.Name)
-			tipe := toExpr(fs, s.Type)
+			tipe := st.toExpr(s.Type)
 			alias := s.Assign != 0
 			td := &TypeDecl{
 				NameExpr: NameExpr{Name: name},
@@ -916,7 +1098,7 @@ func toDecls(fs *token.FileSet, gd *ast.GenDecl) (ds Decls) {
 				if s.Type == nil && s.Values == nil {
 					tipe = lastType
 				} else {
-					tipe = toExpr(fs, s.Type)
+					tipe = st.toExpr(s.Type)
 					lastType = tipe
 				}
 
@@ -936,7 +1118,7 @@ func toDecls(fs *token.FileSet, gd *ast.GenDecl) (ds Decls) {
 					}
 					values = copyExprs(lastValues)
 				} else {
-					values = toExprs(fs, s.Values)
+					values = st.toExprs(s.Values)
 					lastValues = values
 					lastValueHasBlock = false
 					for _, value := range values {
@@ -964,9 +1146,9 @@ func toDecls(fs *token.FileSet, gd *ast.GenDecl) (ds Decls) {
 				for _, id := range s.Names {
 					names = append(names, *Nx(toName(id)))
 				}
-				tipe = toExpr(fs, s.Type)
+				tipe = st.toExpr(s.Type)
 				if s.Values != nil {
-					values = toExprs(fs, s.Values)
+					values = st.toExprs(s.Values)
 				}
 				vd := &ValueDecl{
 					NameExprs: names,
@@ -998,8 +1180,8 @@ func toDecls(fs *token.FileSet, gd *ast.GenDecl) (ds Decls) {
 	return ds
 }
 
-func toSimpleDeclStmts(fs *token.FileSet, gd *ast.GenDecl) (sds []Stmt) {
-	ds := toDecls(fs, gd)
+func (st *go2gnoState) toSimpleDeclStmts(gd *ast.GenDecl) (sds []Stmt) {
+	ds := st.toDecls(gd)
 	sds = make([]Stmt, len(ds))
 	for i, d := range ds {
 		sds[i] = d.(SimpleDeclStmt).(Stmt)
@@ -1007,16 +1189,17 @@ func toSimpleDeclStmts(fs *token.FileSet, gd *ast.GenDecl) (sds []Stmt) {
 	return
 }
 
-func toFieldsFromList(fs *token.FileSet, fl *ast.FieldList) (ftxs []FieldTypeExpr) {
+func (st *go2gnoState) toFieldsFromList(fl *ast.FieldList) (ftxs []FieldTypeExpr) {
 	if fl == nil {
 		return nil
 	} else {
-		ftxs = toFields(fs, fl.List...)
+		ftxs = st.toFields(fl.List...)
 		return
 	}
 }
 
-func toFields(fs *token.FileSet, fields ...*ast.Field) (ftxs []FieldTypeExpr) {
+func (st *go2gnoState) toFields(fields ...*ast.Field) (ftxs []FieldTypeExpr) {
+	fs := st.fs
 	if len(fields) == 0 {
 		return nil
 	}
@@ -1026,8 +1209,8 @@ func toFields(fs *token.FileSet, fields ...*ast.Field) (ftxs []FieldTypeExpr) {
 			// a single unnamed field w/ type
 			ftx := FieldTypeExpr{
 				NameExpr: *Nx(""),
-				Type:     toExpr(fs, f.Type),
-				Tag:      toExpr(fs, f.Tag),
+				Type:     st.toExpr(f.Type),
+				Tag:      st.toExpr(f.Tag),
 			}
 			setSpan(fs, f, &ftx)
 			ftxs = append(ftxs, ftx)
@@ -1036,8 +1219,8 @@ func toFields(fs *token.FileSet, fields ...*ast.Field) (ftxs []FieldTypeExpr) {
 			for _, n := range f.Names {
 				ftx := FieldTypeExpr{
 					NameExpr: *Nx(toName(n)),
-					Type:     toExpr(fs, f.Type),
-					Tag:      toExpr(fs, f.Tag),
+					Type:     st.toExpr(f.Type),
+					Tag:      st.toExpr(f.Tag),
 				}
 				setSpan(fs, f, &ftx)
 				ftxs = append(ftxs, ftx)
@@ -1132,15 +1315,16 @@ func constCopies(d *ast.GenDecl, limit int) (size, added int) {
 	return size, added
 }
 
-func toKeyValueExprs(fs *token.FileSet, elts []ast.Expr) (kvxs KeyValueExprs) {
+func (st *go2gnoState) toKeyValueExprs(elts []ast.Expr) (kvxs KeyValueExprs) {
+	fs := st.fs
 	kvxs = make([]KeyValueExpr, len(elts))
 	for i, x := range elts {
 		if kvx, ok := x.(*ast.KeyValueExpr); ok {
-			kvxs[i] = *Go2Gno(fs, kvx, nil).(*KeyValueExpr)
+			kvxs[i] = *st.go2gno(kvx, nil).(*KeyValueExpr)
 		} else {
 			kvx := KeyValueExpr{
 				Key:   nil,
-				Value: toExpr(fs, x),
+				Value: st.toExpr(x),
 			}
 			setSpan(fs, x, &kvx)
 			kvxs[i] = kvx
@@ -1153,11 +1337,11 @@ func toKeyValueExprs(fs *token.FileSet, elts []ast.Expr) (kvxs KeyValueExprs) {
 // which jumps to the next textual clause regardless of whether it is a
 // default clause. The default's "match only when no case matched" semantics
 // are handled at evaluation time in doOpSwitchClause / doOpTypeSwitch.
-func toClauses(fs *token.FileSet, csz []ast.Stmt) []SwitchClauseStmt {
+func (st *go2gnoState) toClauses(csz []ast.Stmt) []SwitchClauseStmt {
 	res := make([]SwitchClauseStmt, 0, len(csz))
 	sawDefault := false
 	for _, cs := range csz {
-		clause := toSwitchClauseStmt(fs, cs.(*ast.CaseClause))
+		clause := st.toSwitchClauseStmt(cs.(*ast.CaseClause))
 		if len(clause.Cases) == 0 {
 			if sawDefault {
 				panic("duplicate default clause")
@@ -1169,11 +1353,11 @@ func toClauses(fs *token.FileSet, csz []ast.Stmt) []SwitchClauseStmt {
 	return res
 }
 
-func toSwitchClauseStmt(fs *token.FileSet, cc *ast.CaseClause) SwitchClauseStmt {
+func (st *go2gnoState) toSwitchClauseStmt(cc *ast.CaseClause) SwitchClauseStmt {
 	scs := SwitchClauseStmt{
-		Cases: toExprs(fs, cc.List),
-		Body:  toStmts(fs, cc.Body),
+		Cases: st.toExprs(cc.List),
+		Body:  st.toStmts(cc.Body),
 	}
-	setSpan(fs, cc, &scs)
+	setSpan(st.fs, cc, &scs)
 	return scs
 }

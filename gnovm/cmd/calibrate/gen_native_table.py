@@ -111,6 +111,8 @@ NATIVE_SPECS = [
      r"BenchmarkNative_Banker_IssueCoin-\d+\s+\d+\s+([\d.]+)\s+ns/op"),
     ("chain/banker", "bankerRemoveCoin", None, "Flat",
      r"BenchmarkNative_Banker_RemoveCoin-\d+\s+\d+\s+([\d.]+)\s+ns/op"),
+    ("chain/banker", "bankerPin", None, "Flat",
+     r"BenchmarkNative_Banker_Pin-\d+\s+\d+\s+([\d.]+)\s+ns/op"),
     ("chain/banker", "originSend", None, "Flat",
      r"BenchmarkNative_Banker_OriginSend-\d+\s+\d+\s+([\d.]+)\s+ns/op"),
     ("chain/banker", "assertCallerIsRealm", None, "Flat",

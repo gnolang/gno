@@ -18,6 +18,7 @@ import (
 
 	"github.com/gnolang/gno/gnovm/pkg/gnoenv"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
+	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 	"github.com/gnolang/gno/gnovm/stdlibs"
 	"golang.org/x/tools/go/ast/astutil"
 )
@@ -104,7 +105,15 @@ func Transpile(source, tags, filename string) (*Result, error) {
 // for import lookups. A nil resolver falls back to [DefaultResolver].
 func TranspileWithResolver(source, tags, filename string, resolver ImportResolver) (*Result, error) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, filename, source,
+	v3 := gno.EnableInterrealmV3Check || (strings.HasSuffix(filename, "_filetest.gno") && gno.HasInterrealmV3Directive(source))
+	if !v3 && filename != "" {
+		v3 = gno.DirIsInterrealmV3(filepath.Dir(filename))
+	}
+	var src any = source
+	if v3 {
+		src = gnoparser.StripTypeQualifiers([]byte(source))
+	}
+	f, err := parser.ParseFile(fset, filename, src,
 		// SkipObjectResolution -- unused here.
 		// ParseComments -- so that they show up when re-building the AST.
 		parser.SkipObjectResolution|parser.ParseComments)

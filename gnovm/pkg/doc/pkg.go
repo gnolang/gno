@@ -23,6 +23,7 @@ type pkgData struct {
 	files     []*ast.File
 	testFiles []*ast.File
 	symbols   []symbolData
+	pkgV3     bool
 }
 
 const (
@@ -55,7 +56,8 @@ func newPkgDataFromMemPkg(mpkg *std.MemPackage, unexported bool) (*pkgData, erro
 			importPath: mpkg.Path,
 			dir:        mpkg.Path,
 		},
-		fset: token.NewFileSet(),
+		fset:  token.NewFileSet(),
+		pkgV3: gno.MemPackageIsInterrealmV3(mpkg),
 	}
 	for _, file := range mpkg.Files {
 		n := file.Name
@@ -122,7 +124,11 @@ func (pkg *pkgData) imports() []string {
 }
 
 func (pkg *pkgData) parseFile(fileName string, body string, unexported bool) error {
-	astf, err := parser.ParseFile(pkg.fset, fileName, body, parser.ParseComments)
+	var src any = body
+	if pkg.pkgV3 || gno.EnableInterrealmV3Check || gno.DirIsInterrealmV3(pkg.dir.dir) {
+		src = gno.StripInterrealmV3Qualifiers([]byte(body))
+	}
+	astf, err := parser.ParseFile(pkg.fset, fileName, src, parser.ParseComments)
 	if err != nil {
 		return err
 	}

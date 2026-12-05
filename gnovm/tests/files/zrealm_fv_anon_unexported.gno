@@ -10,3 +10,6 @@ func main(cur realm) {
 
 // Error:
 // cannot copy struct{n int} outside realm gno.land/r/tests/vm/fvx (use a pointer)
+
+// TypeCheckError:
+// gno.land/r/fvanonunexported/zrealm_fv_anon_unexported.gno:7:14: cannot hold a value of struct{n int} outside its realm (use a pointer)

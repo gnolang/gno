@@ -44,6 +44,7 @@ type callFacts struct {
 	bindPID   PkgID         // a method value's binder stamp
 	viaIface  bool
 	viaValue  bool
+	v3Checked bool // both caller and callee opted into Interrealm v3
 
 	calledBy, haveCalledBy bool
 	foreign, haveForeign   bool
@@ -153,7 +154,7 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 			kind, realm, view = startView, nil, true
 		}
 	}
-	if f.pOwned && (realm == nil || f.recvPID != realm.ID) {
+	if f.pOwned && (!f.v3Checked || realm == nil || !realm.ID.IsRealmPkg()) && (realm == nil || f.recvPID != realm.ID) {
 		if !f.haveBorrow {
 			return callStart{kind: startAskBorrow}
 		}
@@ -165,8 +166,12 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 
 // byValueReadOnly reports whether a call that would run as realm (viewOnly as
 // given) runs read-only instead: a non-crossing callee reached by value whose
-// loan is not live, unless the test runner itself made the call.
+// loan is not live, unless the test runner itself made the call. Bypassed when
+// both caller and callee are statically checked under Interrealm v3 (D2).
 func (m *Machine) byValueReadOnly(f *callFacts, realm *Realm, viewOnly bool) bool {
+	if f.v3Checked || EnableInterrealmV3Check {
+		return false
+	}
 	return !f.withCross && !f.fv.IsCrossing() && realm != nil && calledByValue(f.cx) &&
 		!m.lendLiveAs(f.fv, realm, viewOnly) && !m.testRunnerCall()
 }

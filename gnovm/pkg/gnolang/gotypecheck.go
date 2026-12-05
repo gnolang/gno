@@ -14,6 +14,7 @@ import (
 	"go.uber.org/multierr"
 	"golang.org/x/tools/go/ast/astutil"
 
+	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 	"github.com/gnolang/gno/tm2/pkg/std"
 )
 
@@ -76,7 +77,7 @@ func gnoBuiltinsMemPackage(pkgPath string) *std.MemPackage {
 }
 
 func makeGnoBuiltins(pkgName string, gnoVersion string) *std.MemFile {
-	if gnoVersion != GnoVerLatest {
+	if !IsSupportedGnoVersion(gnoVersion) {
 		panic("unsupported gno.mod version " + gnoVersion)
 	}
 	const gnoBuiltins = `package %s
@@ -506,9 +507,9 @@ func (gimp *gnoImporter) typeCheckMemPackage(mpkg *std.MemPackage, wtests *bool,
 		if mod == nil {
 			panic(fmt.Sprintf("gnomod.toml not found for package %q", mpkg.Path))
 		}
-		if mod.GetGno() != GnoVerLatest {
-			panic(fmt.Sprintf("expected gnomod.toml gno version %v but got %v",
-				GnoVerLatest, mod.GetGno()))
+		if !IsSupportedGnoVersion(mod.GetGno()) {
+			panic(fmt.Sprintf("expected gnomod.toml gno version %v or %v but got %v",
+				GnoVerLatest, GnoVerInterrealmV3, mod.GetGno()))
 		}
 		gnoVersion = mod.GetGno()
 	} else {
@@ -582,8 +583,6 @@ func (gimp *gnoImporter) typeCheckMemPackage(mpkg *std.MemPackage, wtests *bool,
 	var info *types.Info
 	if mpkg.Path == gimp.pkgPath {
 		info = newRealmValueInfo()
-		// `cur, x := ...` ASSIGNS cur, so it lands here, not in Defs.
-		info.Uses = map[*ast.Ident]types.Object{}
 	}
 	if info != nil && gimp.lintInfo != nil {
 		info.Selections = map[*ast.SelectorExpr]*types.Selection{}
@@ -606,7 +605,11 @@ func (gimp *gnoImporter) typeCheckMemPackage(mpkg *std.MemPackage, wtests *bool,
 	// which LoadStdlib type-checks without admitting anything. By type,
 	// since IsStdlib(path) is also true of a filetest's `main`.
 	if mpkg.Path == gimp.pkgPath && !gimp.onChain && !mpkg.Type.(MemPackageType).IsStdlib() {
-		if err := checkDeclNames(pkg, gofset, pgofs, gmgof, info, prep); err != nil {
+		err := checkDeclNames(pkg, gofset, pgofs, gmgof, info, prep)
+		if err == nil && memPackageReadsQualifiers(mpkg) {
+			err = checkQualifierNames(gofset, pgofs, gmgof, prep)
+		}
+		if err != nil {
 			gimp.Error(err)
 			errs = multierr.Combine(gimp.errors[numErrs:]...)
 			return
@@ -715,6 +718,12 @@ func uniqueDecls(decls map[string]struct{}, gof *ast.File) {
 	gof.Decls = kept
 }
 
+// memPackageReadsQualifiers reports that mpkg's files read `mut` and `scoped`
+// as type qualifiers: a gno 0.10 package, or any package under -v3-check.
+func memPackageReadsQualifiers(mpkg *std.MemPackage) bool {
+	return EnableInterrealmV3Check || MemPackageIsInterrealmV3(mpkg)
+}
+
 // ========================================
 // Go parse the Gno source in mpkg to Go's *token.FileSet and
 // []ast.File with `go/parser`.
@@ -771,9 +780,14 @@ func GoParseMemPackage(mpkg *std.MemPackage, fset *token.FileSet) (
 		const parseOpts = parser.ParseComments |
 			parser.DeclarationErrors |
 			parser.SkipObjectResolution
+		var src any = file.Body
+		if memPackageReadsQualifiers(mpkg) ||
+			(mpkg.Type == MPFiletests && HasInterrealmV3Directive(file.Body)) {
+			src = gnoparser.StripTypeQualifiers([]byte(file.Body))
+		}
 		gof, err := parser.ParseFile(
 			gofset, path.Join(mpkg.Path, file.Name),
-			file.Body,
+			src,
 			parseOpts)
 		if err != nil {
 			errs = multierr.Append(errs, err)
@@ -1068,6 +1082,34 @@ func checkDeclNames(pkg *types.Package, fset *token.FileSet, files []*ast.File, 
 	}
 	return fmt.Errorf("%s: builtin identifiers cannot be shadowed: %s", fset.Position(first.pos), first.name)
 }
+
+// checkQualifierNames treats `mut` and `scoped` as keywords: the scanner
+// blanked every qualifier use, so an identifier still spelled so is a name
+// (declared, imported or referenced), and the first one is refused.
+func checkQualifierNames(fset *token.FileSet, files []*ast.File, builtins *ast.File, prep *goPrep) error {
+	var bad *ast.Ident
+	visit := func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && gnoparser.IsTypeQualifierWord(id.Name) && (bad == nil || id.Pos() < bad.Pos()) {
+			bad = id
+		}
+		return true
+	}
+	for _, f := range files {
+		if f == builtins {
+			continue
+		}
+		ast.Inspect(f, visit)
+		for _, field := range prep.stripped[f] { // main/init's parameter
+			ast.Inspect(field, visit)
+		}
+	}
+	if bad == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: `%s` %s", fset.Position(bad.Pos()), bad.Name, qualifierNameMsg)
+}
+
+const qualifierNameMsg = "is a gno 0.10 type qualifier: it cannot be used as a name"
 
 // isRealmTypeExpr resolves a type expression go/types did not see (a
 // stripped main/init parameter) at package scope, so an alias of realm

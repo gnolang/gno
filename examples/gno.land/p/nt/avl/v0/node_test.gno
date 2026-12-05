@@ -30,7 +30,7 @@ Browser`
 			// use sl to insert the values, and reversed to match the values
 			// we do this to ensure that the order of TraverseByOffset is independent
 			// from the insertion order
-			sl := strings.Split(testStrings, "\n")
+			sl := append([]string{}, strings.Split(testStrings, "\n")...)
 			sort.Strings(sl)
 			reversed := append([]string{}, sl...)
 			reverseSlice(reversed)
@@ -508,7 +508,7 @@ func TestRotateWhenHeightDiffers(t *testing.T) {
 			}
 
 			// perform rotation or balance
-			tree = tree.balance()
+			tree = tree._copy().balance()
 
 			// check tree structure
 			var result []string
@@ -559,7 +559,7 @@ func TestRotateAndBalance(t *testing.T) {
 				tree, _ = tree.Set(key, nil)
 			}
 
-			tree = tree.balance()
+			tree = tree._copy().balance()
 
 			var result []string
 			tree.Iterate("", "", func(n *Node) bool {
@@ -668,7 +668,7 @@ func TestBSTProperty(t *testing.T) {
 		tree, _ = tree.Set(key, nil)
 	}
 
-	var result []string
+	var result mut []string
 	inorderTraversal(t, tree, &result)
 
 	for i := 1; i < len(result); i++ {
@@ -680,7 +680,7 @@ func TestBSTProperty(t *testing.T) {
 }
 
 // inorderTraversal performs an inorder traversal of the tree and returns the keys in a list.
-func inorderTraversal(t *testing.T, node *Node, result *[]string) {
+func inorderTraversal(t *testing.T, node *Node, result mut *mut []string) {
 	t.Helper()
 
 	if node == nil {
@@ -755,7 +755,7 @@ func slicesEqual(w1, w2 []string) bool {
 	return true
 }
 
-func reverseSlice(ss []string) {
+func reverseSlice(ss mut []string) {
 	for i := 0; i < len(ss)/2; i++ {
 		j := len(ss) - 1 - i
 		ss[i], ss[j] = ss[j], ss[i]

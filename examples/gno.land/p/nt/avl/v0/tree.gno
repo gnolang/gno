@@ -18,7 +18,7 @@ type ITree interface {
 	Remove(key string) (value any, removed bool)
 }
 
-type IterCbFn func(key string, value any) bool
+type IterCbFn scoped func(key string, value any) bool
 
 //----------------------------------------
 // Tree
@@ -29,7 +29,7 @@ type Tree struct {
 }
 
 // NewTree creates a new empty AVL tree.
-func NewTree() *Tree {
+func NewTree() mut *Tree {
 	return &Tree{
 		node: nil,
 	}
@@ -60,6 +60,17 @@ func (tree *Tree) Get(key string) any {
 	return value
 }
 
+// GetMut retrieves the value associated with the given key with mutable
+// capability when the caller holds mutable access to the tree.
+// Callers may follow up with a Bucket B assertion `v.(mut *T)`.
+func (tree mut *Tree) GetMut(key string) (mut any, bool) {
+	_, value, exists := tree.node.Get(key)
+	if !exists {
+		return nil, false
+	}
+	return value, true
+}
+
 // GetByIndex retrieves the key-value pair at the specified index in the tree.
 // It returns the key and value at the given index.
 func (tree *Tree) GetByIndex(index int) (key string, value any) {
@@ -69,7 +80,7 @@ func (tree *Tree) GetByIndex(index int) (key string, value any) {
 // Set inserts a key-value pair into the tree.
 // If the key already exists, the value will be updated.
 // It returns a boolean indicating whether the key was newly inserted or updated.
-func (tree *Tree) Set(key string, value any) (updated bool) {
+func (tree mut *Tree) Set(key string, value any) (updated bool) {
 	newnode, updated := tree.node.Set(key, value)
 	tree.node = newnode
 	return updated
@@ -77,7 +88,7 @@ func (tree *Tree) Set(key string, value any) (updated bool) {
 
 // Remove removes a key-value pair from the tree.
 // It returns the removed value and a boolean indicating whether the key was found and removed.
-func (tree *Tree) Remove(key string) (value any, removed bool) {
+func (tree mut *Tree) Remove(key string) (value any, removed bool) {
 	newnode, _, value, removed := tree.node.Remove(key)
 	tree.node = newnode
 	return value, removed
@@ -127,5 +138,5 @@ func (tree *Tree) ReverseIterateByOffset(offset int, count int, cb IterCbFn) boo
 	)
 }
 
-// Verify that Tree implements TreeInterface
-var _ ITree = (*Tree)(nil)
+// Verify that mut *Tree implements mut ITree
+var _ mut ITree = (mut *Tree)(nil)

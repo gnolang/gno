@@ -2,6 +2,7 @@ package gnolang
 
 import (
 	"bytes"
+	"math"
 	"strings"
 	"testing"
 
@@ -329,6 +330,19 @@ func TestRealmLegacyThreeFieldShape(t *testing.T) {
 	if isOriginRealmHIV(realmHIV(&sub)) {
 		t.Fatal("nil-prev sub-token must not be persistence-exempt")
 	}
+}
+
+// NewPin is charged as new(bool) is, two allocations, and the store refuses
+// the heap item it returns.
+func TestNewPin(t *testing.T) {
+	alloc := NewAllocator(math.MaxInt64)
+	pin := NewPin(alloc)
+	_, used := alloc.Status()
+	assert.Equal(t, int64(allocHeapItem+allocPointer), used)
+	assert.Same(t, gPinPtrType, pin.T)
+	hiv := pin.V.(PointerValue).Base.(*HeapItemValue)
+	assert.Same(t, gPinType, hiv.Value.T)
+	assert.PanicsWithValue(t, errPersistPin, func() { refusePersistHIV(hiv) })
 }
 
 // isValidSubpath enforces the frozen sub-realm subpath grammar:

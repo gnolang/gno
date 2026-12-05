@@ -71,7 +71,8 @@ func (x *SliceExpr) Copy() Node {
 
 func (x *StarExpr) Copy() Node {
 	return &StarExpr{
-		X: x.X.Copy().(Expr),
+		X:     x.X.Copy().(Expr),
+		isMut: x.isMut,
 	}
 }
 
@@ -89,8 +90,9 @@ func (x *RefExpr) Copy() Node {
 
 func (x *TypeAssertExpr) Copy() Node {
 	return &TypeAssertExpr{
-		X:    x.X.Copy().(Expr),
-		Type: x.Type.Copy().(Expr),
+		X:     x.X.Copy().(Expr),
+		Type:  x.Type.Copy().(Expr),
+		isMut: x.isMut,
 	}
 }
 
@@ -139,14 +141,16 @@ func (x *ArrayTypeExpr) Copy() Node {
 
 func (x *SliceTypeExpr) Copy() Node {
 	return &SliceTypeExpr{
-		Elt: x.Elt.Copy().(Expr),
-		Vrd: x.Vrd,
+		Elt:   x.Elt.Copy().(Expr),
+		Vrd:   x.Vrd,
+		isMut: x.isMut,
 	}
 }
 
 func (x *InterfaceTypeExpr) Copy() Node {
 	return &InterfaceTypeExpr{
 		Methods: copyFTs(x.Methods),
+		isMut:   x.isMut,
 	}
 }
 
@@ -159,8 +163,9 @@ func (x *ChanTypeExpr) Copy() Node {
 
 func (x *FuncTypeExpr) Copy() Node {
 	return &FuncTypeExpr{
-		Params:  copyFTs(x.Params),
-		Results: copyFTs(x.Results),
+		Params:   copyFTs(x.Params),
+		Results:  copyFTs(x.Results),
+		isScoped: x.isScoped,
 	}
 }
 
@@ -168,12 +173,19 @@ func (x *MapTypeExpr) Copy() Node {
 	return &MapTypeExpr{
 		Key:   x.Key.Copy().(Expr),
 		Value: x.Value.Copy().(Expr),
+		isMut: x.isMut,
 	}
 }
 
 func (x *StructTypeExpr) Copy() Node {
 	return &StructTypeExpr{
 		Fields: copyFTs(x.Fields),
+	}
+}
+
+func (x *MutTypeExpr) Copy() Node {
+	return &MutTypeExpr{
+		X: x.X.Copy().(Expr),
 	}
 }
 

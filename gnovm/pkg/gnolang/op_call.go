@@ -417,6 +417,11 @@ func (m *Machine) doOpCall() {
 		m.handOffLends(fr, args)
 		m.lendArgs(fr, fs, args)
 	}
+	// Interrealm v3 Crossing Stamp rule: any fresh (unreal) object leaving
+	// RW(A) (or /e/) via crossing call arguments is stamped owner = A.
+	if fr.WithCross && fr.LastRealm != nil && !fr.LastRealm.ID.IsImmutablePkg() {
+		m.stampCrossingValues(fr.LastRealm.ID, args...)
+	}
 	// Assign parameters in forward order.
 	for i, argtv := range args {
 		b.Values[i].AssignToBlock(argtv)
@@ -707,6 +712,8 @@ func (m *Machine) maybeFinalize(cfr *Frame) {
 func (m *Machine) doOpReturn() {
 	// Unwind stack.
 	cfr := m.PopUntilLastCallFrame()
+	// Interrealm v3 Crossing Stamp rule: stamp fresh objects leaving via crossing return.
+	m.stampCrossingReturn(cfr)
 	// Finalize if exiting realm boundary.
 	m.maybeFinalize(cfr)
 	// Reset to before frame.
@@ -744,6 +751,8 @@ func (m *Machine) doOpReturnAfterCopy() {
 
 	// Unwind stack.
 	cfr = m.PopUntilLastCallFrame()
+	// Interrealm v3 Crossing Stamp rule: stamp fresh objects leaving via crossing return.
+	m.stampCrossingReturn(cfr)
 	// Finalize if exiting realm boundary.
 	m.maybeFinalize(cfr)
 	// Reset to before frame.
@@ -766,6 +775,8 @@ func (m *Machine) doOpReturnFromBlock() {
 		m.PushValueFromBlock(rtv)
 	}
 
+	// Interrealm v3 Crossing Stamp rule: stamp fresh objects leaving via crossing return.
+	m.stampCrossingReturn(cfr)
 	// Finalize if exiting realm boundary.
 	m.maybeFinalize(cfr)
 	// Reset to before frame.

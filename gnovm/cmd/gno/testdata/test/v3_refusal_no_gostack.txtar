@@ -1,0 +1,48 @@
+! gno test -v ./ftpkg
+stderr 'x\.gno:7:2-5: interrealm v3: cannot mutate read-only reference'
+! stderr 'runtime/panic\.go'
+! stderr 'goroutine '
+
+! gno test -v ./utpkg
+stderr 'utpkg\.gno:5:28-31: interrealm v3: cannot mutate read-only reference'
+! stderr 'runtime/panic\.go'
+! stderr 'goroutine '
+! stderr 'preprocess stack'
+
+-- gnowork.toml --
+use = [
+	"./ftpkg",
+	"./utpkg",
+]
+-- ftpkg/gnomod.toml --
+module = "gno.land/r/demo/ftpkg"
+gno = "0.10"
+-- ftpkg/x_filetest.gno --
+// PKGPATH: gno.land/r/demo/ftpkg_ft
+package ftpkg_ft
+
+type Box struct{ V int }
+
+func bad(b *Box) {
+	b.V = 2
+}
+
+func main(cur realm) {}
+
+// Output:
+// ok
+-- utpkg/gnomod.toml --
+module = "gno.land/r/demo/utpkg"
+gno = "0.10"
+-- utpkg/utpkg.gno --
+package utpkg
+
+type Box struct{ V int }
+
+func (b *Box) Set(v int) { b.V = v }
+-- utpkg/utpkg_test.gno --
+package utpkg
+
+import "testing"
+
+func TestNoop(t *testing.T) {}
