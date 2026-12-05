@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
+	"github.com/gnolang/gno/gnovm/pkg/gnomod"
 	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 	"golang.org/x/tools/go/ast/astutil"
 	"golang.org/x/tools/imports"
@@ -185,6 +186,14 @@ func (p *Processor) parseFileMode(path string, src any, allowQuals bool) (file *
 		}
 	}
 	if raw != nil {
+		if !allowQuals && !gno.HasInterrealmV3Directive(string(raw)) && path != "" {
+			modpath := filepath.Join(filepath.Dir(path), "gnomod.toml")
+			if modData, merr := os.ReadFile(modpath); merr == nil {
+				if mod, perr := gnomod.ParseBytes(modpath, modData); perr == nil && mod.GetGno() == gno.GnoVerInterrealmV3 {
+					allowQuals = true
+				}
+			}
+		}
 		if allowQuals || gno.HasInterrealmV3Directive(string(raw)) {
 			raw, _ = gnoparser.MaskTypeQualifiersForFmt(raw)
 		}
