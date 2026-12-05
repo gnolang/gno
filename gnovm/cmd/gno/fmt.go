@@ -342,8 +342,9 @@ func fmtFormatFile(file string, io commands.IO) []byte {
 			}
 		}
 	}
+	masked := false
 	if allowQuals {
-		raw, _ = gnoparser.MaskTypeQualifiersForFmt(raw)
+		raw, masked = gnoparser.MaskTypeQualifiersForFmt(raw)
 	}
 	fset := token.NewFileSet()
 	node, err := parser.ParseFile(fset, file, raw, parser.AllErrors|parser.ParseComments)
@@ -358,6 +359,9 @@ func fmtFormatFile(file string, io commands.IO) []byte {
 		return nil
 	}
 
+	if !masked {
+		return buf.Bytes()
+	}
 	return gnoparser.UnmaskTypeQualifiersFromFmt(buf.Bytes())
 }
 
