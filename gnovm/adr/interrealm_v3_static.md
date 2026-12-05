@@ -49,7 +49,10 @@ Gno shall meet the **Rust / Swift static-safety standard** for interrealm isolat
 ### 3.3 Primitive 3 — Realm-Pinned Value Types (R3)
 
 * Any `struct` or `[N]T` defined in a realm `/r/R` is **non-constructible and non-copyable** outside `/r/R`.
-* Outside `/r/R`, any type declaration (alias **or** defined type `type Evil R.Struct`), struct field, array/slice element type, composite literal, type conversion, value param/return, or `v.(T)` containing `R`'s struct or array **by value** is rejected at check time. External code may only hold `*R.T`.
+* Outside `/r/R`, any type declaration (alias **or** defined type `type Evil R.Struct`), struct field, array/slice element type, composite literal, type conversion, or value param/return containing `R`'s struct or array **by value** is rejected at check time. External code may only hold `*R.T`.
+* **One copy rule.** The type check (`realmvalue.go`, every `gno` version, genesis replay included) refuses each copy the source decides: a held value (a `v.(T)` result included), each key and element a range clause assigns to existing variables, and a method value or deferred call of a value-receiver method, which keeps a copy of its receiver. The run-time `checkCopy` stays as the backstop for copies only a running value decides (a method value taken through an interface). The `0.10` load-time check keeps R3's construction and declaration refusals and judges no copy. `&v` of another package's variable is a read-only pointer, as reading `v` is.
+* An unnamed struct with an unexported field belongs to the realm declaring it, as the run time's `realmOwnsStruct` says; one with only exported fields belongs to no realm and copies freely. The `0.10` load-time check still refuses constructing the latter through another realm's alias (`R.S{N: 1}`), a follow-up.
+* A crossing function writes no other package's variable, directly or through an index or field (`pkg.Arr[0] = 5`); preprocess also writes a package's own variables as `pkg.X` inside closures, so the check tells the two apart by package path.
 
 ### 3.4 Explicit Runtime Primitive (Bucket B — `v.(mut *T)`)
 
@@ -170,7 +173,7 @@ At any crossing boundary leaving `RW(A)` (or `/e/` `MsgRun`), any `Fresh` (unrea
    * **Pass 1 ($O(|\text{Decls}|)$):** Enforce Law B1, Law B2, and R3 on package boundaries and type declarations.
    * **Pass 2 ($O(|\text{AST}|)$):** Single intraprocedural pass per function checking write modes, `mut` writes, closures/method values, non-escape rules, and `mut any` assertions. Actionable refusal messages in `refusals.go`.
 4. **VM Cleanup & Hooks (`op_call.go`, `op_assert.go`, `ownership.go`):**
-   * **Delete:** `lend.go` (loan lists + `sliceMayHoldFunc`), direct-import interface trust in `machine.go`, and runtime R3 copy/birth checks.
+   * **Delete:** `lend.go` (loan lists + `sliceMayHoldFunc`), direct-import interface trust in `machine.go`, and runtime R3 birth checks; the run-time copy check stays as the backstop (§3.3).
    * **Add:** Crossing Stamp hook at cross boundaries + Bucket B `v.(mut *T)` check in `op_assert.go`.
 
 ---
