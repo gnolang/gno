@@ -2624,6 +2624,10 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				if xt.Kind() != PointerKind && xt.Kind() != TypeKind {
 					panic(fmt.Sprintf("invalid operation: cannot indirect %s (variable of type %s)", n.X.String(), xt.String()))
 				}
+				// `mut` qualifies a pointer type; on a dereference it would be ignored.
+				if n.isMut && xt.Kind() == PointerKind {
+					panic(fmt.Sprintf("mut *%s is not a type", n.X.String()))
+				}
 			// TRANS_LEAVE -----------------------
 			case *RefExpr:
 				// Cache the static type of X as ATTR_REF_ELEM_TYPE
