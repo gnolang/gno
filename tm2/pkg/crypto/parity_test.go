@@ -8,6 +8,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/amino/aminotest"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519mldsa65"
 	"github.com/gnolang/gno/tm2/pkg/crypto/hd"
 	"github.com/gnolang/gno/tm2/pkg/crypto/merkle"
 	"github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
@@ -37,6 +38,7 @@ func TestCodecParity_Crypto(t *testing.T) {
 	cdc.RegisterPackage(ed25519.Package)
 	cdc.RegisterPackage(secp256k1.Package)
 	cdc.RegisterPackage(mldsa65.Package)
+	cdc.RegisterPackage(ed25519mldsa65.Package)
 	cdc.RegisterPackage(multisig.Package)
 	cdc.RegisterPackage(hd.Package)
 	cdc.RegisterPackage(merkle.Package)
@@ -83,6 +85,15 @@ func parityCasesCrypto() []struct {
 	pvML := mldsa65.PrivKeyMLDSA65{}
 	for i := range pvML {
 		pvML[i] = byte(i + 50)
+	}
+
+	pkComp := ed25519mldsa65.PubKeyEd25519MLDSA65{}
+	for i := range pkComp {
+		pkComp[i] = byte(i * 11)
+	}
+	pvComp := ed25519mldsa65.PrivKeyEd25519MLDSA65{}
+	for i := range pvComp {
+		pvComp[i] = byte(i + 90)
 	}
 
 	// Multisig 2-of-3 with heterogeneous PubKey concrete types. Exercises
@@ -167,6 +178,8 @@ func parityCasesCrypto() []struct {
 		{"PrivKeySecp256k1", &pvSec},
 		{"PubKeyMLDSA65", &pkML},
 		{"PrivKeyMLDSA65", &pvML},
+		{"PubKeyEd25519MLDSA65", &pkComp},
+		{"PrivKeyEd25519MLDSA65", &pvComp},
 		{"BIP44Params", bip},
 		{"SimpleProof", simpleProof},
 		{"ProofOp", proofOp},

@@ -7,7 +7,8 @@
 // raw public key, as for the other key types. Signing is deterministic with an
 // empty context string.
 //
-// The package is the one #6537 adds for account keys. This branch uses it for
-// validator consensus keys instead: the p2p handshake and the remote signer
-// stay out of scope. See tm2/adr/pr6574_mldsa65_validators_first.md.
+// The package is the one #6537 adds for account keys. This branch uses it as
+// the post-quantum half of the composite validator key in
+// tm2/pkg/crypto/ed25519mldsa65; on its own it is not a validator key type.
+// See tm2/adr/pr6574_mldsa65_validators_first.md.
 package mldsa65
