@@ -174,6 +174,11 @@ func (m *Machine) objectEffectiveOwner(obj Object) (PkgID, bool) {
 			return p, true
 		}
 	}
+	// An unreal object a realm allocated (or of a type it declares) is its
+	// pending state, e.g. while that realm is suspended in a crossing call.
+	if p := obj.GetObjectID().PkgID; p.IsRealmPkg() {
+		return p, true
+	}
 	return PkgID{}, false
 }
 
@@ -213,7 +218,8 @@ func checkMutAssertOwner(m *Machine, xv *TypedValue) bool {
 	if m != nil && m.v3ReadOnly {
 		// D1 (ADR §7.1): while read-only v3 code runs, no realm is writable;
 		// only fresh objects allocated within the active v3ReadOnly stretch pass.
-		return !owned && obj != nil && obj.GetObjectInfo().v3Epoch == m.v3Epoch
+		_, crossed := m.crossOwners[obj]
+		return obj != nil && !obj.GetIsReal() && !crossed && obj.GetObjectInfo().v3Epoch == m.v3Epoch
 	}
 	if !owned {
 		// Fresh object: always mutable in the active writable frame.
