@@ -292,7 +292,7 @@ func (m *Machine) doOpTypeAssert1() {
 				return
 			}
 			if m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
-				if mname, reason, bad := ifaceMethodMutMismatch(m.Store, it, xt, isMutAssert); bad {
+				if mname, reason, bad := ifaceMethodMutMismatch(m.Store, it, xt, isMutAssert, isMutAssert); bad {
 					kind := "non-mut "
 					if isMutAssert {
 						kind = "mut "
@@ -381,7 +381,7 @@ func (m *Machine) doOpTypeAssert2() {
 			// assert that x implements type (metered; see checkImplementedBy).
 			impl := it.checkImplementedBy(m.GasMeter, xt) == nil
 			if impl && m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
-				if _, _, bad := ifaceMethodMutMismatch(m.Store, it, xt, isMutAssert); bad {
+				if _, _, bad := ifaceMethodMutMismatch(m.Store, it, xt, isMutAssert, isMutAssert); bad {
 					impl = false
 				}
 			}
