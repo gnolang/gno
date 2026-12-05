@@ -8,7 +8,7 @@ goroutines, no `os`, no networking, and only standard-library or
 [Go vs Gno compatibility](../resources/go-gno-compatibility.md) for the
 full list.
 
-This page walks you from zero to a working local chain and your first
+You'll go from zero to a working local chain and your first
 on-chain transaction. For just the commands, see [Quick Start](./quickstart.md).
 
 :::tip
@@ -182,8 +182,9 @@ Keys created this way are **development-only**. Do not reuse the
 mnemonic for real funds.
 :::
 
-For key import, derivation, and the full keybase reference, see
-[Interact with gnokey](../users/interact-with-gnokey.md#managing-key-pairs).
+For importing an existing key, managing multiple keybases, and the full key
+workflow, see
+[Using the `gnokey` wallet](../users/using-gnokey.md#managing-key-pairs).
 
 ### 5. Run a local chain
 
@@ -385,7 +386,7 @@ One optional flag is worth knowing about:
   spare.
 
 For the full flag list, see
-[`addpkg` in Interact with gnokey](../users/interact-with-gnokey.md#addpackage).
+[`addpkg` in the `gnokey` command reference](../resources/gnokey.md#addpackage).
 You can also deploy via the [Playground](https://play.gno.land) with a browser
 wallet like Adena.
 
@@ -429,8 +430,10 @@ gnokey query vm/qrender \
 ```
 
 This returns the `Render` output ("Count: 1"), a free, read-only
-view of your realm's state. For the full `maketx call` and `gnokey`
-reference, see [Interact with gnokey](../users/interact-with-gnokey.md).
+view of your realm's state. `-data` takes `<pkgpath>:<render path>`,
+where the trailing colon means the empty path. For the full `maketx call`
+and `gnokey` reference, see
+[`Call` in the `gnokey` command reference](../resources/gnokey.md#call).
 
 ## Next steps
 
