@@ -942,6 +942,10 @@ matchLoop:
 			default:
 				match = xtid == ct.TypeID()
 			}
+			// `case mut T` passes the owner check `v, ok := x.(mut T)` does.
+			if match && IsMutType(ct) && !checkMutAssertOwner(m, xv) {
+				match = false
+			}
 			if match {
 				matchedIdx = i
 				break matchLoop

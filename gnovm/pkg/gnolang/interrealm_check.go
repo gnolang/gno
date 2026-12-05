@@ -897,6 +897,9 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 			cl := &st.Clauses[i]
 			c.blocks = append(c.blocks, cl)
 			c.pushScope()
+			if st.IsTypeSwitch {
+				c.checkTypeSwitchMutCases(st, cl, tagType)
+			}
 			if st.IsTypeSwitch && st.VarName != "" {
 				if len(cl.Cases) == 1 {
 					if ct, ok := cl.Cases[0].(*constTypeExpr); ok && ct.Type != nil {
@@ -1360,6 +1363,28 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 			return ROProject(ft), xt
 		}
 		return ft, xt
+	}
+}
+
+// checkTypeSwitchMutCases gives each `case mut T` the rules of `x.(mut T)`.
+func (c *v3Checker) checkTypeSwitchMutCases(st *SwitchStmt, cl *SwitchClauseStmt, tagType Type) {
+	for _, cx := range cl.Cases {
+		ct, ok := cx.(*constTypeExpr)
+		if !ok || ct.Type == nil || !IsMutType(ct.Type) {
+			continue
+		}
+		*c.curNode = cx
+		desc := fmt.Sprintf("%s.(mut %s)", st.X.String(), ct.Type.String())
+		if !IsMutType(tagType) || !isAnyInterface(tagType) {
+			xstr := "<nil>"
+			if tagType != nil {
+				xstr = tagType.String()
+			}
+			panic(fmt.Sprintf(refuseV3MutAssertOnRO, desc, xstr))
+		}
+		if c.curFrame().mode == v3ModeRO {
+			panic(fmt.Sprintf(refuseV3MutAssertInRO, desc))
+		}
 	}
 }
 
