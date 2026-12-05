@@ -21,6 +21,9 @@ const (
 	DefaultTxSizeCostPerByte      int64 = 10
 	DefaultSigVerifyCostED25519   int64 = 590
 	DefaultSigVerifyCostSecp256k1 int64 = 1000
+	// DefaultSigVerifyCostMLDSA65 scales the ed25519 cost by measured
+	// VerifyBytes time; see tm2/adr/pr6537_mldsa65_gas_cost.md.
+	DefaultSigVerifyCostMLDSA65 int64 = 1400
 
 	DefaultGasPricesChangeCompressor int64 = 10
 	DefaultTargetGasRatio            int64 = 70 //  70% of the MaxGas in a block
@@ -44,11 +47,35 @@ type Params struct {
 	InitialGasPrice           std.GasPrice     `json:"initial_gasprice"`
 	UnrestrictedAddrs         []crypto.Address `json:"unrestricted_addrs" yaml:"unrestricted_addrs"`
 	FeeCollector              crypto.Address   `json:"fee_collector" yaml:"fee_collector"`
+	// Last on purpose: amino's binary encoding numbers fields by position.
+	SigVerifyCostMLDSA65 int64 `json:"sig_verify_cost_mldsa65" yaml:"sig_verify_cost_mldsa65"`
+	// MLDSA65Enabled gates ADOPTION of the ML-DSA-65 account key type: while
+	// false, no key that is or holds an ML-DSA-65 key is bound to an account
+	// (the first tx of an address, genesis replay) or created as a session
+	// key. Keys already bound keep verifying: pausing adoption never strands
+	// funds. Off by default: docs/LAWS.md requires a GovDAO-approved
+	// Cryptography Committee review before a new primitive is used, so a chain
+	// turns it on at genesis or through a GovDAO proposal on
+	// auth:p:mldsa65_enabled. The zero value is false, so params stored before
+	// the field existed read as disabled. See
+	// tm2/adr/pr6537_mldsa65_laws_relation.md.
+	MLDSA65Enabled bool `json:"mldsa65_enabled" yaml:"mldsa65_enabled"`
+	// MLDSA65VerifyHalted is the emergency stop for VERIFICATION: while true,
+	// no ML-DSA-65 signature is accepted, from a new key or a bound one, so
+	// accounts that need one cannot sign. Only for a break of ML-DSA-65 or of
+	// its implementation; see the recovery section of
+	// tm2/adr/pr6537_mldsa65_laws_relation.md.
+	MLDSA65VerifyHalted bool `json:"mldsa65_verify_halted" yaml:"mldsa65_verify_halted"`
+	// MLDSA65StandaloneAllowed admits, at adoption, a key that ML-DSA-65
+	// signatures alone can satisfy. While false, the default, only a hybrid
+	// is adopted: a multisig that cannot reach its threshold without a curve
+	// signature, the additive form docs/LAWS.md:131 and :166 ask for.
+	MLDSA65StandaloneAllowed bool `json:"mldsa65_standalone_allowed" yaml:"mldsa65_standalone_allowed"`
 }
 
 // NewParams creates a new Params object
 func NewParams(maxMemoBytes, txSigLimit, txSizeCostPerByte,
-	sigVerifyCostED25519, sigVerifyCostSecp256k1, gasPricesChangeCompressor, targetGasRatio int64,
+	sigVerifyCostED25519, sigVerifyCostSecp256k1, sigVerifyCostMLDSA65, gasPricesChangeCompressor, targetGasRatio int64,
 	feeCollector crypto.Address,
 ) Params {
 	return Params{
@@ -57,6 +84,7 @@ func NewParams(maxMemoBytes, txSigLimit, txSizeCostPerByte,
 		TxSizeCostPerByte:         txSizeCostPerByte,
 		SigVerifyCostED25519:      sigVerifyCostED25519,
 		SigVerifyCostSecp256k1:    sigVerifyCostSecp256k1,
+		SigVerifyCostMLDSA65:      sigVerifyCostMLDSA65,
 		GasPricesChangeCompressor: gasPricesChangeCompressor,
 		TargetGasRatio:            targetGasRatio,
 		FeeCollector:              feeCollector,
@@ -76,6 +104,7 @@ func DefaultParams() Params {
 		DefaultTxSizeCostPerByte,
 		DefaultSigVerifyCostED25519,
 		DefaultSigVerifyCostSecp256k1,
+		DefaultSigVerifyCostMLDSA65,
 		DefaultGasPricesChangeCompressor,
 		DefaultTargetGasRatio,
 		crypto.AddressFromPreimage([]byte(DefaultFeeCollectorName)),
@@ -92,6 +121,10 @@ func (p Params) String() string {
 	fmt.Fprintf(sb, "TxSizeCostPerByte: %d\n", p.TxSizeCostPerByte)
 	fmt.Fprintf(sb, "SigVerifyCostED25519: %d\n", p.SigVerifyCostED25519)
 	fmt.Fprintf(sb, "SigVerifyCostSecp256k1: %d\n", p.SigVerifyCostSecp256k1)
+	fmt.Fprintf(sb, "SigVerifyCostMLDSA65: %d\n", p.SigVerifyCostMLDSA65)
+	fmt.Fprintf(sb, "MLDSA65Enabled: %t\n", p.MLDSA65Enabled)
+	fmt.Fprintf(sb, "MLDSA65VerifyHalted: %t\n", p.MLDSA65VerifyHalted)
+	fmt.Fprintf(sb, "MLDSA65StandaloneAllowed: %t\n", p.MLDSA65StandaloneAllowed)
 	fmt.Fprintf(sb, "GasPricesChangeCompressor: %d\n", p.GasPricesChangeCompressor)
 	fmt.Fprintf(sb, "TargetGasRatio: %d\n", p.TargetGasRatio)
 	fmt.Fprintf(sb, "FeeCollector: %s\n", p.FeeCollector.String())
@@ -122,6 +155,9 @@ func (p Params) Validate() error {
 	}
 	if p.SigVerifyCostSecp256k1 <= 0 {
 		return fmt.Errorf("invalid SECK256k1 signature verification cost: %d", p.SigVerifyCostSecp256k1)
+	}
+	if p.SigVerifyCostMLDSA65 <= 0 {
+		return fmt.Errorf("invalid ML-DSA-65 signature verification cost: %d", p.SigVerifyCostMLDSA65)
 	}
 	if p.TxSizeCostPerByte <= 0 {
 		return fmt.Errorf("invalid tx size cost per byte: %d", p.TxSizeCostPerByte)
@@ -214,7 +250,21 @@ func (ak AccountKeeper) GetParams(ctx sdk.Context) Params {
 	// caller (AnteHandler/handlers) hasn't necessarily applied the
 	// gas config that we'd be metering against yet.
 	ak.prmk.GetStruct(ctx.WithGasMeter(nil), "p", &params)
-	return params
+	return params.ApplyLegacyDefaults()
+}
+
+// ApplyLegacyDefaults fills fields added after chains were already running,
+// so a genesis or stored params written before them still validate and do
+// not make ML-DSA-65 verification free. Exported for tools that must judge a
+// genesis the way the node boots it.
+//
+// MLDSA65Enabled is deliberately not filled: its zero value, false, is the
+// intended default for params written before it existed.
+func (p Params) ApplyLegacyDefaults() Params {
+	if p.SigVerifyCostMLDSA65 == 0 {
+		p.SigVerifyCostMLDSA65 = DefaultSigVerifyCostMLDSA65
+	}
+	return p
 }
 
 func (ak AccountKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
@@ -235,6 +285,14 @@ func (ak AccountKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 		params.SigVerifyCostED25519 = sdkparams.MustParamInt64("sig_verify_cost_ed25519", value)
 	case "p:sig_verify_cost_secp256k1":
 		params.SigVerifyCostSecp256k1 = sdkparams.MustParamInt64("sig_verify_cost_secp256k1", value)
+	case "p:sig_verify_cost_mldsa65":
+		params.SigVerifyCostMLDSA65 = sdkparams.MustParamInt64("sig_verify_cost_mldsa65", value)
+	case "p:mldsa65_enabled":
+		params.MLDSA65Enabled = sdkparams.MustParamBool("mldsa65_enabled", value)
+	case "p:mldsa65_verify_halted":
+		params.MLDSA65VerifyHalted = sdkparams.MustParamBool("mldsa65_verify_halted", value)
+	case "p:mldsa65_standalone_allowed":
+		params.MLDSA65StandaloneAllowed = sdkparams.MustParamBool("mldsa65_standalone_allowed", value)
 	case "p:gas_price_change_compressor":
 		params.GasPricesChangeCompressor = sdkparams.MustParamInt64("gas_price_change_compressor", value)
 	case "p:target_gas_ratio":

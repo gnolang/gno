@@ -17,6 +17,7 @@ import (
 	bft "github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/mldsa65"
 	"github.com/gnolang/gno/tm2/pkg/crypto/multisig"
 	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 	"github.com/gnolang/gno/tm2/pkg/sdk"
@@ -692,10 +693,303 @@ func TestAnteHandlerSetPubKey(t *testing.T) {
 	require.Nil(t, acc2.GetPubKey())
 }
 
+// A tx signed with an ML-DSA-65 key passes the ante handler, stores the key on
+// the account, and is charged SigVerifyCostMLDSA65 for its one signature. A
+// tampered signature under the same key is refused.
+func TestAnteHandlerMLDSA65(t *testing.T) {
+	t.Parallel()
+
+	env := setupTestEnv()
+	ctx := env.ctx
+
+	var charged int64
+	var chargedFor []crypto.PubKey
+	consumer := func(meter store.GasMeter, sig []byte, pubkey crypto.PubKey, params Params) sdk.Result {
+		before := meter.GasConsumed()
+		res := DefaultSigVerificationGasConsumer(meter, sig, pubkey, params)
+		charged += meter.GasConsumed() - before
+		chargedFor = append(chargedFor, pubkey)
+		return res
+	}
+	anteHandler := NewAnteHandler(env.acck, env.bankk, consumer, defaultAnteOptions())
+
+	priv := mldsa65.GenPrivKey()
+	addr := priv.PubKey().Address()
+	acc := env.acck.NewAccountWithAddress(ctx, addr)
+	acc.SetCoins(tu.NewTestCoins())
+	require.NoError(t, acc.SetAccountNumber(0))
+	env.acck.SetAccount(ctx, acc)
+
+	// About 5.3 KB of signature and public key at TxSizeCostPerByte, plus the
+	// verification itself: more than tu.NewTestFee's 50000.
+	fee := std.NewFee(200000, std.NewCoin("atom", 150))
+	msgs := []std.Msg{tu.NewTestMsg(addr)}
+
+	tx := tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{0}, fee)
+	require.Len(t, tx.Signatures[0].Signature, mldsa65.SignatureSize)
+
+	// Disabled by default, and refused when enabled hybrid-only, since this
+	// key is standalone: before any verification gas, and the key is not
+	// stored on the account.
+	for _, p := range []func(*Params){
+		func(*Params) {},
+		func(p *Params) { p.MLDSA65Enabled = true },
+	} {
+		checkInvalidTx(t, anteHandler, withAuthParams(ctx, p), tx, false, std.InvalidPubKeyError{})
+		assert.Zero(t, charged)
+		assert.Nil(t, env.acck.GetAccount(ctx, addr).GetPubKey())
+	}
+	chargedFor = nil
+
+	ctx = withAuthParams(ctx, func(p *Params) {
+		p.MLDSA65Enabled = true
+		p.MLDSA65StandaloneAllowed = true
+	})
+	checkValidTx(t, anteHandler, ctx, tx, false)
+
+	require.Len(t, chargedFor, 1)
+	assert.IsType(t, mldsa65.PubKeyMLDSA65{}, chargedFor[0])
+	assert.Equal(t, DefaultSigVerifyCostMLDSA65, charged)
+	assert.True(t, priv.PubKey().Equals(env.acck.GetAccount(ctx, addr).GetPubKey()))
+
+	// Signing is hedged: the same tx re-signed at sequence 0 carries other
+	// signature bytes, so it is another tx with another hash, and its
+	// signature still verifies over the same sign bytes. Replay protection is
+	// the account sequence, not the signature bytes: the re-signed tx is
+	// refused.
+	resigned := tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{0}, fee)
+	assert.NotEqual(t, tx.Signatures[0].Signature, resigned.Signatures[0].Signature)
+	assert.NotEqual(t, bft.Tx(amino.MustMarshal(tx)).Hash(), bft.Tx(amino.MustMarshal(resigned)).Hash())
+	signBytes, err := resigned.GetSignBytes(ctx.ChainID(), 0, 0)
+	require.NoError(t, err)
+	assert.True(t, priv.PubKey().VerifyBytes(signBytes, resigned.Signatures[0].Signature))
+	checkInvalidTx(t, anteHandler, ctx, resigned, false, std.UnauthorizedError{})
+
+	// Next sequence, one bit flipped in the signature.
+	tx = tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{1}, fee)
+	tx.Signatures[0].Signature[100] ^= 0x01
+	checkInvalidTx(t, anteHandler, ctx, tx, false, std.UnauthorizedError{})
+
+	// Governance pauses adoption and disallows standalone keys again: the key
+	// already stored on the account keeps signing, so no funds are stranded.
+	paused := withAuthParams(ctx, func(p *Params) {
+		p.MLDSA65Enabled = false
+		p.MLDSA65StandaloneAllowed = false
+	})
+	tx = tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{1}, fee)
+	checkValidTx(t, anteHandler, paused, tx, false)
+
+	// The emergency stop halts verification: the stored key is refused,
+	// whether the signature restates it or relies on the stored copy
+	// (simulate, where the key may be omitted).
+	halted := withAuthParams(ctx, func(p *Params) { p.MLDSA65VerifyHalted = true })
+	tx = tu.NewTestTx(t, ctx.ChainID(), msgs, []crypto.PrivKey{priv}, []uint64{0}, []uint64{2}, fee)
+	checkInvalidTx(t, anteHandler, halted, tx, false, std.InvalidPubKeyError{})
+	tx.Signatures[0].PubKey = nil
+	checkInvalidTx(t, anteHandler, halted, tx, true, std.InvalidPubKeyError{})
+}
+
+// withMLDSA65Enabled returns ctx with the ante handler's params snapshot
+// carrying the given ML-DSA-65 adoption switch.
+func withMLDSA65Enabled(ctx sdk.Context, on bool) sdk.Context {
+	return withAuthParams(ctx, func(p *Params) { p.MLDSA65Enabled = on })
+}
+
+// withAuthParams returns ctx with the ante handler's params snapshot changed
+// by set.
+func withAuthParams(ctx sdk.Context, set func(*Params)) sdk.Context {
+	p := ctx.Value(AuthParamsContextKey{}).(Params)
+	set(&p)
+	return ctx.WithValue(AuthParamsContextKey{}, p)
+}
+
+// A 2-of-2 of an ed25519 and an ML-DSA-65 key, the additive form
+// docs/LAWS.md asks for, signs through the ante handler and is charged both
+// verification costs. Either signature alone is refused.
+func TestAnteHandlerHybridMLDSA65Multisig(t *testing.T) {
+	t.Parallel()
+
+	env := setupTestEnv()
+	ctx := env.ctx
+	anteHandler := NewAnteHandler(env.acck, env.bankk, DefaultSigVerificationGasConsumer, defaultAnteOptions())
+
+	privs := []crypto.PrivKey{ed25519.GenPrivKey(), mldsa65.GenPrivKey()}
+	pubs := []crypto.PubKey{privs[0].PubKey(), privs[1].PubKey()}
+	key := multisig.NewPubKeyMultisigThreshold(2, pubs)
+	addr := key.Address()
+	acc := env.acck.NewAccountWithAddress(ctx, addr)
+	acc.SetCoins(tu.NewTestCoins())
+	env.acck.SetAccount(ctx, acc)
+
+	fee := std.NewFee(200000, std.NewCoin("atom", 150))
+	signed := func(seq uint64, signers ...int) std.Tx {
+		tx := std.NewTx([]std.Msg{tu.NewTestMsg(addr)}, fee, nil, "")
+		bz, err := tx.GetSignBytes(ctx.ChainID(), acc.GetAccountNumber(), seq)
+		require.NoError(t, err)
+		ms := multisig.NewMultisig(len(pubs))
+		for _, i := range signers {
+			sig, err := privs[i].Sign(bz)
+			require.NoError(t, err)
+			require.NoError(t, ms.AddSignatureFromPubKey(sig, pubs[i], pubs))
+		}
+		tx.Signatures = []std.Signature{{PubKey: key, Signature: ms.Marshal()}}
+		return tx
+	}
+
+	// Adoption disabled by default: the key is refused as a whole, including
+	// when only the ed25519 leaf signed, and it is not stored.
+	for _, tx := range []std.Tx{signed(0, 0, 1), signed(0, 0)} {
+		checkInvalidTx(t, anteHandler, ctx, tx, false, std.InvalidPubKeyError{})
+		assert.Nil(t, env.acck.GetAccount(ctx, addr).GetPubKey())
+	}
+	// Verification halted: the same whole-key refusal, with no verification
+	// gas charged.
+	halted := DefaultParams()
+	halted.MLDSA65VerifyHalted = true
+	for _, tx := range []std.Tx{signed(0, 0, 1), signed(0, 0)} {
+		meter := store.NewInfiniteGasMeter()
+		res := DefaultSigVerificationGasConsumer(meter, tx.Signatures[0].Signature, key, halted)
+		require.False(t, res.IsOK())
+		assert.Zero(t, meter.GasConsumed())
+	}
+	// Nested one level down, the same.
+	outer := multisig.NewPubKeyMultisigThreshold(1, []crypto.PubKey{ed25519.GenPrivKey().PubKey(), key})
+	assert.True(t, ContainsMLDSA65(outer))
+	assert.False(t, ContainsMLDSA65(multisig.NewPubKeyMultisigThreshold(1, []crypto.PubKey{pubs[0]})))
+
+	ctx = withMLDSA65Enabled(ctx, true)
+	enabled := DefaultParams()
+	enabled.MLDSA65Enabled = true
+
+	checkInvalidTx(t, anteHandler, ctx, signed(0, 0), false, std.UnauthorizedError{})
+	checkInvalidTx(t, anteHandler, ctx, signed(0, 1), false, std.UnauthorizedError{})
+
+	tx := signed(0, 0, 1)
+	meter := store.NewInfiniteGasMeter()
+	res := DefaultSigVerificationGasConsumer(meter, tx.Signatures[0].Signature, key, enabled)
+	require.True(t, res.IsOK())
+	assert.Equal(t, DefaultSigVerifyCostED25519+DefaultSigVerifyCostMLDSA65, meter.GasConsumed())
+	checkValidTx(t, anteHandler, ctx, tx, false)
+
+	// Adoption paused: the bound hybrid keeps signing. Halted: it cannot.
+	ctx = withMLDSA65Enabled(ctx, false)
+	checkValidTx(t, anteHandler, ctx, signed(1, 0, 1), false)
+	ctx = withAuthParams(ctx, func(p *Params) { p.MLDSA65VerifyHalted = true })
+	checkInvalidTx(t, anteHandler, ctx, signed(2, 0, 1), false, std.InvalidPubKeyError{})
+}
+
+// A 2-of-3 of two curve keys and an ML-DSA-65 key holds an ML-DSA-65 leaf,
+// yet its two curve leaves meet the threshold without it: an ECDLP break
+// opens it. With standalone keys disallowed it is not a hybrid, so its first
+// signature, which the curve leaves alone make valid, is refused and the key
+// is not bound.
+func TestAnteHandlerMLDSA65CurveOnlySubsetRefused(t *testing.T) {
+	t.Parallel()
+
+	env := setupTestEnv()
+	ctx := withMLDSA65Enabled(env.ctx, true)
+	anteHandler := NewAnteHandler(env.acck, env.bankk, DefaultSigVerificationGasConsumer, defaultAnteOptions())
+
+	privs := []crypto.PrivKey{secp256k1.GenPrivKey(), ed25519.GenPrivKey(), mldsa65.GenPrivKey()}
+	pubs := []crypto.PubKey{privs[0].PubKey(), privs[1].PubKey(), privs[2].PubKey()}
+	key := multisig.NewPubKeyMultisigThreshold(2, pubs)
+	addr := key.Address()
+	acc := env.acck.NewAccountWithAddress(ctx, addr)
+	acc.SetCoins(tu.NewTestCoins())
+	env.acck.SetAccount(ctx, acc)
+
+	tx := std.NewTx([]std.Msg{tu.NewTestMsg(addr)}, std.NewFee(200000, std.NewCoin("atom", 150)), nil, "")
+	bz, err := tx.GetSignBytes(ctx.ChainID(), acc.GetAccountNumber(), 0)
+	require.NoError(t, err)
+	ms := multisig.NewMultisig(len(pubs))
+	for _, i := range []int{0, 1} {
+		sig, err := privs[i].Sign(bz)
+		require.NoError(t, err)
+		require.NoError(t, ms.AddSignatureFromPubKey(sig, pubs[i], pubs))
+	}
+	tx.Signatures = []std.Signature{{PubKey: key, Signature: ms.Marshal()}}
+	require.True(t, key.VerifyBytes(bz, ms.Marshal()), "the curve leaves alone satisfy the key")
+
+	checkInvalidTx(t, anteHandler, ctx, tx, false, std.InvalidPubKeyError{})
+	assert.Nil(t, env.acck.GetAccount(ctx, addr).GetPubKey())
+}
+
+// The adoption rules, over the key shapes a first-time signer or a session
+// creator can present and each combination of the three switches. Only the
+// hybrid shapes pass with standalone keys disallowed, the default.
+func TestCheckMLDSA65Adoption(t *testing.T) {
+	t.Parallel()
+
+	ed := ed25519.GenPrivKey().PubKey()
+	secp := secp256k1.GenPrivKey().PubKey()
+	ml := mldsa65.GenPrivKey().PubKey()
+	ml2 := mldsa65.GenPrivKey().PubKey()
+	ms := func(k int, keys ...crypto.PubKey) crypto.PubKey {
+		return multisig.NewPubKeyMultisigThreshold(k, keys)
+	}
+	// Own keys: a multisig refuses a key repeated at any depth.
+	hybrid := ms(2, ed25519.GenPrivKey().PubKey(), mldsa65.GenPrivKey().PubKey())
+
+	off := DefaultParams()
+	hybridOnly := off
+	hybridOnly.MLDSA65Enabled = true
+	standalone := hybridOnly
+	standalone.MLDSA65StandaloneAllowed = true
+	halted := standalone
+	halted.MLDSA65VerifyHalted = true
+
+	tests := []struct {
+		name   string
+		key    crypto.PubKey
+		hybrid bool // passes hybridOnly
+	}{
+		{"ed25519", ed, true},
+		{"secp256k1", secp, true},
+		{"curve multisig", ms(1, ed, secp), true},
+		{"ml-dsa alone", ml, false},
+		{"ml-dsa 1-of-1", ms(1, ml), false},
+		{"2-of-2 ed25519 and ml-dsa", ms(2, ed, ml), true},
+		{"2-of-2 secp256k1 and ml-dsa", ms(2, secp, ml), true},
+		{"1-of-2 ed25519 or ml-dsa", ms(1, ed, ml), false},
+		{"2-of-3 with two ml-dsa", ms(2, ed, ml, ml2), false},
+		{"3-of-3 with two ml-dsa", ms(3, ed, ml, ml2), true},
+		{"2-of-3 with two curve keys", ms(2, ed, secp, ml), false},
+		{"2-of-3 with two secp256k1", ms(2, secp, secp256k1.GenPrivKey().PubKey(), ml), false},
+		{"3-of-3 with two curve keys", ms(3, ed, secp, ml), true},
+		{"1-of-2 ed25519 or hybrid", ms(1, ed, hybrid), false},
+		{"2-of-2 ed25519 and hybrid", ms(2, ed, hybrid), true},
+		{"1-of-2 ml-dsa or hybrid", ms(1, ml, hybrid), false},
+		{"2-of-2 ml-dsa and hybrid", ms(2, ml, hybrid), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			curveOnly := !ContainsMLDSA65(tt.key)
+			check := func(p Params, ok bool) {
+				t.Helper()
+				err := CheckMLDSA65Adoption(tt.key, p)
+				if ok {
+					assert.NoError(t, err)
+				} else {
+					require.Error(t, err)
+					assert.IsType(t, std.InvalidPubKeyError{}, abciResult(err).Error)
+				}
+			}
+			check(off, curveOnly)
+			check(hybridOnly, tt.hybrid)
+			check(standalone, true)
+			check(halted, curveOnly)
+		})
+	}
+}
+
 func TestConsumeSignatureVerificationGas(t *testing.T) {
 	t.Parallel()
 
 	params := DefaultParams()
+	mldsaHalted := params
+	mldsaHalted.MLDSA65VerifyHalted = true
 	msg := []byte{1, 2, 3, 4}
 
 	pkSet1, sigSet1 := generatePubKeysAndSignatures(5, msg, false)
@@ -725,6 +1019,9 @@ func TestConsumeSignatureVerificationGas(t *testing.T) {
 	}{
 		{"PubKeyEd25519", args{store.NewInfiniteGasMeter(), nil, ed25519.GenPrivKey().PubKey(), params}, DefaultSigVerifyCostED25519, false},
 		{"PubKeySecp256k1", args{store.NewInfiniteGasMeter(), nil, secp256k1.GenPrivKey().PubKey(), params}, DefaultSigVerifyCostSecp256k1, false},
+		// Adoption off does not stop verification of a bound key.
+		{"PubKeyMLDSA65", args{store.NewInfiniteGasMeter(), nil, mldsa65.GenPrivKey().PubKey(), params}, DefaultSigVerifyCostMLDSA65, false},
+		{"PubKeyMLDSA65 halted", args{store.NewInfiniteGasMeter(), nil, mldsa65.GenPrivKey().PubKey(), mldsaHalted}, 0, true},
 		{"Multisig", args{store.NewInfiniteGasMeter(), amino.MustMarshal(multisignature1), multisigKey1, params}, expectedCost1, false},
 		{"Multisig signed past its threshold", args{store.NewInfiniteGasMeter(), amino.MustMarshal(multisignatureAll), multisigKey1, params}, 0, true},
 		{"unknown key", args{store.NewInfiniteGasMeter(), nil, nil, params}, 0, true},

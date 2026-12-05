@@ -13,7 +13,9 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/commands"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
+	"github.com/gnolang/gno/tm2/pkg/sdk/auth"
 	"github.com/gnolang/gno/tm2/pkg/std"
+	"github.com/gnolang/gno/tm2/pkg/store"
 )
 
 var (
@@ -89,6 +91,16 @@ func execVerify(cfg *verifyCfg, io commands.IO) error {
 			return fmt.Errorf("invalid genesis state: %w", err)
 		}
 
+		// The auth params the node installs before it replays the genesis
+		// txs (see InitChainer): they carry the ML-DSA-65 switches the ante
+		// handler applies to each signer key.
+		authParams := state.Auth.Params.ApplyLegacyDefaults()
+
+		// Addresses whose key an earlier genesis tx already bound. The ante
+		// handler applies the adoption rules only when a signature binds a
+		// key to an account, so a signer that is bound already skips them.
+		bound := make(map[crypto.Address]bool, len(state.Txs))
+
 		// Validate the initial transactions
 		for index, tx := range state.Txs {
 			if validateErr := tx.Tx.ValidateBasic(); validateErr != nil {
@@ -110,6 +122,20 @@ func execVerify(cfg *verifyCfg, io commands.IO) error {
 					"%w #%d, missing signer public key",
 					errInvalidTxSignature,
 					index,
+				)
+			}
+
+			// The ML-DSA-65 rules, by the ante handler's own code: adoption
+			// when the signature binds the key, then the verification stop
+			// that the signature gas consumer applies to every signer key.
+			// Gas is irrelevant offline, so the meter is infinite.
+			if err := checkSignerKey(signer.PubKey, signer.Signature, bound, authParams); err != nil {
+				return fmt.Errorf(
+					"%w #%d, by signer %s: %w",
+					errInvalidTxSignature,
+					index,
+					signer.PubKey.Address(),
+					err,
 				)
 			}
 
@@ -161,6 +187,28 @@ func execVerify(cfg *verifyCfg, io commands.IO) error {
 
 	io.Printfln("Genesis at %s is valid", cfg.GenesisPath)
 
+	return nil
+}
+
+// checkSignerKey applies to a genesis tx signer what the ante handler applies
+// to it, beyond the signature itself: binding a key to a fresh account is
+// adoption (auth.CheckMLDSA65Adoption), and every signer key then goes through
+// the signature gas consumer, where the ML-DSA-65 verification stop lives. It
+// calls those functions rather than restating their rules, so the two cannot
+// drift. bound records the addresses already bound by earlier txs and is
+// updated on success.
+func checkSignerKey(pubKey crypto.PubKey, sig []byte, bound map[crypto.Address]bool, params auth.Params) error {
+	addr := pubKey.Address()
+	if !bound[addr] {
+		if err := auth.CheckMLDSA65Adoption(pubKey, params); err != nil {
+			return err
+		}
+	}
+	res := auth.DefaultSigVerificationGasConsumer(store.NewInfiniteGasMeter(), sig, pubKey, params)
+	if !res.IsOK() {
+		return res.Error
+	}
+	bound[addr] = true
 	return nil
 }
 
