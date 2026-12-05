@@ -247,7 +247,11 @@ import (
 // Re-derived for the mainnet release line, which keeps markdown.gno identical
 // to the source gnoland-1 holds in state, so the CodeFence comment is not in
 // it. With develop's markdown.gno, develop's value above still holds.
-const expectedCrossrealm38Hash = "ce6f88862e0dd84861376dc44adb3d40026517935b18918d0db2a58397f8163c"
+//
+// Bumped by the OriginSend banker pin (banker.gno: realm field → any, new
+// bankerPin native). Bisected: base banker.gno with the rest of the change
+// restores ce6f8886; the scenario builds no banker.
+const expectedCrossrealm38Hash = "eacd3f80ae3ab501b57e40737ba5b6316895e38b3a00e77b0f66f452c378e240"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()

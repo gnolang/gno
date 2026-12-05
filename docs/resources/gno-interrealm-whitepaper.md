@@ -840,7 +840,7 @@ for every row is printed under the table.
 | R2c Only imported library code writes | `gnovm/pkg/gnolang/machine.go:foreignLib`, `trustRoot` | `zrealm_entry_iface*` (27, includes `zrealm_entry_iface.gno`) + `zrealm_import_*` (6) | 33 |
 | R2a-save The refusal at save | `gnovm/pkg/gnolang/machine.go:unstoredWrite`, `markViewWrite`; `gnovm/pkg/gnolang/realm.go:assertNoUncrossedWrite` | `zrealm_s3u_*` | 38 |
 | R3 Types stay home: only pointers cross | `gnovm/pkg/gnolang/alloc.go:checkCopy`, `panicForeignAlloc`; `gnovm/pkg/gnolang/realmvalue.go:checkRealmValues` | `zrealm_fv_*` (71) + `zrealm_value_ban*` (2) | 73 |
-| R4 The ticket stays in its call | `gnovm/pkg/gnolang/uverse.go:refusePersistRealmHIV`; `preprocess.go` (address of `cur`, reassign); `gnovm/stdlibs/chain/banker/banker.gno` | `zrealm_cur_*` (47) + `zrealm_seal*` (6) + `zrealm_sub*` (12) | 65 |
+| R4 The ticket stays in its call | `gnovm/pkg/gnolang/uverse.go:refusePersistHIV`; `preprocess.go` (address of `cur`, reassign); `gnovm/stdlibs/chain/banker/banker.gno` | `zrealm_cur_*` (47) + `zrealm_seal*` (6) + `zrealm_sub*` (12) | 65 |
 | Laundering attempts | the same checks, from the offender side | `zrealm_launder_*` | 83 |
 
 ```
