@@ -416,6 +416,49 @@ func Bad(a any) {
 			wantErrSub: "requires mut any",
 		},
 		{
+			name:    "BucketB_mut_type_switch_case_on_plain_any_refused",
+			pkgPath: "gno.land/p/demo/lib",
+			src: `package lib
+type Box struct { V int }
+func (b mut *Box) add(d int) { b.V += d }
+type adder interface{ add(int) }
+func Bad(p *Box) {
+	var a any = p
+	switch v := a.(type) {
+	case nil, mut adder:
+		_ = v
+	}
+}
+`,
+			wantErrSub: "requires mut any",
+		},
+		{
+			name:    "BucketB_mut_type_switch_case_in_RO_mode_refused",
+			pkgPath: "gno.land/r/demo/app",
+			src: `package app
+type Box struct { V int }
+func bad(a mut any) {
+	switch a.(type) {
+	case mut *Box:
+	}
+}
+`,
+			wantErrSub: "in read-only mode",
+		},
+		{
+			name:    "BucketB_mut_type_switch_case_on_mut_any_allowed",
+			pkgPath: "gno.land/p/demo/lib",
+			src: `package lib
+type Box struct { V int }
+func Good(a mut any) {
+	switch v := a.(type) {
+	case mut *Box:
+		v.V = 1
+	}
+}
+`,
+		},
+		{
 			name:    "BucketB_mut_assert_in_RO_mode_refused",
 			pkgPath: "gno.land/r/demo/app",
 			src: `package app
