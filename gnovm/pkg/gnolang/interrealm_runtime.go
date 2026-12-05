@@ -255,7 +255,8 @@ type v3CompatKey struct {
 
 // resolveV3ConcreteMethod resolves mname on xt (including promoted embedded
 // methods) and reports whether every pointer hop to the receiver is `mut`.
-func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name) (*FuncType, bool, bool) {
+// rootMut stands for xt's own mark: dynamic types never carry it.
+func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name, rootMut bool) (*FuncType, bool, bool) {
 	if xt == nil {
 		return nil, false, false
 	}
@@ -264,11 +265,11 @@ func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name
 	if status != embedLookupFound {
 		return nil, false, false
 	}
-	pathMut := IsMutType(xt)
+	pathMut := rootMut
 	cur := xt
-	for _, h := range hops {
+	for i, h := range hops {
 		if pt, ok := cur.(*PointerType); ok {
-			pathMut = pathMut && IsMutType(pt)
+			pathMut = pathMut && (i == 0 || IsMutType(pt))
 			cur = pt.Elt
 		}
 		st, ok := baseOf(cur).(*StructType)
@@ -282,7 +283,7 @@ func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name
 		cur = ft
 	}
 	if pt, ok := cur.(*PointerType); ok {
-		pathMut = pathMut && IsMutType(pt)
+		pathMut = pathMut && (len(hops) == 0 || IsMutType(pt))
 		cur = pt.Elt
 	}
 	for {
@@ -309,7 +310,7 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 	}
 	for i := range it.Methods {
 		im := &it.Methods[i]
-		mft, _, ok := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name)
+		mft, _, ok := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name, false)
 		if ok && mft != nil && !mft.IsCrossing() {
 			for j := range mft.Params {
 				pt := mft.Params[j].Type
@@ -324,7 +325,8 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 
 // ifaceMethodMutMismatch checks concrete xt against non-empty interface it for
 // hidden mut/scoped methods (on non-mut it) and param/result qualifier mismatches.
-func ifaceMethodMutMismatch(store Store, it *InterfaceType, xt Type, isMutIface bool) (Name, string, bool) {
+// rootMut is whether xt itself counts as mut (see resolveV3ConcreteMethod).
+func ifaceMethodMutMismatch(store Store, it *InterfaceType, xt Type, isMutIface, rootMut bool) (Name, string, bool) {
 	if it == nil || len(it.Methods) == 0 || xt == nil {
 		return "", "", false
 	}
@@ -335,7 +337,7 @@ func ifaceMethodMutMismatch(store Store, it *InterfaceType, xt Type, isMutIface 
 	}
 	for i := range it.Methods {
 		im := &it.Methods[i]
-		mft, pathMut, ok := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name)
+		mft, pathMut, ok := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name, rootMut)
 		if !ok || mft == nil {
 			continue
 		}
@@ -412,7 +414,7 @@ func v3TypeMutCompat(store Store, actual, expected Type, roCtx bool, seen map[v3
 		if roCtx && IsMutType(actual) {
 			actForIface = ROProject(actual)
 		}
-		_, _, bad := ifaceMethodMutMismatch(store, expIt, actForIface, expMut)
+		_, _, bad := ifaceMethodMutMismatch(store, expIt, actForIface, expMut, IsMutType(actForIface))
 		return !bad
 	}
 

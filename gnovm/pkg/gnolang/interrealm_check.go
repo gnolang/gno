@@ -1825,7 +1825,7 @@ func (c *v3Checker) checkMutCompat(actual, expected Type) {
 	// Option A interface satisfaction (F-G Route 1) + method signature mut/scoped check.
 	if it, ok := baseOf(expected).(*InterfaceType); ok && len(it.Methods) > 0 {
 		if _, actIface := baseOf(actual).(*InterfaceType); !actIface {
-			if mname, reason, bad := ifaceMethodMutMismatch(c.store, it, actual, IsMutType(expected)); bad {
+			if mname, reason, bad := ifaceMethodMutMismatch(c.store, it, actual, IsMutType(expected), IsMutType(actual)); bad {
 				if !IsMutType(expected) && reason == "requires a mut receiver or takes a mut/scoped parameter" {
 					panic(fmt.Sprintf(
 						"interrealm v3: cannot satisfy non-mut interface %s with %s because method %s %s (use mut %s)",
