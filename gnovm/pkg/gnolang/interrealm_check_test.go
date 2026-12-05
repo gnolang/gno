@@ -63,6 +63,7 @@ type Vault struct {
 }
 
 var GlobalVault = &Vault{Bal: 100}
+var Arr = [2]int{1, 2}
 `
 	fn := m.MustParseFile("vault.gno", src)
 	pn := NewPackageNode("vault", "gno.land/r/alice/vault", &FileSet{Files: []*FileNode{fn}})
@@ -180,6 +181,47 @@ type Holder struct { V *vault.Vault }
 func ReadBal(v *vault.Vault) int { return v.Bal }
 `,
 			wantErrSub: "",
+		},
+		{
+			name:    "foreign_var_elem_write_refused",
+			pkgPath: "gno.land/r/bob/app",
+			deps:    []*PackageNode{alice},
+			src: `package app
+import "gno.land/r/alice/vault"
+func Bad(cur realm) { vault.Arr[0] = 5 }
+`,
+			wantErrSub: "cannot mutate another package's variable",
+		},
+		{
+			name:    "foreign_var_addr_read_allowed",
+			pkgPath: "gno.land/r/bob/app",
+			deps:    []*PackageNode{alice},
+			src: `package app
+import "gno.land/r/alice/vault"
+func Good() int { p := &vault.Arr; return p[1] }
+`,
+			wantErrSub: "",
+		},
+		{
+			// a closure in a range header is preprocessed early, so n
+			// reaches the check as a selector of the own package
+			name:    "own_var_via_pkg_selector_write_allowed",
+			pkgPath: "gno.land/r/bob/app",
+			src: `package app
+var n int
+func apply(f scoped func()) []int { f(); return nil }
+func Good(cur realm) { for range apply(func() { n = 1 }) {} }
+`,
+			wantErrSub: "",
+		},
+		{
+			name:    "own_var_via_pkg_selector_write_RO_refused",
+			pkgPath: "gno.land/r/bob/app",
+			src: `package app
+var n int
+func Bad() { for range func() []int { n = 1; return nil }() {} }
+`,
+			wantErrSub: "cannot mutate package global",
 		},
 	}
 
