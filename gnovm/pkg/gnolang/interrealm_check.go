@@ -985,9 +985,20 @@ func (c *v3Checker) checkWritableLHS(lhs Expr) bool {
 
 	case *IndexExpr:
 		xt := c.checkExpr(lx.X, nil)
-		c.checkExpr(lx.Index, nil)
-		switch baseOf(xt).(type) {
-		case *SliceType, *MapType, *PointerType:
+		kt := c.checkExpr(lx.Index, nil)
+		switch bt := baseOf(xt).(type) {
+		case *MapType:
+			if !IsMutType(xt) {
+				panic(fmt.Sprintf(refuseV3WriteReadOnly, lx.String()))
+			}
+			if bt.Key != nil {
+				if !IsEscapableType(kt) {
+					panic(fmt.Sprintf(refuseV3ScopedEscape, kt.String(), "map key"))
+				}
+				c.checkMutCompat(kt, bt.Key)
+			}
+			return true
+		case *SliceType, *PointerType:
 			if !IsMutType(xt) {
 				panic(fmt.Sprintf(refuseV3WriteReadOnly, lx.String()))
 			}
@@ -1032,9 +1043,31 @@ func (c *v3Checker) lhsExpectedType(lhs Expr) Type {
 			return b.typ
 		}
 		return c.pn.GetStaticTypeOf(c.store, lx.Name)
-	default:
-		return evalStaticTypeOfSafe(c.store, c.curBlock(), lhs)
+	case *IndexExpr:
+		if xt := c.checkExpr(lx.X, nil); xt != nil {
+			return indexElemType(xt)
+		}
+	case *StarExpr:
+		if pt := c.checkExpr(lx.X, nil); pt != nil && pt.Kind() == PointerKind {
+			return pt.Elem()
+		}
+	case *SelectorExpr:
+		if lx.Path.Type != VPBlock {
+			if xt := c.checkExpr(lx.X, nil); xt != nil {
+				if pt, ok := baseOf(xt).(*PointerType); ok {
+					xt = pt.Elem()
+				}
+				if st, ok := baseOf(xt).(*StructType); ok {
+					for i := range st.Fields {
+						if st.Fields[i].Name == lx.Sel {
+							return st.Fields[i].Type
+						}
+					}
+				}
+			}
+		}
 	}
+	return evalStaticTypeOfSafe(c.store, c.curBlock(), lhs)
 }
 
 func (c *v3Checker) checkMultiExpr(x Expr) []Type {
@@ -1155,6 +1188,9 @@ func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 					kt := c.checkExpr(elt.Key, bt.Key)
 					if !IsEscapableType(kt) {
 						panic(fmt.Sprintf(refuseV3ScopedEscape, kt.String(), "map literal key"))
+					}
+					if bt.Key != nil {
+						c.checkMutCompat(kt, bt.Key)
 					}
 					valExp = bt.Value
 				}
@@ -1513,6 +1549,16 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 			if convYieldsMut(ct, at, cx.Args[0]) {
 				return []Type{WithMut(ct)}
 			}
+			// Non-mut pointer/slice/map conversions that fail convYieldsMut project
+			// to read-only; explicit mut targets must pass invariant checkMutCompat.
+			switch baseOf(ct).(type) {
+			case *SliceType, *PointerType, *MapType:
+				if !IsMutType(ct) {
+					roCt := ROProject(ct)
+					c.checkMutCompat(at, roCt)
+					return []Type{roCt}
+				}
+			}
 			c.checkMutCompat(at, ct)
 		}
 		return []Type{ct}
@@ -1563,9 +1609,16 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 			case "copy":
 				if len(cx.Args) == 2 {
 					dt := c.checkExpr(cx.Args[0], nil)
-					c.checkExpr(cx.Args[1], nil)
+					st := c.checkExpr(cx.Args[1], nil)
 					if dt != nil && !IsMutType(dt) {
 						panic(fmt.Sprintf(refuseV3WriteReadOnly, cx.Args[0].String()))
+					}
+					if dt != nil && st != nil && st.Kind() == SliceKind {
+						srcElem := st.Elem()
+						if !IsMutType(st) {
+							srcElem = ROProject(srcElem)
+						}
+						c.checkMutCompat(srcElem, dt.Elem())
 					}
 				}
 				return []Type{IntType}
@@ -1580,12 +1633,26 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 						eltExp = st.Elem()
 					}
 					for _, a := range cx.Args[1:] {
-						at := c.checkExpr(a, eltExp)
+						argExp := eltExp
+						if cx.Varg {
+							argExp = nil
+						}
+						at := c.checkExpr(a, argExp)
 						if !IsEscapableType(at) {
 							panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "append element"))
 						}
-						if !cx.Varg && eltExp != nil {
-							c.checkMutCompat(at, eltExp)
+						if eltExp != nil {
+							if cx.Varg {
+								if at != nil && at.Kind() == SliceKind {
+									srcElem := at.Elem()
+									if !IsMutType(at) {
+										srcElem = ROProject(srcElem)
+									}
+									c.checkMutCompat(srcElem, eltExp)
+								}
+							} else {
+								c.checkMutCompat(at, eltExp)
+							}
 						}
 					}
 					return []Type{WithMut(st)}
@@ -1755,17 +1822,18 @@ func (c *v3Checker) checkMutCompat(actual, expected Type) {
 	if actual == nil || expected == nil {
 		return
 	}
-	// Option A interface satisfaction (F-G Route 1):
-	// 1. A concrete type implementing any method of non-empty interface `expected`
-	//    via a non-crossing `mut` receiver may satisfy ONLY `mut I` (and only
-	//    when the concrete value itself is `mut`), never plain read-only `I`.
-	// 2. A non-empty `mut I` (or `ROProject(mut I)`) may never convert to plain `I`.
+	// Option A interface satisfaction (F-G Route 1) + method signature mut/scoped check.
 	if it, ok := baseOf(expected).(*InterfaceType); ok && len(it.Methods) > 0 {
 		if _, actIface := baseOf(actual).(*InterfaceType); !actIface {
-			if mname, hides := ifaceHidesMutMethod(c.store, it, actual); hides && !IsMutType(expected) {
+			if mname, reason, bad := ifaceMethodMutMismatch(c.store, it, actual, IsMutType(expected)); bad {
+				if !IsMutType(expected) && reason == "requires a mut receiver or takes a mut/scoped parameter" {
+					panic(fmt.Sprintf(
+						"interrealm v3: cannot satisfy non-mut interface %s with %s because method %s %s (use mut %s)",
+						expected.String(), actual.String(), mname, reason, expected.String()))
+				}
 				panic(fmt.Sprintf(
-					"interrealm v3: cannot satisfy non-mut interface %s with %s because method %s requires a mut receiver or takes a mut/scoped parameter (use mut %s)",
-					expected.String(), actual.String(), mname, expected.String()))
+					"interrealm v3: cannot satisfy interface %s with %s because method %s %s",
+					expected.String(), actual.String(), mname, reason))
 			}
 		} else if !IsMutType(expected) && (IsMutType(actual) || isROFromMutIface(actual)) {
 			panic(fmt.Sprintf(
@@ -1775,6 +1843,11 @@ func (c *v3Checker) checkMutCompat(actual, expected Type) {
 	}
 	if IsMutType(expected) && !IsMutType(actual) {
 		panic(fmt.Sprintf(refuseV3ROToMut, actual.String(), expected.String()))
+	}
+	if !v3TypeMutCompat(c.store, actual, expected, false, nil) {
+		panic(fmt.Sprintf(
+			"interrealm v3: incompatible mut/scoped qualifiers assigning %s to %s",
+			actual.String(), expected.String()))
 	}
 }
 

@@ -598,3 +598,136 @@ func TestInterrealmV3CrossingStampAndBucketBOwnerCheck(t *testing.T) {
 	m.Realm = rlmB
 	assert.False(t, checkMutAssertOwner(m, &tv), "stamped object must be rejected by Bucket B check in realm B")
 }
+
+func TestInterrealmV3InnerMutInvariance(t *testing.T) {
+	refused := []struct {
+		name, src, wantSub string
+	}{
+		{
+			name: "conv_defined_mut_slice_adding_elem_mut",
+			src: `package p
+type Box struct{ N int }
+type MPtrs mut []mut *Box
+func Bad(ro *Box) { a := []*Box{ro}; b := MPtrs(a); b[0].N = 1 }`,
+			wantSub: "incompatible mut/scoped qualifiers",
+		},
+		{
+			name: "conv_defined_mut_slice_dropping_elem_mut",
+			src: `package p
+type Box struct{ N int }
+type MPlain mut []*Box
+func Bad(a mut []mut *Box, ro *Box) { b := MPlain(a); b[0] = ro; a[0].N = 1 }`,
+			wantSub: "incompatible mut/scoped qualifiers",
+		},
+		{
+			name: "conv_defined_mut_ptr_dropping_field_mut",
+			src: `package p
+type Box struct{ N int }
+type S1 struct{ P mut *Box }
+type View struct{ P *Box }
+type MView mut *View
+func Bad(p mut *S1, ro *Box) { v := MView(p); v.P = ro; p.P.N = 1 }`,
+			wantSub: "incompatible mut/scoped qualifiers",
+		},
+		{
+			name: "assign_mut_slice_elem_mismatch",
+			src: `package p
+type Box struct{ N int }
+func Bad(ro *Box) { var a mut []*Box = []*Box{ro}; var b mut []mut *Box = a; b[0].N = 1 }`,
+			wantSub: "incompatible mut/scoped qualifiers",
+		},
+		{
+			name: "assign_value_struct_adding_field_mut",
+			src: `package p
+type Box struct{ N int }
+type Wrap struct{ P mut *Box }
+func Bad(ro *Box) { var w Wrap = struct{ P *Box }{P: ro}; w.P.N = 1 }`,
+			wantSub: "incompatible mut/scoped qualifiers",
+		},
+		{
+			name: "assign_func_contravariant_mut_param",
+			src: `package p
+type Box struct{ N int }
+func Bad(ro *Box, f scoped func(mut *Box)) { var g scoped func(*Box) = f; g(ro) }`,
+			wantSub: "incompatible mut/scoped qualifiers",
+		},
+		{
+			name: "assign_func_contravariant_scoped_escape",
+			src: `package p
+func Bad(cb scoped func()) {
+	var saved []func()
+	var stash scoped func(func()) = func(f func()) { saved = append(saved, f) }
+	var g scoped func(scoped func()) = stash
+	g(cb)
+}`,
+			wantSub: "incompatible mut/scoped qualifiers",
+		},
+		{
+			name: "copy_ro_ptrs_into_mut_ptrs",
+			src: `package p
+type Box struct{ N int }
+func Bad(ro *Box, dst mut []mut *Box) { src := []*Box{ro}; copy(dst, src) }`,
+			wantSub: "cannot pass or assign read-only value",
+		},
+		{
+			name: "append_spread_ro_ptrs_into_mut_ptrs",
+			src: `package p
+type Box struct{ N int }
+func Bad(ro *Box, dst mut []mut *Box) { src := []*Box{ro}; dst = append(dst, src...) }`,
+			wantSub: "cannot pass or assign read-only value",
+		},
+		{
+			name: "map_lit_and_index_ro_key_into_mut_key",
+			src: `package p
+type Box struct{ N int }
+func Bad(ro *Box) { m := map[mut *Box]int{}; m[ro] = 1 }`,
+			wantSub: "cannot pass or assign read-only value",
+		},
+		{
+			name: "mut_iface_hiding_mut_param",
+			src: `package p
+type Box struct{ N int }
+type W interface{ put(*Box) }
+type T struct{}
+func (*T) put(b mut *Box) { b.N = 1 }
+func Bad(ro *Box) { var w mut W = &T{}; w.put(ro) }`,
+			wantSub: "incompatible mut/scoped parameter qualifier",
+		},
+		{
+			name: "promoted_mut_recv_through_ro_embedded_ptr",
+			src: `package p
+type Box struct{ N int }
+func (b mut *Box) inc() { b.N++ }
+type Outer struct{ *Box }
+type Inc interface{ inc() }
+func Bad(ro *Box) { var i mut Inc = &Outer{Box: ro}; i.inc() }`,
+			wantSub: "promoted mut receiver traverses a non-mut embedded pointer",
+		},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runV3Check(t, "gno.land/p/demo/p", tc.src)
+			require.NotEmpty(t, got, "expected refusal containing %q", tc.wantSub)
+			assert.Contains(t, got, tc.wantSub)
+		})
+	}
+
+	// Positive control: cyclic struct with mut field under ROProject and value struct covariance.
+	okSrc := `package p
+type Node struct {
+	V int
+	Next mut *Node
+}
+func ReadNode(n *Node) int {
+	if n.Next != nil {
+		return ReadNode(n.Next)
+	}
+	return n.V
+}
+func Use() int {
+	n := &Node{V: 3, Next: &Node{V: 7}}
+	return ReadNode(n)
+}
+`
+	assert.Empty(t, runV3Check(t, "gno.land/p/demo/p", okSrc))
+}

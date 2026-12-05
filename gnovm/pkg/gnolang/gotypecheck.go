@@ -782,7 +782,7 @@ func GoParseMemPackage(mpkg *std.MemPackage, fset *token.FileSet) (
 			parser.SkipObjectResolution
 		var src any = file.Body
 		if memPackageReadsQualifiers(mpkg) ||
-			((mpkg.Type == MPFiletests || strings.HasSuffix(file.Name, "_filetest.gno")) && HasInterrealmV3Directive(file.Body)) {
+			(mpkg.Type == MPFiletests && HasInterrealmV3Directive(file.Body)) {
 			src = gnoparser.StripTypeQualifiers([]byte(file.Body))
 		}
 		gof, err := parser.ParseFile(
