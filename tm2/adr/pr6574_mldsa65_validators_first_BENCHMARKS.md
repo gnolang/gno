@@ -105,6 +105,26 @@ branch alone; louis14448 offered the commands.
 `TestMaxVoteBytes` pins both. The largest vote received on the 30-node run
 was 3 472 B, under `MaxSignatureSize` and the 4 333 B vote channel capacity.
 
+## Composite ed25519 + ML-DSA-65 (2026-12-05)
+
+The tables above measured standalone ML-DSA-65, the first version of this PR.
+The validator key is now the composite (`tm2/pkg/crypto/ed25519mldsa65`), and
+`BenchmarkCommit` builds its PQ validators with it. lyra, same machine,
+`-benchtime 20x`, one run, machine shared with other jobs:
+
+| N | keys | VerifyCommit ms | commit bytes | block bytes | valset bytes |
+|---:|---|---:|---:|---:|---:|
+| 30 | ed25519 | 2.9 | 6 222 | 6 319 | 3 257 |
+| 30 | half composite | 7.0 | 55 872 | 55 970 | 32 702 |
+| 30 | composite | 8.7 | 105 492 | 105 590 | 64 110 |
+| 150 | ed25519 | 16.6 | 30 899 | 30 997 | 15 857 |
+| 150 | half composite | 35.1 | 279 158 | 279 256 | 165 045 |
+| 150 | composite | 48.6 | 527 408 | 527 506 | 312 270 |
+
+A composite commit signature costs about 3.5 KB, 64 bytes more than
+standalone ML-DSA-65, so an all-composite set passes `MaxBlockOverheadBytes`
+(128 KB) at about 37 validators.
+
 ## Next benchmarks, not run
 
 - [x] Vote gossip bandwidth per validator per height, ed25519 vs ML-DSA-65,
