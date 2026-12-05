@@ -768,6 +768,14 @@ func Bad(fs map[string]func(mut *Box), ro *Box) { var g map[string]func(*Box) = 
 			wantSub: "incompatible mut/scoped qualifiers",
 		},
 		{
+			name: "assign_ro_view_of_struct_with_mut_field",
+			src: `package p
+type Box struct{ V int }
+type H struct{ P mut *Box }
+func f(a any) { var h H = a.(H); h.P.V = 1 }`,
+			wantSub: "assigning read-only gno.land/p/demo/p.H to gno.land/p/demo/p.H",
+		},
+		{
 			name: "assign_mut_iface_method_mut_param",
 			src: `package p
 type Box struct{ N int }
