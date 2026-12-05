@@ -19,8 +19,10 @@ migration's own work; three classes needed the checker or the syntax:
 
 1. **Conversion results** (`convYieldsMut`). `T(x)` to a slice, pointer or
    map type is `mut` when it allocates (string to slice, untyped `nil`), or
-   when `x` is `mut` and neither type has `mut` below its top level. Every
-   other conversion keeps the old rule: read-only result, `checkMutCompat`.
+   when `x` is `mut` and neither type has `mut` below its top level. Any
+   other conversion to a non-`mut` reference type projects its result via
+   `ROProject(T)`, and converting to an explicit `mut` type requires
+   structural inner `mut` invariance in `checkMutCompat`.
    - Why the inner guard: an alias that changes its elements' `mut` would
      grant through one name what the other name withholds. A `mut []*T`
      re-typed as `[]mut *T` writes through pointers the original holds

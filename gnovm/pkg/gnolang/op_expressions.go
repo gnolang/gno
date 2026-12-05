@@ -291,13 +291,13 @@ func (m *Machine) doOpTypeAssert1() {
 				m.pushPanic(typedRuntimeError(ex))
 				return
 			}
-			if !isMutAssert && m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
-				if mname, hides := ifaceHidesMutMethod(m.Store, it, xt); hides {
-					ex := fmt.Sprintf(
-						"%s doesn't implement non-mut %s (method %s requires a mut receiver or takes a mut/scoped parameter)",
-						xt.String(),
-						it.String(),
-						mname)
+			if m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
+				if mname, reason, bad := ifaceMethodMutMismatch(m.Store, it, xt, isMutAssert); bad {
+					kind := "non-mut "
+					if isMutAssert {
+						kind = "mut "
+					}
+					ex := fmt.Sprintf("%s doesn't implement %s%s (method %s %s)", xt.String(), kind, it.String(), mname, reason)
 					m.pushPanic(typedRuntimeError(ex))
 					return
 				}
@@ -380,8 +380,8 @@ func (m *Machine) doOpTypeAssert2() {
 			// t is Gno interface.
 			// assert that x implements type (metered; see checkImplementedBy).
 			impl := it.checkImplementedBy(m.GasMeter, xt) == nil
-			if impl && !isMutAssert && m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
-				if _, hides := ifaceHidesMutMethod(m.Store, it, xt); hides {
+			if impl && m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
+				if _, _, bad := ifaceMethodMutMismatch(m.Store, it, xt, isMutAssert); bad {
 					impl = false
 				}
 			}

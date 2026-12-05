@@ -248,33 +248,252 @@ func v3MethodFuncType(store Store, fv *FuncValue) *FuncType {
 	return fv.GetType(store)
 }
 
+type v3CompatKey struct {
+	act, exp Type
+	ro       bool
+}
+
+// resolveV3ConcreteMethod resolves mname on xt (including promoted embedded
+// methods) and reports whether every pointer hop to the receiver is `mut`.
+func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name) (*FuncType, bool, bool) {
+	if xt == nil {
+		return nil, false, false
+	}
+	w := newEmbedWalk(nil, xt)
+	hops, status := w.lookup(callerPath, mname)
+	if status != embedLookupFound {
+		return nil, false, false
+	}
+	pathMut := IsMutType(xt)
+	cur := xt
+	for _, h := range hops {
+		if pt, ok := cur.(*PointerType); ok {
+			pathMut = pathMut && IsMutType(pt)
+			cur = pt.Elt
+		}
+		st, ok := baseOf(cur).(*StructType)
+		if !ok || int(h) >= len(st.Fields) {
+			return nil, false, false
+		}
+		ft := st.Fields[h].Type
+		if ft != nil && ft.Kind() == PointerKind {
+			pathMut = pathMut && IsMutType(ft)
+		}
+		cur = ft
+	}
+	if pt, ok := cur.(*PointerType); ok {
+		pathMut = pathMut && IsMutType(pt)
+		cur = pt.Elt
+	}
+	for {
+		dt, ok := cur.(*DeclaredType)
+		if !ok || dt == nil {
+			return nil, false, false
+		}
+		canon := dt.Canonical()
+		if idx, ok := canon.lookupMethod(mname); ok && int(idx) < len(canon.Methods) &&
+			!isRestrictedName(mname, canon.PkgPath, callerPath) {
+			if fv, ok := canon.Methods[idx].V.(*FuncValue); ok && fv != nil {
+				return v3MethodFuncType(store, fv), pathMut, true
+			}
+		}
+		cur = dt.Base
+	}
+}
+
 // ifaceHidesMutMethod returns the first method of non-empty interface it that
 // xt implements via a non-crossing `mut` receiver or `mut`/`scoped` parameter.
 func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 	if it == nil || len(it.Methods) == 0 || xt == nil {
 		return "", false
 	}
-	dt := unwrapDeclaredType(xt)
-	if dt == nil {
-		return "", false
-	}
-	canon := dt.Canonical()
 	for i := range it.Methods {
-		mname := it.Methods[i].Name
-		if idx, ok := dt.lookupMethod(mname); ok && int(idx) < len(canon.Methods) {
-			if fv, ok := canon.Methods[idx].V.(*FuncValue); ok && fv != nil {
-				if mft := v3MethodFuncType(store, fv); mft != nil && !mft.IsCrossing() {
-					for j := range mft.Params {
-						pt := mft.Params[j].Type
-						if (j == 0 && IsMutType(pt)) || (j > 0 && (ContainsBoundaryMutType(pt) || !IsEscapableType(pt))) {
-							return mname, true
-						}
-					}
+		im := &it.Methods[i]
+		mft, _, ok := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name)
+		if ok && mft != nil && !mft.IsCrossing() {
+			for j := range mft.Params {
+				pt := mft.Params[j].Type
+				if (j == 0 && IsMutType(pt)) || (j > 0 && (ContainsBoundaryMutType(pt) || !IsEscapableType(pt))) {
+					return im.Name, true
 				}
 			}
 		}
 	}
 	return "", false
+}
+
+// ifaceMethodMutMismatch checks concrete xt against non-empty interface it for
+// hidden mut/scoped methods (on non-mut it) and param/result qualifier mismatches.
+func ifaceMethodMutMismatch(store Store, it *InterfaceType, xt Type, isMutIface bool) (Name, string, bool) {
+	if it == nil || len(it.Methods) == 0 || xt == nil {
+		return "", "", false
+	}
+	if !isMutIface {
+		if mname, hides := ifaceHidesMutMethod(store, it, xt); hides {
+			return mname, "requires a mut receiver or takes a mut/scoped parameter", true
+		}
+	}
+	for i := range it.Methods {
+		im := &it.Methods[i]
+		mft, pathMut, ok := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name)
+		if !ok || mft == nil {
+			continue
+		}
+		if !mft.IsCrossing() && len(mft.Params) > 0 && IsMutType(mft.Params[0].Type) && !pathMut {
+			return im.Name, "promoted mut receiver traverses a non-mut embedded pointer", true
+		}
+		imFT, ok := baseOf(im.Type).(*FuncType)
+		if !ok || imFT == nil || len(mft.Params)-1 != len(imFT.Params) || len(mft.Results) != len(imFT.Results) {
+			continue
+		}
+		for k := range imFT.Params {
+			ip := imFT.Params[k].Type
+			cp := mft.Params[k+1].Type
+			if (IsScopedType(ip) && !IsScopedType(cp)) || !v3TypeMutCompat(store, ip, cp, false, nil) {
+				return im.Name, "has incompatible mut/scoped parameter qualifier", true
+			}
+		}
+		for k := range imFT.Results {
+			ir := imFT.Results[k].Type
+			cr := mft.Results[k].Type
+			if (IsEscapableType(ir) && !IsEscapableType(cr)) || !v3TypeMutCompat(store, cr, ir, false, nil) {
+				return im.Name, "has incompatible mut/scoped result qualifier", true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// v3TypeMutCompat reports whether actual's mut/scoped qualifiers are compatible
+// with expected (invariant under mut indirections, RO-projected under non-mut).
+func v3TypeMutCompat(store Store, actual, expected Type, roCtx bool, seen map[v3CompatKey]bool) bool {
+	if actual == nil || expected == nil || actual == expected {
+		return true
+	}
+	if seen == nil {
+		seen = make(map[v3CompatKey]bool, 4)
+	}
+	key := v3CompatKey{act: actual, exp: expected, ro: roCtx}
+	if seen[key] {
+		return true
+	}
+	seen[key] = true
+
+	actMut := IsMutType(actual) && !roCtx
+	expMut := IsMutType(expected) && !roCtx
+
+	if expIt, ok := baseOf(expected).(*InterfaceType); ok {
+		if expMut && !actMut {
+			return false
+		}
+		if len(expIt.Methods) == 0 {
+			return true
+		}
+		if actIt, actIface := baseOf(actual).(*InterfaceType); actIface {
+			actWasMut := IsMutType(actual) || isROFromMutIface(actual)
+			if !expMut && actWasMut {
+				return false
+			}
+			for i := range expIt.Methods {
+				im := &expIt.Methods[i]
+				for j := range actIt.Methods {
+					am := &actIt.Methods[j]
+					if am.Name == im.Name && am.originPkg(actIt.PkgPath) == im.originPkg(expIt.PkgPath) {
+						if !v3TypeMutCompat(store, am.Type, im.Type, false, seen) {
+							return false
+						}
+						break
+					}
+				}
+			}
+			return true
+		}
+		actForIface := actual
+		if roCtx && IsMutType(actual) {
+			actForIface = ROProject(actual)
+		}
+		_, _, bad := ifaceMethodMutMismatch(store, expIt, actForIface, expMut)
+		return !bad
+	}
+
+	if expMut && !actMut {
+		return false
+	}
+	switch expB := baseOf(expected).(type) {
+	case *PointerType:
+		actP, ok := baseOf(actual).(*PointerType)
+		if !ok {
+			return true
+		}
+		if expMut {
+			return v3TypeMutCompat(store, actP.Elt, expB.Elt, false, seen) &&
+				v3TypeMutCompat(store, expB.Elt, actP.Elt, false, seen)
+		}
+		return v3TypeMutCompat(store, actP.Elt, expB.Elt, true, seen)
+	case *SliceType:
+		actS, ok := baseOf(actual).(*SliceType)
+		if !ok {
+			return true
+		}
+		if expMut {
+			return v3TypeMutCompat(store, actS.Elt, expB.Elt, false, seen) &&
+				v3TypeMutCompat(store, expB.Elt, actS.Elt, false, seen)
+		}
+		return v3TypeMutCompat(store, actS.Elt, expB.Elt, true, seen)
+	case *MapType:
+		actM, ok := baseOf(actual).(*MapType)
+		if !ok {
+			return true
+		}
+		if expMut {
+			return v3TypeMutCompat(store, actM.Key, expB.Key, false, seen) &&
+				v3TypeMutCompat(store, expB.Key, actM.Key, false, seen) &&
+				v3TypeMutCompat(store, actM.Value, expB.Value, false, seen) &&
+				v3TypeMutCompat(store, expB.Value, actM.Value, false, seen)
+		}
+		return v3TypeMutCompat(store, actM.Key, expB.Key, true, seen) &&
+			v3TypeMutCompat(store, actM.Value, expB.Value, true, seen)
+	case *ArrayType:
+		actA, ok := baseOf(actual).(*ArrayType)
+		if !ok {
+			return true
+		}
+		return v3TypeMutCompat(store, actA.Elt, expB.Elt, roCtx, seen)
+	case *StructType:
+		actSt, ok := baseOf(actual).(*StructType)
+		if !ok || len(actSt.Fields) != len(expB.Fields) {
+			return true
+		}
+		for i := range expB.Fields {
+			if !v3TypeMutCompat(store, actSt.Fields[i].Type, expB.Fields[i].Type, roCtx, seen) {
+				return false
+			}
+		}
+		return true
+	case *FuncType:
+		if IsScopedType(actual) && !IsScopedType(expected) {
+			return false
+		}
+		actF, ok := baseOf(actual).(*FuncType)
+		if !ok || len(actF.Params) != len(expB.Params) || len(actF.Results) != len(expB.Results) {
+			return true
+		}
+		for i := range expB.Params {
+			ep, ap := expB.Params[i].Type, actF.Params[i].Type
+			if (IsScopedType(ep) && !IsScopedType(ap)) || !v3TypeMutCompat(store, ep, ap, false, seen) {
+				return false
+			}
+		}
+		for i := range expB.Results {
+			er, ar := expB.Results[i].Type, actF.Results[i].Type
+			if (IsEscapableType(er) && !IsEscapableType(ar)) || !v3TypeMutCompat(store, ar, er, false, seen) {
+				return false
+			}
+		}
+		return true
+	default:
+		return true
+	}
 }
 
 // v3PackageNodeForRestore returns pkgPath's PackageNode when opted into 0.10,
