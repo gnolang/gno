@@ -9,5 +9,8 @@ func main(cur realm) {
 	println(get().PkgPath())
 }
 
-// Error:
-// gno.land/r/t73/escape_lit_embed/zrealm_cur_escape_lit_embed.gno:8:9-32: a function literal's result cannot hold a realm value: gno.land/r/t73/escape_lit_embed.R
+// Output:
+// gno.land/r/t73/escape_lit_embed
+
+// TypeCheckError:
+// gno.land/r/t73/escape_lit_embed/zrealm_cur_escape_lit_embed.gno:8:16: a function literal's result cannot hold a realm value: R

@@ -7,5 +7,8 @@ func main(cur realm) {
 	println(none() == nil)
 }
 
-// Error:
-// gno.land/r/t73/escape_lit_bytype_c/zrealm_cur_escape_lit_bytype_c.gno:6:10-37: a function literal's result cannot hold a realm value: .uverse.realm
+// Output:
+// true
+
+// TypeCheckError:
+// gno.land/r/t73/escape_lit_bytype_c/zrealm_cur_escape_lit_bytype_c.gno:6:17: a function literal's result cannot hold a realm value: realm
