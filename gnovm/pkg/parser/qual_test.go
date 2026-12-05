@@ -76,7 +76,7 @@ func TestScanTypeQualifiers(t *testing.T) {
 			wantTypes: []TypeQual{TypeQualMut},
 		},
 		{
-			// A parameter named mut before ...T reads as the qualifier.
+			// `mut` before ...T is the qualifier: an unnamed parameter.
 			name:      "mut_variadic_unnamed",
 			src:       "package p\nfunc F(mut ...int) {}\n",
 			wantQuals: 1,

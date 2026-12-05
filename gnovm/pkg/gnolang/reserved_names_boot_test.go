@@ -37,23 +37,58 @@ func TestPreprocessAcceptsStoredReservedNames(t *testing.T) {
 		{"cur func", "func cur() {}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := memdb.NewMemDB()
-			store := NewStore(nil,
-				dbadapter.StoreConstructor(db, stypes.StoreOptions{}),
-				iavl.StoreConstructor(db, stypes.StoreOptions{}))
-			m := NewMachineWithOptions(MachineOptions{Store: store})
-			defer m.Release()
-			defer func() {
-				if r := recover(); r != nil {
-					t.Fatalf("preprocess refused a shape the chain may already store: %v", r)
-				}
-			}()
-			m.RunMemPackage(&std.MemPackage{
+			preprocessOK(t, &std.MemPackage{
 				Type: MPUserAll, Name: "stored", Path: "gno.land/p/demo/stored",
 				Files: []*std.MemFile{{Name: "a.gno", Body: "package stored\n\n" + tc.body + "\n"}},
-			}, true)
+			})
 		})
 	}
+}
+
+// The gate refuses `mut` and `scoped` as names in a gno 0.10 package;
+// preprocess must not, for the same reason as above.
+func TestPreprocessAcceptsStoredV3QualifierNames(t *testing.T) {
+	const body = `package stored
+
+var mut = 1
+
+type T struct{ scoped int }
+
+func (T) mut() {}
+
+func F() int {
+	scoped := 2
+mut:
+	for {
+		break mut
+	}
+	return mut + scoped
+}
+`
+	preprocessOK(t, &std.MemPackage{
+		Type: MPUserAll, Name: "stored", Path: "gno.land/p/demo/stored",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/p/demo/stored")},
+			{Name: "a.gno", Body: body},
+		},
+	})
+}
+
+// preprocessOK runs mpkg through preprocess on a fresh store.
+func preprocessOK(t *testing.T, mpkg *std.MemPackage) {
+	t.Helper()
+	db := memdb.NewMemDB()
+	store := NewStore(nil,
+		dbadapter.StoreConstructor(db, stypes.StoreOptions{}),
+		iavl.StoreConstructor(db, stypes.StoreOptions{}))
+	m := NewMachineWithOptions(MachineOptions{Store: store})
+	defer m.Release()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("preprocess refused a shape the chain may already store: %v", r)
+		}
+	}()
+	m.RunMemPackage(mpkg, true)
 }
 
 // End to end over the path that actually breaks: a package already in the

@@ -35,8 +35,8 @@ migration's own work; three classes needed the checker or the syntax:
    spread `f(s...)` needs a `mut` `s`, since the callee then writes the
    caller's slice, as in Go. An exported realm function cannot declare it
    (Law B1), as for `mut []T`.
-   - In a v3 file, a parameter named `mut` followed by `...T` now reads as
-     the qualifier, as `mut []T` already did.
+   - In a v3 package `mut` is not a name (v3 ADR, D2), so this reading
+     takes nothing away.
 3. **Scoped callbacks need no change.** With `repl scoped func(dst mut
    []byte, m []int) mut []byte`, the existing rules accept the literals
    and let them write their captured locals.
@@ -63,8 +63,8 @@ migration's own work; three classes needed the checker or the syntax:
 - With the checker forced on for every VM file test (`-v3-check`), failing
   files go from 1521 to 1494, 0 new; the 27 now accepted re-type or
   allocate a slice, as in `var a nat; a = []word{0}`.
-- Only v3 files are affected. Two shapes accepted before are refused:
-  a parameter named `mut` before `...T`, and a local declared without a
-  type from a writable conversion, then assigned a read-only value
-  (`b := []byte(s); b = trim(b)`). The local is now `mut`, as after `make`
-  or `&T{}`; `var b []byte = []byte(s)` keeps it read-only.
+- Only v3 files are affected. One shape accepted before is refused: a
+  local declared without a type from a writable conversion, then assigned
+  a read-only value (`b := []byte(s); b = trim(b)`). The local is now
+  `mut`, as after `make` or `&T{}`; `var b []byte = []byte(s)` keeps it
+  read-only.

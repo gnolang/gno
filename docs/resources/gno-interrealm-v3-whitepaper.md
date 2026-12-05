@@ -48,7 +48,7 @@ Interrealm v3 is built on four non-negotiable engineering constraints:
 
 ## 3. Surface Syntax & Type Qualifiers
 
-Interrealm v3 introduces two contextual keywords valid in type positions: **`mut`** and **`scoped`**. They are scanned and attached to Gno AST nodes in `gnovm/pkg/parser/qual.go` and `gnovm/pkg/gnolang/go2gno.go`, and erased cleanly when lowering to Go for `go/types` compatibility (`gnovm/pkg/transpiler/transpiler.go`, `gnovm/pkg/gnolang/gotypecheck.go`).
+Interrealm v3 introduces two keywords valid in type positions: **`mut`** and **`scoped`**; a `0.10` package cannot use either as a name (see [Reserved identifiers](go-gno-compatibility.md#reserved-identifiers)). They are scanned and attached to Gno AST nodes in `gnovm/pkg/parser/qual.go` and `gnovm/pkg/gnolang/go2gno.go`, and erased cleanly when lowering to Go for `go/types` compatibility (`gnovm/pkg/transpiler/transpiler.go`, `gnovm/pkg/gnolang/gotypecheck.go`).
 
 ### 3.1 Transitive Mutability (`mut` vs. Read-Only by Default)
 
