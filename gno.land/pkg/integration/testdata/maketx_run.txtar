@@ -18,7 +18,7 @@ stdout 'TX HASH: '
 stderr 'cannot persist function or method from the private realm gno.land/e/'
 
 ! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 20_000_000 -chainid=tendermint_test test1 $WORK/script/persist_type.gno
-stderr 'cannot persist object of type defined in the private realm gno.land/e/'
+stderr 'cannot copy gno.land/e/.*/run.Eph outside realm gno.land/e/'
 
 ! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 20_000_000 -chainid=tendermint_test test1 $WORK/script/persist_slice.gno
 stderr 'cannot persist object of type defined in the private realm gno.land/e/'
