@@ -2229,7 +2229,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 								// NOTE: closure-captured cur is allowed here. With pointer-
 								// receiver .grealm methods preserving HIV through dispatch
 								// (see DefineNativePtrMethod), and persistence refusing realm
-								// values (refusePersistRealmHIV), a captured cur cannot
+								// values (refusePersistHIV), a captured cur cannot
 								// outlive its originating frame across txs. Within a single
 								// tx, the captured cur is a valid handle to its frame's
 								// authority — runtime semantics of pkg.Fn(cur, ...) flow

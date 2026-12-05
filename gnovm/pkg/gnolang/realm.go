@@ -1017,12 +1017,12 @@ func (rlm *Realm) saveUnsavedObjectRecursively(store Store, oo Object, visited m
 		}
 	}
 
-	// Refuse to persist a realm value reached via this save walk. The
-	// check runs BEFORE recursing into children, so the realm's inner
+	// Refuse to persist a realm value or a pin reached via this save walk.
+	// The check runs BEFORE recursing into children, so the realm's inner
 	// StructValue (a separate Object) doesn't reach amino-serialization
 	// before this HIV-level guard fires.
 	if hiv, ok := oo.(*HeapItemValue); ok {
-		refusePersistRealmHIV(hiv)
+		refusePersistHIV(hiv)
 	}
 
 	// assert object have no private dependencies.
@@ -1393,7 +1393,7 @@ func getChildObjects(val Value, more []Value) []Value {
 		if hiv, ok := cv.Base.(*HeapItemValue); ok && isOriginRealmHIV(hiv) {
 			// Origin realm — shared chain-root marker. Skip so the
 			// persistence walk (incRefCreatedDescendants in particular,
-			// which fires before our refusePersistRealmHIV panic at
+			// which fires before our refusePersistHIV panic at
 			// save time) doesn't mutate the global origin's ObjectInfo
 			// (SetOwner / IncRefCount / MarkNewReal) — that mutation
 			// would survive the tx panic and corrupt subsequent txs.
