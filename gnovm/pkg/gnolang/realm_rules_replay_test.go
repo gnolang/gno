@@ -81,7 +81,7 @@ func TestWalkCapturesChargesFirstLevel(t *testing.T) {
 		m.dropCapturedLends(fv)
 		return m.Cycles
 	}
-	if got, min := cost(k)-cost(0), int64(k*OpCPUSlopeCallCapture); got < min {
-		t.Fatalf("%d first-level captures charged %d cycles, want >= %d", k, got, min)
+	if got, want := cost(k)-cost(0), int64(k*OpCPUSlopeCallCapture); got < want {
+		t.Fatalf("%d first-level captures charged %d cycles, want >= %d", k, got, want)
 	}
 }
