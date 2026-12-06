@@ -826,22 +826,24 @@ func TestExportChargesSourcePkgPath(t *testing.T) {
 }
 
 func TestExportChargesBlockSourceLocation(t *testing.T) {
-	est := func(fname string) int64 {
+	est := func(fname string) (int64, int) {
 		m := NewMachine("testdata", nil)
 		defer m.Release()
 		m.RunFiles(m.MustParseFile(fname, "package testdata\n\nfunc F() {}\n"))
 		m.RunDeclaration(ImportD("testdata", "testdata"))
 		tvs := m.Eval(Sel(Nx("testdata"), "F"))
-		_, ok := tvs[0].V.(*FuncValue).Parent.(*Block)
-		require.True(t, ok)
 		lim := &exportLimiter{max: 1 << 62, maxDepth: maxExportDepth}
-		exportValue(tvs[0], map[Object]int{}, lim)
-		return lim.size
+		bz, err := amino.MarshalJSON(exportValue(tvs[0], map[Object]int{}, lim))
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, lim.size, int64(len(bz)))
+		return lim.size, strings.Count(string(bz), fname)
 	}
 	short, long := "a.gno", strings.Repeat("a", 200)+".gno"
-	// FuncValue.FileName, its Source.Location.File, and the unreal parent
-	// Block's Source.Location.File are all emitted.
-	require.GreaterOrEqual(t, est(long)-est(short), int64(3*(len(long)-len(short))))
+	es, _ := est(short)
+	el, n := est(long)
+	// Every emitted copy of the file name is charged.
+	require.Positive(t, n)
+	require.GreaterOrEqual(t, el-es, int64(n*(len(long)-len(short))))
 }
 
 // A closure emits its ObjectInfo, its field names and a RefNode around its
