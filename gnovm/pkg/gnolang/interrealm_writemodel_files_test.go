@@ -13,7 +13,7 @@ import (
 )
 
 // Part B: every zrealm file test runs with the model beside the VM at every
-// call start (writemodel_vm_test.go); the file tests' own outcomes are not judged.
+// call start (interrealm_writemodel_vm_test.go); the file tests' own outcomes are not judged.
 func TestWriteModelFiles(t *testing.T) {
 	rootDir, err := filepath.Abs("../../../")
 	require.NoError(t, err)

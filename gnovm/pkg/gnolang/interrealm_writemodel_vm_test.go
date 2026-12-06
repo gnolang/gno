@@ -8,7 +8,7 @@ import (
 )
 
 // Part A: every combination of the facts decideCallStart reads, with real
-// minimal values, answered by the VM and by the model (writemodel_test.go).
+// minimal values, answered by the VM and by the model (interrealm_writemodel_test.go).
 
 const (
 	wmRA = "gno.land/r/t/a"

@@ -18,7 +18,7 @@ import (
 	storetypes "github.com/gnolang/gno/tm2/pkg/store/types"
 )
 
-// TestWriteModelRandom runs seeded random programs (writemodel_gen_test.go) in
+// TestWriteModelRandom runs seeded random programs (interrealm_writemodel_gen_test.go) in
 // the VM with the model beside it: every call start and every write must agree.
 
 type wgWriteRec struct {

@@ -1,7 +1,7 @@
 package gnolang
 
 // A non-crossing function value called BY VALUE runs read-only, unless it is a
-// literal lent in place to a live call (lend.go; pr6495_cross_to_write.md).
+// literal lent in place to a live call (interrealm_lend.go; pr6495_cross_to_write.md).
 
 // calledByValue reports whether cx reaches its callee as a value rather than by
 // its declared name. ATTR_NAMED_CALLEE is the static answer: a realm's own

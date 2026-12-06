@@ -13,10 +13,10 @@ import (
 	"testing"
 )
 
-// refusalRuleFiles raise the write rule's refusals, with refusals.go's texts only.
+// refusalRuleFiles raise the write rule's refusals, with interrealm_refusals.go's texts only.
 var refusalRuleFiles = []string{
-	"machine.go", "op_assign.go", "realm.go", "callstart.go", "uverse.go",
-	"op_expressions.go", "crossingfn.go", "lend.go", "birthrule.go", "preprocess.go",
+	"machine.go", "op_assign.go", "realm.go", "interrealm_callstart.go", "uverse.go",
+	"op_expressions.go", "interrealm_crossing.go", "interrealm_lend.go", "interrealm_helper_marks.go", "preprocess.go",
 }
 
 // refusalOtherRules are texts of the scanned files that the word check would
@@ -56,12 +56,12 @@ func TestRefusalTextsNameFix(t *testing.T) {
 			if err != nil || !refusalWordRe.MatchString(s) || strings.HasPrefix(s, "invariant violation:") || refusalOtherRules[s] {
 				return true
 			}
-			t.Errorf("%s: refusal text not a constant of refusals.go: %q", fset.Position(lit.Pos()), s)
+			t.Errorf("%s: refusal text not a constant of interrealm_refusals.go: %q", fset.Position(lit.Pos()), s)
 			return true
 		})
 	}
-	// Every constant of refusals.go is in refusals.
-	f, err := parser.ParseFile(fset, "refusals.go", nil, 0)
+	// Every constant of interrealm_refusals.go is in refusals.
+	f, err := parser.ParseFile(fset, "interrealm_refusals.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestRefusalTextsNameFix(t *testing.T) {
 			for _, sp := range gd.Specs {
 				for _, n := range sp.(*ast.ValueSpec).Names {
 					if !listed[n.Name] {
-						t.Errorf("refusals.go: %s is not in refusals", n.Name)
+						t.Errorf("interrealm_refusals.go: %s is not in refusals", n.Name)
 					}
 				}
 			}
@@ -314,7 +314,7 @@ var refusalSites = map[string]int{
 
 func TestRefusalSites(t *testing.T) {
 	names := map[string]bool{"refuseWrite": true}
-	f, err := parser.ParseFile(token.NewFileSet(), "refusals.go", nil, 0)
+	f, err := parser.ParseFile(token.NewFileSet(), "interrealm_refusals.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ func TestRefusalSites(t *testing.T) {
 	fset := token.NewFileSet()
 	files := map[string]*ast.File{}
 	texts := map[string]bool{}
-	for _, file := range append([]string{"refusals.go"}, refusalRuleFiles...) {
+	for _, file := range append([]string{"interrealm_refusals.go"}, refusalRuleFiles...) {
 		f, err := parser.ParseFile(fset, file, nil, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -358,7 +358,7 @@ func TestRefusalSites(t *testing.T) {
 			}
 			return true
 		})
-		if file == "refusals.go" {
+		if file == "interrealm_refusals.go" {
 			continue
 		}
 		for _, d := range f.Decls {

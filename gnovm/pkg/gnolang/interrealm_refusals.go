@@ -1,7 +1,7 @@
 package gnolang
 
 // The texts of the write rule's refusals, each `<what was refused> (<do this
-// instead>)`; refusals_test.go checks every refusal site uses one of these.
+// instead>)`; interrealm_refusals_test.go checks every refusal site uses one of these.
 
 const (
 	// /p/ code writes an object another realm owns; then the target expression.

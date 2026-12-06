@@ -14,7 +14,7 @@ below say who may write when code changes hands. Each section is a snippet, one
 sentence, and the exact error a test pins.
 
 The table below says, for each refusal of the write rule, when it fires and
-what to do (`…` is filled in at run time; `refusals_test.go` checks this table
+what to do (`…` is filled in at run time; `interrealm_refusals_test.go` checks this table
 against the code):
 
 | Refusal | When | What to do |
