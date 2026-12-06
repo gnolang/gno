@@ -169,15 +169,16 @@ func (m *Machine) objectEffectiveOwner(obj Object) (PkgID, bool) {
 	if obj.GetIsReal() {
 		return obj.GetObjectID().PkgID, true
 	}
+	// An unreal object a realm allocated (or of a type it declares) is its
+	// pending state, e.g. while suspended in a crossing call; checked before
+	// crossOwners so passing it through another realm's crossing call cannot relabel it.
+	if p := obj.GetObjectID().PkgID; p.IsRealmPkg() {
+		return p, true
+	}
 	if m != nil && m.crossOwners != nil {
 		if p, ok := m.crossOwners[obj]; ok {
 			return p, true
 		}
-	}
-	// An unreal object a realm allocated (or of a type it declares) is its
-	// pending state, e.g. while that realm is suspended in a crossing call.
-	if p := obj.GetObjectID().PkgID; p.IsRealmPkg() {
-		return p, true
 	}
 	return PkgID{}, false
 }
