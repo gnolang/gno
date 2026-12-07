@@ -22,7 +22,7 @@ import (
 // same construction NewHTMLRenderer performs.
 func makeProductionRenderer() goldmark.Markdown {
 	cfg := NewDefaultRenderConfig()
-	return goldmark.New(cfg.GoldmarkOptions...)
+	return goldmark.New(append([]goldmark.Option{goldmark.WithParser(md.NewParser())}, cfg.GoldmarkOptions...)...)
 }
 
 // payloadEmphasis builds a string of overlapping emphasis runs designed to
@@ -56,4 +56,16 @@ func TestEmphasisGuardBoundsProductionRender(t *testing.T) {
 	require.NoError(t, gm.Convert([]byte(strings.Repeat("*x* ", md.MaxEmphasisDelimitersPerBlock*3)), &out))
 	n := strings.Count(out.String(), "<em>")
 	require.LessOrEqualf(t, n, md.MaxEmphasisDelimitersPerBlock, "<em> count = %d (emphasis guard not active in production renderer)", n)
+}
+
+// The production renderer loads extension.Strikethrough, whose '~' runs share
+// the emphasis cap: unbounded, they reopen the same quadratic.
+func TestStrikethroughGuardBoundsProductionRender(t *testing.T) {
+	t.Parallel()
+	gm := makeProductionRenderer()
+
+	var out bytes.Buffer
+	require.NoError(t, gm.Convert([]byte(strings.Repeat("*x* ~y~ ", md.MaxEmphasisDelimitersPerBlock*3)), &out))
+	n := strings.Count(out.String(), "<em>") + strings.Count(out.String(), "<del>")
+	require.LessOrEqualf(t, n, md.MaxEmphasisDelimitersPerBlock/2, "<em> + <del> count = %d (strikethrough not counted against the emphasis cap)", n)
 }

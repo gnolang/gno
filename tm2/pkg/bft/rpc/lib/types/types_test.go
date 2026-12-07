@@ -183,3 +183,28 @@ func TestRPCResponse_UnmarshalJSON_NilID(t *testing.T) {
 		assert.Equal(t, "Invalid Request", response.Error.Message)
 	})
 }
+
+func TestRPCResponse_UnmarshalJSON_Null(t *testing.T) {
+	t.Parallel()
+
+	t.Run("null response", func(t *testing.T) {
+		t.Parallel()
+
+		var response RPCResponse
+
+		err := json.Unmarshal([]byte(`null`), &response)
+		require.ErrorContains(t, err, "unable to parse response ID")
+	})
+
+	t.Run("null element in a batch", func(t *testing.T) {
+		t.Parallel()
+
+		var responses RPCResponses
+
+		err := json.Unmarshal(
+			[]byte(`[{"jsonrpc":"2.0","id":"0","result":{}},null]`),
+			&responses,
+		)
+		require.ErrorContains(t, err, "unable to parse response ID")
+	})
+}
