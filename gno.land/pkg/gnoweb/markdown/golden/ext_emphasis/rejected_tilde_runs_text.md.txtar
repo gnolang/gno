@@ -1,0 +1,34 @@
+The '~' runs Strikethrough rejects render as the text goldmark gives them when
+no parser takes them, and spend none of the cap of 4: the paragraphs of ~j~
+and of ~s~ keep both their spans, ~s~ after four rejected runs. The line
+`y ~~~~~` ends in two spaces, a hard break. The line `\~~~~ p` follows one
+ending in a backslash and two spaces, whose escape goldmark carries over to
+the line's leading backslash.
+-- input.md --
+x ~~~ a ~~~~b~~~~ \~~~ \~~c~
+y ~~~~~  
+g~~~
+
+*~~~e~~~* ~f~ ~~~
+
+# h ~~~ ~~i~~
+
+\~~ ~j~ *k*
+
+m \\~~~~ n
+
+o\  
+\~~~~ p
+
+r ~~~~ ~~~~ ~~~~ ~~~~ ~s~ *t*
+-- output.html --
+<p>x ~~~ a ~~~~b~~~~ ~~~ ~~c~
+y ~~~~~<br>
+g~~~</p>
+<p><em>~~~e~~~</em> <del>f</del> ~~~</p>
+<h1>h ~~~ <del>i</del></h1>
+<p>~~ <del>j</del> <em>k</em></p>
+<p>m \~~~~ n</p>
+<p>o\<br>
+~~~~ p</p>
+<p>r ~~~~ ~~~~ ~~~~ ~~~~ <del>s</del> <em>t</em></p>

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/token"
 	"strings"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/components"
@@ -38,6 +39,8 @@ var (
 	ErrFormDuplicateName    = errors.New("name already used")
 	ErrFormInvalidAttribute = errors.New("invalid attribute for input type")
 	ErrFormMissingValue     = errors.New("missing 'value' attribute")
+	ErrFormInvalidExec      = errors.New("'exec' attribute is not an exported function name")
+	ErrFormNotAtLineStart   = errors.New("form tag must start its line")
 )
 
 var (
@@ -219,6 +222,10 @@ func (p *FormParser) Open(parent ast.Node, reader text.Reader, pc parser.Context
 	}
 
 	node := &FormNode{usedNames: make(map[string]bool)}
+	if !tagStartsSourceLine(reader) {
+		node.Error = ErrFormNotAtLineStart
+		return node, parser.Continue
+	}
 
 	// Extract path attribute and strip any query string
 	node.RenderPath, _ = ExtractAttr(tok.Attr, "path")
@@ -240,12 +247,33 @@ func (p *FormParser) Open(parent ast.Node, reader text.Reader, pc parser.Context
 		node.Domain = domain
 	}
 
-	// Handle exec attribute
-	if exec, ok := ExtractAttr(tok.Attr, "exec"); ok {
+	// The exec name is printed into the gnokey command the page offers to
+	// copy, so only a name MsgCall can reach is accepted: an exported
+	// identifier. Anything else would never run on chain anyway.
+	exec, _ := ExtractAttr(tok.Attr, "exec")
+	switch {
+	case exec == "":
+	case token.IsIdentifier(exec) && token.IsExported(exec):
 		node.ExecFunc = exec
+	default:
+		node.Error = fmt.Errorf("%q: %w", exec, ErrFormInvalidExec)
 	}
 
 	return node, parser.Continue
+}
+
+// tagStartsSourceLine reports whether only spaces and tabs separate the
+// reader's position, past any container marker, from the start of its line
+// in the source. A form opens only there: the markdown sanitizer
+// (gnovm/stdlibs/chain/markdown, isExtDelimiter) escapes a `<gno-…>` tag by
+// that same test and leaves a tag after a blockquote or list marker
+// (`> <gno-form>`, `- <gno-form>`) as it is, so a form opened there would
+// come from user text a realm sanitized.
+func tagStartsSourceLine(reader text.Reader) bool {
+	_, segment := reader.Position()
+	before := reader.Source()[:segment.Start]
+	lineStart := bytes.LastIndexByte(before, '\n') + 1
+	return len(bytes.Trim(before[lineStart:], " \t")) == 0
 }
 
 func (p *FormParser) Continue(node ast.Node, reader text.Reader, pc parser.Context) parser.State {
@@ -265,7 +293,10 @@ func (p *FormParser) Continue(node ast.Node, reader text.Reader, pc parser.Conte
 	// Check for closing tag
 	if tok.Data == formTagName {
 		if tok.Type == html.EndTagToken {
-			reader.AdvanceLine()
+			// AdvanceToEOL, not AdvanceLine: the next line must still go
+			// through every ancestor's Continue (in a blockquote, its `>`
+			// would otherwise open a nested quote).
+			reader.AdvanceToEOL()
 			return parser.Close
 		}
 		formNode.addElement(FormInput{Error: ErrFormInvalidTag})
@@ -476,7 +507,9 @@ func (r *FormRenderer) render(w util.BufWriter, source []byte, node ast.Node, en
 
 	headerLabel := "Form"
 	if n.ExecFunc != "" {
-		headerLabel = fmt.Sprintf("Exec: %s", HTMLEscapeString(titleCase(n.ExecFunc)))
+		// The function's own name: title-casing it read CreatePost as
+		// Createpost. An exported name starts with a capital already.
+		headerLabel = fmt.Sprintf("Exec: %s", HTMLEscapeString(n.ExecFunc))
 	}
 	fmt.Fprintf(w, `<div class="gno-form_header">
 <span><span class="font-bold">%s</span> %s</span>
@@ -489,8 +522,16 @@ func (r *FormRenderer) render(w util.BufWriter, source []byte, node ast.Node, en
 		fmt.Fprintf(w, `<div data-controller="action-function" data-action-function-name-value="%s" data-action-function-pkgpath-value="%s">`+"\n", HTMLEscapeString(n.ExecFunc), HTMLEscapeString(pkgPath))
 	}
 
-	// Track select elements that have been rendered
-	renderedSelects := make(map[string]bool)
+	// Group select options by name in one pass, so rendering every select
+	// stays linear in the number of elements. A name leaves the map once its
+	// select is rendered, at the first element of that name.
+	selectOptions := make(map[string][]FormSelect)
+	for _, elem := range n.Elements {
+		if opt, ok := elem.(FormSelect); ok {
+			selectOptions[opt.Name] = append(selectOptions[opt.Name], opt)
+		}
+	}
+
 	lastDescID := ""
 
 	// Render elements
@@ -507,9 +548,9 @@ func (r *FormRenderer) render(w util.BufWriter, source []byte, node ast.Node, en
 		case FormTextarea:
 			r.renderTextarea(w, e, i, &lastDescID, isExec)
 		case FormSelect:
-			if !renderedSelects[e.Name] {
-				r.renderSelect(w, n.Elements, e, i, &lastDescID, isExec)
-				renderedSelects[e.Name] = true
+			if options, ok := selectOptions[e.Name]; ok {
+				r.renderSelect(w, options, e, i, &lastDescID, isExec)
+				delete(selectOptions, e.Name)
 			}
 		}
 	}
@@ -580,11 +621,11 @@ func (r *FormRenderer) renderCommandBlock(w util.BufWriter, n *FormNode) {
 	// Build PkgPath with domain (like the action page does)
 	pkgPath := n.Domain + n.RealmName
 	data := components.CommandData{
-		FuncName:   n.ExecFunc,
-		PkgPath:    pkgPath,
-		ParamNames: paramNames,
-		ChainId:    chainId,
-		Remote:     remote,
+		FuncName: n.ExecFunc,
+		PkgPath:  pkgPath,
+		ArgKeys:  paramNames,
+		ChainId:  chainId,
+		Remote:   remote,
 	}
 
 	// Create and render the template component
@@ -724,7 +765,7 @@ func (r *FormRenderer) renderTextarea(w util.BufWriter, e FormTextarea, idx int,
 `, HTMLEscapeString(e.Value))
 }
 
-func (r *FormRenderer) renderSelect(w util.BufWriter, elements []FormElement, e FormSelect, idx int, lastDescID *string, isExec bool) {
+func (r *FormRenderer) renderSelect(w util.BufWriter, options []FormSelect, e FormSelect, idx int, lastDescID *string, isExec bool) {
 	if e.Description != "" {
 		descID := fmt.Sprintf("desc_%s_%d", e.Name, idx)
 		fmt.Fprintf(w, `<div id="%s" class="gno-form_description">%s</div>`+"\n",
@@ -768,15 +809,12 @@ func (r *FormRenderer) renderSelect(w util.BufWriter, elements []FormElement, e 
 	fmt.Fprintf(w, `<option value="">%s</option>`+"\n",
 		HTMLEscapeString(defaultOptionText))
 
-	// Collect all options for this select
-	for _, elem := range elements {
-		if opt, ok := elem.(FormSelect); ok && opt.Name == e.Name {
-			fmt.Fprintf(w, `<option value="%s"`, HTMLEscapeString(opt.Value))
-			if opt.Selected {
-				fmt.Fprint(w, ` selected`)
-			}
-			fmt.Fprintf(w, `>%s</option>`+"\n", HTMLEscapeString(opt.Value))
+	for _, opt := range options {
+		fmt.Fprintf(w, `<option value="%s"`, HTMLEscapeString(opt.Value))
+		if opt.Selected {
+			fmt.Fprint(w, ` selected`)
 		}
+		fmt.Fprintf(w, `>%s</option>`+"\n", HTMLEscapeString(opt.Value))
 	}
 
 	fmt.Fprintln(w, `</select>
@@ -799,10 +837,18 @@ func (e *FormExtension) Extend(m goldmark.Markdown) {
 // ExtForms is the public form extension instance
 var ExtForms = &FormExtension{}
 
+// formTagPrefixes are the tags a form line may open, close or hold. A line
+// starting with none of them becomes an invalid-tag error inside a form,
+// whatever the tokenizer reads in it.
+var formTagPrefixes = [][]byte{
+	[]byte("<" + formTagName), []byte("</" + formTagName),
+	[]byte("<" + formInputTag), []byte("<" + formTextareaTag), []byte("<" + formSelectTag),
+}
+
 // Helper function for parsing form tags
 func parseFormTag(line []byte) (html.Token, bool) {
 	line = bytes.TrimSpace(line)
-	if len(line) == 0 {
+	if !hasHTMLTagPrefix(line, formTagPrefixes...) {
 		return html.Token{}, false
 	}
 	toks, err := ParseHTMLTokens(bytes.NewReader(line))
