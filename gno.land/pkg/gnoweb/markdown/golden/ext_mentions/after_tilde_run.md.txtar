@@ -1,0 +1,13 @@
+An address straight after a run of four or more '~' stays text, as goldmark
+renders it: the strikethrough guard leaves the run's last '~' to the parsers,
+so the byte after the run is never offered to the mention parser.
+-- input.md --
+a ~~~~g1mpkp5lm8lwpm0pym4388836d009zfe4maxlqsq b
+
+a ~~~~~~~~g1mpkp5lm8lwpm0pym4388836d009zfe4maxlqsq~~~~ b
+
+a \~~~~g1mpkp5lm8lwpm0pym4388836d009zfe4maxlqsq b
+-- output.html --
+<p>a ~~~~g1mpkp5lm8lwpm0pym4388836d009zfe4maxlqsq b</p>
+<p>a ~~~~~~~~g1mpkp5lm8lwpm0pym4388836d009zfe4maxlqsq~~~~ b</p>
+<p>a ~~~~g1mpkp5lm8lwpm0pym4388836d009zfe4maxlqsq b</p>

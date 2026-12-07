@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gnolang/gno/tm2/pkg/amino"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/bft/appconn"
 	cfg "github.com/gnolang/gno/tm2/pkg/bft/config"
@@ -196,21 +197,17 @@ func TestNoBlockResponse(t *testing.T) {
 	}
 }
 
-// TestFastSyncBlocksLargerThanSendBudgetShare checks that a node keeps
-// answering a syncing peer whose requests in flight need more than the
-// connection's send budget. Dropping the responses that do not fit would
-// stall the sync.
-func TestFastSyncBlocksLargerThanSendBudgetShare(t *testing.T) {
-	t.Parallel()
+// startBigBlockSync starts a node holding maxBlockHeight blocks of two txSize
+// txs each and a node with none, runs beforeConnect, when set, on the second,
+// and connects the two, which then sync. It returns both reactors.
+func startBigBlockSync(t *testing.T, testName string, maxBlockHeight int64, txSize int, beforeConnect func(syncer *BlockchainReactor)) (source, syncer *BlockchainReactor) {
+	t.Helper()
 
-	config, _ = cfg.ResetTestRoot("blockchain_reactor_send_budget_test")
-	defer os.RemoveAll(config.RootDir)
+	config, _ = cfg.ResetTestRoot(testName)
+	rootDir := config.RootDir
+	t.Cleanup(func() { os.RemoveAll(rootDir) })
 	genDoc, privVals := randGenesisDoc(1, false, 30)
 
-	const (
-		maxBlockHeight = int64(25)
-		txSize         = 750_000 // two per block, under the 2MB MaxDataBytes default
-	)
 	bigTxs := func(height int64) (txs []types.Tx) {
 		for i := range 2 {
 			tx := make([]byte, txSize)
@@ -234,26 +231,153 @@ func TestFastSyncBlocksLargerThanSendBudgetShare(t *testing.T) {
 			p2p.WithReactor("BLOCKCHAIN", reactorPairs[i].reactor),
 		}
 	}
-	defer func() {
+	t.Cleanup(func() {
 		for _, r := range reactorPairs {
 			r.reactor.Stop()
 			r.app.Stop()
 		}
-	}()
+	})
+	source, syncer = reactorPairs[0].reactor, reactorPairs[1].reactor
+	if beforeConnect != nil {
+		beforeConnect(syncer)
+	}
 
 	ctx, cancelFn := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancelFn()
+	t.Cleanup(cancelFn)
 	p2pTesting.MakeConnectedPeers(t, ctx, p2pTesting.TestingConfig{
 		Count:         2,
 		P2PCfg:        config.P2P,
 		SwitchOptions: options,
 		Channels:      []byte{BlockchainChannel},
 	})
+	return source, syncer
+}
+
+// TestFastSyncBlocksLargerThanSendBudgetShare checks that a node keeps
+// answering a syncing peer whose requests in flight need more than the
+// connection's send budget. Dropping the responses that do not fit would
+// stall the sync.
+func TestFastSyncBlocksLargerThanSendBudgetShare(t *testing.T) {
+	t.Parallel()
+
+	const (
+		maxBlockHeight = int64(25)
+		txSize         = 750_000 // two per block, under the 2MB MaxDataBytes default
+	)
+	_, syncer := startBigBlockSync(t, "blockchain_reactor_send_budget_test", maxBlockHeight, txSize, nil)
 
 	// Fast sync hands over to consensus once the pool is caught up, which
 	// can leave the store two blocks short of the peer.
-	syncer := reactorPairs[1].reactor
 	assert.Eventually(t, syncer.pool.IsCaughtUp, 30*time.Second, 50*time.Millisecond, "sync stalled")
+}
+
+// TestBadBlockStopsOnlyItsSenders has peers that stay connected send blocks of
+// another chain, and checks that the failed validation stops only the peer
+// that sent a wrong block, never the sender of the pair's other block or a peer
+// asked after.
+func TestBadBlockStopsOnlyItsSenders(t *testing.T) {
+	const tip = 8
+	for _, tt := range []struct {
+		name                string
+		oneSender           bool // the first sender is asked for both heights; otherwise a second sender is asked for height 2
+		firstBad, secondBad bool // whether the block at height 1, or at height 2, comes from the wrong chain
+	}{
+		{"one peer sent both", true, true, true},
+		{"a peer sent each", false, true, true},
+		{"a good block, then a bad one", false, false, true},
+		{"a bad block, then a good one", false, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			config, _ = cfg.ResetTestRoot("blockchain_reactor_test")
+			defer os.RemoveAll(config.RootDir)
+			genDoc, privVals := randGenesisDoc(1, false, 30)
+			wrongGenDoc, wrongPrivVals := randGenesisDoc(1, false, 30)
+
+			node := newBlockchainReactor(log.NewNoopLogger(), genDoc, privVals, 0)
+			// The pool counts itself caught up between the two senders' claims,
+			// and again with block tip-1 still to sync, so a switch to consensus
+			// there would stop it mid-test.
+			node.reactor.switchToConsensusInterval = time.Hour
+			chain := newBlockchainReactor(log.NewNoopLogger(), genDoc, privVals, tip)
+			wrongChain := newBlockchainReactor(log.NewNoopLogger(), wrongGenDoc, wrongPrivVals, tip)
+			defer func() {
+				node.reactor.Stop()
+				for _, r := range []BlockchainReactorPair{node, chain, wrongChain} {
+					r.app.Stop()
+				}
+			}()
+			firstSender := newBlockServer(chain.reactor.store, 0)
+			if tt.firstBad {
+				firstSender = newBlockServer(wrongChain.reactor.store, 0)
+			}
+			// The second sender claims tip, so it is asked for heights 2 and up. A
+			// bad one answers height 2 only, so that block alone can get it
+			// stopped before its peerTimeout. With one sender it never claims a
+			// height and is never asked.
+			secondSender := newBlockServer(chain.reactor.store, 0)
+			if tt.secondBad {
+				secondSender = newBlockServer(wrongChain.reactor.store, 2)
+			}
+			other := newBlockServer(chain.reactor.store, 0)
+			close(other.release)
+
+			ctx, cancelFn := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancelFn()
+			_, transports := p2pTesting.MakeConnectedPeers(t, ctx, p2pTesting.TestingConfig{
+				Count:  4,
+				P2PCfg: config.P2P,
+				SwitchOptions: map[int][]p2p.SwitchOption{
+					0: {p2p.WithReactor("BLOCKCHAIN", node.reactor)},
+					1: {p2p.WithReactor("BLOCKCHAIN", firstSender)},
+					2: {p2p.WithReactor("BLOCKCHAIN", secondSender)},
+					3: {p2p.WithReactor("BLOCKCHAIN", other)},
+				},
+				Channels: []byte{BlockchainChannel},
+			})
+			pool := node.reactor.pool
+			peers := node.reactor.Switch.Peers()
+			firstID, secondID, otherID := transports[1].NetAddress().ID, transports[2].NetAddress().ID, transports[3].NetAddress().ID
+			wantStopped := map[p2pTypes.ID]bool{firstID: tt.firstBad, otherID: false}
+
+			if tt.oneSender {
+				firstSender.claim(tip)
+				waitAssigned(t, pool, 1, firstID)
+				waitAssigned(t, pool, 2, firstID)
+			} else {
+				firstSender.claim(1)
+				waitAssigned(t, pool, 1, firstID)
+				close(firstSender.release)
+				secondSender.claim(tip)
+				waitAssigned(t, pool, 2, secondID)
+				wantStopped[secondID] = tt.secondBad
+			}
+			other.claim(tip)
+			require.Eventually(t, func() bool { return hasPeer(pool, otherID) }, 2*time.Second, time.Millisecond)
+
+			if tt.oneSender {
+				close(firstSender.release)
+			} else {
+				close(secondSender.release)
+			}
+			for id, bad := range wantStopped {
+				if bad {
+					// Less than peerTimeout, past which the pool stops a silent
+					// peer anyway.
+					require.Eventually(t, func() bool { return peers.Get(id) == nil },
+						peerTimeout/2, time.Millisecond, "%s was not stopped for its block", id)
+				}
+			}
+			// The block at tip has no next block carrying its commit, so sync
+			// stops one short.
+			assert.Eventually(t, func() bool { return node.reactor.store.Height() >= tip-1 },
+				5*time.Second, time.Millisecond, "sync never reached tip-1")
+			for id, bad := range wantStopped {
+				if !bad {
+					assert.NotNil(t, peers.Get(id), "%s sent no bad block and was stopped", id)
+				}
+			}
+		})
+	}
 }
 
 // NOTE: This is too hard to test without
@@ -527,6 +651,40 @@ func makeBlock(height int64, state sm.State, lastCommit *types.Commit) *types.Bl
 	return block
 }
 
+// blockServer is a peer's reactor that claims a height when told to, and
+// answers block requests from blockStore once release is closed.
+type blockServer struct {
+	p2p.BaseReactor
+	blockStore *store.BlockStore
+	onlyHeight int64 // when non-zero, the one height it answers; other requests get no reply
+	release    chan struct{}
+}
+
+func newBlockServer(blockStore *store.BlockStore, onlyHeight int64) *blockServer {
+	bs := &blockServer{blockStore: blockStore, onlyHeight: onlyHeight, release: make(chan struct{})}
+	bs.BaseReactor = *p2p.NewBaseReactor("blockServer", bs)
+	return bs
+}
+
+func (*blockServer) GetChannels() []*p2p.ChannelDescriptor {
+	return (&BlockchainReactor{}).GetChannels()
+}
+
+func (bs *blockServer) claim(height int64) {
+	bs.Switch.Broadcast(BlockchainChannel, amino.MustMarshalAny(&bcStatusResponseMessage{height}))
+}
+
+func (bs *blockServer) Receive(_ byte, src p2p.PeerConn, msgBytes []byte) {
+	msg, err := decodeMsg(msgBytes)
+	if err != nil {
+		return
+	}
+	if req, ok := msg.(*bcBlockRequestMessage); ok && (bs.onlyHeight == 0 || req.Height == bs.onlyHeight) {
+		<-bs.release
+		src.Send(BlockchainChannel, amino.MustMarshalAny(&bcBlockResponseMessage{Block: bs.blockStore.LoadBlock(req.Height)}))
+	}
+}
+
 type testApp struct {
 	abci.BaseApplication
 }
@@ -559,4 +717,32 @@ func (app *testApp) Commit() abci.ResponseCommit {
 
 func (app *testApp) Query(reqQuery abci.RequestQuery) (resQuery abci.ResponseQuery) {
 	return
+}
+
+// A block +2/3 of the validators signed is the one every peer serves, so when
+// such a block fails ValidateBasic, verifyPair still rejects first and not
+// second, whose commit verified.
+func TestVerifyPairRejectsCommittedFirstFailingValidateBasic(t *testing.T) {
+	config, _ = cfg.ResetTestRoot("verify_pair_committed_first")
+	defer os.RemoveAll(config.RootDir)
+	genDoc, privVals := randGenesisDoc(1, false, 30)
+	state, err := sm.LoadStateFromDBOrGenesisDoc(memdb.NewMemDB(), genDoc)
+	require.NoError(t, err)
+
+	first := makeBlock(1, state, types.NewCommit(types.BlockID{}, nil))
+	first.DataHash = make([]byte, 32) // no longer the hash of first.Data
+	for i := range first.DataHash {
+		first.DataHash[i] = 1
+	}
+	parts := first.MakePartSet(types.BlockPartSizeBytes)
+	firstID := types.BlockID{Hash: first.Hash(), PartsHeader: parts.Header()}
+
+	vote, err := types.MakeVote(1, firstID, state.Validators, privVals[0], genDoc.ChainID)
+	require.NoError(t, err)
+	second := &types.Block{LastCommit: types.NewCommit(firstID, []*types.CommitSig{vote.CommitSig()})}
+	require.NoError(t, state.Validators.VerifyCommit(genDoc.ChainID, firstID, 1, second.LastCommit))
+
+	rejected, err := verifyPair(genDoc.ChainID, state.Validators, firstID, first, second)
+	require.ErrorContains(t, err, "DataHash")
+	require.Same(t, first, rejected)
 }

@@ -11,3 +11,8 @@ package that exists does not.
   past them.
 </p>
 {{ end }}
+
+{{/* A package's file list is capped. Listed and Total say how many of its
+     files the list shows. */}}
+{{ define "ui/files_truncated" }}{{ if lt .Listed .Total }}
+<p class="b-pkg-notice" role="status">Showing {{ .Listed }} of {{ .Total }} files. Open others with a <code>file:</code> search or <code>$source&amp;file=&lt;name&gt;</code>.</p>{{ end }}{{ end }}

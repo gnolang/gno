@@ -107,6 +107,9 @@ type columnsContext struct {
 // parseLineTag identifies the tag type based on the line content.
 // It returns a ColumnTag and a slice of comments if applicable.
 func parseLineTag(line []byte) GnoColumnTag {
+	if !hasHTMLTagPrefix(line, columnsTagPrefixes...) {
+		return GnoColumnTagUndefined
+	}
 	// Parse the line into HTML tokens.
 	// (The bare-`|||` shorthand was removed; `<gno-columns-sep>` and
 	// `<gno-columns-sep/>` are the only separator syntaxes now.)

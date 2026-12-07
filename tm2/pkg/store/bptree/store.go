@@ -141,8 +141,17 @@ func (st *Store) Commit() types.CommitID {
 	if st.opts.KeepRecent < previous {
 		toRelease := previous - st.opts.KeepRecent
 		if toRelease >= st.initialVersion && (st.opts.KeepEvery == 0 || toRelease%st.opts.KeepEvery != 0) {
+			// Prune only below the lowest version a reader holds; a later
+			// commit prunes the rest.
+			if lowest, ok := st.mtree.LowestVersionWithReaders(); ok && lowest <= toRelease {
+				toRelease = lowest - 1
+			}
 			err := st.tree.DeleteVersionsTo(toRelease)
-			if errCause := errors.Cause(err); errCause != nil && !goerrors.Is(errCause, bp.ErrVersionDoesNotExist) {
+			// A reader registering after the check above makes the prune
+			// delete nothing; the next commit retries.
+			if errCause := errors.Cause(err); errCause != nil &&
+				!goerrors.Is(errCause, bp.ErrVersionDoesNotExist) &&
+				!goerrors.Is(errCause, bp.ErrActiveReaders) {
 				panic(err)
 			}
 		}
@@ -400,27 +409,41 @@ func (st *Store) Query(req abci.RequestQuery) (res abci.ResponseQuery) {
 			break
 		}
 
-		value, err := tree.GetVersioned(key, res.Height)
+		if !req.Prove {
+			value, err := tree.GetVersioned(key, res.Height)
+			if err != nil {
+				res.Log = err.Error()
+				break
+			}
+			// A version pruned after the check above also reads as nil, so
+			// a nil checks the version again.
+			if value == nil && !st.VersionExists(res.Height) {
+				res.Log = errors.Wrap(bp.ErrVersionDoesNotExist, "").Error()
+				break
+			}
+			res.Value = value
+			break
+		}
+
+		// Read the value and generate the ICS23 proof from a FRESH registered
+		// snapshot we own — NOT tree.GetImmutableTree, which for an immutable
+		// store returns the shared long-lived tree that must not be Closed. The
+		// registration blocks a concurrent prune of res.Height until we Close;
+		// resolve values DB-only.
+		iTree, err := st.mtree.GetImmutable(res.Height)
+		if err != nil {
+			res.Log = err.Error()
+			break
+		}
+		defer iTree.Close()
+		iTree.SetValueResolver(st.mtree.GetCommittedValueByKey)
+
+		value, err := iTree.Get(key)
 		if err != nil {
 			res.Log = err.Error()
 			break
 		}
 		res.Value = value
-
-		if !req.Prove {
-			break
-		}
-
-		// Generate ICS23 proof against a FRESH registered snapshot we own — NOT
-		// tree.GetImmutableTree, which for an immutable store returns the shared
-		// long-lived tree that must not be Closed. The registration blocks a
-		// concurrent prune of res.Height until we Close; resolve values DB-only.
-		iTree, err := st.mtree.GetImmutable(res.Height)
-		if err != nil {
-			panic(fmt.Sprintf("version exists but could not retrieve tree: %v", err))
-		}
-		defer iTree.Close()
-		iTree.SetValueResolver(st.mtree.GetCommittedValueByKey)
 
 		var proof *ics23.CommitmentProof
 		if value != nil {
