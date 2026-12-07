@@ -149,9 +149,12 @@ func TestNewGnokeySigner(t *testing.T) {
 		pubKey := signer.PubKey()
 		require.NotNil(t, pubKey)
 
-		signature, err := signer.Sign([]byte("test"))
-		require.NotNil(t, signature)
-		require.NoError(t, err)
+		// The pubkey must match the key that signs, on every call.
+		for range 2 {
+			signature, err := signer.Sign([]byte("test"))
+			require.NoError(t, err)
+			require.True(t, pubKey.VerifyBytes([]byte("test"), signature))
+		}
 
 		assert.NoError(t, signer.Close())
 	})

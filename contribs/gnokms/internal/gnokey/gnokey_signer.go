@@ -9,11 +9,14 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/crypto/keys"
 )
 
-// gnokeySigner is a gno-kms signer based on gnokey.
+// gnokeySigner is a gno-kms signer based on gnokey. It holds the key
+// decrypted: keys.Keybase.Sign re-runs the armor KDF (bcrypt, ~200ms) on
+// every call, and keeping the password instead would hold the armored key
+// just as long.
 type gnokeySigner struct {
-	keyBase  keys.Keybase
-	keyInfo  keys.Info
-	password string
+	keyBase keys.Keybase
+	privKey crypto.PrivKey
+	pubKey  crypto.PubKey
 }
 
 // gnokeySigner type implements types.Signer.
@@ -21,13 +24,12 @@ var _ types.Signer = (*gnokeySigner)(nil)
 
 // PubKey implements types.Signer.
 func (gk *gnokeySigner) PubKey() crypto.PubKey {
-	return gk.keyInfo.GetPubKey()
+	return gk.pubKey
 }
 
 // Sign implements types.Signer.
 func (gk *gnokeySigner) Sign(signBytes []byte) ([]byte, error) {
-	signature, _, err := gk.keyBase.Sign(gk.keyInfo.GetName(), gk.password, signBytes)
-	return signature, err
+	return gk.privKey.Sign(signBytes)
 }
 
 // Close implements types.Signer.
@@ -52,14 +54,14 @@ func newGnokeySigner(
 		return nil, fmt.Errorf("unable to get key from keybase: %w", err)
 	}
 
-	var password string
+	var privKey crypto.PrivKey
 
 	// Check if a password is required according to the key type.
 	switch info.GetType() {
 	case keys.TypeLocal:
 		for {
 			// Get the password from the user.
-			password, err = io.GetPassword(
+			password, err := io.GetPassword(
 				"Enter password to decrypt the key",
 				gnFlags.insecurePasswordStdin,
 			)
@@ -67,8 +69,8 @@ func newGnokeySigner(
 				return nil, fmt.Errorf("unable to get decryption key: %w", err)
 			}
 
-			// Check if the password is correct.
-			if _, _, err = keyBase.Sign(keyName, password, []byte{}); err != nil {
+			// A wrong password fails here.
+			if privKey, err = keyBase.ExportPrivKey(keyName, password); err != nil {
 				io.ErrPrintln("Invalid password, try again\n")
 				continue
 			}
@@ -83,8 +85,8 @@ func newGnokeySigner(
 	}
 
 	return &gnokeySigner{
-		keyBase:  keyBase,
-		keyInfo:  info,
-		password: password,
+		keyBase: keyBase,
+		privKey: privKey,
+		pubKey:  info.GetPubKey(),
 	}, nil
 }
