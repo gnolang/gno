@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"strings"
 	"sync"
 	"testing"
 
@@ -49,6 +50,9 @@ func TestSetBech32Prefixes_Custom(t *testing.T) {
 	// set custom values
 	require.Panics(t, func() {
 		SetBech32Prefixes("", "bpub")
+	})
+	require.Panics(t, func() {
+		SetBech32Prefixes(strings.Repeat("b", MaxBech32AddrPrefixLen+1), "bpub")
 	})
 	SetBech32Prefixes("b", "bpub")
 

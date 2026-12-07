@@ -2,11 +2,14 @@ package components
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -375,64 +378,59 @@ func TestHelpViewEval(t *testing.T) {
 	assert.Contains(t, html, `<noscript><p class="u-color-tertiary">The evaluator needs JavaScript.</p></noscript>`)
 }
 
-func TestDirectoryView(t *testing.T) {
-	pkgPath := "example/path"
-	files := []string{"file1.gno", "file2.gno"}
-	fileCounter := 2
-	linkType := DirLinkTypeSource
-	mode := ViewModePackage
-
-	view := DirectoryView(pkgPath, files, fileCounter, linkType, mode)
-
-	assert.NotNil(t, view, "expected view to be non-nil")
-
-	templateComponent, ok := view.Component.(*TemplateComponent)
-	assert.True(t, ok, "expected TemplateComponent type in view.Component")
-
-	dirData, ok := templateComponent.data.(DirData)
-	assert.True(t, ok, "expected DirData type in component data")
-
-	assert.Equal(t, pkgPath, dirData.PkgPath, "expected PkgPath %s, got %s", pkgPath, dirData.PkgPath)
-	assert.Equal(t, len(files), len(dirData.FilesLinks), "expected %d files, got %d", len(files), len(dirData.FilesLinks))
-	assert.Equal(t, fileCounter, dirData.FileCounter, "expected FileCounter %d, got %d", fileCounter, dirData.FileCounter)
-	assert.Equal(t, mode, dirData.Mode, "expected Mode %v, got %v", mode, dirData.Mode)
-
-	assert.NoError(t, view.Render(io.Discard))
+// A card whose chain read missed the listing's wait still shows its
+// activity, which comes from the indexer, and no block it does not know.
+func TestExplorerView_ActivityWithoutChainAnswer(t *testing.T) {
+	cards := []PackageCard{{Path: "/r/demo/a", Realm: true, WeeklyUsers: 2, LastUsed: time.Now().Add(-time.Hour)}}
+	var buf strings.Builder
+	require.NoError(t, ExplorerView("/r/demo/", []string{"/r/demo/a"}, false, nil, cards).Render(&buf))
+	assert.Contains(t, buf.String(), "2 weekly users")
+	assert.NotContains(t, buf.String(), "Genesis")
 }
 
-func TestDirLinkType_LinkPrefix(t *testing.T) {
-	cases := []struct {
-		name     string
-		linkType DirLinkType
-		pkgPath  string
-		expected string
-	}{
-		{
-			name:     "Source link type",
-			linkType: DirLinkTypeSource,
-			pkgPath:  "/r/test/pkg",
-			expected: "/r/test/pkg$source&file=",
-		},
-		{
-			name:     "File link type",
-			linkType: DirLinkTypeFile,
-			pkgPath:  "/r/test/pkg",
-			expected: "",
-		},
-		{
-			name:     "Invalid link type",
-			linkType: DirLinkType(999),
-			pkgPath:  "/r/test/pkg",
-			expected: "",
-		},
-	}
+func TestDirectoryView(t *testing.T) {
+	t.Parallel()
+	pkgPath := "/p/demo/path"
+	files := []string{"file1.gno", "my_long_file.gno"}
+	jdoc := &doc.JSONDocumentation{Funcs: []*doc.JSONFunc{{Name: "New", File: "file1.gno"}}}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			result := tc.linkType.LinkPrefix(tc.pkgPath)
-			assert.Equal(t, tc.expected, result)
-		})
-	}
+	view := DirectoryView(pkgPath, files, jdoc, ViewModePackage, nil)
+
+	templateComponent, ok := view.Component.(*TemplateComponent)
+	require.True(t, ok, "expected TemplateComponent type in view.Component")
+	dirData, ok := templateComponent.data.(DirData)
+	require.True(t, ok, "expected DirData type in component data")
+
+	assert.Equal(t, pkgPath, dirData.PkgPath)
+	assert.Equal(t, ViewModePackage, dirData.Mode)
+	assert.False(t, dirData.DocUnavailable)
+	require.Len(t, dirData.Files, 2)
+	assert.Equal(t, "New()", dirData.Files[0].Summary)
+	assert.Equal(t, "no exports", dirData.Files[1].Summary)
+
+	var buf strings.Builder
+	require.NoError(t, view.Render(&buf))
+	html := buf.String()
+	// The Content tab lists the files with the overview's template.
+	assert.Contains(t, html, `<ul class="b-pkg-list b-pkg-list--files">`)
+	// A description too long for its row can be read in full on hover.
+	assert.Contains(t, html, `<span class="b-pkg-list__desc" title="New()">New()</span>`)
+	// A long name breaks after an underscore before anywhere else.
+	assert.Contains(t, html, `<span>my_<wbr>long_<wbr>file.gno</span>`)
+	assert.NotContains(t, html, "could not be loaded")
+}
+
+func TestDirectoryView_DocUnavailable(t *testing.T) {
+	t.Parallel()
+	view := DirectoryView("/p/demo/path", []string{"a.gno", "gnomod.toml"}, nil, ViewModePackage, nil)
+
+	var buf strings.Builder
+	require.NoError(t, view.Render(&buf))
+	html := buf.String()
+	// Without the doc no row claims the file exports nothing: it says so once.
+	assert.Contains(t, html, "The package documentation could not be loaded")
+	assert.NotContains(t, html, "no exports")
+	assert.Contains(t, html, "Module path and Gno version", "what a file is for needs no doc")
 }
 
 func TestUserView(t *testing.T) {
@@ -521,4 +519,82 @@ func TestUserData_LongName(t *testing.T) {
 	assert.True(t, UserData{Username: strings.Repeat("a", 17)}.LongName())
 	// Counted in runes, not bytes.
 	assert.False(t, UserData{Username: strings.Repeat("é", 16)}.LongName())
+}
+
+func TestListedFileLimit(t *testing.T) {
+	u, err := weburl.Parse("/r/demo/foo")
+	require.NoError(t, err)
+	files := []string{"first.toml", "second.toml", "third.toml", "fourth.toml"}
+	for i := len(files); i < maxListedFiles-4; i++ {
+		files = append(files, fmt.Sprintf("f%d.gno", i))
+	}
+	files = append(files, "last_filetest.gno", "README.md", "LICENSE", "open.toml", "last.gno")
+	for _, n := range []int{maxListedFiles, maxListedFiles + 1} {
+		names := files[:n]
+		views := map[string]*View{
+			"directory": DirectoryView(u.Path, names, nil, ViewModeRealm, nil),
+			"overview":  OverviewView(BuildOverview(OverviewInput{URL: u, Files: names, DocRenderer: noopRenderer{}})),
+			"source":    SourceView(SourceData{PkgPath: u.Path, Files: names, FileName: "open.toml", FileSource: rawHTMLComponent("text")}),
+		}
+		for name, view := range views {
+			t.Run(fmt.Sprintf("%s/%d", name, n), func(t *testing.T) {
+				var buf bytes.Buffer
+				require.NoError(t, view.Render(&buf))
+				body := buf.String()
+				link := `href="/r/demo/foo$source&amp;file=`
+				count := strings.Count(body, link)
+				if n == maxListedFiles {
+					require.NotContains(t, body, "Showing ")
+					if name == "source" {
+						require.Equal(t, n, count)
+					} else {
+						require.Less(t, strings.Index(body, link+"first.toml"), strings.Index(body, link+"f4.gno"))
+					}
+					return
+				}
+				require.Contains(t, body, fmt.Sprintf("Showing %d of %d files", maxListedFiles, n))
+				if name == "directory" {
+					require.Contains(t, body, fmt.Sprintf("Directory · %d Files", n)) // the package's count, not the list's
+				}
+				for _, file := range []string{"last_filetest.gno", "last.gno"} {
+					require.Contains(t, body, link+file+`"`)
+				}
+				if name == "overview" {
+					require.Equal(t, 2*maxListedFiles, count) // Files section and sidebar.
+					require.Contains(t, body, fmt.Sprintf(`Files <span class="b-tag--tertiary">%d</span>`, n))
+					require.Contains(t, body, fmt.Sprintf(`<span class="count">%d</span>`, n))
+				} else {
+					require.Equal(t, maxListedFiles, count)
+				}
+				if name == "source" {
+					for _, file := range []string{"README.md", "LICENSE", "open.toml"} {
+						require.Contains(t, body, link+file+`"`)
+					}
+					require.NotContains(t, body, link+"fourth.toml")
+					require.Less(t, strings.Index(body, "Showing "), strings.Index(body, link)) // atop the sidebar
+				} else {
+					require.NotContains(t, body, link+"open.toml")
+				}
+			})
+		}
+	}
+}
+
+// Names the source TOC never shows must not take the cap's slots.
+func TestSourceViewCapSkipsHiddenFiles(t *testing.T) {
+	var files []string
+	for i := range 100 {
+		files = append(files, fmt.Sprintf("a_%d.txt", i))
+	}
+	for i := range 450 {
+		files = append(files, fmt.Sprintf("f%d.gno", i))
+	}
+	files = append(files, "gnomod.toml")
+
+	var buf bytes.Buffer
+	view := SourceView(SourceData{PkgPath: "/r/demo/foo", Files: files, FileName: "f0.gno", FileSource: rawHTMLComponent("text")})
+	require.NoError(t, view.Render(&buf))
+	body := buf.String()
+	assert.Contains(t, body, `file=gnomod.toml"`)
+	assert.NotContains(t, body, "Showing ")
 }
