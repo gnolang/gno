@@ -812,6 +812,19 @@ func TestNewRealmNotice_DropsImages(t *testing.T) {
 	assert.Equal(t, "Read  the code", buf.String())
 }
 
+// goldmark v1.8.2 panics on a short line ending in a tab and a fence character
+// inside a container (yuin/goldmark#568); the banner and the notice parse it.
+func TestRenderInline_TabBeforeFenceCharDoesNotPanic(t *testing.T) {
+	t.Parallel()
+
+	banner, err := NewBannerData("1. > \t`", "")
+	require.NoError(t, err)
+	assert.False(t, banner.Enabled())
+
+	_, err = NewRealmNotice("1. > \t`", "")
+	assert.EqualError(t, err, "renders no visible text")
+}
+
 func TestRealmNotice_Lines(t *testing.T) {
 	t.Parallel()
 
