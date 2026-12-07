@@ -167,12 +167,6 @@ func (h *Handler) Activity(ctx context.Context) *Activity {
 	return a
 }
 
-const activityKey = "activity"
-
-func (h *Handler) fetchActivity(ctx context.Context) (*Activity, error) {
-	return computeActivity(ctx, h.deps.Indexer, h.closedBands)
-}
-
 // addActivity colours the tiles with the window's calls, or says why it
 // cannot.
 func (h *Handler) addActivity(ctx context.Context, data *MapData) {
@@ -182,13 +176,11 @@ func (h *Handler) addActivity(ctx context.Context, data *MapData) {
 	}
 	wctx, cancel := context.WithTimeout(ctx, activityWait)
 	defer cancel()
-	a, err := h.activity.Get(wctx, activityKey, h.fetchActivity)
+	a, err := h.weekActivity(wctx)
 	if err != nil {
 		data.Activity = ActivityUnavailable
 		if errors.Is(err, flight.ErrPending) {
 			data.Activity = ActivityPending
-		} else {
-			h.deps.Logger.Warn("map: activity unavailable", "error", err)
 		}
 		return
 	}

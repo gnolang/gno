@@ -8,9 +8,11 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/markdown/fenceguard"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 )
 
@@ -116,7 +118,14 @@ func renderInline(markdown, globalURL string, dropImages bool) (b BannerData, vi
 	globalURL = strings.TrimSpace(globalURL)
 	hasGlobalURL := strings.HasPrefix(globalURL, "https://") || strings.HasPrefix(globalURL, "http://")
 
-	md := goldmark.New(goldmark.WithExtensions(extension.Strikethrough))
+	md := goldmark.New(
+		goldmark.WithParser(parser.NewParser(
+			parser.WithBlockParsers(fenceguard.DefaultBlockParsers()...),
+			parser.WithInlineParsers(parser.DefaultInlineParsers()...),
+			parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
+		)),
+		goldmark.WithExtensions(extension.Strikethrough),
+	)
 	src := []byte(markdown)
 	doc := md.Parser().Parse(text.NewReader(src))
 

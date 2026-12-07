@@ -1,6 +1,7 @@
 package flight
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
 
 func TestFlightServesAFreshAnswerWithoutFetching(t *testing.T) {
@@ -336,3 +339,159 @@ func TestFlightCoalescesConcurrentMisses(t *testing.T) {
 		}
 	})
 }
+
+// A reader whose wait already ran out still gets a stale flight's last good
+// answer, and starts no fetch.
+func TestFlightServesStaleToAnExpiredReader(t *testing.T) {
+	t.Parallel()
+
+	f := &Flight[int]{TTL: time.Minute, Timeout: time.Second, Max: 4, Stale: true}
+	f.entries = map[string]flightEntry[int]{"k": {val: 1, at: time.Now().Add(-2 * time.Minute)}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var fetches atomic.Int32
+	v, err := f.Get(ctx, "k", func(context.Context) (int, error) { fetches.Add(1); return 2, nil })
+	if v != 1 || err != nil {
+		t.Fatalf("Get = %d, %v; want the stale answer", v, err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if fetches.Load() != 0 {
+		t.Fatal("an expired reader started a fetch")
+	}
+}
+
+// A fetch that panics is a failure, remembered like one, and every reader
+// waiting on it gets the error.
+func TestFlightRecoversAPanickingFetch(t *testing.T) {
+	t.Parallel()
+
+	var logs syncBuffer
+	f := &Flight[int]{TTL: time.Minute, ErrTTL: time.Minute, Timeout: time.Second, Max: 4, Logger: logs.logger()}
+	_, err := f.Get(context.Background(), "k", func(context.Context) (int, error) { panic("boom") })
+	if !errors.Is(err, ErrFetchPanicked) {
+		t.Fatalf("err = %v, want ErrFetchPanicked", err)
+	}
+	if e, ok := f.fresh("k"); !ok || !errors.Is(e.err, ErrFetchPanicked) {
+		t.Fatal("the failure must be remembered")
+	}
+}
+
+// A panic on a worker a fetch fans out to fails the fetch like its own
+// panic, and wins over a sibling's error.
+func TestFlightRecoversAPanickingWorker(t *testing.T) {
+	t.Parallel()
+
+	var logs syncBuffer
+	f := &Flight[int]{TTL: time.Minute, ErrTTL: time.Minute, Timeout: time.Second, Max: 4, Logger: logs.logger()}
+	_, err := f.Get(context.Background(), "k", func(ctx context.Context) (int, error) {
+		w := &Workers{G: new(errgroup.Group)}
+		w.Go(func() error { return errors.New("down") })
+		w.Go(func() error { panic("boom") })
+		return 0, w.Wait()
+	})
+	if !errors.Is(err, ErrFetchPanicked) {
+		t.Fatalf("err = %v, want ErrFetchPanicked", err)
+	}
+	if out := logs.String(); !strings.Contains(out, "panic=boom") || strings.Count(out, "level=ERROR") != 1 {
+		t.Fatalf("log = %q, want the worker's panic, once", out)
+	}
+}
+
+// Kept answers go last: keys nobody bounds push out each other, not them.
+func TestFlightEvictsKeptAnswersLast(t *testing.T) {
+	t.Parallel()
+
+	f := &Flight[int]{TTL: time.Minute, Timeout: time.Second, Max: 4, Keep: func(v int) bool { return v == 0 }}
+	f.store("genesis", 0, nil)
+	for i := 1; i <= 20; i++ {
+		f.store(fmt.Sprint(i), i, nil)
+	}
+	if _, ok := f.fresh("genesis"); !ok {
+		t.Fatal("a kept answer was evicted while others were left")
+	}
+	if _, ok := f.fresh("16"); ok {
+		t.Error("the oldest other answer must be the one evicted")
+	}
+
+	// Once only kept answers are left, the oldest of them goes.
+	g := &Flight[int]{TTL: time.Minute, Timeout: time.Second, Max: 2, Keep: func(int) bool { return true }}
+	for _, k := range []string{"a", "b", "c"} {
+		g.store(k, 0, nil)
+	}
+	if _, ok := g.fresh("a"); ok || len(g.entries) != 2 {
+		t.Error("with every answer kept, the oldest must go")
+	}
+}
+
+// A panic on a warm stale flight is served over by the last good answer, so
+// no reader sees it: the flight logs it, once, and the answer stops counting
+// as current until a refresh succeeds.
+func TestFlightLogsAPanicOnceAndMarksTheAnswer(t *testing.T) {
+	t.Parallel()
+
+	var logs syncBuffer
+	f := &Flight[int]{TTL: time.Minute, ErrTTL: time.Minute, Timeout: time.Second, Max: 1, Stale: true,
+		Logger: logs.logger()}
+	f.entries = map[string]flightEntry[int]{"k": {val: 1, at: time.Now().Add(-2 * time.Minute)}}
+
+	for range 3 {
+		if v, err := f.Get(context.Background(), "k", func(context.Context) (int, error) { panic("boom") }); v != 1 || err != nil {
+			t.Fatalf("Get = %d, %v; want the last good answer", v, err)
+		}
+	}
+	waitFor(t, func() bool { _, ok := f.Current("k"); return !ok })
+	if v, ok := f.Held("k"); v != 1 || !ok {
+		t.Fatalf("Held = %d, %v; want the last good answer kept", v, ok)
+	}
+	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 {
+		t.Fatalf("logged %d errors, want 1:\n%s", n, logs.String())
+	}
+
+	f.store("k", 2, nil)
+	if v, ok := f.Current("k"); v != 2 || !ok {
+		t.Fatalf("Current = %d, %v; a refresh that succeeds is current again", v, ok)
+	}
+}
+
+// A flight that remembers no failure still remembers a panic, so a read that
+// panics is logged once a minute, not once per reader.
+func TestFlightRemembersAPanicWithoutErrTTL(t *testing.T) {
+	t.Parallel()
+
+	var logs syncBuffer
+	f := &Flight[int]{TTL: time.Minute, Timeout: time.Second, Max: 4, Logger: logs.logger()}
+	for range 3 {
+		if _, err := f.Get(context.Background(), "k", func(context.Context) (int, error) { panic("boom") }); !errors.Is(err, ErrFetchPanicked) {
+			t.Fatalf("Get = %v, want the panicked fetch", err)
+		}
+	}
+	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 {
+		t.Fatalf("logged %d errors, want 1:\n%s", n, logs.String())
+	}
+	if _, err := f.Get(context.Background(), "other", func(context.Context) (int, error) { return 0, errors.New("down") }); err == nil {
+		t.Fatal("want the failure")
+	}
+	if _, ok := f.fresh("other"); ok {
+		t.Fatal("any other failure is still not remembered")
+	}
+}
+
+// syncBuffer collects a flight's logs, written from the fetch's goroutine.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *syncBuffer) logger() *slog.Logger { return slog.New(slog.NewTextHandler(b, nil)) }

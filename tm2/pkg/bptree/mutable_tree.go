@@ -714,6 +714,12 @@ func (t *MutableTree) GetVersioned(key []byte, version int64) ([]byte, error) {
 	return imm.Get(key)
 }
 
+// LowestVersionWithReaders returns the lowest stored version a reader holds,
+// and false when none does.
+func (t *MutableTree) LowestVersionWithReaders() (int64, bool) {
+	return t.ndb.lowestVersionWithReaders()
+}
+
 // DeleteVersionsTo deletes versions from first to toVersion (inclusive),
 // including orphaned nodes via dual-tree-walk pruning.
 func (t *MutableTree) DeleteVersionsTo(toVersion int64) error {

@@ -2,10 +2,12 @@ package core
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	ctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/core/types"
+	rpc "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/server"
 	rpctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/types"
 	"github.com/gnolang/gno/tm2/pkg/telemetry/traces"
 )
@@ -35,7 +37,18 @@ func (env *Environment) ABCIQuery(ctx *rpctypes.Context, path string, data []byt
 	if err != nil {
 		return nil, err
 	}
-	env.Logger.Debug("ABCIQuery", "path", path, "data", data, "result", resQuery)
+	if env.Logger.Enabled(ctx.Context(), slog.LevelDebug) { // the clips allocate
+		attrs := []any{
+			"path", rpc.ClipForLog(path), "data", rpc.ClipForLog(data), "height", height,
+			"response_height", resQuery.Height,
+			"response_data_bytes", len(resQuery.Data), "value_bytes", len(resQuery.Value),
+			"log", rpc.ClipForLog(resQuery.Log),
+		}
+		if resQuery.Error != nil {
+			attrs = append(attrs, "error", rpc.ClipForLog(resQuery.Error.Error()))
+		}
+		env.Logger.Debug("ABCIQuery", attrs...)
+	}
 	return &ctypes.ResultABCIQuery{Response: resQuery}, nil
 }
 

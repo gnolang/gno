@@ -79,7 +79,9 @@ func (h *Handler) importersSide(pkgPath string, imp *Importers, err error) (*com
 	case errors.Is(err, ErrBusy):
 		return &components.Importers{Unavailable: "Other lookups are running. Reload in a moment."}, http.StatusServiceUnavailable
 	default:
-		h.deps.Logger.Warn("deps: importers unavailable", "path", pkgPath, "error", err)
+		if !errors.Is(err, flight.ErrFetchPanicked) { // the flight logged the panic
+			h.deps.Logger.Warn("deps: importers unavailable", "path", pkgPath, "error", err)
+		}
 		return &components.Importers{Unavailable: "The indexer could not be read."}, http.StatusOK
 	}
 }

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -210,7 +212,7 @@ func TestImportersJoiningIsFree(t *testing.T) {
 	// call joins it whatever the scheduling.
 	for range 4 {
 		if _, err := h.Importers(short(), nil, avl); !errors.Is(err, flight.ErrPending) {
-			t.Fatalf("err = %v, want ErrPending, not a rate limit", err)
+			t.Fatalf("err = %v, want flight.ErrPending, not a rate limit", err)
 		}
 	}
 	close(f.block)
@@ -297,5 +299,87 @@ func TestImportersOutOfTimeIsUnread(t *testing.T) {
 	imp, err := h.findImporters(ctx, avl)
 	if err != nil || !imp.Unread {
 		t.Fatalf("got %+v, %v; want an unread answer", imp, err)
+	}
+}
+
+// panickingTipIndexer panics where an importer lookup starts, on the answers
+// flight's own goroutine.
+type panickingTipIndexer struct{ *fakeIndexer }
+
+func (panickingTipIndexer) LatestBlockHeight(context.Context) (int, error) { panic("boom") }
+
+// panickingScanIndexer panics in scanCandidates' band goroutines, which
+// errgroup runs out of reach of the flight's recover.
+type panickingScanIndexer struct{ *fakeIndexer }
+
+func (panickingScanIndexer) DeploysQuoting(context.Context, string, int, int) ([]indexer.Tx, error) {
+	panic("boom in a scan band")
+}
+
+// A panicking lookup is logged once, by the flight, wherever it panicked:
+// the dependencies page shows it as unavailable and logs nothing more for
+// the readers that get the remembered failure.
+func TestDeps_PanicIsLoggedOnce(t *testing.T) {
+	t.Parallel()
+
+	for name, idx := range map[string]Indexer{
+		"lookup":    panickingTipIndexer{&fakeIndexer{tip: 10}},
+		"scan band": panickingScanIndexer{&fakeIndexer{tip: 10}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var logs syncBuffer
+			h := New(Deps{
+				Indexer: idx,
+				Imports: fakeImports{imports: map[string][]string{avl: {"strings"}}},
+				Domain:  "gno.land",
+				Logger:  logs.logger(),
+			})
+			for range 3 {
+				r := httptest.NewRequest("GET", "/p/nt/avl/v0$deps", nil)
+				if _, _, err := h.DepsView(r, "/p/nt/avl/v0", "avl/v0"); err != nil {
+					t.Fatalf("DepsView: %v", err)
+				}
+			}
+			if n := strings.Count(logs.String(), "level=ERROR"); n != 1 || strings.Contains(logs.String(), "importers unavailable") {
+				t.Fatalf("logged %d errors, want the flight's one and nothing more:\n%s", n, logs.String())
+			}
+		})
+	}
+}
+
+// failThenPanicScanIndexer fails the bottom scan band once another band is
+// reading, and panics in the others once the errgroup has cancelled them.
+type failThenPanicScanIndexer struct {
+	*fakeIndexer
+	reading chan struct{}
+}
+
+func (f failThenPanicScanIndexer) DeploysQuoting(ctx context.Context, _ string, lower, _ int) ([]indexer.Tx, error) {
+	if lower == -1 {
+		<-f.reading
+		return nil, errors.New("indexer down")
+	}
+	f.reading <- struct{}{}
+	<-ctx.Done()
+	panic("boom in a scan band after a sibling failed")
+}
+
+// The same for an importer lookup's scan.
+func TestScanCandidatesPanicAfterASiblingFailsIsLogged(t *testing.T) {
+	t.Parallel()
+
+	var logs syncBuffer
+	h := New(Deps{
+		Indexer: failThenPanicScanIndexer{&fakeIndexer{tip: 2 * scanBand}, make(chan struct{}, 8)},
+		Imports: fakeImports{},
+		Domain:  "gno.land",
+		Logger:  logs.logger(),
+	})
+	if _, err := h.Importers(context.Background(), nil, avl); !errors.Is(err, flight.ErrFetchPanicked) {
+		t.Fatalf("Importers = %v, want the panic over the sibling's error", err)
+	}
+	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 || !strings.Contains(logs.String(), "boom in a scan band") {
+		t.Fatalf("logged %d errors, want the panic once:\n%s", n, logs.String())
 	}
 }

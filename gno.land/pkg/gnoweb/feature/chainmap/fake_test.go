@@ -1,9 +1,11 @@
 package chainmap
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -138,3 +140,24 @@ func (f fakeImports) Imports(_ context.Context, pkgPath string) ([]string, error
 func seed[T any](f *flight.Flight[T], key string, v T, err error) {
 	_, _ = f.Get(context.Background(), key, func(context.Context) (T, error) { return v, err })
 }
+
+// syncBuffer is a bytes.Buffer safe for a logger's concurrent writes.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// logger writes text records to b.
+func (b *syncBuffer) logger() *slog.Logger { return slog.New(slog.NewTextHandler(b, nil)) }

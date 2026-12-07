@@ -2,9 +2,12 @@ package chainmap
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/feature/internal/flight"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/indexer"
 )
 
@@ -283,5 +286,70 @@ func TestComputeActivityDoesNotKeepPartialBands(t *testing.T) {
 	}
 	if n := len(closed.m); n != 0 {
 		t.Errorf("%d partial bands were kept", n)
+	}
+}
+
+// panickingBandIndexer panics in computeActivity's band goroutines, which
+// errgroup runs out of reach of the flight's recover.
+type panickingBandIndexer struct{ *fakeIndexer }
+
+func (panickingBandIndexer) CallsBetween(context.Context, int, int) ([]indexer.Tx, error) {
+	panic("boom in a band")
+}
+
+// A band that panics fails the scan instead of ending gnoweb, and the flight
+// logs it once, with the band's stack.
+func TestComputeActivityPanickingBandFails(t *testing.T) {
+	t.Parallel()
+
+	var logs syncBuffer
+	h := New(Deps{
+		Indexer: panickingBandIndexer{&fakeIndexer{tip: 100, t0: time.Now().Add(-100 * time.Second)}},
+		Imports: fakeImports{},
+		Domain:  "gno.land",
+		Logger:  logs.logger(),
+	})
+	if _, err := h.weekActivity(context.Background()); !errors.Is(err, flight.ErrFetchPanicked) {
+		t.Fatalf("weekActivity = %v, want a panicked fetch", err)
+	}
+	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 || !strings.Contains(logs.String(), "CallsBetween") {
+		t.Fatalf("logged %d errors, want one with the band's stack:\n%s", n, logs.String())
+	}
+}
+
+// failThenPanicIndexer fails the window's first band once another band is
+// reading, and panics in the others once the errgroup has cancelled them.
+type failThenPanicIndexer struct {
+	*fakeIndexer
+	reading chan struct{}
+}
+
+func (f failThenPanicIndexer) CallsBetween(ctx context.Context, lower, _ int) ([]indexer.Tx, error) {
+	if lower == 0 {
+		<-f.reading
+		return nil, errors.New("indexer down")
+	}
+	f.reading <- struct{}{}
+	<-ctx.Done()
+	panic("boom after a sibling failed")
+}
+
+// errgroup keeps only the first error: a band that panics after a sibling's
+// failure cancelled it must still reach the flight, and its log.
+func TestComputeActivityPanicAfterASiblingFailsIsLogged(t *testing.T) {
+	t.Parallel()
+
+	var logs syncBuffer
+	h := New(Deps{
+		Indexer: failThenPanicIndexer{&fakeIndexer{tip: 60_000, t0: time.Now().Add(-60_000 * time.Second)}, make(chan struct{}, 8)},
+		Imports: fakeImports{},
+		Domain:  "gno.land",
+		Logger:  logs.logger(),
+	})
+	if _, err := h.weekActivity(context.Background()); !errors.Is(err, flight.ErrFetchPanicked) {
+		t.Fatalf("weekActivity = %v, want the panic over the sibling's error", err)
+	}
+	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 || !strings.Contains(logs.String(), "boom after a sibling failed") {
+		t.Fatalf("logged %d errors, want the panic once:\n%s", n, logs.String())
 	}
 }
