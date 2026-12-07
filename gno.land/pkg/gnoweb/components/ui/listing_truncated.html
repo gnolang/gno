@@ -1,0 +1,18 @@
+{{/* ===================================================================================
+UI - Truncated listing notice
+
+A listing is capped and qpaths has no cursor to page past the cap. A listing
+that stops there must say so: a silent cap is how a reader comes to believe a
+package that exists does not.
+=================================================================================== */}}
+{{ define "ui/listing_truncated" }}
+<p class="b-pkg-notice" role="note">
+  Only the first {{ . }} paths are listed. Open a deeper path to see what lies
+  past them.
+</p>
+{{ end }}
+
+{{/* A package's file list is capped. Listed and Total say how many of its
+     files the list shows. */}}
+{{ define "ui/files_truncated" }}{{ if lt .Listed .Total }}
+<p class="b-pkg-notice" role="status">Showing {{ .Listed }} of {{ .Total }} files. Open others with a <code>file:</code> search or <code>$source&amp;file=&lt;name&gt;</code>.</p>{{ end }}{{ end }}

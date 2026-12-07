@@ -141,8 +141,17 @@ func (st *Store) Commit() types.CommitID {
 	if st.opts.KeepRecent < previous {
 		toRelease := previous - st.opts.KeepRecent
 		if toRelease >= st.initialVersion && (st.opts.KeepEvery == 0 || toRelease%st.opts.KeepEvery != 0) {
+			// Prune only below the lowest version a reader holds; a later
+			// commit prunes the rest.
+			if lowest, ok := st.mtree.LowestVersionWithReaders(); ok && lowest <= toRelease {
+				toRelease = lowest - 1
+			}
 			err := st.tree.DeleteVersionsTo(toRelease)
-			if errCause := errors.Cause(err); errCause != nil && !goerrors.Is(errCause, bp.ErrVersionDoesNotExist) {
+			// A reader registering after the check above makes the prune
+			// delete nothing; the next commit retries.
+			if errCause := errors.Cause(err); errCause != nil &&
+				!goerrors.Is(errCause, bp.ErrVersionDoesNotExist) &&
+				!goerrors.Is(errCause, bp.ErrActiveReaders) {
 				panic(err)
 			}
 		}
@@ -161,23 +170,41 @@ func (st *Store) LastCommitID() types.CommitID {
 func (st *Store) GetStoreOptions() types.StoreOptions     { return st.opts }
 func (st *Store) SetStoreOptions(opts types.StoreOptions) { st.opts = opts }
 
-func (st *Store) LoadLatestVersion() error {
-	// Load discovers versions and loads the latest
-	latestV, err := st.mtree.Load()
-	if err != nil {
-		return err
-	}
-	if st.opts.Immutable {
-		// Long-lived immutable store view, never Closed → load UNREGISTERED so
-		// it doesn't pin this version against pruning forever.
-		iTree, err := st.mtree.GetImmutableUnregistered(latestV)
+// loadImmutableView installs an immutable view at ver (0 = the latest
+// version). An explicit ver reads that version's root directly; only ver == 0
+// loads the tree read-only, whose version discovery scans every root key to
+// find the latest. LoadReadonly skips fast-index maintenance — a load on this
+// path must never write (the DB may be a snapshot, and a concurrent commit
+// could otherwise be misread as a stale index; see
+// bptree.MutableTree.LoadReadonly). The view is loaded UNREGISTERED: it is
+// long-lived and never Closed, so registering it would pin its version
+// against pruning forever.
+func (st *Store) loadImmutableView(ver int64) error {
+	if ver == 0 {
+		latestV, err := st.mtree.LoadReadonly()
 		if err != nil {
 			return err
 		}
-		st.tree = &immutableTreeAdapter{iTree}
-	} else {
-		st.tree = &mutableTreeAdapter{st.mtree}
+		ver = latestV
 	}
+	iTree, err := st.mtree.GetImmutableUnregistered(ver)
+	if err != nil {
+		return err
+	}
+	st.tree = &immutableTreeAdapter{iTree}
+	return nil
+}
+
+func (st *Store) LoadLatestVersion() error {
+	if st.opts.Immutable {
+		return st.loadImmutableView(0)
+	}
+	// Load discovers versions, loads the latest, and performs fast-index
+	// maintenance (live store, single-threaded startup).
+	if _, err := st.mtree.Load(); err != nil {
+		return err
+	}
+	st.tree = &mutableTreeAdapter{st.mtree}
 	return nil
 }
 
@@ -186,17 +213,7 @@ func (st *Store) LoadVersion(ver int64) error {
 		return nil // version 0 is always "empty"
 	}
 	if st.opts.Immutable {
-		if _, err := st.mtree.Load(); err != nil {
-			return err
-		}
-		// Long-lived immutable store view, never Closed → load UNREGISTERED so
-		// it doesn't pin this version against pruning forever.
-		iTree, err := st.mtree.GetImmutableUnregistered(ver)
-		if err != nil {
-			return err
-		}
-		st.tree = &immutableTreeAdapter{iTree}
-		return nil
+		return st.loadImmutableView(ver)
 	}
 	// Load() discovers versions and loads the latest.
 	// Then LoadVersion loads the specific requested version.
@@ -392,27 +409,41 @@ func (st *Store) Query(req abci.RequestQuery) (res abci.ResponseQuery) {
 			break
 		}
 
-		value, err := tree.GetVersioned(key, res.Height)
+		if !req.Prove {
+			value, err := tree.GetVersioned(key, res.Height)
+			if err != nil {
+				res.Log = err.Error()
+				break
+			}
+			// A version pruned after the check above also reads as nil, so
+			// a nil checks the version again.
+			if value == nil && !st.VersionExists(res.Height) {
+				res.Log = errors.Wrap(bp.ErrVersionDoesNotExist, "").Error()
+				break
+			}
+			res.Value = value
+			break
+		}
+
+		// Read the value and generate the ICS23 proof from a FRESH registered
+		// snapshot we own — NOT tree.GetImmutableTree, which for an immutable
+		// store returns the shared long-lived tree that must not be Closed. The
+		// registration blocks a concurrent prune of res.Height until we Close;
+		// resolve values DB-only.
+		iTree, err := st.mtree.GetImmutable(res.Height)
+		if err != nil {
+			res.Log = err.Error()
+			break
+		}
+		defer iTree.Close()
+		iTree.SetValueResolver(st.mtree.GetCommittedValueByKey)
+
+		value, err := iTree.Get(key)
 		if err != nil {
 			res.Log = err.Error()
 			break
 		}
 		res.Value = value
-
-		if !req.Prove {
-			break
-		}
-
-		// Generate ICS23 proof against a FRESH registered snapshot we own — NOT
-		// tree.GetImmutableTree, which for an immutable store returns the shared
-		// long-lived tree that must not be Closed. The registration blocks a
-		// concurrent prune of res.Height until we Close; resolve values DB-only.
-		iTree, err := st.mtree.GetImmutable(res.Height)
-		if err != nil {
-			panic(fmt.Sprintf("version exists but could not retrieve tree: %v", err))
-		}
-		defer iTree.Close()
-		iTree.SetValueResolver(st.mtree.GetCommittedValueByKey)
 
 		var proof *ics23.CommitmentProof
 		if value != nil {
