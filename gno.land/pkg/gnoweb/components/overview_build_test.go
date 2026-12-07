@@ -1,8 +1,11 @@
 package components
 
 import (
+	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
@@ -58,6 +61,54 @@ func TestBugsNotInDoc(t *testing.T) {
 	require.Nil(t, bugsNotInDoc(nil, "anything"))
 }
 
+func TestBugsNotInDoc_ScanBudget(t *testing.T) {
+	t.Parallel()
+	// Each note is charged the doc's length times its own: two 128-byte notes
+	// against a 1 MiB doc fill the budget, so the third is kept without a
+	// search, though its text is in the doc.
+	note := strings.Repeat("x", 128)
+	got := bugsNotInDoc([]string{note, note, note}, strings.Repeat("x", 1<<20))
+	require.Equal(t, []string{note}, got)
+}
+
+func TestBugsNotInDoc_LongNoteCharged(t *testing.T) {
+	t.Parallel()
+	// A 16 KiB note against a 1 MiB doc is charged 16 GiB of comparisons, past
+	// the budget, so it is kept without a search, though its text is in the doc.
+	note := strings.Repeat("x", 16<<10)
+	got := bugsNotInDoc([]string{note}, strings.Repeat("x", 1<<20))
+	require.Equal(t, []string{note}, got)
+}
+
+func TestBugsNotInDoc_ShortNoteChargedAs64(t *testing.T) {
+	t.Parallel()
+	// A two-byte note is charged as 64 bytes per doc byte: four fill the
+	// budget against a 1 MiB doc, so the fifth is kept without a search,
+	// though its text is in the doc.
+	got := bugsNotInDoc([]string{"xx", "xx", "xx", "xx", "xx"}, strings.Repeat("x", 1<<20))
+	require.Equal(t, []string{"xx"}, got)
+}
+
+func TestBugsNotInDoc_SkippedNoteChargesNothing(t *testing.T) {
+	t.Parallel()
+	// A note past what is left of the budget is kept unchecked and charges
+	// nothing, so the next note still fits and is searched.
+	long := strings.Repeat("x", 16<<10)
+	got := bugsNotInDoc([]string{long, "x"}, strings.Repeat("x", 1<<20))
+	require.Equal(t, []string{long}, got)
+}
+
+func TestBugsNotInDoc_NoteLongerThanDocFree(t *testing.T) {
+	t.Parallel()
+	// A note longer than the doc needs no search and charges nothing, so the
+	// four doc-length notes after it still fill the budget exactly. Charged,
+	// the long note would leave room for two of them.
+	doc := strings.Repeat("x", 8<<10)
+	long := strings.Repeat("y", 8<<10+1)
+	got := bugsNotInDoc([]string{long, doc, doc, doc, doc}, doc)
+	require.Equal(t, []string{long}, got)
+}
+
 func TestDeriveQuality(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -110,30 +161,133 @@ func TestExtractSynopsis(t *testing.T) {
 	}
 }
 
+var (
+	renderParams  = []*doc.JSONField{{Name: "path", Type: "string"}}
+	renderResults = []*doc.JSONField{{Type: "string"}}
+)
+
 func TestBuildFileLinks(t *testing.T) {
 	t.Parallel()
-	got := buildFileLinks("/r/demo/foo", []string{"foo.gno", "foo_test.gno", "README.md", "LICENSE"})
+	link := func(f string) string { return "/r/demo/foo$source&file=" + f }
+	jdoc := &doc.JSONDocumentation{
+		Types: []*doc.JSONType{{Name: "Post", File: "foo.gno"}, {Name: "store", File: "foo.gno"}},
+		Funcs: []*doc.JSONFunc{
+			{Name: "Render", File: "render.gno", Params: renderParams, Results: renderResults},
+			{Name: "AddPost", File: "foo.gno", Crossing: true},
+			{Name: "Delete", File: "foo.gno", Crossing: true},
+			{Name: "Title", Type: "Post", File: "foo.gno", Crossing: true}, // a method: neither a name nor an action
+			{Name: "helper", File: "foo.gno", Crossing: true},              // unexported: neither
+		},
+		Values: []*doc.JSONValueDecl{
+			{File: "foo.gno", Values: []*doc.JSONValue{{Name: "posts"}}},
+			{File: "render.gno", Const: true, Values: []*doc.JSONValue{{Name: "Title"}}},
+		},
+	}
+	files := []string{"foo.gno", "render.gno", "empty.gno", "foo_test.gno", "README.md", "LICENSE", "gnomod.toml"}
+	got := buildFileLinks("/r/demo/foo", files, jdoc, true)
 	require.Equal(t, []FileLink{
-		{Name: "foo.gno", Link: "/r/demo/foo$source&file=foo.gno"},
-		{Name: "foo_test.gno", Link: "/r/demo/foo$source&file=foo_test.gno", IsTest: true},
-		{Name: "README.md", Link: "/r/demo/foo$source&file=README.md", IsReadme: true},
-		{Name: "LICENSE", Link: "/r/demo/foo$source&file=LICENSE", IsLicense: true},
+		{
+			Name: "foo.gno", Link: link("foo.gno"), FileClass: FileClass{IsGno: true},
+			Summary: "Post, AddPost() +1", Detail: "Post, AddPost(), Delete()", Actions: 2, State: true,
+		},
+		{
+			Name: "render.gno", Link: link("render.gno"), FileClass: FileClass{IsGno: true},
+			Summary: "Render(), Title", Render: true, // a const is no state
+		},
+		{
+			Name: "empty.gno", Link: link("empty.gno"), FileClass: FileClass{IsGno: true},
+			Summary: "no exports", Detail: "Nothing exported",
+		},
+		{Name: "foo_test.gno", Link: link("foo_test.gno"), FileClass: FileClass{IsGno: true, IsTest: true}},
+		{Name: "README.md", Link: link("README.md"), FileClass: FileClass{IsReadme: true}, Summary: "Documentation"},
+		{Name: "LICENSE", Link: link("LICENSE"), FileClass: FileClass{IsLicense: true}},
+		{Name: "gnomod.toml", Link: link("gnomod.toml"), FileClass: FileClass{IsConfig: true, IsToml: true}, Summary: "Module path and Gno version"},
 	}, got)
+
+	// A pure package has no state and no rendered page, whatever it declares.
+	pure := buildFileLinks("/p/demo/foo", []string{"foo.gno", "render.gno"}, jdoc, false)
+	require.False(t, pure[0].State)
+	require.False(t, pure[1].Render)
+
+	// Without the doc, a row claims nothing about what the file declares.
+	unknown := buildFileLinks("/r/demo/foo", []string{"foo.gno", "gnomod.toml"}, nil, true)
+	require.Empty(t, unknown[0].Summary)
+	require.Zero(t, unknown[0].Actions)
+	require.Equal(t, "Module path and Gno version", unknown[1].Summary)
 }
 
-func TestBuildSubpackages(t *testing.T) {
+// A file of methods only is described by them, not as exporting nothing.
+func TestBuildFileLinks_MethodsOnly(t *testing.T) {
 	t.Parallel()
-	got := buildSubpackages("/r/demo/foo", []string{
+	jdoc := &doc.JSONDocumentation{
+		Types: []*doc.JSONType{{Name: "Uint", File: "uint256.gno"}},
+		Funcs: []*doc.JSONFunc{
+			{Name: "Cmp", Type: "Uint", File: "cmp.gno"},
+			{Name: "IsZero", Type: "Uint", File: "cmp.gno"},
+			{Name: "Eq", Type: "Uint", File: "cmp.gno"},
+			{Name: "lt", Type: "Uint", File: "cmp.gno"},      // unexported: not named
+			{Name: "Add", Type: "Uint", File: "uint256.gno"}, // the file has a type: named by it
+			{Name: "Get", Type: "inner", File: "inner.gno"},  // a method of an unexported type
+		},
+	}
+	got := buildFileLinks("/p/demo/uint256", []string{"cmp.gno", "uint256.gno", "inner.gno"}, jdoc, false)
+	require.Equal(t, "Uint.Cmp(), Uint.IsZero() +1", got[0].Summary)
+	require.Equal(t, "Uint.Cmp(), Uint.IsZero(), Uint.Eq()", got[0].Detail)
+	require.Equal(t, "Uint", got[1].Summary)
+	require.Equal(t, "no exports", got[2].Summary)
+}
+
+// TestBuildFileLinks_CapsDetail pins the tooltip's bound: a file declaring
+// hundreds of names spells out maxDetailNames of them and counts the rest.
+func TestBuildFileLinks_CapsDetail(t *testing.T) {
+	t.Parallel()
+	jdoc := &doc.JSONDocumentation{}
+	for i := range 30 {
+		jdoc.Types = append(jdoc.Types, &doc.JSONType{Name: fmt.Sprintf("T%02d", i), File: "big.gno"})
+	}
+	got := buildFileLinks("/p/demo/big", []string{"big.gno"}, jdoc, false)[0]
+	require.Equal(t, "T00, T01 +28", got.Summary)
+	require.True(t, strings.HasSuffix(got.Detail, ", T11 and 18 more"), got.Detail)
+}
+
+func TestRenderShape(t *testing.T) {
+	t.Parallel()
+	str := func(name string) *doc.JSONField { return &doc.JSONField{Name: name, Type: "string"} }
+	tests := []struct {
+		name         string
+		fn           doc.JSONFunc
+		ok, crossing bool
+	}{
+		{"plain", doc.JSONFunc{Name: "Render", Params: renderParams, Results: renderResults}, true, false},
+		{"crossing", doc.JSONFunc{Name: "Render", Params: []*doc.JSONField{{Name: "cur", Type: "realm"}, str("path")}, Results: renderResults}, true, true},
+		{"method", doc.JSONFunc{Name: "Render", Type: "Page", Params: renderParams, Results: renderResults}, false, false},
+		{"no path", doc.JSONFunc{Name: "Render", Results: renderResults}, false, false},
+		{"no page", doc.JSONFunc{Name: "Render", Params: renderParams}, false, false},
+		{"other name", doc.JSONFunc{Name: "Draw", Params: renderParams, Results: renderResults}, false, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ok, crossing := RenderShape(&tc.fn)
+			require.Equal(t, tc.ok, ok)
+			require.Equal(t, tc.crossing, crossing)
+		})
+	}
+	require.False(t, DeclaresRender(nil))
+	require.True(t, DeclaresRender(&doc.JSONDocumentation{Funcs: []*doc.JSONFunc{{Name: "Render", Params: renderParams, Results: renderResults}}}))
+}
+
+func TestChildPackages(t *testing.T) {
+	t.Parallel()
+	got := ChildPackages("/r/demo/foo", []string{
 		"/r/demo/foo",
 		"/r/demo/foo/bar",
 		"/r/demo/foo/bar/baz",
 		"/r/demo/foo/qux/",
+		"/r/demo/foo/bar",
 		"/r/demo/other",
 	})
-	require.Equal(t, []SubpackageLink{
-		{Name: "bar", Path: "/r/demo/foo/bar"},
-		{Name: "qux", Path: "/r/demo/foo/qux"},
-	}, got)
+	require.Equal(t, []string{"/r/demo/foo/bar", "/r/demo/foo/qux"}, got)
 }
 
 func TestBuildOverviewTOC(t *testing.T) {
@@ -141,17 +295,17 @@ func TestBuildOverviewTOC(t *testing.T) {
 	funcs := []FuncEntry{{Name: "Hello", AnchorID: "func-Hello"}}
 	types := []TypeEntry{{Name: "Config", AnchorID: "type-Config", Methods: []FuncEntry{{Name: "Load", AnchorID: "method-Config-Load"}}}}
 	values := []ValueGroup{{Kind: "const"}, {Kind: "var"}}
-	imports := []ImportLink{{Path: "strings"}}
+	graph := DepGraph{Imports: []ImportLink{{Path: "strings"}}}
 	files := []FileLink{{Name: "foo.gno", Link: "/r/demo/foo$source&file=foo.gno"}}
-	subpacks := []SubpackageLink{{Name: "sub", Path: "/r/demo/foo/sub"}}
+	subpacks := []PackageCard{{Path: "/r/demo/foo/sub", Realm: true}}
 	quality := PackageQuality{HasPkgDoc: true, HasReadme: true}
 
-	toc := buildOverviewTOC(quality, true, funcs, types, values, imports, files, subpacks)
+	toc := buildOverviewTOC(quality, true, funcs, types, values, graph, files, subpacks)
 	got := make([]string, 0, len(toc))
 	for _, item := range toc {
 		got = append(got, item.Title)
 	}
-	require.Equal(t, []string{"Overview", "README", "Constants", "Variables", "Functions", "Types", "Imports", "Files", "Directories"}, got)
+	require.Equal(t, []string{"Overview", "README", "Constants", "Variables", "Functions", "Types", "Dependencies", "Files", "Directories"}, got)
 
 	// Files hang under their section and link straight into the source view.
 	filesTOC := toc[7]
@@ -161,7 +315,7 @@ func TestBuildOverviewTOC(t *testing.T) {
 	require.Equal(t, "#files", filesTOC.Anchor(), "the section header still anchors on the page")
 
 	// A README that never rendered must not get a table-of-contents entry.
-	unrendered := buildOverviewTOC(quality, false, funcs, types, values, imports, files, subpacks)
+	unrendered := buildOverviewTOC(quality, false, funcs, types, values, graph, files, subpacks)
 	titles := make([]string, 0, len(unrendered))
 	for _, item := range unrendered {
 		titles = append(titles, item.Title)
@@ -270,7 +424,9 @@ func TestClassifyFile(t *testing.T) {
 		{"readme", "README.md", FileClass{IsReadme: true}},
 		{"license", "LICENSE", FileClass{IsLicense: true}},
 		{"license md", "LICENSE.md", FileClass{IsLicense: true}},
-		{"plain", "gnomod.toml", FileClass{}},
+		{"config", "gnomod.toml", FileClass{IsConfig: true, IsToml: true}},
+		{"toml", "other.toml", FileClass{IsToml: true}},
+		{"plain", "notes.txt", FileClass{}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -298,5 +454,118 @@ func TestBuildOverview_BoundsSymbols(t *testing.T) {
 	})
 
 	require.Len(t, data.Funcs, maxOverviewSymbols)
+	require.True(t, data.SymbolsTruncated)
+}
+
+// slowRenderer stands in for a symbol the renderer takes a whole per-call
+// budget on.
+type slowRenderer struct {
+	noopRenderer
+	calls int
+}
+
+func (r *slowRenderer) tick() {
+	r.calls++
+	time.Sleep(overviewRenderBudget / 4)
+}
+
+func (r *slowRenderer) RenderSource(w io.Writer, name string, src []byte) error {
+	r.tick()
+	return r.noopRenderer.RenderSource(w, name, src)
+}
+
+func (r *slowRenderer) RenderDocumentation(w io.Writer, src []byte) error {
+	r.tick()
+	return r.noopRenderer.RenderDocumentation(w, src)
+}
+
+func TestBuildOverview_RenderBudgetCoversThePage(t *testing.T) {
+	t.Parallel()
+	u, err := weburl.Parse("/r/demo/foo")
+	require.NoError(t, err)
+
+	const n = 20
+	jdocs := map[string]*doc.JSONDocumentation{
+		"func signatures": {}, "func docs": {}, "types": {}, "values": {},
+	}
+	for range n {
+		jdocs["func signatures"].Funcs = append(jdocs["func signatures"].Funcs, &doc.JSONFunc{Name: "Hello", Signature: "func Hello()"})
+		jdocs["func docs"].Funcs = append(jdocs["func docs"].Funcs, &doc.JSONFunc{Name: "Hello", Doc: "Hello greets."})
+		jdocs["types"].Types = append(jdocs["types"].Types, &doc.JSONType{Name: "T", Type: "int"})
+		jdocs["values"].Values = append(jdocs["values"].Values, &doc.JSONValueDecl{Signature: "var X int", Values: []*doc.JSONValue{{Name: "X"}}})
+	}
+
+	for name, jdoc := range jdocs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := &slowRenderer{}
+			start := time.Now()
+			data := BuildOverview(OverviewInput{
+				URL:         u,
+				DocRenderer: r,
+				Domain:      "gno.land",
+				Doc:         jdoc,
+			})
+			// The template renders each symbol as it writes it.
+			require.NoError(t, OverviewView(data).Render(io.Discard))
+
+			require.Less(t, time.Since(start), 2*overviewRenderBudget)
+			require.Less(t, r.calls, n, "symbols past the budget must not reach the renderer")
+		})
+	}
+}
+
+// deadlineRenderer records the deadline RenderSourceBefore receives.
+type deadlineRenderer struct {
+	noopRenderer
+	got time.Time
+}
+
+func (r *deadlineRenderer) RenderSourceBefore(w io.Writer, name string, src []byte, deadline time.Time) error {
+	r.got = deadline
+	return r.noopRenderer.RenderSource(w, name, src)
+}
+
+// The call running when the page's budget passes stops with it, rather than
+// lexing for the renderer's own limit.
+func TestBudgetedRenderer_HandsItsDeadlineToRenderSource(t *testing.T) {
+	t.Parallel()
+	r := &deadlineRenderer{}
+	deadline := time.Now().Add(time.Hour)
+	require.NoError(t, budgetedRenderer{r, deadline}.RenderSource(io.Discard, "sig.gno", []byte("func F()")))
+	require.Equal(t, deadline, r.got)
+}
+
+// Methods count against the cap across types, the first types keeping theirs.
+func TestBuildOverview_BoundsMethodsAcrossTypes(t *testing.T) {
+	t.Parallel()
+	u, err := weburl.Parse("/r/demo/foo")
+	require.NoError(t, err)
+
+	build := func(perType ...int) OverviewData {
+		var jdoc doc.JSONDocumentation
+		for i, n := range perType {
+			name := fmt.Sprintf("T%d", i)
+			jdoc.Types = append(jdoc.Types, &doc.JSONType{Name: name, Kind: "struct"})
+			for j := range n {
+				jdoc.Funcs = append(jdoc.Funcs, &doc.JSONFunc{Name: fmt.Sprintf("M%d", j), Type: name})
+			}
+		}
+		return BuildOverview(OverviewInput{URL: u, DocRenderer: noopRenderer{}, Domain: "gno.land", Doc: &jdoc})
+	}
+
+	data := build(maxOverviewSymbols-100, 200)
+	require.Len(t, data.Types, 2)
+	require.Len(t, data.Types[0].Methods, maxOverviewSymbols-100)
+	require.Len(t, data.Types[1].Methods, 100)
+	require.True(t, data.SymbolsTruncated)
+
+	data = build(maxOverviewSymbols-100, 100)
+	require.Len(t, data.Types[1].Methods, 100)
+	require.False(t, data.SymbolsTruncated)
+
+	// A cut on the first type still shows the notice when a later one has none.
+	data = build(maxOverviewSymbols+100, 0)
+	require.Len(t, data.Types[0].Methods, maxOverviewSymbols)
 	require.True(t, data.SymbolsTruncated)
 }

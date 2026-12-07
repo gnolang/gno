@@ -59,8 +59,10 @@ type Icon struct {
 	iconTag
 	// Source is where the tag sits in the document.
 	Source text.Segment
-	// hintDone and hint memoize aloneInNamedParent for every icon of a
-	// link or heading, so it walks that parent once.
+	// hintDone and hint memoize aloneInNamedParent: the first icon to ask
+	// walks its nearest link, heading or block (paragraph, table cell) and
+	// fills them in for every icon there outside an image or a nested link,
+	// so each of those skips the climb.
 	hintDone, hint bool
 }
 
@@ -104,17 +106,6 @@ func (n *Icon) accessibleName() []byte {
 	gmhtml.DefaultWriter.Write(w, n.Label)
 	_ = w.Flush()
 	return []byte(html.UnescapeString(buf.String()))
-}
-
-// inImage reports whether n sits in an image's alt text, which renders as
-// plain text: an icon there draws nothing.
-func inImage(n ast.Node) bool {
-	for p := n.Parent(); p != nil; p = p.Parent() {
-		if p.Kind() == ast.KindImage {
-			return true
-		}
-	}
-	return false
 }
 
 // ----- tag scanner -----
@@ -234,20 +225,30 @@ func (*iconHeadingIDTransformer) Transform(doc *ast.Document, reader text.Reader
 }
 
 // withIconLabels returns the source of line with each Icon under n that sits
-// on it replaced by the label the TOC shows for it (see writeNodeText),
+// on it replaced by the label the TOC shows for it (see nodeTextWriter),
 // spaced from the text next to it, or the line itself when no icon does.
-// The walk visits them in source order.
+// The walk visits them in source order. n is a heading, which no image
+// contains, so an image holding one of its icons sits under n and the walk's
+// images depth sees it: no climb above n is needed.
 func withIconLabels(n ast.Node, line text.Segment, src []byte) []byte {
 	var out []byte
 	at := line.Start
+	images := 0 // depth inside an image, whose alt text draws no icon
 	_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
+		if c.Kind() == ast.KindImage {
+			if entering {
+				images++
+			} else {
+				images--
+			}
+		}
 		if icon, ok := c.(*Icon); ok && entering && icon.Source.Start >= at && icon.Source.Stop <= line.Stop {
 			if out == nil {
 				out = make([]byte, 0, line.Len())
 			}
 			out = append(out, src[at:icon.Source.Start]...)
 			at = icon.Source.Stop
-			if inImage(icon) {
+			if images > 0 {
 				return ast.WalkContinue, nil
 			}
 			if label := icon.accessibleName(); label != nil {
@@ -327,18 +328,17 @@ func renderIcon(w util.BufWriter, source []byte, node ast.Node, entering bool) (
 // link inside a heading names the heading, but its icons get their own
 // answer, from the link.
 func aloneInNamedParent(n *Icon, source []byte) bool {
+	// Checked before the climb, so k icons under any depth of emphasis cost
+	// one climb and one walk, not k climbs.
+	if n.hintDone {
+		return n.hint
+	}
 	parent := n.Parent()
 	for parent != nil && parent.Type() == ast.TypeInline && !namedByContent(parent) {
 		parent = parent.Parent() // emphasis and the like
 	}
-	if parent == nil || !namedByContent(parent) {
+	if parent == nil {
 		return false
-	}
-
-	// The first icon to render walks the parent once and answers for every
-	// icon in it, so a parent of k icons and any filler costs O(size).
-	if n.hintDone {
-		return n.hint
 	}
 	var first *Icon
 	named := false
@@ -384,7 +384,7 @@ func aloneInNamedParent(n *Icon, source []byte) bool {
 	if first == nil { // n is in an image's alt text, which is not rendered
 		return false
 	}
-	first.hint = !named
+	first.hint = namedByContent(parent) && !named // a block needs no name
 	return n.hint
 }
 
@@ -405,14 +405,14 @@ var ExtIcons = &iconExtension{}
 
 // Extend registers the icon parser just ahead of goldmark's raw-HTML inline
 // parser (400), and the shared line parser ahead of the HTML block parser
-// (900).
+// (900) and of the frame's HTML block wrapper (899).
 func (e *iconExtension) Extend(m goldmark.Markdown) {
 	m.Parser().AddOptions(
 		parser.WithInlineParsers(
 			util.Prioritized(&iconParser{}, 399),
 		),
 		parser.WithBlockParsers(
-			util.Prioritized(newGnoTagLineParser(iconTagPrefix), 899),
+			util.Prioritized(newGnoTagLineParser(iconTagPrefix), 898),
 		),
 		parser.WithASTTransformers(
 			util.Prioritized(&iconHeadingIDTransformer{}, 500),
