@@ -22,7 +22,7 @@ import (
 // same construction NewHTMLRenderer performs.
 func makeProductionRenderer() goldmark.Markdown {
 	cfg := NewDefaultRenderConfig()
-	return goldmark.New(cfg.GoldmarkOptions...)
+	return goldmark.New(append([]goldmark.Option{goldmark.WithParser(md.NewParser())}, cfg.GoldmarkOptions...)...)
 }
 
 // payloadEmphasis builds a string of overlapping emphasis runs designed to

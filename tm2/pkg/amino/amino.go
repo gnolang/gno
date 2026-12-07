@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	goerrors "errors"
 	"fmt"
 	"io"
 	"log"
@@ -842,6 +843,10 @@ func (cdc *Codec) UnmarshalSized(bz []byte, ptr any) error {
 	return cdc.Unmarshal(bz, ptr)
 }
 
+// sizedReaderChunk bounds what UnmarshalSizedReader allocates for a payload
+// before any of its bytes arrive.
+const sizedReaderChunk = 4096
+
 // Like Unmarshal, but will first read the byte-length prefix.
 // UnmarshalSizedReader will panic if ptr is a nil-pointer.
 // If maxSize is 0, there is no limit (not recommended).
@@ -890,16 +895,32 @@ func (cdc *Codec) UnmarshalSizedReader(r io.Reader, ptr any,
 	}
 	l = int64(u64)
 	if l < 0 {
-		_ = errors.New( //nolint:errcheck
+		err = errors.New(
 			"read overflow, this implementation can't read this because, why would anyone have this much data? Hello from 2018",
 		)
+		return
 	}
 
-	// Read that many bytes.
-	bz := make([]byte, l)
-	_, err = io.ReadFull(r, bz)
-	if err != nil {
-		return
+	// Read that many bytes. The buffer grows only once full, to at most
+	// sizedReaderChunk at first and twice what arrived after, so a sender that
+	// declares a length and stalls makes it hold at most twice what it sent.
+	// Its sizes halve down from l, so the last one is l itself.
+	bz := []byte{}
+	for int64(len(bz)) < l {
+		size := l
+		for size > max(sizedReaderChunk, 2*int64(len(bz))) {
+			size -= size / 2 // halves rounding up, with no overflow at MaxInt64
+		}
+		grown := make([]byte, size)
+		got := copy(grown, bz)
+		bz = grown
+		_, err = io.ReadFull(r, bz[got:])
+		if goerrors.Is(err, io.EOF) && got > 0 {
+			err = io.ErrUnexpectedEOF // as one io.ReadFull of l bytes reports it
+		}
+		if err != nil {
+			return
+		}
 	}
 	n += l
 
