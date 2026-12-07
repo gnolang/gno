@@ -3,9 +3,11 @@ package p2p
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"runtime/pprof"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -651,9 +653,8 @@ func TestMultiplexSwitch_AddPeerOutboundLimit(t *testing.T) {
 		WithMaxOutboundPeers(maxOutbound),
 	)
 
-	// DialPeers only checks the limit when an address is queued, where
-	// NumOutbound cannot have changed yet, so a single batch of queued dials
-	// would otherwise overshoot it without bound
+	// DialPeers checks the limit once, before it queues a batch, so a single
+	// batch of queued dials would otherwise overshoot it without bound
 	for i, p := range mock.GeneratePeers(t, maxOutbound+2) {
 		p.IsOutboundFn = func() bool { return true }
 
@@ -2793,6 +2794,28 @@ func TestMultiplexSwitch_PersistentPeerEvents(t *testing.T) {
 	})
 }
 
+// freshAddrs returns n distinct addresses, with no listener behind them
+func freshAddrs(n int) []*types.NetAddress {
+	addrs := make([]*types.NetAddress, 0, n)
+	for i := range n {
+		addrs = append(addrs, &types.NetAddress{
+			ID:   types.ID(fmt.Sprintf("peer%d", i)),
+			IP:   net.IPv4(192, 0, 2, 1),
+			Port: uint16(1 + i),
+		})
+	}
+
+	return addrs
+}
+
+// sharedBy returns a peer with the given ID, connected from the given IP
+func sharedBy(id string, ip net.IP) *mock.Peer {
+	return &mock.Peer{
+		IDFn:       func() types.ID { return types.ID(id) },
+		RemoteIPFn: func() net.IP { return ip },
+	}
+}
+
 func TestMultiplexSwitch_DialPeers(t *testing.T) {
 	t.Parallel()
 
@@ -2905,6 +2928,144 @@ func TestMultiplexSwitch_DialPeers(t *testing.T) {
 
 		require.NotNil(t, sw.dialQueue.Pop())
 		assert.Nil(t, sw.dialQueue.Pop())
+	})
+
+	t.Run("the queue keeps the order of the call", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			addrs = generateNetAddr(t, 3)
+			sw    = NewMultiplexSwitch(&mockTransport{})
+		)
+
+		sw.DialPeers(addrs...)
+
+		for _, addr := range addrs {
+			item := sw.dialQueue.Pop()
+
+			require.NotNil(t, item)
+			assert.Equal(t, addr, item.Address)
+		}
+	})
+
+	t.Run("dial queue bounded", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			sw    = NewMultiplexSwitch(&mockTransport{})
+			addrs = freshAddrs(maxDialQueueLen + 30)
+		)
+
+		// More than the queue holds, in responses of 30
+		for batch := range slices.Chunk(addrs, 30) {
+			sw.DialPeers(batch...)
+		}
+
+		assert.Equal(t, maxDialQueueLen, sw.dialQueue.Len())
+		assert.True(t, sw.dialQueue.Has(addrs[0]))
+		assert.False(t, sw.dialQueue.Has(addrs[len(addrs)-1]))
+	})
+
+	t.Run("one dial source holds a bounded share of the dial queue", func(t *testing.T) {
+		t.Parallel()
+
+		testTable := []struct {
+			name  string
+			ip    func(batch int) net.IP // where the peer sharing each batch connects from
+			want  int
+			other net.IP // another source, still heard, or nil
+		}{
+			{
+				"one IPv4 address under many peer IDs",
+				func(int) net.IP { return net.IPv4(203, 0, 113, 1) },
+				maxDialQueuePerSource,
+				net.IPv4(198, 51, 100, 1),
+			},
+			{
+				"one IPv6 /64, from another of its addresses each time",
+				func(batch int) net.IP { return net.ParseIP(fmt.Sprintf("2001:db8:1:0:%x::1", batch+1)) },
+				maxDialQueuePerSource,
+				net.ParseIP("2001:db8:1:1::1"), // another /64 of the same /48
+			},
+			{
+				"another IPv4 address of one /24 each time",
+				func(batch int) net.IP { return net.IPv4(203, 0, 113, byte(batch+1)) },
+				maxDialQueueLen,
+				nil,
+			},
+			{
+				"another IPv4 address reached through NAT64 each time",
+				func(batch int) net.IP { return net.ParseIP(fmt.Sprintf("64:ff9b::cb00:71%02x", batch+1)) },
+				maxDialQueueLen,
+				nil,
+			},
+		}
+
+		for _, testCase := range testTable {
+			t.Run(testCase.name, func(t *testing.T) {
+				t.Parallel()
+
+				sw := NewMultiplexSwitch(&mockTransport{})
+
+				// More than the queue holds, in responses of 30
+				i := 0
+				for batch := range slices.Chunk(freshAddrs(maxDialQueueLen+30), 30) {
+					sw.DialPeersSharedBy(sharedBy(fmt.Sprintf("source%d", i), testCase.ip(i)), batch...)
+					i++
+				}
+
+				assert.Equal(t, testCase.want, sw.dialQueue.Len())
+
+				if testCase.other == nil {
+					return
+				}
+
+				shared := &types.NetAddress{ID: "shared", IP: net.IPv4(192, 0, 2, 2), Port: 1}
+				sw.DialPeersSharedBy(sharedBy("other", testCase.other), shared)
+
+				assert.True(t, sw.dialQueue.Has(shared))
+			})
+		}
+	})
+
+	t.Run("max outbound peers logs once per call", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			sw  = NewMultiplexSwitch(&mockTransport{})
+			buf bytes.Buffer
+		)
+
+		sw.SetLogger(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		sw.maxOutboundPeers = 0
+
+		sw.DialPeers(generateNetAddr(t, 3)...)
+
+		assert.Equal(t, 0, sw.dialQueue.Len())
+		assert.Equal(t, 1, strings.Count(buf.String(), "already have max outbound peers"))
+		assert.Contains(t, buf.String(), "level=DEBUG")
+		assert.Contains(t, buf.String(), "skipped=3")
+	})
+
+	t.Run("a full dial source skips the rest of the call, logged once", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			sw     = NewMultiplexSwitch(&mockTransport{})
+			source = sharedBy("source", net.IPv4(203, 0, 113, 1))
+			addrs  = freshAddrs(2 * maxDialQueuePerSource)
+			buf    bytes.Buffer
+		)
+
+		sw.SetLogger(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+		sw.DialPeersSharedBy(source, addrs[:maxDialQueuePerSource]...)
+		sw.DialPeersSharedBy(source, addrs[maxDialQueuePerSource:]...)
+
+		assert.Equal(t, maxDialQueuePerSource, sw.dialQueue.Len())
+		assert.Equal(t, 1, strings.Count(buf.String(), "level=DEBUG"))
+		assert.Contains(t, buf.String(), "dial queue full for this source")
+		assert.Contains(t, buf.String(), "skipped=30")
 	})
 
 	t.Run("another address of a queued peer is queued", func(t *testing.T) {

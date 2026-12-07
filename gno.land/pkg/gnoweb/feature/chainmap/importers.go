@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sync"
@@ -107,16 +108,17 @@ type importerFlights struct {
 	slots chan struct{}
 }
 
-func newImporterFlights() importerFlights {
+func newImporterFlights(logger *slog.Logger) importerFlights {
 	return importerFlights{
 		slots: make(chan struct{}, maxLookups),
 		answers: &flight[*Importers]{
 			ttl: importersTTL, errTTL: failureTTL, timeout: importersTimeout, max: maxImporterEntries,
 			partial: func(imp *Importers) bool { return imp != nil && imp.Unread },
+			logger:  logger,
 		},
 		// A failure is not remembered: ErrNotLive turns into imports the
 		// moment a parked deploy is approved.
-		imports: &flight[[]string]{ttl: importersTTL, timeout: importReadTimeout, max: maxImportEntries},
+		imports: &flight[[]string]{ttl: importersTTL, timeout: importReadTimeout, max: maxImportEntries, logger: logger},
 	}
 }
 
@@ -217,11 +219,12 @@ func (h *Handler) scanCandidates(ctx context.Context, pkgPath string, tip int) (
 	var mu sync.Mutex
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(scanConcurrency)
+	w := &workers{g: g}
 	// The bottom band starts below 0: genesis packages live at height 0.
 	for lower := -1; lower < tip; lower += scanBand {
 		upper := min(lower+scanBand, tip)
-		g.Go(func() error {
-			// Checked here, not before g.Go, which may block on the limit
+		w.Go(func() error {
+			// Checked here, not before w.Go, which may block on the limit
 			// past the moment the lookup gave up: a band started then would
 			// only fail.
 			if err := gctx.Err(); err != nil {
@@ -245,7 +248,7 @@ func (h *Handler) scanCandidates(ctx context.Context, pkgPath string, tip int) (
 			return nil
 		})
 	}
-	if err := g.Wait(); err != nil {
+	if err := w.Wait(); err != nil {
 		return nil, false, err
 	}
 	slices.Sort(paths)
