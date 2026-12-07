@@ -229,11 +229,31 @@ import (
 // after merging develop, whose own changes moved the root too, so neither
 // side's value survives.
 //
+// Bumped by the small-order ed25519 fix: crypto/ed25519/ed25519_test.gno gained
+// TestVerifyRejectsSmallOrderKey, and _test.gno files are inside the stdlib
+// MemPackage committed into genesis (same class as the modexp_test.gno bump
+// above). The native change is not in the Merkle root, and crossrealm38 does
+// not use ed25519. Attributed by bisection: reverting only that test file
+// restores the previous value.
+//
+// Bumped by the CodeFence minCount cap. The cap itself lives in the injected
+// Go implementation; markdown.gno only documents it, so the shift is that
+// comment alone, as with PercentEncodeURL above. With markdown.gno restored to
+// develop's bytes and the Go cap kept, the previous value still holds.
+//
+// Re-derived on the merge of the two, whose stdlib source changes both sit
+// inside the same MemPackage root.
+//
+// Re-derived for the mainnet release line, which keeps markdown.gno identical
+// to the source gnoland-1 holds in state, so the CodeFence comment is not in
+// it. With develop's markdown.gno, develop's value above still holds.
+//
 // Re-derived for the merge of master into the math/big stdlib PR: the new
 // math/big stdlib package adds its source to the genesis stdlib set, so the
 // committed multistore root moves again on top of master's value.
-// Re-derived once more for the MaxBytes bound in math/big's int.gno.
-const expectedCrossrealm38Hash = "a4703499b4041a282153e9b54fcc0583fc922055a4396e36e41d4f6a7fea89f7"
+// Re-derived once more for the MaxBytes bound in math/big's int.gno, and again
+// on the merge of master's v1.8.1 fixes, whose stdlib changes sit beside it.
+const expectedCrossrealm38Hash = "efb203f914689522f478ebda1b6537e2cdfac9984bc14db3bf66725f30b16743"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()
