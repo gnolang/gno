@@ -43,8 +43,8 @@ func NewDefaultGoldmarkOptions() []goldmark.Option {
 		goldmark.WithParserOptions(parser.WithAutoHeadingID()),
 		goldmark.WithExtensions(
 			extension.Strikethrough,
-			extension.Table,
-			extension.Footnote,
+			md.ExtTable,
+			md.ExtFootnote,
 			extension.TaskList,
 			md.NewGnoExtension(
 				md.WithImageValidator(md.AllowSvgDataImage),

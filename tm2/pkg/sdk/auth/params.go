@@ -280,17 +280,19 @@ func (ak AccountKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 }
 
 func (ak AccountKeeper) applyUnrestrictedAddrsChange(ctx sdk.Context, params Params, newAddrs []string) {
-	// Build sets once.
 	oldSet := make(map[string]struct{}, len(params.UnrestrictedAddrs))
 	for _, addr := range params.UnrestrictedAddrs {
 		oldSet[addr.String()] = struct{}{}
 	}
+	// Refuse a bad list before touching any account, with its first bad entry's
+	// error: validators must agree on the refusal's text and on the gas it charges.
 	newSet := make(map[string]struct{}, len(newAddrs))
+	added := make([]crypto.Address, 0, len(newAddrs))
 	for _, s := range newAddrs {
+		if _, seen := newSet[s]; seen {
+			continue // a repeated entry: its account is handled once
+		}
 		newSet[s] = struct{}{}
-	}
-	// addition
-	for s := range newSet {
 		if _, ok := oldSet[s]; ok {
 			continue // in both, no change
 		}
@@ -298,31 +300,31 @@ func (ak AccountKeeper) applyUnrestrictedAddrsChange(ctx sdk.Context, params Par
 		if err != nil {
 			panic(fmt.Sprintf("invalid address: %v", err))
 		}
-		acc := ak.GetAccount(ctx, addr)
-		uacc, ok := acc.(std.AccountUnrestricter)
-		if !ok {
-			continue
-		}
-		uacc.SetTokenLockWhitelisted(true)
-		ak.SetAccount(ctx, acc)
+		added = append(added, addr)
 	}
-	// removal
-	for s := range oldSet {
+	for _, addr := range added {
+		ak.setTokenLockWhitelisted(ctx, addr, true)
+	}
+	for _, addr := range params.UnrestrictedAddrs {
+		s := addr.String()
 		if _, ok := newSet[s]; ok {
-			continue // in both, no change
+			continue // in both, or a repeated entry already revoked
 		}
-		addr, err := crypto.AddressFromString(s)
-		if err != nil {
-			panic(fmt.Sprintf("invalid address: %v", err))
-		}
-		acc := ak.GetAccount(ctx, addr)
-		uacc, ok := acc.(std.AccountUnrestricter)
-		if !ok {
-			continue
-		}
-		uacc.SetTokenLockWhitelisted(false)
-		ak.SetAccount(ctx, acc)
+		newSet[s] = struct{}{}
+		ak.setTokenLockWhitelisted(ctx, addr, false)
 	}
+}
+
+// setTokenLockWhitelisted grants or revokes addr's right to send a locked
+// token, by the flag on its account; an address with no account is skipped.
+func (ak AccountKeeper) setTokenLockWhitelisted(ctx sdk.Context, addr crypto.Address, whitelisted bool) {
+	acc := ak.GetAccount(ctx, addr)
+	uacc, ok := acc.(std.AccountUnrestricter)
+	if !ok {
+		return
+	}
+	uacc.SetTokenLockWhitelisted(whitelisted)
+	ak.SetAccount(ctx, acc)
 }
 
 // applyFrozenAddrsChange sets the frozen bit on addresses entering the list and
