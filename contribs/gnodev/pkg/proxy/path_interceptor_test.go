@@ -97,6 +97,24 @@ func Incr(cur realm) {
 		}
 	})
 
+	t.Run("vm_query_path_forms", func(t *testing.T) {
+		cli, err := client.NewHTTPClient(interceptor.TargetAddress())
+		require.NoError(t, err)
+
+		for _, qpath := range []string{"vm/qrender?x", "vm/qrender/x"} {
+			res, err := cli.ABCIQuery(context.Background(), qpath, []byte(targetPath+":\n"))
+			require.NoError(t, err, qpath)
+			assert.Nil(t, res.Response.Error, qpath)
+
+			select {
+			case paths := <-pathChan:
+				assert.Equal(t, []string{targetPath}, paths, qpath)
+			default:
+				t.Fatalf("paths not captured for %q", qpath)
+			}
+		}
+	})
+
 	t.Run("valid_vm_query_file", func(t *testing.T) {
 		cli, err := client.NewHTTPClient(interceptor.TargetAddress())
 		require.NoError(t, err)
@@ -177,9 +195,6 @@ func Incr(cur realm) {
 	})
 
 	t.Run("simulate_leading_slash", func(t *testing.T) {
-		// The node strips one leading slash before routing, so it runs
-		// "/.app/simulate" like ".app/simulate". The proxy must load the
-		// packages the transaction calls in both cases.
 		var tx std.Tx
 		tx.Fee = std.Fee{GasWanted: 5e6, GasFee: std.Coin{Amount: 1e6, Denom: "ugnot"}}
 		tx.Msgs = []std.Msg{vm.NewMsgCall(creator, nil, targetPath, "Incr", nil)}
