@@ -268,11 +268,14 @@ func RecoverAndLogHandler(handler http.Handler, logger *slog.Logger) http.Handle
 			if rww.Status == -1 {
 				rww.Status = 200
 			}
-			logger.Debug("Served RPC HTTP response",
-				"method", r.Method, "url", r.URL,
-				"status", rww.Status, "duration", durationMS,
-				"remoteAddr", r.RemoteAddr,
-			)
+			if logger.Enabled(r.Context(), slog.LevelDebug) { // the clips allocate
+				logger.Debug("Served RPC HTTP response",
+					"method", ClipForLog(r.Method), "path", ClipForLog(r.URL.Path),
+					"query", ClipForLog(r.URL.RawQuery),
+					"status", rww.Status, "duration", durationMS,
+					"remoteAddr", r.RemoteAddr,
+				)
+			}
 		}()
 
 		handler.ServeHTTP(rww, r)

@@ -26,7 +26,7 @@ var errExportClosed = errors.New("export closed")
 // Close leaks that goroutine (it blocks once the 32-entry channel buffer fills,
 // i.e. for any tree with >32 nodes) AND permanently pins its version against
 // pruning: PruneVersionsTo of that version returns ErrActiveReaders, and the
-// store's auto-prune at Commit panics on it. Fully consuming the stream (Next
+// store's auto-prune at Commit stops below it. Fully consuming the stream (Next
 // until ErrExportDone) lets the goroutine exit but does NOT release the
 // reservation — Close is still required. Close is idempotent.
 type Exporter struct {

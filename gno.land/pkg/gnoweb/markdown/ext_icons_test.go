@@ -16,9 +16,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // iconCatalogFile lists every icon and iconCatalogImage shows them: GitHub
@@ -97,42 +100,30 @@ func TestIconHeadingIDsLinear(t *testing.T) {
 	}
 }
 
-// assertLinear renders gen(n) and gen(4n) and fails when the larger input
-// takes more than 10 times as long: 4 times is linear, 16 quadratic. Comparing
-// two sizes on the same machine, rather than against a fixed budget, holds
-// under -race and on slow runners. Each size keeps its fastest of 5 runs,
-// each after a GC, so a collection or a scheduler pause in one run does not
-// skew the ratio (a CI runner hit 9x on a linear input with 3 runs). A ratio
-// between 10 and 14 is measured again, up to 3 times: a busy shared runner hit
-// 10.1x on a linear input with 5 runs, while quadratic code measures 16x and
-// more, and fails at once.
-func assertLinear(t *testing.T, gen func(n int) string, n int) {
+// assertLinear renders gen(n) and gen(4n) through m and fails when the larger
+// input takes more than 10 times as long: 4 times is linear, 16 quadratic.
+// Comparing two sizes on the same machine, rather than against a fixed budget,
+// holds under -race and on slow runners. Each size keeps its fastest of 5 runs,
+// each after a GC, and the sizes alternate, so a burst of load on a shared CI
+// runner slows both rather than the larger alone.
+func assertLinear(t *testing.T, m goldmark.Markdown, gen func(n int) string, n int) {
 	t.Helper()
-	m := newProductionLikeMarkdown()
 	measure := func(src []byte) time.Duration {
-		best := time.Duration(1<<63 - 1)
-		for range 5 {
-			var buf bytes.Buffer
-			runtime.GC()
-			start := time.Now()
-			require.NoError(t, m.Convert(src, &buf, parser.WithContext(NewGnoParserContext(GnoContext{}))))
-			best = min(best, time.Since(start))
-		}
-		return best
+		var buf bytes.Buffer
+		runtime.GC()
+		start := time.Now()
+		require.NoError(t, m.Convert(src, &buf, parser.WithContext(NewGnoParserContext(GnoContext{}))))
+		return time.Since(start)
 	}
-	var small, large time.Duration
-	for range 3 {
-		small, large = measure([]byte(gen(n))), measure([]byte(gen(4*n)))
-		// Below a few milliseconds the ratio is noise; nothing quadratic
-		// stays there.
-		if large < 20*time.Millisecond || large < 10*small {
-			return
-		}
-		// Well past noise: quadratic code measures 16x and more, and
-		// measuring it again would only triple a failing run.
-		if large > 14*small {
-			break
-		}
+	smallSrc, largeSrc := []byte(gen(n)), []byte(gen(4*n))
+	small, large := time.Duration(1<<63-1), time.Duration(1<<63-1)
+	for range 5 {
+		small = min(small, measure(smallSrc))
+		large = min(large, measure(largeSrc))
+	}
+	// Below a few milliseconds the ratio is noise; nothing quadratic stays there.
+	if large < 20*time.Millisecond {
+		return
 	}
 	assert.Less(t, large, 10*small, "n=%d took %v, 4n took %v", n, small, large)
 }
@@ -242,7 +233,7 @@ func TestIconParseLinear(t *testing.T) {
 			if strings.Contains(gen(1), icon) {
 				n = MaxIconsPerConvert / 8 // keep 4n under the cap, or a per-icon walk looks linear
 			}
-			assertLinear(t, gen, n)
+			assertLinear(t, newProductionLikeMarkdown(), gen, n)
 		})
 	}
 }
@@ -254,7 +245,7 @@ func newProductionLikeMarkdown() goldmark.Markdown {
 		goldmark.WithParserOptions(parser.WithAutoHeadingID()),
 		goldmark.WithExtensions(
 			extension.Strikethrough,
-			extension.Table,
+			ExtTable,
 			NewGnoExtension(),
 		),
 	)
@@ -329,7 +320,8 @@ func TestIconHeadingLabelText(t *testing.T) {
 		"## Picks<gno-icon name=\"star\" label=\"Top\" />\n":        "picks-top=Picks Top",
 		"## <gno-icon name=\"star\" label=\"Top\" />Picks\n":        "top-picks=Top Picks",
 		"## A <gno-icon name=\"star\" label=\"Top\" /> B\n":         "a-top-b=A Top B",
-		"## ![<gno-icon name=\"star\" label=\"Top\" />](i.png) A\n": "ipng-a= A", // the image source stays in the ID, as goldmark leaves it
+		"## ![<gno-icon name=\"star\" label=\"Top\" />](i.png) A\n": "ipng-a= A",       // the image source stays in the ID, as goldmark leaves it
+		"## ![a](i.png) <gno-icon name=\"star\" label=\"Top\" />\n": "aipng-top=a Top", // an icon after the image is outside it: its label reaches the ID
 	} {
 		doc := m.Parser().Parse(text.NewReader([]byte(src)), parser.WithContext(NewGnoParserContext(GnoContext{})))
 		var buf bytes.Buffer
@@ -382,11 +374,103 @@ func TestIconHintPerParent(t *testing.T) {
 		// An icon in an image's alt text renders nothing: it takes no hint.
 		"## ![<gno-icon name=\"star\" />](i.png) <gno-icon name=\"star\" />\n": 1,
 		"## ![<gno-icon name=\"star\" />](i.png)\n":                            0,
+		// A paragraph names nothing, but a link in it does.
+		"<gno-icon name=\"star\" /> <gno-icon name=\"star\" />\n":         0,
+		"<gno-icon name=\"star\" /> [<gno-icon name=\"star\" />](/r/x)\n": 1,
+		"[<gno-icon name=\"star\" />](/r/x) <gno-icon name=\"star\" />\n": 1,
 	} {
 		var buf bytes.Buffer
 		require.NoError(t, m.Convert([]byte(src), &buf))
 		assert.Equal(t, want, strings.Count(buf.String(), hint), "%q:\n%s", src, buf.String())
 	}
+}
+
+// steppedInline is an inline node that counts calls to its Parent method, so
+// a test measures how many steps climbs from icons toward the root take
+// through it.
+type steppedInline struct {
+	ast.BaseInline
+	steps *int
+}
+
+var kindSteppedInline = ast.NewNodeKind("SteppedInline")
+
+func (n *steppedInline) Kind() ast.NodeKind { return kindSteppedInline }
+
+func (n *steppedInline) Dump(src []byte, level int) { ast.DumpHelper(n, src, level, nil, nil) }
+
+func (n *steppedInline) Parent() ast.Node {
+	*n.steps++
+	return n.BaseInline.Parent()
+}
+
+// RegisterFuncs renders a steppedInline as its children alone. goldmark sizes
+// its renderer table to the highest kind registered, so an unregistered kind
+// past it panics.
+func (*steppedInline) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
+	reg.Register(kindSteppedInline, func(util.BufWriter, []byte, ast.Node, bool) (ast.WalkStatus, error) {
+		return ast.WalkContinue, nil
+	})
+}
+
+// TestIconAncestorStepsLinear puts the icons of a heading, a paragraph and a
+// link under a chain of inline nodes, as nested emphasis does, and counts the
+// steps taken up through it. The heading's ID and its TOC title take at most
+// one climb of the chain, the render one per paragraph or link; climbing it
+// once per icon takes icons times as many.
+func TestIconAncestorStepsLinear(t *testing.T) {
+	const depth, icons = 100, 100
+	// The heading's icons are labeled, so its ID and TOC title show them; the
+	// paragraph's and the link's are not, so rendering them asks
+	// aloneInNamedParent. Text comes first in both, and in the link it names
+	// the link, so each walk must mark the icons after it too.
+	unlabeled := strings.Repeat(`<gno-icon name="star" />`, icons)
+	src := []byte("## " + strings.Repeat(`<gno-icon name="star" label="a" />`, icons) + "\n\n" +
+		"x " + unlabeled + "\n\n[x " + unlabeled + "](/r/x)\n")
+	m := newProductionLikeMarkdown()
+	m.Renderer().AddOptions(renderer.WithNodeRenderers(util.Prioritized(&steppedInline{}, 0)))
+	doc := m.Parser().Parse(text.NewReader(src))
+	heading := doc.FirstChild()
+	paragraph := heading.NextSibling()
+	link := doc.LastChild().FirstChild()
+	require.Equal(t, ast.KindHeading, heading.Kind())
+	require.Equal(t, ast.KindParagraph, paragraph.Kind())
+	require.Equal(t, ast.KindLink, link.Kind())
+
+	steps := 0
+	nestUnderChain := func(block ast.Node) {
+		var children []ast.Node
+		for c := block.FirstChild(); c != nil; c = c.NextSibling() {
+			children = append(children, c)
+		}
+		inner := block
+		for range depth {
+			node := &steppedInline{steps: &steps}
+			inner.AppendChild(inner, node)
+			inner = node
+		}
+		for _, c := range children {
+			inner.AppendChild(inner, c)
+		}
+	}
+	nestUnderChain(heading)
+	nestUnderChain(paragraph)
+	nestUnderChain(link)
+	labels := strings.TrimSuffix(strings.Repeat("a ", icons), " ")
+
+	steps = 0
+	assert.Equal(t, labels, string(withIconLabels(heading, heading.Lines().At(0), src)))
+	assert.LessOrEqual(t, steps, depth, "heading ID")
+
+	steps = 0
+	assert.Equal(t, labels, string(nodeText(src, heading)))
+	assert.LessOrEqual(t, steps, depth, "TOC title")
+
+	steps = 0
+	var buf bytes.Buffer
+	require.NoError(t, m.Renderer().Render(&buf, src, doc))
+	assert.Equal(t, 3*icons, strings.Count(buf.String(), `<svg class="gno-icon"`))
+	assert.LessOrEqual(t, steps, 2*depth, "render")
 }
 
 func TestIconInGFM(t *testing.T) {

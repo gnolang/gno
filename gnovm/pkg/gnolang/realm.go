@@ -12,8 +12,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 
+	"github.com/dgraph-io/ristretto/v2"
+	"github.com/dgraph-io/ristretto/v2/z"
 	bm "github.com/gnolang/gno/gnovm/pkg/benchops"
 	"github.com/gnolang/gno/tm2/pkg/store/types"
 )
@@ -79,11 +82,33 @@ func (pid PkgID) Bytes() []byte {
 	return pid.Hashlet[:]
 }
 
-// pkgIDFromPkgPathCache is a read-optimized concurrent cache.
-// sync.Map is lock-free on the read path (cache hits dominate).
-// TODO: switch to an LRU if needed to ensure fixed memory caps.
-// https://github.com/gnolang/gno/pull/3424#issuecomment-2564571785
-var pkgIDFromPkgPathCache sync.Map
+// pkgIDCacheMaxCost bounds the path bytes pkgIDFromPkgPathCache holds.
+// Ristretto adds its own per-entry overhead to each entry's cost.
+const pkgIDCacheMaxCost = 16 << 20
+
+type pkgIDCacheEntry struct {
+	// path is compared on every hit: ristretto keys entries by hash only.
+	path  string
+	pkgID PkgID
+}
+
+// pkgIDFromPkgPathCache memoizes PkgIDFromPkgPath. Queries can name any path,
+// deployed or not, so the cache bounds the bytes it holds, and its admission
+// (TinyLFU) and eviction (sampled LFU) policies keep the paths used most.
+var pkgIDFromPkgPathCache = sync.OnceValue(func() *ristretto.Cache[string, pkgIDCacheEntry] {
+	c, err := ristretto.NewCache(&ristretto.Config[string, pkgIDCacheEntry]{
+		NumCounters: 1 << 20, // ~7x the ~140k entries of 60-byte paths that fill MaxCost
+		MaxCost:     pkgIDCacheMaxCost,
+		BufferItems: 64,
+		// A conflict hash of 0 turns off ristretto's second hash: every hit
+		// compares the entry's path anyway.
+		KeyToHash: func(path string) (uint64, uint64) { return z.MemHashString(path), 0 },
+	})
+	if err != nil {
+		panic(err)
+	}
+	return c
+})
 
 // PkgIDFromPkgPath derives a PkgID from a package path.
 // The first nibble (4 bits) of the Hashlet is reserved for flags:
@@ -95,10 +120,23 @@ var pkgIDFromPkgPathCache sync.Map
 //
 // The remaining 156 bits are the truncated SHA-256 hash.
 func PkgIDFromPkgPath(path string) PkgID {
-	if v, ok := pkgIDFromPkgPathCache.Load(path); ok {
-		return *v.(*PkgID)
+	cache := pkgIDFromPkgPathCache()
+	if entry, ok := cache.Get(path); ok && entry.path == path {
+		return entry.pkgID
 	}
-	pkgID := &PkgID{HashBytes([]byte(path))}
+	pkgID := derivePkgID(path)
+	// Clone the path, so the entry cannot keep alive a longer string the
+	// path was cut from (e.g. a query's whole data).
+	cache.Set(path, pkgIDCacheEntry{path: strings.Clone(path), pkgID: pkgID}, int64(len(path)))
+	return pkgID
+}
+
+// uversePkgID is the PkgID of .uverse, the package of every builtin function.
+var uversePkgID = derivePkgID(uversePkgPath)
+
+// derivePkgID computes PkgIDFromPkgPath without the cache.
+func derivePkgID(path string) PkgID {
+	pkgID := PkgID{HashBytes([]byte(path))}
 	// Clear the first nibble, then set flag bits.
 	pkgID.Hashlet[0] &= 0x0F
 	if IsStdlib(path) {
@@ -114,8 +152,7 @@ func PkgIDFromPkgPath(path string) PkgID {
 	if _, isInternal := IsInternalPath(path); isInternal {
 		pkgID.Hashlet[0] |= 0x20
 	}
-	actual, _ := pkgIDFromPkgPathCache.LoadOrStore(path, pkgID)
-	return *actual.(*PkgID)
+	return pkgID
 }
 
 // IsStdlibPkg returns true if this PkgID is for a standard library package.

@@ -60,7 +60,7 @@ const (
 
 	// defaultMaxRecvBufferBytes caps the total bytes buffered across all of a
 	// connection's channels' recving buffers at any instant. Without it the
-	// exposure is the sum of every channel's RecvMessageCapacity (~21MB on a
+	// exposure is the sum of every channel's RecvMessageCapacity (~16MB on a
 	// full node), letting a peer pin that much per connection.
 	//
 	// Because it is the only bound on that exposure, it is what determines a
@@ -102,6 +102,30 @@ type (
 	receiveCbFunc func(chID byte, msgBytes []byte)
 	errorCbFunc   func(error)
 )
+
+// deadlineWriter bounds socket writes even while sendRoutine cannot handle pings.
+type deadlineWriter struct {
+	conn    net.Conn
+	timeout time.Duration
+}
+
+func (w deadlineWriter) Write(p []byte) (n int, err error) {
+	// bufio bypasses its buffer for large writes; keep the same deadline bound.
+	for len(p) > 0 {
+		chunk := min(len(p), minWriteBufferSize)
+		if err = w.conn.SetWriteDeadline(time.Now().Add(w.timeout)); err != nil {
+			return n, err
+		}
+		var m int
+		m, err = w.conn.Write(p[:chunk])
+		n += m
+		if err != nil {
+			return n, err
+		}
+		p = p[chunk:]
+	}
+	return n, nil
+}
 
 /*
 Each peer has one `MConnection` (multiplex connection) instance.
@@ -216,7 +240,8 @@ type MConnConfig struct {
 	// Interval to send pings
 	PingInterval time.Duration `toml:"ping_interval"`
 
-	// Maximum wait time for pongs
+	// Maximum wait time for pongs and for each socket write. A write carries
+	// up to one write buffer, so a peer must drain that much per PongTimeout.
 	PongTimeout time.Duration `toml:"pong_timeout"`
 
 	// RecvAssemblyTimeout bounds how long a single incomplete message may be
@@ -284,7 +309,7 @@ func NewMConnectionWithConfig(conn net.Conn, chDescs []*ChannelDescriptor, onRec
 	mconn := &MConnection{
 		conn:          conn,
 		bufConnReader: bufio.NewReaderSize(conn, minReadBufferSize),
-		bufConnWriter: bufio.NewWriterSize(conn, minWriteBufferSize),
+		bufConnWriter: bufio.NewWriterSize(deadlineWriter{conn, config.PongTimeout}, minWriteBufferSize),
 		sendMonitor:   flow.New(0, 0),
 		recvMonitor:   flow.New(0, 0),
 		send:          make(chan struct{}, 1),
@@ -431,6 +456,9 @@ func (c *MConnection) flush() {
 	err := c.bufConnWriter.Flush()
 	if err != nil {
 		c.Logger.Error("MConnection flush failed", "err", err)
+		if c.IsRunning() {
+			c.stopForError(err)
+		}
 	}
 }
 
@@ -652,7 +680,9 @@ func (c *MConnection) sendPacketMsg() bool {
 	c.releaseSendBuffer(completedMessageBytes)
 	if err != nil {
 		c.Logger.Error("Failed to write PacketMsg", "err", err)
-		c.stopForError(err)
+		if c.IsRunning() {
+			c.stopForError(err)
+		}
 		return true
 	}
 	c.sendMonitor.Update(int(_n))
@@ -1141,7 +1171,7 @@ func (ch *Channel) recvPacketMsg(packet PacketMsg) ([]byte, error) {
 	// Enforce the total per-connection recving budget across all channels. The
 	// per-channel RecvMessageCapacity check above only bounds a single channel;
 	// without this, a peer can fill every channel's buffer at once (the sum of
-	// all RecvMessageCapacity values, ~21MB on a full node -- it was ~130MB
+	// all RecvMessageCapacity values, ~16MB on a full node -- it was ~130MB
 	// before the blockchain reactor's envelope was right-sized).
 	if budget := ch.conn.config.MaxRecvBufferBytes; budget > 0 {
 		if total := ch.conn.recvBufferBytes + len(packet.Bytes); total > budget {
