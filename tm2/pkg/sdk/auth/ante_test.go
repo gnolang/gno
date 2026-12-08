@@ -19,6 +19,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
 	"github.com/gnolang/gno/tm2/pkg/crypto/multisig"
 	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
+	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1mldsa65"
 	"github.com/gnolang/gno/tm2/pkg/sdk"
 	tu "github.com/gnolang/gno/tm2/pkg/sdk/testutils"
 	"github.com/gnolang/gno/tm2/pkg/std"
@@ -728,6 +729,9 @@ func TestConsumeSignatureVerificationGas(t *testing.T) {
 		{"Multisig", args{store.NewInfiniteGasMeter(), amino.MustMarshal(multisignature1), multisigKey1, params}, expectedCost1, false},
 		{"Multisig signed past its threshold", args{store.NewInfiniteGasMeter(), amino.MustMarshal(multisignatureAll), multisigKey1, params}, 0, true},
 		{"unknown key", args{store.NewInfiniteGasMeter(), nil, nil, params}, 0, true},
+		// The composite secp256k1 + ML-DSA-65 key is a validator consensus key
+		// only: an account signing with it is refused before any gas is spent.
+		{"composite validator key refused", args{store.NewInfiniteGasMeter(), make([]byte, secp256k1mldsa65.SignatureSize), secp256k1mldsa65.GenPrivKey().PubKey(), params}, 0, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
