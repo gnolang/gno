@@ -1577,7 +1577,8 @@ escaping slips.
 gnoweb from a validated CID; paths are validated against `weburl`'s grammar
 and must match the kind (`/r/` or `/p/`). An answer is capped at 2 MiB
 (the node's cap is 1 MiB) and decoded only into the Go kinds gnoweb
-expects, refused whole on any other shape, and
+expects: another kind or package is refused whole, a shorter struct
+leaves the missing fields zero, and
 every field is re-validated in gnoweb even though the realm validated it
 first: listings (slug, path grammar and kind, title, tagline, category,
 palette, stars), category keys, labels and counts, shelf titles, builders,

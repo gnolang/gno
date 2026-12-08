@@ -5,8 +5,9 @@
 // of its Content tab with a richer view built from the realm's typed reads,
 // read with vm/qeval_json. Every field is untrusted; what a listing may show
 // is decided here, from the operator's trust list, and so are the words and
-// the floors of each shelf. With an indexer it also shows what is used. It never writes to the
-// chain and keeps no state beyond a short-lived response cache.
+// the floors of each shelf. With an indexer it also shows what is used. It
+// never writes to the chain and keeps no state beyond a short-lived response
+// cache.
 package store
 
 import (
