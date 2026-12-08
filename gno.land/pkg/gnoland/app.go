@@ -449,10 +449,8 @@ func (cfg InitChainerConfig) InitChainer(ctx sdk.Context, req abci.RequestInitCh
 		if v.Power == 0 {
 			continue // non-voting entry, never enters the active set
 		}
-		if v.Power > 0 {
-			if err := bft.ValidateConsensusPubKey(v.PubKey); err != nil {
-				panic(fmt.Errorf("genesis validator %s: %w", v.Address, err))
-			}
+		if err := bft.ValidateConsensusPubKey(v.PubKey); err != nil {
+			panic(fmt.Errorf("genesis validator %s: %w", v.Address, err))
 		}
 		if keyType := amino.GetTypeURL(v.PubKey); len(allowedKeyTypes) > 0 && !slices.Contains(allowedKeyTypes, keyType) {
 			panic(fmt.Errorf(

@@ -111,22 +111,33 @@ func newFileKey(privKey crypto.PrivKey) *FileKey {
 
 // GeneratePersistedFileKey generates a new random FileKey persisted to disk.
 func GeneratePersistedFileKey(filePath string) (*FileKey, error) {
-	return GeneratePersistedFileKeyOfType(filePath, "ed25519")
+	return GeneratePersistedFileKeyOfType(filePath, "")
 }
 
-// GeneratePersistedFileKeyOfType writes a new validator key using keyType.
-func GeneratePersistedFileKeyOfType(filePath, keyType string) (*FileKey, error) {
-	var fk *FileKey
+func fileKeyGenerator(keyType string) (func() *FileKey, error) {
 	switch keyType {
-	case "ed25519":
-		fk = GenerateFileKey()
+	case "", "ed25519":
+		return GenerateFileKey, nil
 	case "secp256k1":
-		fk = newFileKey(secp256k1.GenPrivKey())
+		return func() *FileKey { return newFileKey(secp256k1.GenPrivKey()) }, nil
 	default:
 		return nil, fmt.Errorf("unknown validator key type %q", keyType)
 	}
+}
 
-	// Persist the FileKey to disk.
+// ValidateFileKeyType checks the validator key type before initializing any secrets.
+func ValidateFileKeyType(keyType string) error {
+	_, err := fileKeyGenerator(keyType)
+	return err
+}
+
+// GeneratePersistedFileKeyOfType writes a new validator key, defaulting to ed25519.
+func GeneratePersistedFileKeyOfType(filePath, keyType string) (*FileKey, error) {
+	generate, err := fileKeyGenerator(keyType)
+	if err != nil {
+		return nil, err
+	}
+	fk := generate()
 	if err := fk.save(filePath); err != nil {
 		return nil, err
 	}

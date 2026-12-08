@@ -7,6 +7,7 @@ import (
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
 	osm "github.com/gnolang/gno/tm2/pkg/os"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -84,6 +85,17 @@ func TestSave(t *testing.T) {
 		require.NotNil(t, fk)
 		assert.NoError(t, err)
 	})
+}
+
+func TestGeneratePersistedFileKeyOfTypeEmpty(t *testing.T) {
+	t.Parallel()
+
+	filePath := path.Join(t.TempDir(), "validator-key")
+	_, err := GeneratePersistedFileKeyOfType(filePath, "")
+	require.NoError(t, err)
+	loaded, err := LoadFileKey(filePath)
+	require.NoError(t, err)
+	assert.IsType(t, ed25519.PrivKeyEd25519{}, loaded.PrivKey)
 }
 
 func TestLoadFileKey(t *testing.T) {

@@ -64,8 +64,8 @@ func execSecretsInit(cfg *secretsInitCfg, args []string, io commands.IO) error {
 		return errInvalidDataDir
 	}
 
-	if cfg.keyType != "ed25519" && cfg.keyType != "secp256k1" {
-		return fmt.Errorf("unknown validator key type %q", cfg.keyType)
+	if err := signer.ValidateFileKeyType(cfg.keyType); err != nil {
+		return err
 	}
 
 	// Verify the secrets key

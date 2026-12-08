@@ -94,7 +94,10 @@ func (app *BaseApp) Simulate(txBytes []byte) (result Result) {
 	}
 	if height < 1 {
 		// Before the first commit, InitChain's params live in cms while
-		// EndBlock's pending update lives in the deliver cache.
+		// EndBlock's pending update lives in the deliver cache. The node opens
+		// its RPC listeners before block 1 commits, so query clients can reach
+		// this window. With no committed snapshot, concurrent simulations share
+		// checkState and must be serialized to protect its gas meter.
 		app.preCommitSimulateMu.Lock()
 		defer app.preCommitSimulateMu.Unlock()
 

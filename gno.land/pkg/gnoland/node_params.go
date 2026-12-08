@@ -165,16 +165,17 @@ func (k nodeParamsKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 		currentSet := loadValsetCurrent(ctx, k.prmk)
 		diff := currentSet.UpdatesFrom(updates)
 		if !auth.IsGenesisReplay(ctx) {
-			if cp := ctx.ConsensusParams(); cp != nil && cp.Validator != nil {
-				if u, found := firstExcludedValidator(cp.Validator.PubKeyTypeURLs, diff); found {
+			checkProposed := func(urls []string) {
+				if u, found := firstExcludedValidator(urls, diff); found {
 					panic(fmt.Sprintf("validator_pubkey_types excludes proposed validator %s", u.Address))
 				}
 			}
+			if cp := ctx.ConsensusParams(); cp != nil && cp.Validator != nil {
+				checkProposed(cp.Validator.PubKeyTypeURLs)
+			}
 			var requested []string
 			k.prmk.GetStrings(ctx.WithGasMeter(nil), nodeParamValidatorPubKeyTypes, &requested)
-			if u, found := firstExcludedValidator(requested, diff); found {
-				panic(fmt.Sprintf("validator_pubkey_types excludes proposed validator %s", u.Address))
-			}
+			checkProposed(requested)
 		}
 		if err := dryRunValsetDiff(currentSet, diff); err != nil {
 			panic(fmt.Sprintf("valset:proposed would fail consensus apply: %v", err))
