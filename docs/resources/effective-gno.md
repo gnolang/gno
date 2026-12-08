@@ -750,7 +750,7 @@ func AddUser(id, name string) {
 }
 ```
 
-For a detailed explanation of how AVL trees are stored in Gno's object store, see the [avl package README](../../examples/gno.land/p/nt/avl/v0/README.md).
+For a detailed explanation of how AVL trees are stored in Gno's object store, see the [avl package README](https://github.com/gnolang/gno/blob/master/examples/gno.land/p/nt/avl/v0/README.md).
 
 ### Construct "safe" objects
 
@@ -961,7 +961,7 @@ func MyBalance(cur realm) int64 {
 }
 ```
 
-See also: [`gno.land/r/demo/defi/foo20`](../../examples/gno.land/r/demo/defi/foo20)
+See also: [`gno.land/r/demo/defi/foo20`](https://github.com/gnolang/gno/tree/master/examples/gno.land/r/demo/defi/foo20)
 
 #### Wrapping Coins
 
