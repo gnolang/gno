@@ -1894,3 +1894,70 @@ func TestInitChainCheckStateIsolation(t *testing.T) {
 	require.Nil(t, deliverStore.Get(nil, seqKey),
 		"CheckTx writes must not leak into the block-1 deliver state")
 }
+
+func TestEndBlockConsensusParams(t *testing.T) {
+	db := memdb.NewMemDB()
+	app := newBaseApp(t.Name(), db)
+	initial := bft.DefaultConsensusParams()
+	update := abci.ConsensusParams{Validator: &abci.ValidatorParams{PubKeyTypeURLs: []string{"/tm.PubKeyEd25519", "/tm.PubKeySecp256k1"}}}
+	want := initial.Update(update)
+	app.SetEndBlocker(func(ctx Context, req abci.RequestEndBlock) abci.ResponseEndBlock {
+		if req.Height == 1 {
+			require.Equal(t, &initial, ctx.ConsensusParams())
+			return abci.ResponseEndBlock{ConsensusParams: &update}
+		}
+		require.Equal(t, &want, ctx.ConsensusParams())
+		return abci.ResponseEndBlock{}
+	})
+	require.NoError(t, app.LoadLatestVersion())
+	app.InitChain(abci.RequestInitChain{ChainID: "test", ConsensusParams: &initial})
+	app.BeginBlock(abci.RequestBeginBlock{Header: &bft.Header{ChainID: "test", Height: 1}})
+	app.EndBlock(abci.RequestEndBlock{Height: 1})
+	require.Equal(t, amino.MustMarshal(initial), app.cms.GetStore(mainKey).Get(nil, mainConsensusParamsKey))
+	require.Equal(t, amino.MustMarshal(want), app.deliverState.ms.GetStore(mainKey).Get(nil, mainConsensusParamsKey))
+	app.Commit()
+	app.BeginBlock(abci.RequestBeginBlock{Header: &bft.Header{ChainID: "test", Height: 2}})
+	app.EndBlock(abci.RequestEndBlock{Height: 2})
+	reloaded := newBaseApp(t.Name(), db)
+	require.NoError(t, reloaded.LoadLatestVersion())
+	require.Equal(t, amino.MustMarshal(want), reloaded.cms.GetStore(mainKey).Get(nil, mainConsensusParamsKey))
+	require.Equal(t, &want, reloaded.consensusParams)
+}
+
+func TestSimulateUsesCommittedConsensusParams(t *testing.T) {
+	initial := bft.DefaultConsensusParams()
+	var simulated *abci.ConsensusParams
+	app := setupBaseApp(t, func(app *BaseApp) {
+		app.Router().AddRoute(routeMsgCounter, newMsgCounterHandler(t, mainKey, []byte("counter")))
+		app.SetAnteHandler(func(ctx Context, _ Tx, _ bool) (Context, Result, bool) {
+			simulated = ctx.ConsensusParams()
+			return ctx, Result{}, false
+		})
+		app.SetEndBlocker(func(_ Context, req abci.RequestEndBlock) abci.ResponseEndBlock {
+			if req.Height == 2 {
+				return abci.ResponseEndBlock{ConsensusParams: &abci.ConsensusParams{Validator: &abci.ValidatorParams{PubKeyTypeURLs: []string{"/tm.PubKeySecp256k1"}}}}
+			}
+			return abci.ResponseEndBlock{}
+		})
+	})
+	app.InitChain(abci.RequestInitChain{ChainID: "test", ConsensusParams: &initial})
+	app.BeginBlock(abci.RequestBeginBlock{Header: &bft.Header{ChainID: "test", Height: 1}})
+	app.EndBlock(abci.RequestEndBlock{Height: 1})
+	app.Commit()
+	app.BeginBlock(abci.RequestBeginBlock{Header: &bft.Header{ChainID: "test", Height: 2}})
+	app.EndBlock(abci.RequestEndBlock{Height: 2})
+	result := app.Simulate(amino.MustMarshal(newTxCounter(0, 0)))
+	require.True(t, result.IsOK(), "%+v", result)
+	require.Equal(t, &initial, simulated)
+}
+
+func TestEndBlockRejectsInvalidConsensusParams(t *testing.T) {
+	app := setupBaseApp(t, func(app *BaseApp) {
+		app.SetEndBlocker(func(Context, abci.RequestEndBlock) abci.ResponseEndBlock {
+			return abci.ResponseEndBlock{ConsensusParams: &abci.ConsensusParams{}}
+		})
+	})
+	app.InitChain(abci.RequestInitChain{ChainID: "test"})
+	require.PanicsWithError(t, "invalid EndBlock consensus params: consensus params require Block and Validator", func() { app.EndBlock(abci.RequestEndBlock{}) })
+	require.Nil(t, app.consensusParams)
+}

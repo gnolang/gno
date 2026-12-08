@@ -122,7 +122,7 @@ func (app *BaseApp) Simulate(txBytes []byte) (result Result) {
 	ctx := NewContext(RunTxModeSimulate, cacheMS, header, app.logger).
 		WithTxBytes(txBytes).
 		WithMinGasPrices(app.minGasPrices).
-		WithConsensusParams(app.consensusParams)
+		WithConsensusParams(loadConsensusParams(cacheMS.GetStore(app.mainKey)))
 
 	return app.runTx(ctx, txBytes)
 }

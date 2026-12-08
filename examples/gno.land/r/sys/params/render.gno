@@ -1,6 +1,8 @@
 package params
 
 import (
+	"strings"
+
 	"gno.land/p/moul/md/v0"
 	"gno.land/p/moul/mdtable/v0"
 	"gno.land/p/nt/ufmt/v0"
@@ -75,6 +77,12 @@ func Render(path string) string {
 	vtable := mdtable.Table{Headers: []string{"", ""}}
 	vtable.Append([]string{md.Bold("Writable only by"), md.InlineCode(valsetAuthorizedRealm)})
 	out += vtable.String()
+
+	out += md.H2("Validator key types")
+	types := mdtable.Table{Headers: []string{"", ""}}
+	types.Append([]string{md.Bold("Allowed validator key types"), strings.Join(GetValsetPubKeyTypes(), ", ")})
+	types.Append([]string{md.Bold("Requested validator key types"), strings.Join(GetValidatorPubKeyTypesRequest(), ", ")})
+	out += types.String()
 
 	return out
 }

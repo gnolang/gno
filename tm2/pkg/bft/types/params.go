@@ -1,9 +1,13 @@
 package types
 
 import (
+	"slices"
+
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
+	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 	"github.com/gnolang/gno/tm2/pkg/errors"
 )
 
@@ -56,7 +60,8 @@ const (
 )
 
 var validatorPubKeyTypeURLs = map[string]struct{}{
-	amino.GetTypeURL(ed25519.PubKeyEd25519{}): {},
+	amino.GetTypeURL(ed25519.PubKeyEd25519{}):     {},
+	amino.GetTypeURL(secp256k1.PubKeySecp256k1{}): {},
 }
 
 func DefaultConsensusParams() abci.ConsensusParams {
@@ -82,6 +87,9 @@ func DefaultValidatorParams() *abci.ValidatorParams {
 }
 
 func ValidateConsensusParams(params abci.ConsensusParams) error {
+	if params.Block == nil || params.Validator == nil {
+		return errors.New("consensus params require Block and Validator")
+	}
 	if params.Block.MaxTxBytes <= 0 {
 		return errors.New("Block.MaxTxBytes must be greater than 0. Got %d",
 			params.Block.MaxTxBytes)
@@ -123,18 +131,39 @@ func ValidateConsensusParams(params abci.ConsensusParams) error {
 			params.Block.TimeIotaMS)
 	}
 
-	if len(params.Validator.PubKeyTypeURLs) == 0 {
+	return ValidateValidatorPubKeyTypeURLs(params.Validator.PubKeyTypeURLs)
+}
+
+// ValidateValidatorPubKeyTypeURLs checks the ordered validator key-type allow-list.
+func ValidateValidatorPubKeyTypeURLs(urls []string) error {
+	if len(urls) == 0 {
 		return errors.New("len(Validator.PubKeyTypeURLs) must be greater than 0")
 	}
 
-	// Check if keyType is a known ABCIPubKeyType
-	for i := range params.Validator.PubKeyTypeURLs {
-		keyType := params.Validator.PubKeyTypeURLs[i]
+	for i, keyType := range urls {
+		if slices.Contains(urls[:i], keyType) {
+			return errors.New("duplicate validator pubKey type %s", keyType)
+		}
 		if _, ok := validatorPubKeyTypeURLs[keyType]; !ok {
 			return errors.New("params.Validator.PubKeyTypeURLs[%d], %s, is an unknown pubKey type",
 				i, keyType)
 		}
 	}
 
+	return nil
+}
+
+// ValidateConsensusPubKey rejects keys that cannot verify a validator signature.
+func ValidateConsensusPubKey(pk crypto.PubKey) error {
+	switch pk := pk.(type) {
+	case ed25519.PubKeyEd25519:
+		if pk.IsSmallOrder() {
+			return errors.New("small-order ed25519 pubkey")
+		}
+	case secp256k1.PubKeySecp256k1:
+		if !pk.IsValid() {
+			return errors.New("invalid secp256k1 pubkey")
+		}
+	}
 	return nil
 }

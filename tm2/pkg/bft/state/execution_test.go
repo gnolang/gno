@@ -187,8 +187,8 @@ func TestValidateValidatorUpdates(t *testing.T) {
 
 	secpKey := secp256k1.GenPrivKey().PubKey()
 
-	var smallOrderKey ed25519.PubKeyEd25519
-	smallOrderKey[0] = 1 // the identity
+	invalidKey := secp256k1.PubKeySecp256k1{2}
+	secpParams := abci.ValidatorParams{PubKeyTypeURLs: []string{amino.GetTypeURL(invalidKey)}}
 
 	defaultValidatorParams := abci.ValidatorParams{PubKeyTypeURLs: []string{amino.GetTypeURL(ed25519.PubKeyEd25519{})}}
 
@@ -241,18 +241,18 @@ func TestValidateValidatorUpdates(t *testing.T) {
 			true,
 		},
 		{
-			"adding a validator with a small-order ed25519 pubkey results in error",
+			"adding a validator with an invalid secp256k1 pubkey results in error",
 
-			[]abci.ValidatorUpdate{{PubKey: smallOrderKey, Power: 20}},
-			defaultValidatorParams,
+			[]abci.ValidatorUpdate{{PubKey: invalidKey, Power: 20}},
+			secpParams,
 
 			true,
 		},
 		{
-			"removing a validator with a small-order ed25519 pubkey is OK",
+			"removing a validator with an invalid secp256k1 pubkey is OK",
 
-			[]abci.ValidatorUpdate{{PubKey: smallOrderKey, Power: 0}},
-			defaultValidatorParams,
+			[]abci.ValidatorUpdate{{PubKey: invalidKey, Power: 0}},
+			secpParams,
 
 			false,
 		},

@@ -2,21 +2,25 @@ package gnoland
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
 
+	"github.com/gnolang/gno/tm2/pkg/amino"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
-	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	bft "github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/sdk"
+	"github.com/gnolang/gno/tm2/pkg/sdk/auth"
 	sdkparams "github.com/gnolang/gno/tm2/pkg/sdk/params"
 	"github.com/gnolang/gno/tm2/pkg/store"
 	tmver "github.com/gnolang/gno/tm2/pkg/version"
 )
 
 const (
-	nodeParamHaltHeight     = "node:p:halt_height"
-	nodeParamHaltMinVersion = "node:p:halt_min_version"
+	nodeParamValidatorPubKeyTypes = "node:p:validator_pubkey_types"
+	nodeParamHaltHeight           = "node:p:halt_height"
+	nodeParamHaltMinVersion       = "node:p:halt_min_version"
 
 	// Valset keys live under the "valset" submodule of the node module.
 	// Keep in sync with examples/gno.land/r/sys/params/valset.gno.
@@ -83,6 +87,36 @@ func (k nodeParamsKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 			panic(fmt.Sprintf("halt_min_version must be a string, got %T", value))
 		}
 		k.haltParamWritten(ctx)
+	case "p:validator_pubkey_types":
+		urls, ok := value.([]string)
+		if !ok {
+			panic(fmt.Sprintf("validator_pubkey_types must be []string, got %T", value))
+		}
+		if len(urls) == 0 {
+			return // Clear the request.
+		}
+		if err := bft.ValidateValidatorPubKeyTypeURLs(urls); err != nil {
+			panic(err.Error())
+		}
+		var validators abci.ValidatorUpdates
+		// InitChain seeds current with the fork-time set before replaying history.
+		if !auth.IsGenesisReplay(ctx) {
+			validators = loadValsetCurrent(ctx, k.prmk)
+		}
+		var dirty bool
+		k.prmk.GetBool(ctx, valsetDirtyPath, &dirty)
+		if dirty {
+			var entries []string
+			k.prmk.GetStrings(ctx, valsetProposedPath, &entries)
+			proposed, err := abci.ParseValidatorUpdates(entries)
+			if err != nil {
+				panic(fmt.Sprintf("invalid valset:proposed: %v", err))
+			}
+			validators = append(validators, proposed...)
+		}
+		if u, found := firstExcludedValidator(urls, validators); found {
+			panic(fmt.Sprintf("validator_pubkey_types excludes live validator %s", u.Address))
+		}
 	case "valset:dirty":
 		// Just type-check; the bool value is opaque.
 		// Note: dirty has no ctx-sentinel gate because the realm side
@@ -115,8 +149,10 @@ func (k nodeParamsKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 		// every later dry run.
 		seen := make(map[string]bool, len(updates))
 		for i, u := range updates {
-			if ed, ok := u.PubKey.(ed25519.PubKeyEd25519); ok && u.Power > 0 && ed.IsSmallOrder() {
-				panic(fmt.Sprintf("invalid valset:proposed: entry %d has a small-order ed25519 pubkey", i))
+			if u.Power > 0 {
+				if err := bft.ValidateConsensusPubKey(u.PubKey); err != nil {
+					panic(fmt.Sprintf("invalid valset:proposed: entry %d: %v", i, err))
+				}
 			}
 			addr := u.Address.String()
 			if seen[addr] {
@@ -127,7 +163,18 @@ func (k nodeParamsKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 		// EndBlocker drops a refused proposal whole, with every other valset
 		// write of the block in it; refusing here fails only this tx.
 		currentSet := loadValsetCurrent(ctx, k.prmk)
-		if err := dryRunValsetDiff(currentSet, currentSet.UpdatesFrom(updates)); err != nil {
+		diff := currentSet.UpdatesFrom(updates)
+		var requested []string
+		k.prmk.GetStrings(ctx, nodeParamValidatorPubKeyTypes, &requested)
+		if len(requested) > 0 {
+			cp := ctx.ConsensusParams()
+			if cp == nil || cp.Validator == nil || !slices.Equal(cp.Validator.PubKeyTypeURLs, requested) {
+				if u, found := firstExcludedValidator(requested, diff); found {
+					panic(fmt.Sprintf("validator_pubkey_types excludes proposed validator %s", u.Address))
+				}
+			}
+		}
+		if err := dryRunValsetDiff(currentSet, diff); err != nil {
 			panic(fmt.Sprintf("valset:proposed would fail consensus apply: %v", err))
 		}
 	case "valset:current":
@@ -162,6 +209,18 @@ func (k nodeParamsKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 			panic(fmt.Sprintf("unknown valset key: %q", key))
 		}
 	}
+}
+
+// An empty allow-list imposes no key-type restriction.
+func firstExcludedValidator(urls []string, updates abci.ValidatorUpdates) (abci.ValidatorUpdate, bool) {
+	if len(urls) > 0 {
+		for _, u := range updates {
+			if u.Power > 0 && !slices.Contains(urls, amino.GetTypeURL(u.PubKey)) {
+				return u, true
+			}
+		}
+	}
+	return abci.ValidatorUpdate{}, false
 }
 
 // haltParamWritten asks for a flush point after a delivered block that writes
