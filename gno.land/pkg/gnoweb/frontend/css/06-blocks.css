@@ -3149,6 +3149,12 @@ main.is-dev-mode .b-toc a {
 		contain: inline-size;
 		margin-block: var(--g-space-6);
 
+		/* A diagram that scrolls is a Tab stop in Chromium and Firefox. */
+		&:focus-visible {
+			outline: var(--s-focus-ring);
+			outline-offset: 2px;
+		}
+
 		/* The source after the drawing is visually hidden (.u-sr-only), but
 		   the view's pre rule outranks the utility: its padding and scroller
 		   would make an invisible keyboard stop. White space stays pre, so a

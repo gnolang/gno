@@ -28,7 +28,7 @@ fits gnoweb:
 
 ### A package of our own: `markdown/mermaid`
 
-`mermaid.Render(src) (svg []byte, width float64, err error)` parses a
+`mermaid.Render(src, title string) (svg []byte, width float64, err error)` parses a
 source and draws it as an `<svg>` element `width` px wide. It depends on
 the standard library and on `golang.org/x/text`, which gnoweb already
 uses, copies no code from another renderer, and supports a subset of
@@ -209,7 +209,7 @@ bounds of its own.
 ## Consequences
 
 - Realms can show diagrams without a script, in gnoweb's look, in both
-  themes, on deployments that enable them.
+  themes.
 - Compatibility is partial: a diagram that uses syntax outside the subset
   shows as code. The table above is the reference, and the supported subset
   grows type by type.

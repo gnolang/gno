@@ -2,6 +2,7 @@ package mermaid
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -611,7 +612,7 @@ func bracket(lines []string) []string {
 	if len(lines) == 0 {
 		return nil
 	}
-	out := append([]string(nil), lines...)
+	out := slices.Clone(lines)
 	out[0] = "[" + out[0]
 	out[len(out)-1] += "]"
 	return out
