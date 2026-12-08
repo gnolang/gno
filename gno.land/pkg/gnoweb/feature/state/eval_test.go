@@ -50,6 +50,16 @@ func TestEvalTreeUnstored(t *testing.T) {
 	assert.NotContains(t, html, ":0")
 }
 
+// TestEvalTreeDeclaredPrimitive covers dao.ProposalID(5) on r/gov/dao: its
+// RefType does not say how to read N, so the result is not shown as a tree.
+func TestEvalTreeDeclaredPrimitive(t *testing.T) {
+	t.Parallel()
+
+	const raw = `{"results":[{"T":{"@type":"/gno.RefType","ID":"gno.land/r/gov/dao.ProposalID"},"N":"BQAAAAAAAAA="}]}`
+	_, err := EvalTree([]byte(raw), "/r/gov/dao", 1000, 10_000)
+	assert.ErrorContains(t, err, "declared type gno.land/r/gov/dao.ProposalID")
+}
+
 func TestEvalTreeString(t *testing.T) {
 	t.Parallel()
 
