@@ -2491,6 +2491,7 @@ main.is-dev-mode .b-toc a {
 	font-size: var(--g-font-size-80);
 	color: var(--s-color-text-secondary);
 	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 
 /* ===== TRANSACTION RESULT =====
@@ -2505,6 +2506,11 @@ main.is-dev-mode .b-toc a {
 
 	.b-pkg-meta {
 		margin: 0;
+	}
+
+	/* The address field shrinks to leave Check room on a narrow card. */
+	.b-input {
+		min-width: 0;
 	}
 
 	/* The hash link takes its alert's colour: the link green is too dark on
@@ -2532,8 +2538,9 @@ main.is-dev-mode .b-toc a {
 		align-items: baseline;
 		row-gap: var(--g-space-2);
 
+		/* Never wider than the line beside the icon, which stays with it. */
 		& > span {
-			flex: 1 1 15rem;
+			flex: 1 1 min(15rem, 100% - 3rem);
 			margin-inline-end: var(--g-space-3);
 		}
 
