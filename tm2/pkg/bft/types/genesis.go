@@ -116,6 +116,11 @@ func (genDoc *GenesisDoc) Validate() error {
 			return fmt.Errorf("%w, %s", ErrInvalidValidatorVotingPower, v.Name)
 		}
 
+		if v.Power > 0 {
+			if err := ValidateConsensusPubKey(v.PubKey); err != nil {
+				return fmt.Errorf("genesis validator %s: %w", v.Name, err)
+			}
+		}
 		// Check the address
 		if v.Address.IsZero() {
 			return fmt.Errorf("%w, %s", ErrInvalidValidatorAddress, v.Name)
@@ -157,6 +162,11 @@ func (genDoc *GenesisDoc) ValidateAndComplete() error {
 	for i, v := range genDoc.Validators {
 		if v.Power == 0 {
 			return errors.New("The genesis file cannot contain validators with no voting power: %v", v)
+		}
+		if v.Power > 0 {
+			if err := ValidateConsensusPubKey(v.PubKey); err != nil {
+				return fmt.Errorf("genesis validator %s: %w", v.Name, err)
+			}
 		}
 		if v.Address.IsZero() {
 			genDoc.Validators[i].Address = v.PubKey.Address()

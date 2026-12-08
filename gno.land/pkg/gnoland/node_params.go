@@ -98,11 +98,11 @@ func (k nodeParamsKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 		if err := bft.ValidateValidatorPubKeyTypeURLs(urls); err != nil {
 			panic(err.Error())
 		}
-		var validators abci.ValidatorUpdates
 		// InitChain seeds current with the fork-time set before replaying history.
-		if !auth.IsGenesisReplay(ctx) {
-			validators = loadValsetCurrent(ctx, k.prmk)
+		if auth.IsGenesisReplay(ctx) {
+			return
 		}
+		validators := loadValsetCurrent(ctx, k.prmk)
 		var dirty bool
 		k.prmk.GetBool(ctx, valsetDirtyPath, &dirty)
 		if dirty {
@@ -164,14 +164,16 @@ func (k nodeParamsKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 		// write of the block in it; refusing here fails only this tx.
 		currentSet := loadValsetCurrent(ctx, k.prmk)
 		diff := currentSet.UpdatesFrom(updates)
-		var requested []string
-		k.prmk.GetStrings(ctx, nodeParamValidatorPubKeyTypes, &requested)
-		if len(requested) > 0 {
-			cp := ctx.ConsensusParams()
-			if cp == nil || cp.Validator == nil || !slices.Equal(cp.Validator.PubKeyTypeURLs, requested) {
-				if u, found := firstExcludedValidator(requested, diff); found {
+		if !auth.IsGenesisReplay(ctx) {
+			if cp := ctx.ConsensusParams(); cp != nil && cp.Validator != nil {
+				if u, found := firstExcludedValidator(cp.Validator.PubKeyTypeURLs, diff); found {
 					panic(fmt.Sprintf("validator_pubkey_types excludes proposed validator %s", u.Address))
 				}
+			}
+			var requested []string
+			k.prmk.GetStrings(ctx.WithGasMeter(nil), nodeParamValidatorPubKeyTypes, &requested)
+			if u, found := firstExcludedValidator(requested, diff); found {
+				panic(fmt.Sprintf("validator_pubkey_types excludes proposed validator %s", u.Address))
 			}
 		}
 		if err := dryRunValsetDiff(currentSet, diff); err != nil {

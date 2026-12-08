@@ -445,17 +445,20 @@ func (cfg InitChainerConfig) InitChainer(ctx sdk.Context, req abci.RequestInitCh
 	if req.ConsensusParams != nil && req.ConsensusParams.Validator != nil {
 		allowedKeyTypes = req.ConsensusParams.Validator.PubKeyTypeURLs
 	}
-	if len(allowedKeyTypes) > 0 {
-		for _, v := range req.Validators {
-			if v.Power == 0 {
-				continue // non-voting entry, never enters the active set
+	for _, v := range req.Validators {
+		if v.Power == 0 {
+			continue // non-voting entry, never enters the active set
+		}
+		if v.Power > 0 {
+			if err := bft.ValidateConsensusPubKey(v.PubKey); err != nil {
+				panic(fmt.Errorf("genesis validator %s: %w", v.Address, err))
 			}
-			if keyType := amino.GetTypeURL(v.PubKey); !slices.Contains(allowedKeyTypes, keyType) {
-				panic(fmt.Errorf(
-					"genesis validator %s has disallowed pubkey type %s (allowed: %v)",
-					v.Address.String(), keyType, allowedKeyTypes,
-				))
-			}
+		}
+		if keyType := amino.GetTypeURL(v.PubKey); len(allowedKeyTypes) > 0 && !slices.Contains(allowedKeyTypes, keyType) {
+			panic(fmt.Errorf(
+				"genesis validator %s has disallowed pubkey type %s (allowed: %v)",
+				v.Address.String(), keyType, allowedKeyTypes,
+			))
 		}
 	}
 

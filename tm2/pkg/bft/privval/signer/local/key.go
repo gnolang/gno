@@ -8,6 +8,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 	"github.com/gnolang/gno/tm2/pkg/errors"
 	osm "github.com/gnolang/gno/tm2/pkg/os"
 )
@@ -94,21 +95,36 @@ func LoadFileKey(filePath string) (*FileKey, error) {
 
 // GenerateFileKey generates a new random FileKey.
 func GenerateFileKey() *FileKey {
-	// Generate a new random private key.
-	privKey := ed25519.GenPrivKey()
+	return newFileKey(ed25519.GenPrivKey())
+}
+
+func newFileKey(privKey crypto.PrivKey) *FileKey {
+	pubKey := privKey.PubKey()
 
 	// Create a new FileKey instance.
 	return &FileKey{
 		PrivKey: privKey,
-		PubKey:  privKey.PubKey(),
-		Address: privKey.PubKey().Address(),
+		PubKey:  pubKey,
+		Address: pubKey.Address(),
 	}
 }
 
 // GeneratePersistedFileKey generates a new random FileKey persisted to disk.
 func GeneratePersistedFileKey(filePath string) (*FileKey, error) {
-	// Generate a new random FileKey.
-	fk := GenerateFileKey()
+	return GeneratePersistedFileKeyOfType(filePath, "ed25519")
+}
+
+// GeneratePersistedFileKeyOfType writes a new validator key using keyType.
+func GeneratePersistedFileKeyOfType(filePath, keyType string) (*FileKey, error) {
+	var fk *FileKey
+	switch keyType {
+	case "ed25519":
+		fk = GenerateFileKey()
+	case "secp256k1":
+		fk = newFileKey(secp256k1.GenPrivKey())
+	default:
+		return nil, fmt.Errorf("unknown validator key type %q", keyType)
+	}
 
 	// Persist the FileKey to disk.
 	if err := fk.save(filePath); err != nil {

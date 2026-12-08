@@ -360,6 +360,7 @@ func lazyInitNodeDir(io commands.IO, nodeDir string) error {
 
 	// Create the gnoland secrets options
 	secrets := &secretsInitCfg{
+		keyType: "ed25519",
 		commonAllCfg: commonAllCfg{
 			dataDir: secretsPath,
 		},

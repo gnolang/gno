@@ -59,9 +59,9 @@ type BaseApp struct {
 	deliverState *state          // for DeliverTx
 	voteInfos    []abci.VoteInfo // absent validators from begin block
 
-	// Consensus and mempool ABCI calls share a mutex. Concurrent simulations
-	// read the params from their pinned committed store snapshot.
-	consensusParams *abci.ConsensusParams
+	// Consensus and mempool share a mutex, but query clients can simulate
+	// concurrently even before the first commit. Simulate selects its own store version.
+	consensusParams atomic.Pointer[abci.ConsensusParams]
 
 	// The minimum gas prices a validator is willing to accept for processing a
 	// transaction. This is mainly used for DoS and spam prevention.
@@ -296,7 +296,7 @@ func (app *BaseApp) getLastBlockHeader() abci.Header {
 
 // setConsensusParams memoizes the consensus params.
 func (app *BaseApp) setConsensusParams(consensusParams *abci.ConsensusParams) {
-	app.consensusParams = consensusParams
+	app.consensusParams.Store(consensusParams)
 }
 
 func loadConsensusParams(mainStore store.Store) *abci.ConsensusParams {
@@ -319,7 +319,7 @@ func (app *BaseApp) storeConsensusParams(ms store.MultiStore, consensusParams *a
 // if maximum block gas is less than negative one and returns zero if negative
 // one.
 func (app *BaseApp) getMaximumBlockGas() int64 {
-	params := app.consensusParams
+	params := app.consensusParams.Load()
 	if params == nil || params.Block == nil {
 		return 0
 	}
@@ -788,7 +788,7 @@ func (app *BaseApp) getContextForTx(mode RunTxMode, txBytes []byte) (ctx Context
 		WithMode(mode).
 		WithTxBytes(txBytes).
 		WithVoteInfos(app.voteInfos).
-		WithConsensusParams(app.consensusParams)
+		WithConsensusParams(app.consensusParams.Load())
 
 	// NOTE: This is especially required to simulate transactions because
 	// otherwise baseapp writes the antehandler mods (sequence and balance)
@@ -1124,7 +1124,7 @@ func (app *BaseApp) runTx(ctx Context, txBytes []byte) (result Result) {
 // EndBlock implements the ABCI interface.
 func (app *BaseApp) EndBlock(req abci.RequestEndBlock) (res abci.ResponseEndBlock) {
 	if app.endBlocker != nil {
-		current := app.consensusParams
+		current := app.consensusParams.Load()
 		ctx := app.deliverState.ctx.WithConsensusParams(current)
 		app.clearRefusedIterators()
 		res = app.endBlocker(ctx, req)

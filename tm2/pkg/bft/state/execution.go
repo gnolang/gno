@@ -437,7 +437,11 @@ func validateValidatorUpdates(abciUpdates []abci.ValidatorUpdate,
 				valUpdate, pubkeyTypeURL)
 		}
 		if err := types.ValidateConsensusPubKey(valUpdate.PubKey); err != nil {
-			return fmt.Errorf("validator %v: %w", valUpdate.Address, err)
+			addr := valUpdate.Address
+			if addr.IsZero() {
+				addr = valUpdate.PubKey.Address()
+			}
+			return fmt.Errorf("validator %v: %w", addr, err)
 		}
 	}
 	return nil

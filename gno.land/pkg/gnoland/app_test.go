@@ -383,6 +383,15 @@ func TestInitChainer_GenesisValidatorPubKeyType(t *testing.T) {
 		assert.True(t, resp.IsOK(), "resp is not OK: %v", resp)
 	})
 
+	t.Run("off-curve allowed type rejected", func(t *testing.T) {
+		app, err := NewApp(t.TempDir(), NewTestGenesisAppConfig(), config.DefaultAppConfig(), events.NewEventSwitch(), log.NewNoopLogger(), 0)
+		require.NoError(t, err)
+		key := secp256k1.PubKeySecp256k1{2}
+		req := newInitReq(key)
+		req.ConsensusParams.Validator.PubKeyTypeURLs = []string{amino.GetTypeURL(key)}
+		require.PanicsWithError(t, "genesis validator "+key.Address().String()+": invalid secp256k1 pubkey", func() { app.InitChain(req) })
+	})
+
 	t.Run("secp256k1 genesis validator aborts boot", func(t *testing.T) {
 		t.Parallel()
 
@@ -2806,6 +2815,7 @@ var Deployed = true
 func TestNodeParamsKeeperWillSetParam(t *testing.T) {
 	t.Parallel()
 
+	ctx := sdk.Context{}.WithContext(context.Background())
 	npk := nodeParamsKeeper{prmk: newValsetMock(&valsetState{})}
 
 	t.Run("valid halt_height (no block context)", func(t *testing.T) {
@@ -2916,28 +2926,42 @@ func TestNodeParamsKeeperWillSetParam(t *testing.T) {
 	t.Run("valset:proposed wrong type panics", func(t *testing.T) {
 		t.Parallel()
 		assert.Panics(t, func() {
-			npk.WillSetParam(sdk.Context{}, "valset:proposed", 42)
+			npk.WillSetParam(ctx, "valset:proposed", 42)
 		})
 	})
 
 	t.Run("valset:proposed malformed entry panics", func(t *testing.T) {
 		t.Parallel()
 		assert.Panics(t, func() {
-			npk.WillSetParam(sdk.Context{}, "valset:proposed", []string{"no-colon"})
+			npk.WillSetParam(ctx, "valset:proposed", []string{"no-colon"})
 		})
 	})
 
 	t.Run("valset:proposed bad pubkey panics", func(t *testing.T) {
 		t.Parallel()
 		assert.Panics(t, func() {
-			npk.WillSetParam(sdk.Context{}, "valset:proposed", []string{"notapubkey:10"})
+			npk.WillSetParam(ctx, "valset:proposed", []string{"notapubkey:10"})
 		})
 	})
 
 	t.Run("valset:proposed negative power panics", func(t *testing.T) {
 		t.Parallel()
 		assert.Panics(t, func() {
-			npk.WillSetParam(sdk.Context{}, "valset:proposed", []string{pub + ":-1"})
+			npk.WillSetParam(ctx, "valset:proposed", []string{pub + ":-1"})
+		})
+	})
+
+	t.Run("valset:proposed small-order pubkey panics, removal passes", func(t *testing.T) {
+		t.Parallel()
+		var identity ed25519.PubKeyEd25519
+		identity[0] = 1
+		small := identity.String()
+		assert.Panics(t, func() {
+			npk.WillSetParam(ctx, "valset:proposed", []string{good, small + ":10"})
+		})
+		inSet := nodeParamsKeeper{prmk: newValsetMock(&valsetState{current: []string{good, small + ":10"}})}
+		assert.NotPanics(t, func() {
+			inSet.WillSetParam(ctx, "valset:proposed", []string{good, small + ":0"})
 		})
 	})
 
@@ -2945,16 +2969,16 @@ func TestNodeParamsKeeperWillSetParam(t *testing.T) {
 		t.Parallel()
 		invalid := (secp256k1.PubKeySecp256k1{2}).String()
 		require.PanicsWithValue(t, "invalid valset:proposed: entry 1: invalid secp256k1 pubkey", func() {
-			npk.WillSetParam(sdk.Context{}, "valset:proposed", []string{good, invalid + ":10"})
+			npk.WillSetParam(ctx, "valset:proposed", []string{good, invalid + ":10"})
 		})
 		inSet := nodeParamsKeeper{prmk: newValsetMock(&valsetState{current: []string{good, invalid + ":10"}})}
-		inSet.WillSetParam(sdk.Context{}, "valset:proposed", []string{good, invalid + ":0"})
+		inSet.WillSetParam(ctx, "valset:proposed", []string{good, invalid + ":0"})
 	})
 
 	t.Run("valset:proposed valid passes", func(t *testing.T) {
 		t.Parallel()
 		assert.NotPanics(t, func() {
-			npk.WillSetParam(sdk.Context{}, "valset:proposed", []string{good})
+			npk.WillSetParam(ctx, "valset:proposed", []string{good})
 		})
 	})
 
@@ -2963,7 +2987,7 @@ func TestNodeParamsKeeperWillSetParam(t *testing.T) {
 		// Cap is inclusive (predicate is `> maxValsetEntries`).
 		entries := serializeUpdates(generateValidatorUpdates(t, maxValsetEntries))
 		assert.NotPanics(t, func() {
-			npk.WillSetParam(sdk.Context{}, "valset:proposed", entries)
+			npk.WillSetParam(ctx, "valset:proposed", entries)
 		})
 	})
 
@@ -2971,7 +2995,7 @@ func TestNodeParamsKeeperWillSetParam(t *testing.T) {
 		t.Parallel()
 		entries := serializeUpdates(generateValidatorUpdates(t, maxValsetEntries+1))
 		assert.Panics(t, func() {
-			npk.WillSetParam(sdk.Context{}, "valset:proposed", entries)
+			npk.WillSetParam(ctx, "valset:proposed", entries)
 		})
 	})
 
@@ -4996,7 +5020,11 @@ func TestWillSetValidatorPubKeyTypes(t *testing.T) {
 	require.Panics(t, func() { set("") })
 	require.Panics(t, func() { set([]string{"/unknown"}) })
 	require.PanicsWithValue(t, "validator_pubkey_types excludes live validator "+updates[0].Address.String(), func() { set([]string{ed}) })
-	k.WillSetParam(ctx.WithValue(auth.GenesisReplayKey{}, true), "p:validator_pubkey_types", []string{ed})
+	replay := ctx.WithValue(auth.GenesisReplayKey{}, true)
+	st.dirty, st.proposed = true, st.current
+	k.WillSetParam(replay, "p:validator_pubkey_types", []string{ed})
+	require.Panics(t, func() { k.WillSetParam(replay, "p:validator_pubkey_types", []string{"/unknown"}) })
+	st.dirty = false
 	set([]string{ed, secp})
 	set([]string{})
 	updates[0].Power = 0
@@ -5022,4 +5050,29 @@ func TestWillSetConflictingValidatorRequests(t *testing.T) {
 	st.requested = []string{ed}
 	require.PanicsWithValue(t, "validator_pubkey_types excludes proposed validator "+added.Address.String(), func() { k.WillSetParam(ctx, "valset:proposed", proposed) })
 	k.WillSetParam(ctx, "valset:proposed", st.current)
+	t.Run("replay ignores request", func(t *testing.T) {
+		require.NotPanics(t, func() { k.WillSetParam(ctx.WithValue(auth.GenesisReplayKey{}, true), "valset:proposed", proposed) })
+	})
+
+	ctx = ctx.WithConsensusParams(&abci.ConsensusParams{Validator: &abci.ValidatorParams{PubKeyTypeURLs: []string{ed}}})
+	for _, tc := range []struct {
+		name    string
+		request []string
+	}{{"same-block expansion", []string{ed, secp}}, {"after contraction", []string{ed}}, {"cleared request", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			k.WillSetParam(ctx, "p:validator_pubkey_types", tc.request)
+			st.requested = tc.request
+			require.PanicsWithValue(t, "validator_pubkey_types excludes proposed validator "+added.Address.String(), func() { k.WillSetParam(ctx, "valset:proposed", proposed) })
+		})
+	}
+}
+
+func TestValsetProposalRequestLookupGas(t *testing.T) {
+	prmk, ms := newTestParamsKeeper(t, 0, "")
+	ctx := sdk.Context{}.WithContext(context.Background()).WithMultiStore(ms).WithGasMeter(store.NewInfiniteGasMeter())
+	// Warm the existing current-set read so only the new request lookup can charge gas.
+	loadValsetCurrent(ctx, prmk)
+	before := ctx.GasMeter().GasConsumed()
+	nodeParamsKeeper{prmk: prmk}.WillSetParam(ctx, "valset:proposed", []string{})
+	require.Equal(t, before, ctx.GasMeter().GasConsumed())
 }

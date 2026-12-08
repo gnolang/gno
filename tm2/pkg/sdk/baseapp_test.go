@@ -1921,7 +1921,7 @@ func TestEndBlockConsensusParams(t *testing.T) {
 	reloaded := newBaseApp(t.Name(), db)
 	require.NoError(t, reloaded.LoadLatestVersion())
 	require.Equal(t, amino.MustMarshal(want), reloaded.cms.GetStore(mainKey).Get(nil, mainConsensusParamsKey))
-	require.Equal(t, &want, reloaded.consensusParams)
+	require.Equal(t, &want, reloaded.consensusParams.Load())
 }
 
 func TestSimulateUsesCommittedConsensusParams(t *testing.T) {
@@ -1935,6 +1935,9 @@ func TestSimulateUsesCommittedConsensusParams(t *testing.T) {
 		})
 		app.SetEndBlocker(func(_ Context, req abci.RequestEndBlock) abci.ResponseEndBlock {
 			if req.Height == 2 {
+				return abci.ResponseEndBlock{ConsensusParams: &initial}
+			}
+			if req.Height == 1 {
 				return abci.ResponseEndBlock{ConsensusParams: &abci.ConsensusParams{Validator: &abci.ValidatorParams{PubKeyTypeURLs: []string{"/tm.PubKeySecp256k1"}}}}
 			}
 			return abci.ResponseEndBlock{}
@@ -1943,12 +1946,15 @@ func TestSimulateUsesCommittedConsensusParams(t *testing.T) {
 	app.InitChain(abci.RequestInitChain{ChainID: "test", ConsensusParams: &initial})
 	app.BeginBlock(abci.RequestBeginBlock{Header: &bft.Header{ChainID: "test", Height: 1}})
 	app.EndBlock(abci.RequestEndBlock{Height: 1})
-	app.Commit()
-	app.BeginBlock(abci.RequestBeginBlock{Header: &bft.Header{ChainID: "test", Height: 2}})
-	app.EndBlock(abci.RequestEndBlock{Height: 2})
 	result := app.Simulate(amino.MustMarshal(newTxCounter(0, 0)))
 	require.True(t, result.IsOK(), "%+v", result)
 	require.Equal(t, &initial, simulated)
+	app.Commit()
+	app.BeginBlock(abci.RequestBeginBlock{Header: &bft.Header{ChainID: "test", Height: 2}})
+	app.EndBlock(abci.RequestEndBlock{Height: 2})
+	result = app.Simulate(amino.MustMarshal(newTxCounter(0, 0)))
+	require.True(t, result.IsOK(), "%+v", result)
+	require.Equal(t, []string{"/tm.PubKeySecp256k1"}, simulated.Validator.PubKeyTypeURLs)
 }
 
 func TestEndBlockRejectsInvalidConsensusParams(t *testing.T) {
@@ -1959,5 +1965,5 @@ func TestEndBlockRejectsInvalidConsensusParams(t *testing.T) {
 	})
 	app.InitChain(abci.RequestInitChain{ChainID: "test"})
 	require.PanicsWithError(t, "invalid EndBlock consensus params: consensus params require Block and Validator", func() { app.EndBlock(abci.RequestEndBlock{}) })
-	require.Nil(t, app.consensusParams)
+	require.Nil(t, app.consensusParams.Load())
 }
