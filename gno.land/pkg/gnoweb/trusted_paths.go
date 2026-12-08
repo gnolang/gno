@@ -3,11 +3,11 @@ package gnoweb
 import (
 	"fmt"
 	"net/url"
-	"path"
 	"strings"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
+	"github.com/gnolang/gno/tm2/pkg/std"
 )
 
 // trustedPaths is keyed without the "/r/", "/p/" or "/u/" prefix so one
@@ -123,7 +123,7 @@ func storeDenyEntry(e, domain string) (string, bool) {
 		if anchored || u.File != "" || u.Args != "" || len(u.WebQuery) > 0 || len(u.Query) > 0 {
 			return "", false
 		}
-	case u.File != "" && !isFileName(u.File): // "acme/swap/V2" names no file
+	case u.File != "" && (&std.MemFile{Name: u.File}).ValidateBasic() != nil: // "acme/swap/V2" names no file
 		return "", false
 	}
 	return pkg, true
@@ -160,23 +160,6 @@ func cutScheme(e string) (string, bool) {
 		}
 	}
 	return e[i+3:], true
-}
-
-// isFileName reports a name a package's file can have ("render.gno",
-// "README.md"): a base and an extension, of letters, digits, "_", "-" and
-// ".", starting with a letter, a digit or "_".
-func isFileName(name string) bool {
-	ext := path.Ext(name)
-	if len(ext) < 2 || len(name) == len(ext) || name[0] == '.' || name[0] == '-' {
-		return false
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.') {
-			return false
-		}
-	}
-	return true
 }
 
 // storeDenied matches a package path, or a namespace, against the entries
