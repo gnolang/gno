@@ -16,16 +16,13 @@ func init(cur realm) {
 	storeURL = strings.TrimPrefix(cur.PkgPath(), runtime.ChainDomain())
 }
 
-// Render serves the JSON API under api/ and a markdown store otherwise: ""
-// (home), "build", "c/<category>[?page=N]" and the lists: "top", "latest",
-// "updated" (paged with ?page=N) and "trending". gnoweb renders these paths
-// richer and falls back to this markdown. A listing has no page here: its
-// own realm or package page is its detail page.
+// Render serves a markdown store: "" (home), "build",
+// "c/<category>[?page=N]" and the lists: "top", "latest", "updated" (paged
+// with ?page=N) and "trending". gnoweb renders these paths richer, from Home,
+// Build, Category and List, and falls back to this markdown. A listing has
+// no page here: its own realm or package page is its detail page.
 func Render(path string) string {
 	path, query, _ := strings.Cut(path, "?")
-	if api, ok := strings.CutPrefix(path, "api/"); ok {
-		return renderAPI(api)
-	}
 	return movedNote() + renderMarkdown(path, query)
 }
 

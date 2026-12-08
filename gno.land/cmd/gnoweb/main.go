@@ -221,7 +221,7 @@ func (c *webCfg) RegisterFlags(fs *flag.FlagSet) {
 		&c.storeDeny,
 		"store-deny",
 		defaultWebOptions.storeDeny,
-		"comma-separated namespaces or package paths (acme, acme/swap; a pasted /r/acme/swap or page address works too) whose listings Explore never draws: takes one down on this gnoweb at once, where hiding it for everyone takes a GovDAO vote. The realm's own counts, markdown and api/ pages still hold it",
+		"comma-separated namespaces or package paths (acme, acme/swap; a pasted /r/acme/swap or page address works too) whose listings Explore never draws: takes one down on this gnoweb at once, where hiding it for everyone takes a GovDAO vote. The realm's own counts, markdown and reads still hold it",
 	)
 
 	fs.StringVar(

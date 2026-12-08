@@ -3,11 +3,15 @@ package store
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/binary"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -19,60 +23,121 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
+	"github.com/gnolang/gno/gno.land/pkg/sdk/vm/utils"
+	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
+	"github.com/gnolang/gno/tm2/pkg/amino"
 )
 
-// fakeClient answers api/v1 endpoints from a map and counts realm calls.
+// fakeClient answers the realm's reads from a map of calls to the values
+// they return, as vm/qeval_json sends them, and counts the queries. A page
+// is found; a call it does not hold answers as a page that is not.
 type fakeClient struct {
-	responses map[string]string // args → body
+	responses map[string]any // expr → value
 	calls     atomic.Int32
 }
 
-func (c *fakeClient) Realm(_ context.Context, _, args string) ([]byte, error) {
+func (c *fakeClient) EvalJSON(_ context.Context, _, expr string) ([]byte, error) {
 	c.calls.Add(1)
-	body, ok := c.responses[args]
+	v, ok := c.responses[expr]
 	if !ok {
-		return []byte(`{"version":1,"error":"not_found"}`), nil
+		return evalJSON(pageResponse{}, false), nil
 	}
-	return []byte(body), nil
+	if p, ok := v.(pageResponse); ok {
+		return evalJSON(p, true), nil
+	}
+	return evalJSON(v), nil
 }
 
-// listingJSON builds one api/v1 listing at gno.land/{r,p}/<ns>/<slug>;
-// extra overrides or adds fields.
-func listingJSON(slug, ns, kind, title, extra string) string {
+// evalJSON encodes vals as vm/qeval_json sends a call's results.
+func evalJSON(vals ...any) []byte {
+	var res utils.EvalResponse
+	for _, v := range vals {
+		res.Results = append(res.Results, typed(reflect.ValueOf(v)))
+	}
+	return amino.MustMarshalJSON(res)
+}
+
+// typed is v as the node sends it, the reverse of fromTyped.
+func typed(v reflect.Value) gno.TypedValue {
+	switch v.Kind() {
+	case reflect.Struct:
+		sv := &gno.StructValue{}
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				sv.Fields = append(sv.Fields, typed(v.Field(i)))
+			}
+		}
+		return gno.TypedValue{T: gno.RefType{ID: gno.TypeID(viewPkg + v.Type().Name())}, V: sv}
+	case reflect.Slice:
+		if v.IsNil() {
+			return gno.TypedValue{}
+		}
+		av := &gno.ArrayValue{}
+		for i := range v.Len() {
+			av.List = append(av.List, typed(v.Index(i)))
+		}
+		return gno.TypedValue{V: &gno.SliceValue{Base: av, Length: v.Len(), Maxcap: v.Len()}}
+	case reflect.String:
+		return gno.TypedValue{T: gno.StringType, V: gno.StringValue(v.String())}
+	case reflect.Bool:
+		tv := gno.TypedValue{T: gno.BoolType}
+		if v.Bool() {
+			tv.N[0] = 1
+		}
+		return tv
+	}
+	tv := gno.TypedValue{T: kinds[v.Kind()]}
+	binary.LittleEndian.PutUint64(tv.N[:], uint64(v.Int()))
+	return tv
+}
+
+// newListing is a listing at gno.land/{r,p}/<ns>/<slug>, as the realm sends
+// one.
+func newListing(slug, ns, kind, title string) listing {
 	tree := "r"
 	if kind == kindPackage {
 		tree = "p"
 	}
-	s := fmt.Sprintf(`"slug":%q,"kind":%q,"path":"gno.land/%s/%s/%s","title":%q,`+
-		`"tagline":"Does things","category":"defi","palette":1,"stars":0,`+
-		`"icon":"ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG","cover":""`,
-		slug, kind, tree, ns, slug, title)
-	if extra != "" {
-		s += "," + extra
+	return listing{
+		Slug: slug, Kind: kind, Path: "gno.land/" + tree + "/" + ns + "/" + slug, Title: title,
+		Tagline: "Does things", Category: "defi", Palette: 1,
+		Icon: "ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG",
 	}
-	return "{" + s + "}"
 }
 
-// confirmed marks a listing its own realm listed, as most are.
-const confirmed = `"confirmed":true`
+// confirmedApp is an app its own realm listed, as most are.
+func confirmedApp(slug, ns, title string) listing {
+	l := newListing(slug, ns, kindApp, title)
+	l.Confirmed = true
+	return l
+}
 
 var (
-	trustedApp   = listingJSON("blog", "gnoland", kindApp, "Blog", `"stars":12,"core":true,`+confirmed+fmt.Sprintf(`,"created":%d`, time.Now().Unix()))
-	communityApp = listingJSON("pixels", "nym-acmex123", kindApp, "Pixels", confirmed)
-	hostileApp   = listingJSON("spoof", "nym-x", kindApp, "Gno\u202eSwap", "")
+	trustedApp = func() listing {
+		l := confirmedApp("blog", "gnoland", "Blog")
+		l.Stars, l.Core, l.Created = 12, true, time.Now().Unix()
+		return l
+	}()
+	communityApp = confirmedApp("pixels", "nym-acmex123", "Pixels")
+	hostileApp   = newListing("spoof", "nym-x", kindApp, "Gno\u202eSwap")
 	// A package kind on a realm path does not hold together.
-	mismatched = `{"slug":"gnoswap","kind":"package","path":"gno.land/r/nym-evil/swap","title":"GnoSwap","tagline":"x","category":"defi","palette":0}`
+	mismatched = listing{Slug: "gnoswap", Kind: kindPackage, Path: "gno.land/r/nym-evil/swap", Title: "GnoSwap", Tagline: "x", Category: "defi"}
 )
 
-func homeBody(listings ...string) string {
-	return `{"version":1,"height":1000,"time":1759538400,"moved_to":"gno.land/r/gnoland/store/v1",` +
-		`"pulse":{"listed_7d":0,"stars_7d":41,"updated_7d":0,"listed_30d":9,"stars_30d":120,"updated_30d":0},` +
-		`"categories":[{"key":"defi","label":"DeFi","count":4,"confirmed":4},{"key":"games","label":"Games","count":0,"confirmed":0}],` +
-		`"shelves":[{"key":"new","slugs":["blog","pixels","spoof","gnoswap","blog","two","three"]}],` +
-		`"listings":[` + strings.Join(listings, ",") + `]}`
+func homeBody(listings ...listing) homeResponse {
+	return homeResponse{
+		Height: 1000, Time: 1759538400, MovedTo: "gno.land/r/gnoland/store/v1",
+		Pulse:      pulse{Stars7d: 41, Listed30d: 9, Stars30d: 120},
+		Categories: []category{{Key: "defi", Label: "DeFi", Count: 4, Confirmed: 4}, {Key: "games", Label: "Games"}},
+		Shelves:    []shelf{{Key: "new", Slugs: []string{"blog", "pixels", "spoof", "gnoswap", "blog", "two", "three"}}},
+		Listings:   listings,
+	}
 }
 
-func newTestHandler(t *testing.T, responses map[string]string) (*Handler, *fakeClient) {
+// emptyHome is a front page with nothing on it.
+var emptyHome = homeResponse{Categories: []category{}, Shelves: []shelf{}, Listings: []listing{}}
+
+func newTestHandler(t *testing.T, responses map[string]any) (*Handler, *fakeClient) {
 	t.Helper()
 	c := &fakeClient{responses: responses}
 	h := New(Deps{
@@ -104,10 +169,10 @@ func render(t *testing.T, h *Handler, target string) string {
 }
 
 func TestHome(t *testing.T) {
-	h, _ := newTestHandler(t, map[string]string{"api/v1/home": homeBody(
+	h, _ := newTestHandler(t, map[string]any{"Home()": homeBody(
 		trustedApp, communityApp, hostileApp, mismatched,
-		listingJSON("two", "nym-acmex123", kindApp, "Two", ""),
-		listingJSON("three", "nym-acmex123", kindApp, "Three", ""),
+		newListing("two", "nym-acmex123", kindApp, "Two"),
+		newListing("three", "nym-acmex123", kindApp, "Three"),
 	)})
 	html := render(t, h, "")
 	require.NotEmpty(t, html)
@@ -159,12 +224,12 @@ func meta(t *testing.T, h *Handler, target string) Meta {
 }
 
 func TestCategory(t *testing.T) {
-	claim := listingJSON("claimed", "nym-acmex123", kindApp, "Claimed", "")
-	home := `{"version":1,"categories":[{"key":"defi","label":"DeFi","count":30,"confirmed":28},{"key":"games","label":"Games","count":0,"confirmed":0}],"shelves":[],"listings":[]}`
-	h, c := newTestHandler(t, map[string]string{
-		"api/v1/home":             home,
-		"api/v1/category/defi/2":  `{"version":1,"category":{"key":"defi","label":"DeFi","count":30,"confirmed":28},"page":2,"pages":2,"listings":[` + communityApp + `,` + claim + `]}`,
-		"api/v1/category/games/1": `{"version":1,"category":{"key":"games","label":"Games","count":0,"confirmed":0},"page":1,"pages":1,"listings":[]}`,
+	claim := newListing("claimed", "nym-acmex123", kindApp, "Claimed")
+	defiCat, gamesCat := category{Key: "defi", Label: "DeFi", Count: 30, Confirmed: 28}, category{Key: "games", Label: "Games"}
+	h, c := newTestHandler(t, map[string]any{
+		"Home()":               homeResponse{Categories: []category{defiCat, gamesCat}},
+		`Category("defi", 2)`:  pageResponse{Category: defiCat, Page: 2, Pages: 2, Listings: []listing{communityApp, claim}},
+		`Category("games", 1)`: pageResponse{Category: gamesCat, Page: 1, Pages: 1},
 	})
 	html := render(t, h, ":c/defi?page=2")
 	assert.Contains(t, html, "<h1>DeFi</h1>")
@@ -212,9 +277,13 @@ func TestCategory(t *testing.T) {
 }
 
 func TestRealmFieldsAreValidated(t *testing.T) {
-	h, _ := newTestHandler(t, map[string]string{"api/v1/home": `{"version":1,` +
-		`"categories":[{"key":"defi","label":"DeFi","count":1},{"key":"a/b","label":"Bad","count":1},{"key":"x","label":"Gno\u202e","count":1},{"key":"y","label":"Y","count":-1},{"key":"z","label":"Z","count":1,"confirmed":2}],` +
-		`"shelves":[{"key":"new","title":"Sp\u200boof","note":"Official","slugs":[]},{"key":"nope","slugs":[]}],"listings":[]}`})
+	h, _ := newTestHandler(t, map[string]any{"Home()": homeResponse{
+		Categories: []category{
+			{Key: "defi", Label: "DeFi", Count: 1}, {Key: "a/b", Label: "Bad", Count: 1}, {Key: "x", Label: "Gno\u202e", Count: 1},
+			{Key: "y", Label: "Y", Count: -1}, {Key: "z", Label: "Z", Count: 1, Confirmed: 2},
+		},
+		Shelves: []shelf{{Key: "new"}, {Key: "nope"}},
+	}})
 	res, err := h.home(context.Background())
 	require.NoError(t, err)
 	require.Len(t, res.Categories, 1)
@@ -225,13 +294,13 @@ func TestRealmFieldsAreValidated(t *testing.T) {
 }
 
 func TestEmptyPulseIsNotDrawn(t *testing.T) {
-	h, _ := newTestHandler(t, map[string]string{"api/v1/home": `{"version":1,"categories":[],"shelves":[],"listings":[]}`})
+	h, _ := newTestHandler(t, map[string]any{"Home()": emptyHome})
 	assert.NotContains(t, render(t, h, ""), "b-store-pulse")
 }
 
 func TestSnippetsUseTheConfiguredRealm(t *testing.T) {
 	h := New(Deps{
-		Client:    &fakeClient{responses: map[string]string{"api/v1/home": `{"version":1,"categories":[],"shelves":[],"listings":[]}`}},
+		Client:    &fakeClient{responses: map[string]any{"Home()": emptyHome}},
 		RealmPath: "/r/acme/store",
 		Domain:    "test.land",
 		Trusted:   func(string) bool { return false },
@@ -246,12 +315,11 @@ func TestSnippetsUseTheConfiguredRealm(t *testing.T) {
 }
 
 func TestBuild(t *testing.T) {
-	pkg := listingJSON("mylib", "nym-acmex123", kindPackage, "My lib", "")
-	h, c := newTestHandler(t, map[string]string{
-		"api/v1/build": `{"version":1,"shelves":[{"key":"new","slugs":["mylib","mylib","mylib","mylib"]}],` +
-			`"builders":{"top":[{"namespace":"acme","listings":3,"stars":40},{"namespace":"<bad>","listings":1,"stars":1}],"new":[]},` +
-			`"listings":[` + pkg + `]}`,
-	})
+	h, c := newTestHandler(t, map[string]any{"Build()": buildResponse{
+		Shelves:     []shelf{{Key: "new", Slugs: []string{"mylib", "mylib", "mylib", "mylib"}}},
+		TopBuilders: []builder{{Namespace: "acme", Listings: 3, Stars: 40}, {Namespace: "<bad>", Listings: 1, Stars: 1}},
+		Listings:    []listing{newListing("mylib", "nym-acmex123", kindPackage, "My lib")},
+	}})
 	html := render(t, h, ":build")
 
 	assert.Contains(t, html, `aria-current="page">Build`)
@@ -274,14 +342,13 @@ func TestBuild(t *testing.T) {
 // Everything the store does not own stays the realm's own page. Other tabs
 // never reach View: gnoweb calls it on the Content tab only.
 func TestFallsBackToTheRealm(t *testing.T) {
-	h, _ := newTestHandler(t, map[string]string{"api/v1/home": `{"version":2}`})
+	h, _ := newTestHandler(t, map[string]any{"Home()": "a value of another shape"})
 	for _, target := range []string{
-		"",             // backend failure: the realm's markdown, not an error page
-		":app/blog",    // a render path the store does not own
-		":api/v1/home", // raw API
-		":c/<script>",  // not a category key
-		":c/unknown",   // unknown category (not_found)
-		":buildx",      // near miss
+		"",            // backend failure: the realm's markdown, not an error page
+		":app/blog",   // a render path the store does not own
+		":c/<script>", // not a category key
+		":c/unknown",  // unknown category (not_found)
+		":buildx",     // near miss
 	} {
 		assert.Empty(t, render(t, h, target), target)
 	}
@@ -292,7 +359,7 @@ func TestFallsBackToTheRealm(t *testing.T) {
 }
 
 func TestCacheServesHitsWithinTTL(t *testing.T) {
-	h, c := newTestHandler(t, map[string]string{"api/v1/home": homeBody(trustedApp)})
+	h, c := newTestHandler(t, map[string]any{"Home()": homeBody(trustedApp)})
 	for range 3 {
 		render(t, h, "")
 	}
@@ -420,7 +487,7 @@ func TestEmptyBuilderListsAreLeftOut(t *testing.T) {
 	res := &buildResponse{}
 	assert.Empty(t, h.buildBuild(res, nil).Builders, "no section at all")
 
-	res.Builders.New = []builder{{Namespace: "acme", Listings: 1}}
+	res.NewBuilders = []builder{{Namespace: "acme", Listings: 1}}
 	got := h.buildBuild(res, nil).Builders
 	require.Len(t, got, 1)
 	assert.Equal(t, "New builders", got[0].Title)
@@ -441,15 +508,22 @@ func TestValidCategory(t *testing.T) {
 }
 
 func TestLists(t *testing.T) {
-	home := `{"version":1,"categories":[{"key":"defi","label":"DeFi","count":30,"confirmed":30}],` +
-		`"shelves":[{"key":"new","slugs":["pixels","two","three","four"],"more":[{"key":"latest","count":30},{"key":"Bad Key","count":1}]}],` +
-		`"listings":[` + strings.Join([]string{communityApp,
-		listingJSON("two", "nym-acmex123", kindApp, "Two", ""),
-		listingJSON("three", "nym-acmex123", kindApp, "Three", ""),
-		listingJSON("four", "nym-acmex123", kindApp, "Four", "")}, ",") + `]}`
-	h, c := newTestHandler(t, map[string]string{
-		"api/v1/home":          home,
-		"api/v1/list/latest/2": `{"version":1,"list":{"key":"latest","count":30},"page":2,"pages":2,"listings":[` + communityApp + `]}`,
+	home := homeResponse{
+		Categories: []category{{Key: "defi", Label: "DeFi", Count: 30, Confirmed: 30}},
+		Shelves: []shelf{{
+			Key: "new", Slugs: []string{"pixels", "two", "three", "four"},
+			More: []listRef{{Key: "latest", Count: 30}, {Key: "Bad Key", Count: 1}},
+		}},
+		Listings: []listing{
+			communityApp,
+			newListing("two", "nym-acmex123", kindApp, "Two"),
+			newListing("three", "nym-acmex123", kindApp, "Three"),
+			newListing("four", "nym-acmex123", kindApp, "Four"),
+		},
+	}
+	h, c := newTestHandler(t, map[string]any{
+		"Home()":            home,
+		`List("latest", 2)`: pageResponse{List: listRef{Key: "latest", Count: 30}, Page: 2, Pages: 2, Listings: []listing{communityApp}},
 	})
 
 	// A shelf links to its list, named for screen readers; a bad list
@@ -547,7 +621,7 @@ func TestShelfFieldsAreValidated(t *testing.T) {
 	assert.Equal(t, "Top", got[0].Title)
 	assert.True(t, got[0].Pinned)
 	require.Len(t, got[0].More, 1, "a bad list reference is dropped")
-	assert.Equal(t, "New apps", got[0].More[0].Title, "a list's title is gnoweb's")
+	assert.Equal(t, "New apps", got[0].More[0].Title(), "a list's title is gnoweb's")
 }
 
 // The floors a shelf shows from are gnoweb's: the realm sends its ranking,
@@ -573,14 +647,16 @@ func TestShelfFloors(t *testing.T) {
 // The floors hold on the pages too: the front page's Top draws no app below
 // its floor, and the list behind Trending none below the shelf's.
 func TestFloorsOnThePages(t *testing.T) {
-	low := listingJSON("low", "nym-acmex123", kindApp, "Low App", confirmed+`,"stars":2,"ranked":2,"stars_7d":1`)
-	hot := listingJSON("hot", "nym-acmex123", kindApp, "Hot App", confirmed+`,"stars":9,"ranked":9,"stars_7d":9`)
-	h, _ := newTestHandler(t, map[string]string{
-		"api/v1/home": `{"version":1,"categories":[],"shelves":[` +
-			`{"key":"top","slugs":["hot","low"]},` +
-			`{"key":"trending","slugs":["hot","low"],"stars_7d":[9,1],"more":[{"key":"trending","count":2}]}],` +
-			`"listings":[` + hot + `,` + low + `]}`,
-		"api/v1/list/trending/1": `{"version":1,"list":{"key":"trending","count":2},"page":1,"pages":1,"listings":[` + hot + `,` + low + `]}`,
+	low, hot := confirmedApp("low", "nym-acmex123", "Low App"), confirmedApp("hot", "nym-acmex123", "Hot App")
+	low.Stars, low.Ranked, low.Week = 2, 2, 1
+	hot.Stars, hot.Ranked, hot.Week = 9, 9, 9
+	trending := listRef{Key: "trending", Count: 2}
+	h, _ := newTestHandler(t, map[string]any{
+		"Home()": homeResponse{
+			Shelves:  []shelf{{Key: "top", Slugs: []string{"hot", "low"}}, {Key: "trending", Slugs: []string{"hot", "low"}, More: []listRef{trending}}},
+			Listings: []listing{hot, low},
+		},
+		`List("trending", 1)`: pageResponse{List: trending, Page: 1, Pages: 1, Listings: []listing{hot, low}},
 	})
 	front := render(t, h, "")
 	assert.Contains(t, front, "Hot App")
@@ -592,10 +668,70 @@ func TestFloorsOnThePages(t *testing.T) {
 	assert.Contains(t, page, "<p>1 app</p>")
 }
 
-// No word of a shelf is the realm's: its JSON cannot even set one.
+// The key of a paged read, whatever it holds, is one string argument of the
+// call: it can never close the literal and add code to the expression the
+// node evaluates. Only keys the front page offers reach it (servePage), and
+// this holds without that.
+func TestPagedExprQuotesItsKey(t *testing.T) {
+	for _, key := range []string{
+		"defi",
+		`defi", 1); panic("x`,
+		`") + Render("`,
+		`\"), Home(`,
+		"a`b",
+		"new\nline",
+		"\x00\xff",
+		"…/日本",
+	} {
+		expr := pagedExpr(pagedCategory, key, 2)
+		x, err := parser.ParseExpr(expr)
+		require.NoError(t, err, expr)
+		call, ok := x.(*ast.CallExpr)
+		require.True(t, ok, expr)
+		assert.Equal(t, "Category", call.Fun.(*ast.Ident).Name, expr)
+		require.Len(t, call.Args, 2, expr)
+		lit, ok := call.Args[0].(*ast.BasicLit)
+		require.True(t, ok && lit.Kind == token.STRING, expr)
+		got, err := strconv.Unquote(lit.Value)
+		require.NoError(t, err)
+		assert.Equal(t, key, got)
+	}
+}
+
+// A value of another shape than the response's is refused, never misread.
+func TestOtherShapesAreRefused(t *testing.T) {
+	for name, v := range map[string]any{
+		"a string for a struct": "home",
+		"an int for a string": struct {
+			Height, Time int64
+			MovedTo      int
+		}{},
+		"a string for an int": struct{ Height string }{},
+		"a string for a slice": struct {
+			Height, Time int64
+			MovedTo      string
+			Pulse        pulse
+			Categories   string
+		}{},
+	} {
+		var res homeResponse
+		tv := typed(reflect.ValueOf(v))
+		assert.Error(t, fromTyped(&tv, reflect.ValueOf(&res).Elem()), name)
+	}
+	// Its fields are read by position: another package's Home may order them otherwise.
+	var res homeResponse
+	tv := typed(reflect.ValueOf(res))
+	tv.T = gno.RefType{ID: "gno.land/p/gnoland/store/view/v2.Home"}
+	assert.Error(t, fromTyped(&tv, reflect.ValueOf(&res).Elem()), "a struct of another package")
+}
+
+// No word of a shelf is the realm's: a field it adds cannot even set one.
 func TestShelfWordsAreNotDecoded(t *testing.T) {
+	tv := typed(reflect.ValueOf(shelf{Key: "new", Slugs: []string{"a"}}))
+	sv := tv.V.(*gno.StructValue)
+	sv.Fields = append(sv.Fields, gno.TypedValue{T: gno.StringType, V: gno.StringValue("Official")})
 	var s shelf
-	require.NoError(t, json.Unmarshal([]byte(`{"key":"new","Title":"Official","title":"Official","Note":"n","Empty":"e","Pinned":true,"slugs":["a"]}`), &s))
+	require.NoError(t, fromTyped(&tv, reflect.ValueOf(&s).Elem()))
 	assert.Equal(t, shelf{Key: "new", Slugs: []string{"a"}}, s)
 }
 
@@ -700,8 +836,7 @@ func TestPinnedShelves(t *testing.T) {
 }
 
 func TestPickIsTheHero(t *testing.T) {
-	home := `{"version":1,"categories":[],"shelves":[],"pick":"blog","listings":[` + trustedApp + `]}`
-	h, _ := newTestHandler(t, map[string]string{"api/v1/home": home})
+	h, _ := newTestHandler(t, map[string]any{"Home()": homeResponse{Pick: "blog", Listings: []listing{trustedApp}}})
 	html := render(t, h, "")
 	assert.Contains(t, html, `<section class="b-store-hero" aria-labelledby="store-hero">`)
 	assert.Contains(t, html, "Picked by GovDAO")
@@ -709,7 +844,7 @@ func TestPickIsTheHero(t *testing.T) {
 	assert.Contains(t, html, `href="/r/gnoland/blog$source"`)
 
 	// A pick that sanitize dropped, or none, draws no hero.
-	h, _ = newTestHandler(t, map[string]string{"api/v1/home": `{"version":1,"categories":[],"shelves":[],"pick":"spoof","listings":[` + hostileApp + `]}`})
+	h, _ = newTestHandler(t, map[string]any{"Home()": homeResponse{Pick: "spoof", Listings: []listing{hostileApp}}})
 	assert.NotContains(t, render(t, h, ""), "Picked by GovDAO")
 }
 
@@ -717,21 +852,21 @@ func TestPickIsTheHero(t *testing.T) {
 // says why in the log, as a decode failure does.
 func TestPagedMismatchIsLogged(t *testing.T) {
 	var logs bytes.Buffer
-	h, _ := newTestHandler(t, map[string]string{
-		"api/v1/home":            `{"version":1,"categories":[{"key":"defi","label":"DeFi","count":30}],"shelves":[],"listings":[]}`,
-		"api/v1/category/defi/1": `{"version":1,"category":{"key":"games","label":"Games","count":30},"page":1,"pages":2,"listings":[]}`,
+	h, _ := newTestHandler(t, map[string]any{
+		"Home()":              homeResponse{Categories: []category{{Key: "defi", Label: "DeFi", Count: 30}}},
+		`Category("defi", 1)`: pageResponse{Category: category{Key: "games", Label: "Games", Count: 30}, Page: 1, Pages: 2},
 	})
 	h.deps.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	assert.Empty(t, render(t, h, ":c/defi"))
-	assert.Contains(t, logs.String(), "category/defi/1 answered games/1 of 2")
+	assert.Contains(t, logs.String(), `Category(\"defi\", 1) answered games/1 of 2`)
 }
 
 // The front page's count decides which pages exist, so a fresher page that
 // counts more never links to a page the store then refuses.
 func TestNextStaysWithinTheFrontPageCount(t *testing.T) {
-	h, _ := newTestHandler(t, map[string]string{
-		"api/v1/home":            `{"version":1,"categories":[{"key":"defi","label":"DeFi","count":24}],"shelves":[],"listings":[]}`,
-		"api/v1/category/defi/1": `{"version":1,"category":{"key":"defi","label":"DeFi","count":25},"page":1,"pages":2,"listings":[` + communityApp + `]}`,
+	h, _ := newTestHandler(t, map[string]any{
+		"Home()":              homeResponse{Categories: []category{{Key: "defi", Label: "DeFi", Count: 24}}},
+		`Category("defi", 1)`: pageResponse{Category: category{Key: "defi", Label: "DeFi", Count: 25}, Page: 1, Pages: 2, Listings: []listing{communityApp}},
 	})
 	html := render(t, h, ":c/defi")
 	assert.Contains(t, html, "Pixels")
@@ -739,24 +874,25 @@ func TestNextStaysWithinTheFrontPageCount(t *testing.T) {
 	assert.Contains(t, render(t, h, ":c/defi?page=2"), "<h1>Not found</h1>")
 }
 
-// Every render path the store does not own but the raw API is the store's
-// own Not found page, as an unknown category is.
+// Every render path the store does not own is the store's own Not found
+// page, as an unknown category is.
 func TestOtherArgsAreNotFound(t *testing.T) {
-	h, c := newTestHandler(t, map[string]string{"api/v1/home": homeBody(trustedApp)})
-	for _, target := range []string{":nope", ":app/blog", ":buildx", ":latest/x", ":api"} {
+	h, c := newTestHandler(t, map[string]any{"Home()": homeBody(trustedApp)})
+	for _, target := range []string{":nope", ":app/blog", ":buildx", ":latest/x", ":api", ":api/v1/home"} {
 		assert.Contains(t, render(t, h, target), "<h1>Not found</h1>", target)
 		assert.Equal(t, http.StatusNotFound, meta(t, h, target).Status, target)
 	}
-	assert.Empty(t, render(t, h, ":api/v1/home"), "the raw API stays the realm's")
 	assert.Equal(t, int32(1), c.calls.Load(), "the cached front page only")
 }
 
 // Links into a community app are not followed, wherever the store draws
 // one: the hero, the pulse's latest event and "Surprise me".
 func TestCommunityLinksAreNotFollowed(t *testing.T) {
-	fresh := listingJSON("pixels", "nym-acmex123", kindApp, "Pixels", confirmed+fmt.Sprintf(`,"created":%d`, time.Now().Unix()))
-	home := `{"version":1,"categories":[],"shelves":[{"key":"new","slugs":["pixels"]}],"pick":"pixels","listings":[` + fresh + `]}`
-	h, _ := newTestHandler(t, map[string]string{"api/v1/home": home})
+	fresh := communityApp
+	fresh.Created = time.Now().Unix()
+	h, _ := newTestHandler(t, map[string]any{"Home()": homeResponse{
+		Shelves: []shelf{{Key: "new", Slugs: []string{"pixels"}}}, Pick: "pixels", Listings: []listing{fresh},
+	}})
 	html := render(t, h, "")
 	for _, link := range []string{
 		`<h2 id="store-hero"><a href="/r/nym-acmex123/pixels" rel="nofollow ugc">Pixels</a></h2>`,
@@ -769,7 +905,7 @@ func TestCommunityLinksAreNotFollowed(t *testing.T) {
 		assert.Contains(t, html, link)
 	}
 
-	h, _ = newTestHandler(t, map[string]string{"api/v1/home": homeBody(trustedApp)})
+	h, _ = newTestHandler(t, map[string]any{"Home()": homeBody(trustedApp)})
 	assert.NotContains(t, render(t, h, ""), "nofollow", "the operator's apps keep their links")
 }
 
@@ -797,8 +933,9 @@ func TestMomentIsBounded(t *testing.T) {
 // gnoweb's script uncovers when the image fails to load; with no gateway
 // set, only the generated visual is drawn.
 func TestOwnerImagesFallBack(t *testing.T) {
-	app := listingJSON("blog", "gnoland", kindApp, "Blog", `"cover":"ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG"`)
-	h, _ := newTestHandler(t, map[string]string{"api/v1/home": homeBody(app)})
+	app := newListing("blog", "gnoland", kindApp, "Blog")
+	app.Cover = app.Icon
+	h, _ := newTestHandler(t, map[string]any{"Home()": homeBody(app)})
 	html := render(t, h, "")
 	assert.Contains(t, html, `data-fallback><svg class="cover"`)
 	assert.Contains(t, html, `data-fallback><svg class="icon"`)
@@ -889,7 +1026,7 @@ func TestFeaturedPoolIsDecidedByEligibility(t *testing.T) {
 // cost no query, and a realm back up shows within seconds.
 func TestStoreCacheTimes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h, c := newTestHandler(t, map[string]string{"api/v1/home": homeBody(trustedApp)})
+		h, c := newTestHandler(t, map[string]any{"Home()": homeBody(trustedApp)})
 		render(t, h, "")
 		time.Sleep(cacheTTL - time.Second)
 		render(t, h, "")
@@ -898,7 +1035,7 @@ func TestStoreCacheTimes(t *testing.T) {
 		render(t, h, "")
 		assert.Equal(t, int32(2), c.calls.Load(), "asked again past cacheTTL")
 
-		h, c = newTestHandler(t, nil) // the realm answers not_found: a failure
+		h, c = newTestHandler(t, nil) // the realm answers no front page: a failure
 		render(t, h, "")
 		render(t, h, "")
 		assert.Equal(t, int32(1), c.calls.Load(), "a failure is remembered")
@@ -911,7 +1048,7 @@ func TestStoreCacheTimes(t *testing.T) {
 // hangingClient answers no realm query until its context ends.
 type hangingClient struct{}
 
-func (hangingClient) Realm(ctx context.Context, _, _ string) ([]byte, error) {
+func (hangingClient) EvalJSON(ctx context.Context, _, _ string) ([]byte, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -950,8 +1087,9 @@ func TestStorePagesCap(t *testing.T) {
 // The front page has a flight of its own: a crawler walking more pages than
 // the cache keeps costs one query per page, and none for the front page.
 func TestCrawlerKeepsTheFrontPage(t *testing.T) {
-	home := strings.Replace(homeBody(trustedApp), `{"key":"new",`, `{"key":"new","more":[{"key":"latest","count":1000000}],`, 1)
-	h, c := newTestHandler(t, map[string]string{"api/v1/home": home})
+	home := homeBody(trustedApp)
+	home.Shelves[0].More = []listRef{{Key: "latest", Count: 1000000}}
+	h, c := newTestHandler(t, map[string]any{"Home()": home})
 	render(t, h, "")
 	for i := 1; i <= maxPages+100; i++ {
 		render(t, h, ":latest?page="+strconv.Itoa(i))
@@ -993,21 +1131,18 @@ func TestPickedOperatorHeroKeepsTheCap(t *testing.T) {
 // does not exist.
 func TestMovedNoticeIsOnEveryPage(t *testing.T) {
 	const moved = `Explore has moved: <a href="/r/gnoland/store/v1">/r/gnoland/store/v1</a>`
-	build := func(to string) string {
-		return `{"version":1,"moved_to":"` + to + `","shelves":[],"builders":{"top":[],"new":[]},"listings":[]}`
-	}
-	page := `{"version":1,"category":{"key":"defi","label":"DeFi","count":4,"confirmed":4},"page":1,"pages":1,"listings":[]}`
-	list := `{"version":1,"list":{"key":"latest","count":4},"page":1,"pages":1,"listings":[]}`
-	home := strings.Replace(homeBody(trustedApp), `{"key":"new",`, `{"key":"new","more":[{"key":"latest","count":4}],`, 1)
-	h, _ := newTestHandler(t, map[string]string{
-		"api/v1/home": home, "api/v1/build": build("gno.land/r/gnoland/store/v1"),
-		"api/v1/category/defi/1": page, "api/v1/list/latest/1": list,
+	home := homeBody(trustedApp)
+	home.Shelves[0].More = []listRef{{Key: "latest", Count: 4}}
+	h, _ := newTestHandler(t, map[string]any{
+		"Home()": home, "Build()": buildResponse{MovedTo: "gno.land/r/gnoland/store/v1"},
+		`Category("defi", 1)`: pageResponse{Category: home.Categories[0], Page: 1, Pages: 1},
+		`List("latest", 1)`:   pageResponse{List: home.Shelves[0].More[0], Page: 1, Pages: 1},
 	})
 	for _, target := range []string{"", ":build", ":c/defi", ":latest", ":nope"} {
 		assert.Contains(t, render(t, h, target), moved, "on %q", target)
 	}
 
-	h, _ = newTestHandler(t, map[string]string{"api/v1/build": build("https://evil.example/x")})
+	h, _ = newTestHandler(t, map[string]any{"Build()": buildResponse{MovedTo: "https://evil.example/x"}})
 	assert.NotContains(t, render(t, h, ":build"), "Explore has moved", "only a realm of this chain is a successor")
 }
 
@@ -1032,9 +1167,9 @@ func TestMovedToIsARealmPath(t *testing.T) {
 // The operator's deny list takes a listing, or a whole namespace, off every
 // page at once, with no vote and no transaction.
 func TestDeniedListingsAreNotShown(t *testing.T) {
-	home := homeBody(trustedApp, communityApp, listingJSON("two", "nym-other", kindApp, "Two", confirmed))
-	build := `{"version":1,"shelves":[],"builders":{"top":[{"namespace":"nym-acmex123","listings":1,"stars":0},{"namespace":"nym-other","listings":1,"stars":0}],"new":[]},"listings":[]}`
-	h, _ := newTestHandler(t, map[string]string{"api/v1/home": home, "api/v1/build": build})
+	home := homeBody(trustedApp, communityApp, confirmedApp("two", "nym-other", "Two"))
+	build := buildResponse{TopBuilders: []builder{{Namespace: "nym-acmex123", Listings: 1}, {Namespace: "nym-other", Listings: 1}}}
+	h, _ := newTestHandler(t, map[string]any{"Home()": home, "Build()": build})
 	h.deps.Denied = func(pkg string) bool { return pkg == "nym-acmex123" || strings.HasPrefix(pkg, "nym-acmex123/") }
 
 	front := render(t, h, "")
@@ -1052,20 +1187,18 @@ func TestDeniedListingsAreNotShown(t *testing.T) {
 // no owner image.
 func TestUsage(t *testing.T) {
 	const anon = "g17zyd8dhz9v7ndecx4wxc4z3ufmc6e43nex9cxg"
-	var listings, slugs []string
+	// New draws one row of four: Poll and Quiet first, so their cards show.
+	listings := []listing{confirmedApp("poll", anon, "Poll"), confirmedApp("quiet", "nym-acmex123", "Quiet")}
+	slugs := []string{"poll", "quiet"}
 	callers := map[string]int{"gno.land/r/" + anon + "/poll": 900, "gno.land/r/nym-acmex123/quiet": usedMin - 1}
 	for i, slug := range []string{"aaa", "bbb", "ccc", "ddd"} {
-		listings = append(listings, listingJSON(slug, "nym-acmex123", kindApp, strings.ToUpper(slug), confirmed))
-		slugs = append(slugs, `"`+slug+`"`)
+		listings = append(listings, confirmedApp(slug, "nym-acmex123", strings.ToUpper(slug)))
+		slugs = append(slugs, slug)
 		callers["gno.land/r/nym-acmex123/"+slug] = 10 * (i + 1)
 	}
-	listings = append(listings,
-		listingJSON("poll", anon, kindApp, "Poll", confirmed),
-		listingJSON("quiet", "nym-acmex123", kindApp, "Quiet", confirmed))
-	// New draws one row of four: Poll and Quiet first, so their cards show.
-	home := `{"version":1,"categories":[],"shelves":[{"key":"new","slugs":["poll","quiet",` + strings.Join(slugs, ",") + `]},{"key":"updated","slugs":[]}],"listings":[` + strings.Join(listings, ",") + `]}`
+	home := homeResponse{Shelves: []shelf{{Key: "new", Slugs: slugs}, {Key: "updated"}}, Listings: listings}
 
-	h, _ := newTestHandler(t, map[string]string{"api/v1/home": home})
+	h, _ := newTestHandler(t, map[string]any{"Home()": home})
 	assert.NotContains(t, render(t, h, ""), "Most used", "no indexer, no usage")
 
 	var asked atomic.Int32
@@ -1109,7 +1242,7 @@ func TestUsageDoesNotVerifyAClaim(t *testing.T) {
 
 // The snippet to list an app can be called again: an init runs once.
 func TestSnippetCanRelist(t *testing.T) {
-	h, _ := newTestHandler(t, map[string]string{"api/v1/home": homeBody(trustedApp)})
+	h, _ := newTestHandler(t, map[string]any{"Home()": homeBody(trustedApp)})
 	html := render(t, h, "")
 	assert.Contains(t, html, "func init(cur realm) { Relist(cross(cur)) }")
 	assert.Contains(t, html, "func Relist(cur realm) {")

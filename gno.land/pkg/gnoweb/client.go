@@ -139,6 +139,10 @@ type ClientAdapter interface {
 	// queries within its own, smaller pool, so readers' evals cannot starve
 	// the pages, and its failures log at Debug, without the expression.
 	PublicEval(ctx context.Context, pkgPath, expr string) ([]byte, error)
+
+	// EvalJSON is Eval through `vm/qeval_json`: the results as Amino JSON
+	// typed values (see vm/utils.EvalResponse).
+	EvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error)
 }
 
 type rpcClient struct {
@@ -191,6 +195,11 @@ func (c *rpcClient) Eval(ctx context.Context, pkgPath, expr string) ([]byte, err
 // PublicEval evaluates a reader's expr inside pkgPath through vm/qeval.
 func (c *rpcClient) PublicEval(ctx context.Context, pkgPath, expr string) ([]byte, error) {
 	return c.queryWith(ctx, "vm/qeval", c.evalData(pkgPath, expr), 0, true)
+}
+
+// EvalJSON evaluates expr inside pkgPath through vm/qeval_json.
+func (c *rpcClient) EvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error) {
+	return c.query(ctx, "vm/qeval_json", c.evalData(pkgPath, expr), 0)
 }
 
 func (c *rpcClient) evalData(pkgPath, expr string) []byte {

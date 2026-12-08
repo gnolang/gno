@@ -3,8 +3,8 @@ package store
 // Kinds of listing. Register lists apps; Claim lists the others too.
 const (
 	kindApp     = "app"     // a realm with a Render, shown on the store front
-	kindService = "service" // a realm other code calls, shown on api/v1/build
-	kindPackage = "package" // a /p/ package, shown on api/v1/build
+	kindService = "service" // a realm other code calls, shown on the build lens
+	kindPackage = "package" // a /p/ package, shown on the build lens
 )
 
 type category struct {

@@ -142,7 +142,7 @@ var (
 	// indexes and the builders hold confirmed ones only.
 	byCategory   avl.Tree // category -> *avl.Tree of catKey -> *listing, apps only; made by a category's first app
 	apps         shelfIndex
-	toolbox      shelfIndex // services and packages, for api/v1/build
+	toolbox      shelfIndex // services and packages, for the build lens
 	namedApps    avl.Tree   // descKey(Created) -> *listing, named namespaces' apps but the core ones: New's and Rediscover's ground
 	namedUpdated avl.Tree   // descKey(Updated) -> *listing, named namespaces' apps: Recently updated's ground
 	// trendKey -> *listing, shown apps with a trendScore: an app has one

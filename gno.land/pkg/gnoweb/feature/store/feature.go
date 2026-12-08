@@ -2,10 +2,10 @@
 //
 // The store is a realm like any other: gnoweb shows it at its own path, with
 // its breadcrumb, tabs and omnibar. This package only replaces the markdown
-// of its Content tab with a richer view built from the realm's api/v1 JSON.
-// Every field is untrusted; what a listing may show is decided here, from
-// the operator's trust list, and so are the words and the floors of each
-// shelf. With an indexer it also shows what is used. It never writes to the
+// of its Content tab with a richer view built from the realm's typed reads,
+// read with vm/qeval_json. Every field is untrusted; what a listing may show
+// is decided here, from the operator's trust list, and so are the words and
+// the floors of each shelf. With an indexer it also shows what is used. It never writes to the
 // chain and keeps no state beyond a short-lived response cache.
 package store
 
@@ -18,7 +18,7 @@ import (
 // ClientAdapter is the subset of gnoweb.ClientAdapter the store consumes,
 // declared locally because gnoweb imports this package.
 type ClientAdapter interface {
-	Realm(ctx context.Context, path, args string) ([]byte, error)
+	EvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error)
 }
 
 // Deps is a struct of interfaces so each field is independently mockable.

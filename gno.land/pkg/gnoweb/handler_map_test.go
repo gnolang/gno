@@ -278,20 +278,6 @@ func TestHTTPHandler_MapColorsByGasWithIndexer(t *testing.T) {
 	}
 }
 
-// storeAPIClient answers the store realm's home query with JSON, and every
-// other query as the mock does.
-type storeAPIClient struct {
-	*gnoweb.MockClient
-	home string
-}
-
-func (c storeAPIClient) Realm(ctx context.Context, path, args string) ([]byte, error) {
-	if args == "api/v1/home" {
-		return []byte(c.home), nil
-	}
-	return c.MockClient.Realm(ctx, path, args)
-}
-
 // With an indexer, Explore shows a listing's distinct callers of the week,
 // asking the indexer once however many pages it draws.
 func TestHTTPHandler_StoreShowsIndexerUsage(t *testing.T) {
@@ -306,12 +292,14 @@ func TestHTTPHandler_StoreShowsIndexerUsage(t *testing.T) {
 	}
 	scans := new(atomic.Int32)
 	idx := &countingIndexer{stubIndexer: stubIndexer{calls: calls}, scans: scans}
-	home := `{"version":1,"categories":[],"shelves":[{"key":"new","slugs":["acme-swap"]}],"listings":[` +
-		`{"slug":"acme-swap","kind":"app","path":"` + swap + `","title":"Acme Swap","tagline":"x","category":"defi","palette":0,"confirmed":true}]}`
+	str, obj, list := gnoweb.GnoStr, gnoweb.GnoStruct, gnoweb.GnoSlice
+	// A listing by position, its Slug to Category.
+	home := gnoweb.StoreHome(list(), list(obj(str("new"), list(str("acme-swap")))),
+		list(obj(str("acme-swap"), str("app"), str(swap), str("Acme Swap"), str("x"), str("defi"))))
 	store := &gnoweb.MockPackage{Domain: "gno.land", Path: "/r/gnoland/store", Files: map[string]string{"a.gno": "package store"}}
 
 	newHandler := func(withIndexer bool) *gnoweb.HTTPHandler {
-		cfg := newTestHandlerConfig(t, storeAPIClient{MockClient: gnoweb.NewMockClient(store), home: home})
+		cfg := newTestHandlerConfig(t, gnoweb.NewStoreClient(gnoweb.NewMockClient(store), map[string]string{"Home()": gnoweb.StoreEvalJSON(home)}))
 		cfg.Meta.Domain, cfg.StoreRealm = "gno.land", "/r/gnoland/store"
 		if withIndexer {
 			cfg.Indexer = idx

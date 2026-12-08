@@ -24,3 +24,19 @@ func (h *HTTPHandler) SitemapLocs(ctx context.Context) []string {
 	locs, _ := h.sitemapLocs(ctx, func(string) bool { return true })
 	return locs
 }
+
+// The store realm's answers, built as in handler_store_test.go, for the
+// external tests.
+var (
+	GnoStr        = gnoStr
+	GnoStruct     = gnoStruct
+	GnoSlice      = gnoSlice
+	StoreHome     = storeHome
+	StoreEvalJSON = evalJSON
+)
+
+// NewStoreClient answers the store realm's reads from reads, by expression,
+// and every other query as mock does.
+func NewStoreClient(mock *MockClient, reads map[string]string) ClientAdapter {
+	return storeClient{MockClient: mock, reads: reads}
+}

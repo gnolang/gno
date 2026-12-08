@@ -11,8 +11,8 @@ import (
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
 )
 
-// pageSize is the realm's page size for categories and lists (api/v1
-// contract): with one's count it bounds which pages exist.
+// pageSize is the realm's page size for categories and lists, fixed for its
+// path: with one's count it bounds which pages exist.
 const pageSize = 24
 
 // Meta is what a store view sets around itself: the page's status and its
@@ -60,9 +60,7 @@ const (
 
 // View renders the store realm's Content tab for the render paths it owns:
 // "" (the front page), "c/<key>" (a category), the lists the front page
-// opens onto ("top", "latest", "trending", "updated") and "build". It returns
-// nil for the realm's raw API ("api/..."), so gnoweb falls back to the
-// realm's own markdown, as it does for other tabs and markdown clients. Any
+// opens onto ("top", "latest", "trending", "updated") and "build". Any
 // other render path, a key under "c/" that is not a category the front page
 // offers, valid or not, and a page of a category or list that does not
 // exist are drawn as a store page that says so, with status 404, without
@@ -83,8 +81,6 @@ func (h *Handler) View(ctx context.Context, u *weburl.GnoURL) (*components.View,
 		return h.servePage(ctx, u, pagedCategory, args[len("c/"):])
 	case isList(args):
 		return h.servePage(ctx, u, pagedList, args)
-	case strings.HasPrefix(args, "api/"):
-		return nil, Meta{}
 	}
 	home, err := h.home(ctx)
 	if err != nil {
@@ -233,7 +229,7 @@ func offered(home *homeResponse, kind, key string) (title string, count, confirm
 	for _, s := range home.Shelves {
 		for _, l := range s.More {
 			if l.Key == key {
-				return l.Title, l.Count, l.Count, true
+				return l.Title(), l.Count, l.Count, true
 			}
 		}
 	}

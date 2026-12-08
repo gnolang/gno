@@ -12,7 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/feature/chainmap"
+	"github.com/gnolang/gno/gno.land/pkg/sdk/vm/utils"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
+	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
+	"github.com/gnolang/gno/tm2/pkg/amino"
 )
 
 func TestStoreHeaderEntry(t *testing.T) {
@@ -92,18 +95,43 @@ func TestStoreConfigIsValidated(t *testing.T) {
 	}
 }
 
-// storeClient answers the store realm's api/v1 queries with JSON, and every
-// other query as the mock does.
+// storeClient answers the store realm's reads as vm/qeval_json would, and
+// every other query as the mock does.
 type storeClient struct {
 	*MockClient
-	api map[string]string
+	reads map[string]string
 }
 
-func (c storeClient) Realm(ctx context.Context, path, args string) ([]byte, error) {
-	if body, ok := c.api[args]; ok {
+func (c storeClient) EvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error) {
+	if body, ok := c.reads[expr]; ok {
 		return []byte(body), nil
 	}
-	return c.MockClient.Realm(ctx, path, args)
+	return c.MockClient.EvalJSON(ctx, pkgPath, expr)
+}
+
+// The values below build the store's answers by position, in the order of
+// gno.land/p/gnoland/store/view/v1's fields; those left out are zero.
+func gnoStr(s string) gno.TypedValue { return gno.TypedValue{T: gno.StringType, V: gno.StringValue(s)} }
+
+func gnoInt(n byte) gno.TypedValue { return gno.TypedValue{T: gno.IntType, N: [8]byte{n}} }
+
+func gnoStruct(fields ...gno.TypedValue) gno.TypedValue {
+	return gno.TypedValue{T: gno.RefType{ID: "gno.land/p/gnoland/store/view/v1.T"}, V: &gno.StructValue{Fields: fields}}
+}
+
+func gnoSlice(elems ...gno.TypedValue) gno.TypedValue {
+	return gno.TypedValue{V: &gno.SliceValue{Base: &gno.ArrayValue{List: elems}, Length: len(elems), Maxcap: len(elems)}}
+}
+
+// storeHome is a Home of categories, shelves and listings.
+func storeHome(categories, shelves, listings gno.TypedValue) gno.TypedValue {
+	clock := gno.TypedValue{T: gno.Int64Type}
+	return gnoStruct(clock, clock, gnoStr(""), gnoStruct(), categories, shelves, gnoStr(""), listings)
+}
+
+// evalJSON is how vm/qeval_json sends results.
+func evalJSON(results ...gno.TypedValue) string {
+	return string(amino.MustMarshalJSON(utils.EvalResponse{Results: results}))
 }
 
 // The store's Content tab is its own view, with its own title and status;
@@ -118,10 +146,8 @@ func TestStoreViewIsServed(t *testing.T) {
 			Files:     map[string]string{"render.gno": `package store; func Render(string) string { return "store" }`},
 			Functions: []*doc.JSONFunc{{Name: "Render", Params: []*doc.JSONField{{Name: "path", Type: "string"}}, Results: []*doc.JSONField{{Type: "string"}}}},
 		}),
-		api: map[string]string{
-			"api/v1/home":  `{"version":1,"categories":[],"shelves":[],"listings":[]}`,
-			"api/v1/build": `{"version":1,"shelves":[],"builders":{"top":[],"new":[]},"listings":[]}`,
-		},
+		// An empty front page and build lens.
+		reads: map[string]string{"Home()": evalJSON(gnoStruct()), "Build()": evalJSON(gnoStruct())},
 	}
 	h, err := NewHTTPHandler(slog.New(slog.DiscardHandler), &HTTPHandlerConfig{
 		ClientAdapter: client,
@@ -161,7 +187,7 @@ func TestStoreViewIsServed(t *testing.T) {
 
 // Explore reads the real realm, not an example of it: this decodes what
 // store/v0 answers from genesis, through a node, into the pages gnoweb
-// draws. The api/v1 contract is frozen with the realm, so a field the two
+// draws. The view/v1 types are frozen with the realm, so a field the two
 // disagree on must fail here.
 func TestStoreReadsTheRealRealm(t *testing.T) {
 	cfg := NewDefaultAppConfig()
@@ -207,15 +233,16 @@ func TestStoreReadsTheRealRealm(t *testing.T) {
 func TestStoreRealmLabelsInTheHead(t *testing.T) {
 	t.Parallel()
 
+	defi := gnoStruct(gnoStr("defi"), gnoStr("Official gno.land wallet"), gnoInt(1), gnoInt(1))
 	client := storeClient{
 		MockClient: NewMockClient(&MockPackage{
 			Domain: "gno.land", Path: "/r/acme/store",
 			Files:     map[string]string{"render.gno": `package store; func Render(string) string { return "store" }`},
 			Functions: []*doc.JSONFunc{{Name: "Render", Params: []*doc.JSONField{{Name: "path", Type: "string"}}, Results: []*doc.JSONField{{Type: "string"}}}},
 		}),
-		api: map[string]string{
-			"api/v1/home":            `{"version":1,"categories":[{"key":"defi","label":"Official gno.land wallet","count":1,"confirmed":1}],"shelves":[],"listings":[]}`,
-			"api/v1/category/defi/1": `{"version":1,"category":{"key":"defi","label":"Official gno.land wallet","count":1,"confirmed":1},"page":1,"pages":1,"listings":[]}`,
+		reads: map[string]string{
+			"Home()":              evalJSON(storeHome(gnoSlice(defi), gnoSlice(), gnoSlice())),
+			`Category("defi", 1)`: evalJSON(gnoStruct(defi, gnoStruct(), gnoInt(1), gnoInt(1)), gno.TypedValue{T: gno.BoolType, N: [8]byte{1}}),
 		},
 	}
 	for _, tc := range []struct {
@@ -328,8 +355,8 @@ func TestStoreDenyEntries(t *testing.T) {
 func TestStoreDenyHidesAListing(t *testing.T) {
 	t.Parallel()
 
-	listing := func(ns, title string) string {
-		return `{"slug":"` + ns + `-app","kind":"app","path":"gno.land/r/` + ns + `/app","title":"` + title + `","tagline":"x","category":"defi","palette":0,"confirmed":true}`
+	listing := func(ns, title string) gno.TypedValue {
+		return gnoStruct(gnoStr(ns+"-app"), gnoStr("app"), gnoStr("gno.land/r/"+ns+"/app"), gnoStr(title), gnoStr("x"), gnoStr("defi"))
 	}
 	client := storeClient{
 		MockClient: NewMockClient(&MockPackage{
@@ -337,7 +364,11 @@ func TestStoreDenyHidesAListing(t *testing.T) {
 			Files:     map[string]string{"render.gno": `package store; func Render(string) string { return "store" }`},
 			Functions: []*doc.JSONFunc{{Name: "Render", Params: []*doc.JSONField{{Name: "path", Type: "string"}}, Results: []*doc.JSONField{{Type: "string"}}}},
 		}),
-		api: map[string]string{"api/v1/home": `{"version":1,"categories":[],"shelves":[{"key":"new","slugs":["scam-app","fine-app"]}],"listings":[` + listing("scam", "Free Airdrop") + `,` + listing("fine", "Fine App") + `]}`},
+		reads: map[string]string{"Home()": evalJSON(storeHome(
+			gnoSlice(),
+			gnoSlice(gnoStruct(gnoStr("new"), gnoSlice(gnoStr("scam-app"), gnoStr("fine-app")))),
+			gnoSlice(listing("scam", "Free Airdrop"), listing("fine", "Fine App")),
+		))},
 	}
 	h, err := NewHTTPHandler(slog.New(slog.DiscardHandler), &HTTPHandlerConfig{
 		ClientAdapter: client,

@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"gno.land/p/gnoland/store/view/v1"
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/nt/uassert/v0"
 	"gno.land/r/sys/names"
@@ -116,8 +117,11 @@ func TestRegisterFromRealm(cur realm, t *testing.T) {
 	uassert.Equal(t, "gno.land/r/acme/swap", l.Path)
 	uassert.Equal(t, kindApp, l.Kind)
 	uassert.Equal(t, "acme", l.Namespace)
-	contains(t, listingJSON("acme-swap"), `{"slug":"acme-swap","kind":"app","path":"gno.land/r/acme/swap","title":"Acme Swap","tagline":"A tagline","category":"utilities","palette":4,"stars":0,"ranked":0,"stars_7d":0,"fifth_ranked":0,"created":`+strconv.FormatInt(l.Created, 10)+`,"updated":`+strconv.FormatInt(l.Updated, 10)+`,"pending":false,"core":false,"confirmed":true,"icon":"","cover":""}`)
-	contains(t, Render("api/v1/category/utilities/1"), `"slug":"acme-swap"`)
+	uassert.True(t, exported("acme-swap") == view.Listing{
+		Slug: "acme-swap", Kind: kindApp, Path: "gno.land/r/acme/swap", Title: "Acme Swap", Tagline: "A tagline",
+		Category: "utilities", Palette: 4, Confirmed: true, Created: l.Created, Updated: l.Updated,
+	})
+	uassert.True(t, hasListing(categoryPage("utilities").Listings, "acme-swap"))
 	contains(t, Render("c/utilities"), "**[Acme Swap](/r/acme/swap)** — A tagline")
 }
 
@@ -459,21 +463,17 @@ func TestClaim(cur realm, t *testing.T) {
 	l := bySlugOrPanic(slug)
 	uassert.Equal(t, kindPackage, l.Kind)
 	uassert.Equal(t, ns, l.Namespace)
-	newShelf := func() string {
-		_, shelf, _ := strings.Cut(Render("api/v1/build"), `{"key":"new"`)
-		shelf, _, _ = strings.Cut(shelf, "]")
-		return shelf
-	}
+	newShelf := func() []string { return shelfOf(Build().Shelves, "new").Slugs }
 	uassert.False(t, l.Confirmed)
-	contains(t, listingJSON(slug), `"confirmed":false`)
-	uassert.False(t, strings.Contains(newShelf(), `"`+slug+`"`), "a claim alone buys no exposure")
+	uassert.False(t, exported(slug).Confirmed)
+	uassert.False(t, hasSlug(newShelf(), slug), "a claim alone buys no exposure")
 	starAnon(cur, slug, "claimfan")
 	starFrom(cur, slug, "claimfana", "claimfanb")
 	uassert.False(t, l.Confirmed, "fewer than confirmStars ranked stars")
 	starFrom(cur, slug, "claimfanc")
 	uassert.True(t, l.Confirmed)
-	contains(t, newShelf(), `"`+slug+`"`)
-	uassert.False(t, strings.Contains(Render("api/v1/home"), slug), "packages stay off the store front")
+	uassert.True(t, hasSlug(newShelf(), slug))
+	uassert.False(t, hasListing(Home().Listings, slug), "packages stay off the store front")
 }
 
 // TestClaimedAppConfirmedByRegister checks that a realm listed by Claim
@@ -486,7 +486,7 @@ func TestClaimedAppConfirmedByRegister(cur realm, t *testing.T) {
 	l := bySlugOrPanic("owned-app")
 	uassert.False(t, l.Confirmed)
 	uassert.False(t, byTitle.Has(titleKey("Owned App")), "a claim holds no title")
-	contains(t, Render("api/v1/category/nft-art/1"), `"slug":"owned-app"`)
+	uassert.True(t, hasListing(categoryPage("nft-art").Listings, "owned-app"))
 
 	registerIn(cur, path, "ignored", "Owned App", "nft-art")
 	uassert.True(t, l.Confirmed)
@@ -507,7 +507,7 @@ func TestUnconfirmedAnnouncesNothing(cur realm, t *testing.T) {
 	Claim(cross(cur), path, "ghost-app", "Ghost App", "Another tagline", "nft-art", 1, kindApp)
 	uassert.Equal(t, "Another tagline", bySlugOrPanic("ghost-app").Tagline)
 	uassert.Equal(t, listed, pulseListed.sum(epoch, 30))
-	uassert.False(t, strings.Contains(Render("api/v1/home"), `"ghost-app"`))
+	uassert.False(t, hasListing(Home().Listings, "ghost-app"))
 }
 
 // TestOwnStarDoesNotRank checks that a namespace owner's star on their own
@@ -554,9 +554,9 @@ func TestHideUnhide(cur realm, t *testing.T) {
 	uassert.ErrorContains(t, hide(id, "dislike"), "unknown hide reason")
 	uassert.NoError(t, hide(id, "broken"))
 	uassert.False(t, listings.Has(id))
-	for _, endpoint := range []string{"home", "build", "category/utilities/1"} {
-		uassert.False(t, strings.Contains(Render("api/v1/"+endpoint), `"`+id+`"`), endpoint)
-	}
+	uassert.False(t, hasListing(Home().Listings, id), "home")
+	uassert.False(t, hasListing(Build().Listings, id), "build")
+	uassert.False(t, hasListing(categoryPage("utilities").Listings, id), "category")
 	uassert.Equal(t, count-1, appCount("utilities"))
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("fan")))
 	uassert.AbortsContains(t, cur, "unknown listing", func() { Star(cross(cur), id) })
@@ -697,16 +697,19 @@ func TestSubmitRich(cur realm, t *testing.T) {
 
 	SubmitRich(cross(cur), testIcon, cover)
 	l := bySlugOrPanic("rich-app")
-	contains(t, listingJSON("rich-app"), `"icon":"","cover":""}`)
+	got := exported("rich-app")
+	uassert.Equal(t, "", got.Icon+got.Cover)
 	_, pending := l.effective(blockTime())
 	uassert.True(t, pending)
 
 	skip(richDelay)
-	contains(t, listingJSON("rich-app"), `"icon":"`+testIcon+`","cover":"`+cover+`"}`)
+	got = exported("rich-app")
+	uassert.Equal(t, testIcon, got.Icon)
+	uassert.Equal(t, cover, got.Cover)
 
 	// A new submission replaces nothing visible until its own delay passes.
 	SubmitRich(cross(cur), "", "")
-	contains(t, listingJSON("rich-app"), `"icon":"`+testIcon+`"`)
+	uassert.Equal(t, testIcon, exported("rich-app").Icon)
 	_, pending = l.effective(blockTime())
 	uassert.True(t, pending)
 }
@@ -732,7 +735,7 @@ func TestStarsAndFifthRanked(cur realm, t *testing.T) {
 	skip(day)
 	starFrom(cur, id, "starfanf")
 	uassert.Equal(t, fifth, l.fifthRanked(), "a newer star leaves the fifth oldest")
-	contains(t, listingJSON(id), `"fifth_ranked":`+strconv.FormatInt(fifth, 10))
+	uassert.Equal(t, fifth, exported(id).FifthRanked)
 
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress(fans[0])))
 	Unstar(cross(cur), id)
@@ -790,7 +793,7 @@ func TestSybilStars(cur realm, t *testing.T) {
 	starAnon(cur, "sybil-app", bots...)
 
 	l := bySlugOrPanic("sybil-app")
-	contains(t, listingJSON("sybil-app"), `"stars":10`)
+	uassert.Equal(t, 10, exported("sybil-app").Stars)
 	uassert.Equal(t, 0, l.stars7d(blockTime()))
 	uassert.False(t, strings.Contains(jsonSlugs(window(&apps.stars, 0, 100)), "sybil-app"), "not in Top")
 	uassert.False(t, strings.Contains(jsonSlugs(trending(blockTime(), 10).items), "sybil-app"), "not trending")
@@ -826,12 +829,13 @@ func TestStars7dAndTrending(cur realm, t *testing.T) {
 	skip(epochLength)
 	starFrom(cur, id, "weeklyd")
 	uassert.Equal(t, 4, l.stars7d(blockTime()))
-	contains(t, Render("api/v1/home"), `{"key":"trending","slugs":["`+id+`"`)
+	slugs := shelfOf(Home().Shelves, "trending").Slugs
+	uassert.True(t, len(slugs) > 0 && slugs[0] == id)
 
 	skip(6 * epochLength) // the first epoch leaves the 7-epoch window
 	uassert.Equal(t, 1, l.stars7d(blockTime()))
 	uassert.Equal(t, 4, l.starCount())
-	contains(t, Render("api/v1/home"), `{"key":"trending","slugs":[]`)
+	uassert.Equal(t, 0, len(shelfOf(Home().Shelves, "trending").Slugs))
 }
 
 // TestTrendingIgnoresStaleScores checks that apps that trended long ago,
@@ -876,10 +880,10 @@ func TestPulse(cur realm, t *testing.T) {
 	registerFrom(cur, "gno.land/r/pulse/one", "pulse-one", "Pulse One")
 	registerFrom(cur, "gno.land/r/pulse/two", "pulse-two", "Pulse Two")
 	starFrom(cur, "pulse-one", "pulsea", "pulseb", "pulsec")
-	contains(t, Render("api/v1/home"), `"pulse":{"listed_7d":2,"stars_7d":3,"listed_30d":2,"stars_30d":3}`)
+	uassert.True(t, Home().Pulse == view.Pulse{Listed7d: 2, Stars7d: 3, Listed30d: 2, Stars30d: 3})
 
 	skip(updateCooldown) // the first epoch leaves the 7d window
-	contains(t, Render("api/v1/home"), `"pulse":{"listed_7d":0,"stars_7d":0,"listed_30d":2,"stars_30d":3}`)
+	uassert.True(t, Home().Pulse == view.Pulse{Listed30d: 2, Stars30d: 3})
 }
 
 func TestBuilders(cur realm, t *testing.T) {
@@ -898,7 +902,7 @@ func TestBuilders(cur realm, t *testing.T) {
 	uassert.NoError(t, hide("builderns-two", "other"))
 	_, fresh = topBuilders()
 	uassert.True(t, *fresh[0] == builder{"builderns", 1, 0, fresh[0].First})
-	contains(t, Render("api/v1/build"), `"builders":{"top":[{"namespace":`)
+	uassert.True(t, Build().NewBuilders[0] == view.Builder{Namespace: "builderns", Listings: 1})
 }
 
 func TestRotation(t *testing.T) {
@@ -933,61 +937,46 @@ func TestRotation(t *testing.T) {
 	uassert.Equal(t, named, len(shown))
 }
 
-func TestHomeJSON(t *testing.T) {
-	home := Render("api/v1/home")
-	for _, want := range []string{
-		`{"version":1,"height":`,
-		`,"time":`,
-		`"pulse":{"listed_7d":`,
-		`"categories":[{"key":"defi","label":"DeFi","count":`,
-		`{"key":"dao-governance","label":"DAO \u0026 Governance","count":`,
-		`{"key":"new","slugs":["`,
-		`"more":[{"key":"latest","count":`,
-		`{"key":"top","slugs":[`,
-		`"more":[{"key":"top","count":`,
-		`{"key":"trending","slugs":[`,
-		`"more":[{"key":"trending","count":`,
-		`{"key":"updated","slugs":[`,
-		`"more":[{"key":"updated","count":`,
-		`{"key":"rediscover","slugs":[`,
-		`{"key":"core","slugs":["boards"`,
-		`"ranked":`,
-		`"listings":[{"slug":`,
-	} {
-		contains(t, home, want)
+func TestHome(t *testing.T) {
+	home := Home()
+	uassert.Equal(t, blockTime(), home.Time)
+	uassert.Equal(t, len(categories), len(home.Categories))
+	uassert.True(t, home.Categories[0] == view.Category{Key: "defi", Label: "DeFi", Count: appCount("defi"), Confirmed: confirmedCount("defi")})
+	var keys, lists []string
+	for _, s := range home.Shelves {
+		keys = append(keys, s.Key)
+		for _, l := range s.More {
+			lists = append(lists, l.Key)
+		}
 	}
-	for _, gone := range []string{`"title":"New"`, `"note"`, `"empty"`, `"pinned"`, `"activity"`} {
-		uassert.False(t, strings.Contains(home, gone), gone+": gnoweb words the front, the store keeps no feed")
-	}
-	uassert.False(t, strings.Contains(home, `"users"`), "services stay off the store front")
-	uassert.Equal(t, notFound, Render("api/v1/nope"))
-	uassert.Equal(t, notFound, Render("api/v1/app/blog"), "apps link to their own realm page")
-	uassert.Equal(t, notFound, Render("api/v1/category/defi/0"))
-	uassert.Equal(t, notFound, Render("api/v1/category/defi"))
-	category := Render("api/v1/category/defi/1")
-	contains(t, category, `{"version":1,"category":{"key":"defi","label":"DeFi","count":1,"confirmed":1},"page":1`)
-	contains(t, category, `"page":1,"pages":1,"listings":[{"slug":`)
-	contains(t, Render("api/v1/category/games/1"), `"page":1,"pages":1,"listings":[]`)
+	uassert.Equal(t, "new top trending updated rediscover core", strings.Join(keys, " "))
+	uassert.Equal(t, "latest top trending updated", strings.Join(lists, " "))
+	uassert.Equal(t, "boards", shelfOf(home.Shelves, "core").Slugs[0])
+	uassert.True(t, len(home.Listings) > 0)
+	uassert.False(t, hasListing(home.Listings, "users"), "services stay off the store front")
+	contains(t, Render("api/v1/home"), "# Not found")
+
+	_, ok := Category("defi", 0)
+	uassert.False(t, ok)
+	_, ok = Category("nope", 1)
+	uassert.False(t, ok)
+	defi, ok := Category("defi", 1)
+	uassert.True(t, ok)
+	uassert.True(t, defi.Category == view.Category{Key: "defi", Label: "DeFi", Count: 1, Confirmed: 1})
+	uassert.True(t, defi.Page == 1 && defi.Pages == 1 && len(defi.Listings) == 1)
+	games := categoryPage("games")
+	uassert.True(t, games.Page == 1 && games.Pages == 1 && len(games.Listings) == 0)
 }
 
-func TestJSONEscaping(cur realm, t *testing.T) {
-	var b strings.Builder
-	writeString(&b, "<\"\\>&\x01\u2028é")
-	uassert.Equal(t, `"\u003c\"\u005c\u003e\u0026\u0001\u2028é"`, b.String())
-	b.Reset()
-	writeString(&b, "[Claim](https://example.org)")
-	uassert.Equal(t, `"\u005bClaim\u005d(https://example.org)"`, b.String()) // gnoweb renders api/ as markdown: no link
-
+func TestMarkdownEscaping(cur realm, t *testing.T) {
 	registerFrom(cur, "gno.land/r/escape/app", "escape-app", `A<"\>B`)
-	contains(t, listingJSON("escape-app"), `"title":"A\u003c\"\u005c\u003eB"`)
 	var item strings.Builder
 	writeItems(&item, []*listing{bySlugOrPanic("escape-app")})
 	contains(t, item.String(), `[A\<"\\\>B](/r/escape/app)`)
 }
 
 // gnoweb draws $…$, \(…\) and \[…\] as formulas and @name as a link to a
-// user: owner text opens none, in the markdown or on the api/ pages, which
-// gnoweb renders as markdown too.
+// user: owner text opens none in the markdown.
 func TestNoFormulaFromOwnerText(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/mathns/app"))
 	Register(cross(cur), "math-app", "Math $x^2$ App", `Pay \(a\) or \[b\] in $GNOT$, audited by @gnoland`, "utilities", 4)
@@ -997,11 +986,6 @@ func TestNoFormulaFromOwnerText(cur realm, t *testing.T) {
 	writeItems(&item, []*listing{l})
 	contains(t, item.String(), `[Math \$x^2\$ App](/r/mathns/app)`)
 	contains(t, item.String(), `in \$GNOT\$, audited by \@gnoland`)
-
-	json := listingJSON("math-app")
-	uassert.False(t, strings.ContainsAny(json, "$@") || strings.Contains(json, `\\`), json) // no $ or @, no backslash written as two
-	contains(t, json, `"title":"Math \u0024x^2\u0024 App"`)
-	contains(t, json, `Pay \u005c(a\u005c) or \u005c\u005bb\u005c\u005d in`)
 
 	// A $ the sanitizer escaped is left alone; one after an escaped
 	// backslash is bare.
@@ -1019,32 +1003,69 @@ func TestNoFormulaFromOwnerText(cur realm, t *testing.T) {
 	}
 }
 
+// jsonSlugs lists the slugs of ls, as ["a","b"].
 func jsonSlugs(ls []*listing) string {
-	var b strings.Builder
-	writeSlugs(&b, ls)
-	return b.String()
+	quoted := make([]string, len(ls))
+	for i, l := range ls {
+		quoted[i] = `"` + l.Slug + `"`
+	}
+	return "[" + strings.Join(quoted, ",") + "]"
 }
 
-// listingJSON is a listing's object as the API lists it.
-func listingJSON(slug string) string {
-	var b strings.Builder
-	writeListing(&b, bySlugOrPanic(slug), blockTime())
-	return b.String()
+// exported is a listing as the reads return it.
+func exported(slug string) view.Listing {
+	return bySlugOrPanic(slug).export(blockTime())
+}
+
+func hasListing(ls []view.Listing, slug string) bool {
+	for _, l := range ls {
+		if l.Slug == slug {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSlug(slugs []string, slug string) bool {
+	for _, s := range slugs {
+		if s == slug {
+			return true
+		}
+	}
+	return false
+}
+
+func shelfOf(shelves []view.Shelf, key string) view.Shelf {
+	for _, s := range shelves {
+		if s.Key == key {
+			return s
+		}
+	}
+	panic("no shelf " + key)
+}
+
+func categoryPage(key string) view.Page {
+	p, _ := Category(key, 1)
+	return p
 }
 
 func TestLists(t *testing.T) {
-	latest := Render("api/v1/list/latest/1")
-	contains(t, latest, `{"version":1,"list":{"key":"latest","count":`)
-	contains(t, latest, `"page":1,"pages":`)
-	uassert.Equal(t, notFound, Render("api/v1/list/latest/0"))
-	uassert.Equal(t, notFound, Render("api/v1/list/latest/999"))
-	uassert.Equal(t, notFound, Render("api/v1/list/nope/1"))
-	contains(t, Render("api/v1/list/top/1"), `"list":{"key":"top","count":`)
-	trend := Render("api/v1/list/trending/1")
-	contains(t, trend, `"list":{"key":"trending","count":`)
-	contains(t, trend, `"page":1,"pages":1,`)
-	uassert.Equal(t, notFound, Render("api/v1/list/trending/2"), "a computed list is one page")
-	contains(t, Render("api/v1/list/updated/1"), `"list":{"key":"updated","count":`)
+	latest, ok := List("latest", 1)
+	uassert.True(t, ok)
+	uassert.True(t, latest.List == view.List{Key: "latest", Count: apps.created.Size()})
+	uassert.True(t, latest.Page == 1 && latest.Pages > 1 && len(latest.Listings) == pageSize)
+	found := func(key string, n int) bool {
+		_, ok := List(key, n)
+		return ok
+	}
+	uassert.False(t, found("latest", 0))
+	uassert.False(t, found("latest", 999))
+	uassert.False(t, found("nope", 1))
+	uassert.False(t, found("trending", 2), "a computed list is one page")
+	for _, key := range []string{"top", "trending", "updated"} {
+		p, ok := List(key, 1)
+		uassert.True(t, ok && p.List.Key == key && p.Page == 1, key)
+	}
 
 	md := Render("latest?page=2")
 	contains(t, md, "# New")
@@ -1132,7 +1153,7 @@ func TestPick(cur realm, t *testing.T) {
 
 	uassert.NoError(t, setPick("boards", 7, now))
 	uassert.True(t, picked(now) == bySlugOrPanic("boards"))
-	contains(t, Render("api/v1/home"), `"pick":"boards"`)
+	uassert.Equal(t, "boards", Home().Pick)
 	contains(t, Render(""), "## Picked by GovDAO")
 	uassert.True(t, picked(now+7*day) == nil, "the pick ends")
 
@@ -1315,7 +1336,7 @@ func TestFrontLeavesAddressNamespacesOut(cur realm, t *testing.T) {
 	l := bySlugOrPanic("anon-app")
 	uassert.True(t, apps.updated.Has(descKey(l.Updated, l.Slug)), ":updated lists every app")
 	uassert.False(t, strings.Contains(Render(""), "Anon App"), "on no front-page shelf")
-	uassert.False(t, strings.Contains(Render("api/v1/home"), `"slug":"anon-app"`))
+	uassert.False(t, hasListing(Home().Listings, "anon-app"))
 }
 
 // Every epoch of the trending window is read: a crowd of tied two-star apps
@@ -1674,15 +1695,15 @@ func TestSuccessor(cur realm, t *testing.T) {
 	contains(t, Render("top"), moved)
 	contains(t, Block("latest", 1), moved)
 	uassert.Equal(t, moved, Badge("gno.land/r/gnoland/blog"))
-	contains(t, Render("api/v1/home"), `"moved_to":"gno.land/r/gnoland/store/v1"`)
-	contains(t, Render("api/v1/build"), `"moved_to":"gno.land/r/gnoland/store/v1"`)
+	uassert.Equal(t, successor, Home().MovedTo)
+	uassert.Equal(t, successor, Build().MovedTo)
 }
 
 // Only the seed's listings are core: gnoweb's Core badge reads this flag,
 // not its trust list.
 func TestCoreFlag(t *testing.T) {
-	contains(t, listingJSON("blog"), `"core":true`)
-	contains(t, listingJSON("starred-app"), `"core":false`)
+	uassert.True(t, exported("blog").Core)
+	uassert.False(t, exported("starred-app").Core)
 }
 
 // A shelf cut from a computed list holds gridPool apps, each with its own
@@ -1696,7 +1717,8 @@ func TestTrendingShelfIsCut(cur realm, t *testing.T) {
 	}
 	s := listShelf(mustList("trending", blockTime()))
 	uassert.Equal(t, gridPool, len(s.Items))
-	contains(t, listingJSON(s.Items[0].Slug), `"ranked":2,"stars_7d":2,`)
+	got := exported(s.Items[0].Slug)
+	uassert.True(t, got.Ranked == 2 && got.Stars7d == 2)
 }
 
 // Hiding a namespace's oldest listing moves its builder's First, in the
@@ -1956,7 +1978,8 @@ func TestCategoryFilesClaimsLast(cur realm, t *testing.T) {
 	for i, l := range first {
 		uassert.Equal(t, i < confirmed, l.Confirmed, l.Slug)
 	}
-	contains(t, Render("api/v1/category/games/1"), `"count":`+strconv.Itoa(confirmed+3)+`,"confirmed":`+strconv.Itoa(confirmed)+`}`)
+	c := categoryPage("games").Category
+	uassert.True(t, c.Count == confirmed+3 && c.Confirmed == confirmed)
 }
 
 // The typed reads return copies of every listing, hidden ones included, and
@@ -2008,22 +2031,6 @@ func TestReads(cur realm, t *testing.T) {
 	uassert.Equal(t, "", Successor())
 }
 
-// A response's buffer grows by doubling. Left to grow as it is written, it
-// would be copied whole at every write, and a full front page would cost
-// more gas than a query may spend.
-func TestResponseGrowsByDoubling(t *testing.T) {
-	var b strings.Builder
-	l, now := bySlugOrPanic("blog"), blockTime()
-	grown, last := 0, 0
-	writeArray(&b, 100, func(int) {
-		writeListing(&b, l, now)
-		if c := b.Cap(); c != last {
-			grown, last = grown+1, c
-		}
-	})
-	uassert.True(t, grown <= 8, "grown "+strconv.Itoa(grown)+" times for 100 listings")
-}
-
 // Random sequences of every write, with every index rebuilt and compared
 // as they go. They run last: they move the clock far ahead.
 func TestRandomWrites(cur realm, t *testing.T) {
@@ -2045,10 +2052,10 @@ func TestRandomWrites(cur realm, t *testing.T) {
 }
 
 // TestInvariants checks what the whole suite left: each index holds exactly
-// what the listings say, and every response is valid JSON.
+// what the listings say.
 func TestInvariants(t *testing.T) {
 	setEpoch(13000) // after the random runs: every test starts from the default clock
-	for _, m := range append(checkInvariants(blockTime()), checkJSON()...) {
+	for _, m := range checkInvariants(blockTime()) {
 		t.Errorf("%s", m)
 	}
 }

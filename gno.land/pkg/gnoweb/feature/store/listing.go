@@ -12,34 +12,35 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 )
 
-// listing is one app, service or package as the realm reports it. Nothing
-// in it is trusted: sanitize validates every field before a template sees it.
+// listing is one app, service or package as the realm reports it
+// (view.Listing, see api.go). Nothing in it is trusted: sanitize validates
+// every field before a template sees it.
 type listing struct {
-	Slug     string `json:"slug"`
-	Kind     string `json:"kind"`
-	Path     string `json:"path"`
-	Title    string `json:"title"`
-	Tagline  string `json:"tagline"`
-	Category string `json:"category"`
-	Palette  int    `json:"palette"`
-	Stars    int    `json:"stars"`    // every star
-	Ranked   int    `json:"ranked"`   // stars from accounts with a registered name, the ones that rank
-	Week     int    `json:"stars_7d"` // of which given over the last 7 days
-	Core     bool   `json:"core"`     // one of the realm's seeded listings
+	Slug     string
+	Kind     string
+	Path     string
+	Title    string
+	Tagline  string
+	Category string
+	Palette  int
+	Stars    int  // every star
+	Ranked   int  // stars from accounts with a registered name, the ones that rank
+	Week     int  // of which given over the last 7 days
+	Core     bool // one of the realm's seeded listings
 	// Confirmed is false for a listing claimed by its namespace's owner that
 	// neither its own realm nor ranked stars have confirmed: the realm
 	// cannot check that the path exists.
-	Confirmed bool   `json:"confirmed"`
-	Icon      string `json:"icon"`
-	Cover     string `json:"cover"`
+	Confirmed bool
+	Icon      string
+	Cover     string
 
 	// Unix seconds of block time: when the listing was created and last
 	// changed, and when its 5th-oldest ranked star was given (0 below 5
 	// ranked stars).
-	Created     int64 `json:"created"`
-	Updated     int64 `json:"updated"`
-	FifthRanked int64 `json:"fifth_ranked"`
-	Pending     bool  `json:"pending"` // an icon or cover change awaits its publication delay
+	Created     int64
+	Updated     int64
+	FifthRanked int64
+	Pending     bool // an icon or cover change awaits its publication delay
 
 	// Derived once per cache fill (validCore and sanitize), so a request
 	// only reads them: webPath is Path without the domain ("/r/acme/swap").

@@ -1,5 +1,7 @@
 package store
 
+import "gno.land/p/gnoland/store/view/v1"
+
 // Typed reads, for other realms and for clients (vm/qeval_json). They are
 // the way out of this version, which can never be redeployed: a store that
 // replaces it pages through Listings and StarsOf to take over what this one
@@ -7,41 +9,16 @@ package store
 
 const readPage = 100
 
-// Listing is a listing as other realms and clients read it.
-type Listing struct {
-	Path      string
-	Slug      string
-	Kind      string // app, service or package
-	Title     string
-	Tagline   string
-	Category  string
-	Palette   int
-	Created   int64 // block time, unix seconds
-	Updated   int64
-	Stars     int // every star
-	Ranked    int // the stars that rank it (see Star)
-	Core      bool
-	Confirmed bool
-	Hidden    bool
-	Icon      string // in effect now
-	Cover     string
-}
-
-// StarRecord is one star of a listing.
-type StarRecord struct {
-	Address address
-	At      int64 // block time, unix seconds
-	Ranked  bool
-}
-
-func (l *listing) export(now int64) Listing {
-	r, _ := l.effective(now)
-	return Listing{
-		Path: l.Path, Slug: l.Slug, Kind: l.Kind, Title: l.Title, Tagline: l.Tagline,
-		Category: l.Category, Palette: l.Palette, Created: l.Created, Updated: l.Updated,
-		Stars: l.starCount(), Ranked: l.rankedCount(),
-		Core: l.core, Confirmed: l.Confirmed, Hidden: l.hidden,
-		Icon: r.Icon, Cover: r.Cover,
+// export returns l as readers see it at time now, a copy.
+func (l *listing) export(now int64) view.Listing {
+	r, pending := l.effective(now)
+	return view.Listing{
+		Slug: l.Slug, Kind: l.Kind, Path: l.Path, Title: l.Title, Tagline: l.Tagline,
+		Category: l.Category, Palette: l.Palette,
+		Stars: l.starCount(), Ranked: l.rankedCount(), Stars7d: l.stars7d(now),
+		Core: l.core, Confirmed: l.Confirmed, Icon: r.Icon, Cover: r.Cover,
+		Created: l.Created, Updated: l.Updated, FifthRanked: l.fifthRanked(),
+		Pending: pending, Hidden: l.hidden,
 	}
 }
 
@@ -63,8 +40,8 @@ func ListingCount() int {
 
 // Listings returns at most limit listings from offset, ordered by path,
 // hidden ones included.
-func Listings(offset, limit int) []Listing {
-	var out []Listing
+func Listings(offset, limit int) []view.Listing {
+	var out []view.Listing
 	now := blockTime()
 	byPath.IterateByOffset(offset, rows(limit), func(_ string, v any) bool {
 		out = append(out, v.(*listing).export(now))
@@ -74,25 +51,25 @@ func Listings(offset, limit int) []Listing {
 }
 
 // ListingOf returns the listing of path, hidden or not.
-func ListingOf(path string) (Listing, bool) {
+func ListingOf(path string) (view.Listing, bool) {
 	l := lookup(&byPath, path)
 	if l == nil {
-		return Listing{}, false
+		return view.Listing{}, false
 	}
 	return l.export(blockTime()), true
 }
 
 // StarsOf returns at most limit stars of path's listing from offset,
 // ordered by address.
-func StarsOf(path string, offset, limit int) []StarRecord {
+func StarsOf(path string, offset, limit int) []view.StarRecord {
 	l := lookup(&byPath, path)
 	if l == nil || l.book == nil {
 		return nil
 	}
-	var out []StarRecord
+	var out []view.StarRecord
 	l.book.all.IterateByOffset(offset, rows(limit), func(addr string, _ any) bool {
 		s := l.starOf(addr)
-		out = append(out, StarRecord{Address: address(addr), At: s.At, Ranked: s.Ranked})
+		out = append(out, view.StarRecord{Address: address(addr), At: s.At, Ranked: s.Ranked})
 		return false
 	})
 	return out

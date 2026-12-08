@@ -5,7 +5,8 @@
 // Register records the calling realm's own path, so deploying the realm is
 // the proof of control. Claim lets a namespace owner
 // list packages, services and realms that cannot call Register. Render
-// serves a markdown store and a versioned JSON API (api/v1/...) for gnoweb.
+// serves a markdown store; Home, Build, Category and List serve gnoweb, as
+// the values of gno.land/p/gnoland/store/view/v1.
 package store
 
 import (
@@ -27,7 +28,7 @@ const (
 	epochLength = day      // rotation and counter period
 	richDelay   = day      // publication delay of rich fields (T1, T8)
 	// earnStars is the ranked star whose time the API reports
-	// (fifth_ranked). gnoweb decides earned reputation (ADR §2) from it, the
+	// (FifthRanked). gnoweb decides earned reputation (ADR §2) from it, the
 	// listing's age and its pending changes, so its thresholds can rise with
 	// the chain: these constants are permanent for this path.
 	earnStars = 5

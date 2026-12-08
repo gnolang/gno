@@ -472,7 +472,7 @@ func (h *Handler) buildHome(res *homeResponse, usage map[string]int) homeData {
 	data := homeData{
 		Intro:     introLine,
 		Nav:       catNav{Items: res.Categories},
-		Pulse:     newPulse(res.chainClock, res.Pulse, latestMoment(res.Shelves, bySlug, time.Now())),
+		Pulse:     newPulse(res, latestMoment(res.Shelves, bySlug, time.Now())),
 		MovedTo:   res.MovedTo,
 		Spotlight: h.cards(spot, labels, usage),
 		Shelves:   h.shelves(shelves, bySlug, labels, skip, usage),
@@ -496,8 +496,8 @@ func (h *Handler) buildHome(res *homeResponse, usage map[string]int) homeData {
 func (h *Handler) buildBuild(res *buildResponse, usage map[string]int) buildData {
 	data := buildData{Intro: buildLine, MovedTo: res.MovedTo, Shelves: h.shelves(res.Shelves, indexListings(res.Listings), nil, nil, usage)}
 	for _, s := range []builderSection{
-		{"Top builders", builders(res.Builders.Top)},
-		{"New builders", builders(res.Builders.New)},
+		{"Top builders", builders(res.TopBuilders)},
+		{"New builders", builders(res.NewBuilders)},
 	} {
 		if len(s.People) > 0 {
 			data.Builders = append(data.Builders, s)
@@ -511,18 +511,18 @@ func (h *Handler) buildBuild(res *buildResponse, usage map[string]int) buildData
 // with nothing to show is left out rather than padded. A window is said
 // once for the figures in a row that share it. The realm counts listings
 // of every kind (listed) and every star given, net of those taken back.
-func newPulse(clock chainClock, p pulse, m *moment) pulseView {
-	v := pulseView{Height: clock.Height, Moment: m}
-	if clock.Time > 0 {
-		v.Ago = components.FormatRelativeTimeSince(time.Unix(clock.Time, 0))
+func newPulse(res *homeResponse, m *moment) pulseView {
+	v := pulseView{Height: res.Height, Moment: m}
+	if res.Time > 0 {
+		v.Ago = components.FormatRelativeTimeSince(time.Unix(res.Time, 0))
 	}
 	last := ""
 	for _, f := range []struct {
 		one, many string
 		week, mon int
 	}{
-		{"app or package listed", "apps & packages listed", p.Listed7d, p.Listed30d},
-		{"star given", "stars given", p.Stars7d, p.Stars30d},
+		{"app or package listed", "apps & packages listed", res.Pulse.Listed7d, res.Pulse.Listed30d},
+		{"star given", "stars given", res.Pulse.Stars7d, res.Pulse.Stars30d},
 	} {
 		n, window := f.week, "this week"
 		if n <= 0 {

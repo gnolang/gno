@@ -12,7 +12,7 @@ const (
 	rediscoverSize = gridPool // Rediscover is not pinned: room for what is shown above
 	rediscoverStep = rediscoverSize / 2
 	pageSize       = 24
-	minTrending    = 2   // stars_7d needed to trend
+	minTrending    = 2   // ranked stars of the last 7 days needed to trend
 	trendingScan   = 200 // apps read at most for trending, shared evenly by the window's epochs
 )
 
@@ -78,7 +78,7 @@ func (l list) count() int {
 }
 
 // buildShelves computes the build lens shelves, over services and packages,
-// for api/v1/build and the markdown build page.
+// for Build and the markdown build page.
 func buildShelves(now int64) []shelf {
 	return []shelf{
 		{Key: "new", Title: "New to build with", Items: takeWhile(&toolbox.created, gridPool, func(l *listing) bool { return l.isNew(now) })},

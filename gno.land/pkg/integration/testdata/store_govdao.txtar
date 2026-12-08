@@ -17,8 +17,8 @@ gnokey maketx run -gas-fee 3400001ugnot -gas-wanted 42_000_000 -chainid=tendermi
 stdout OK!
 
 # The seeded blog is listed
-gnokey query vm/qrender --data 'gno.land/r/gnoland/store/v0:api/v1/category/content-media/1'
-stdout '"slug":"blog"'
+gnokey query vm/qeval_json --data "gno.land/r/gnoland/store/v0.Category(\"content-media\", 1)"
+stdout '"value":"blog"'
 
 # A proposal cannot name an unknown reason
 ! gnokey maketx run -gas-fee 3000001ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/bad_reason.gno
@@ -35,8 +35,8 @@ gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 23
 stdout OK!
 
 # The blog is gone from the store
-gnokey query vm/qrender --data 'gno.land/r/gnoland/store/v0:api/v1/category/content-media/1'
-! stdout '"slug":"blog"'
+gnokey query vm/qeval_json --data "gno.land/r/gnoland/store/v0.Category(\"content-media\", 1)"
+! stdout '"value":"blog"'
 
 # GovDAO features an app as the front page's hero
 gnokey maketx run -gas-fee 3000001ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/propose_pick.gno
@@ -47,14 +47,14 @@ gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -g
 stdout OK!
 gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 2300001ugnot -gas-wanted 80_000_000 -args 1 -chainid=tendermint_test test1
 stdout OK!
-gnokey query vm/qrender --data 'gno.land/r/gnoland/store/v0:api/v1/home'
-stdout '"pick":"boards"'
+gnokey query vm/qeval --data 'gno.land/r/gnoland/store/v0.Home().Pick'
+stdout '\("boards" string\)'
 
 # An app's own realm lists itself from its init
 gnokey maketx addpkg -pkgdir $WORK/myapp -pkgpath gno.land/r/acme/myapp -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
 stdout OK!
-gnokey query vm/qrender --data 'gno.land/r/gnoland/store/v0:api/v1/category/utilities/1'
-stdout '"slug":"acme-app"'
+gnokey query vm/qeval_json --data "gno.land/r/gnoland/store/v0.Category(\"utilities\", 1)"
+stdout '"value":"acme-app"'
 
 # Hiding the picked app, in a later transaction, ends the pick
 gnokey maketx run -gas-fee 3000001ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/propose_hide_boards.gno
@@ -63,8 +63,8 @@ gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -g
 stdout OK!
 gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 2300001ugnot -gas-wanted 80_000_000 -args 2 -chainid=tendermint_test test1
 stdout OK!
-gnokey query vm/qrender --data 'gno.land/r/gnoland/store/v0:api/v1/home'
-! stdout '"pick":'
+gnokey query vm/qeval --data 'gno.land/r/gnoland/store/v0.Home().Pick'
+! stdout 'boards'
 
 # Unhiding restores the blog
 gnokey maketx run -gas-fee 3000001ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/propose_unhide_blog.gno
@@ -74,8 +74,8 @@ stdout OK!
 gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 2300001ugnot -gas-wanted 80_000_000 -args 3 -chainid=tendermint_test test1
 stdout OK!
 stdout '\{"type":"StoreUnhidden","attrs":\[\{"key":"slug","value":"blog"\},\{"key":"path","value":"gno\.land/r/gnoland/blog"\}\],"pkg_path":"gno\.land/r/gnoland/store/v0"\}'
-gnokey query vm/qrender --data 'gno.land/r/gnoland/store/v0:api/v1/category/content-media/1'
-stdout '"slug":"blog"'
+gnokey query vm/qeval_json --data "gno.land/r/gnoland/store/v0.Category(\"content-media\", 1)"
+stdout '"value":"blog"'
 
 # A pause refuses claims; an unpause lets them in again
 gnokey maketx run -gas-fee 3000001ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/propose_pause.gno
@@ -92,8 +92,8 @@ stderr 'store: paused'
 gnokey maketx addpkg -pkgdir $WORK/lateapp -pkgpath gno.land/r/acme/lateapp -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
 stdout OK!
 stdout '"type":"StoreRegisterRejected"'
-gnokey query vm/qrender --data 'gno.land/r/gnoland/store/v0:api/v1/category/utilities/1'
-! stdout '"slug":"late-app"'
+gnokey query vm/qeval_json --data "gno.land/r/gnoland/store/v0.Category(\"utilities\", 1)"
+! stdout '"value":"late-app"'
 
 gnokey maketx run -gas-fee 3000001ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/propose_unpause.gno
 stdout OK!
@@ -109,8 +109,8 @@ stdout OK!
 gnokey maketx call -pkgpath gno.land/r/acme/lateapp -func Relist -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
 stdout OK!
 stdout '\{"type":"StoreRegistered","attrs":\[\{"key":"path","value":"gno\.land/r/acme/lateapp"\},\{"key":"slug","value":"late-app"\}\]'
-gnokey query vm/qrender --data 'gno.land/r/gnoland/store/v0:api/v1/category/utilities/1'
-stdout '"slug":"late-app"'
+gnokey query vm/qeval_json --data "gno.land/r/gnoland/store/v0.Category(\"utilities\", 1)"
+stdout '"value":"late-app"'
 
 # A successor is shown once GovDAO names it
 gnokey maketx run -gas-fee 3000001ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/propose_successor.gno
@@ -119,8 +119,8 @@ gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -g
 stdout OK!
 gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 2300001ugnot -gas-wanted 80_000_000 -args 6 -chainid=tendermint_test test1
 stdout OK!
-gnokey query vm/qrender --data 'gno.land/r/gnoland/store/v0:api/v1/home'
-stdout '"moved_to":"gno.land/r/gnoland/store/v1"'
+gnokey query vm/qeval --data 'gno.land/r/gnoland/store/v0.Home().MovedTo'
+stdout '\("gno.land/r/gnoland/store/v1" string\)'
 gnokey query vm/qrender --data 'gno.land/r/gnoland/store/v0:'
 stdout 'Explore has moved'
 
@@ -131,8 +131,8 @@ gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -g
 stdout OK!
 gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 2300001ugnot -gas-wanted 80_000_000 -args 7 -chainid=tendermint_test test1
 stdout OK!
-gnokey query vm/qrender --data 'gno.land/r/gnoland/store/v0:api/v1/home'
-! stdout '"moved_to"'
+gnokey query vm/qeval --data 'gno.land/r/gnoland/store/v0.Home().MovedTo'
+! stdout 'store/v1'
 gnokey query vm/qeval --data 'gno.land/r/gnoland/store/v0.ListingCount()'
 stdout '\(1[0-9] int\)'
 
