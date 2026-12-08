@@ -11,5 +11,5 @@
 // The secp256k1 half is a plain ECDSA signature (R || S, low S) over
 // SHA-256(Domain || msg), so a verifier that has no ML-DSA-65, such as an
 // Ethereum light client using ecrecover, can still check that half alone.
-// See tm2/adr/prxxxx_secp256k1_mldsa65_validators.md.
+// See tm2/adr/pr6591_secp256k1_mldsa65_validators.md.
 package secp256k1mldsa65

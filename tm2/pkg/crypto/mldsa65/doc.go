@@ -10,5 +10,5 @@
 // The package is the one #6537 adds for account keys. This branch uses it as
 // the post-quantum half of the composite validator key in
 // tm2/pkg/crypto/secp256k1mldsa65; on its own it is not a validator key type.
-// See tm2/adr/prxxxx_secp256k1_mldsa65_validators.md.
+// See tm2/adr/pr6591_secp256k1_mldsa65_validators.md.
 package mldsa65

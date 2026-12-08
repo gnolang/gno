@@ -1,4 +1,4 @@
-# PR #xxxx: composite secp256k1 + ML-DSA-65 validator keys
+# PR #6591: composite secp256k1 + ML-DSA-65 validator keys
 
 ## Context
 
