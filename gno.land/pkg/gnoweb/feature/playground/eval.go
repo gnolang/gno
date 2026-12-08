@@ -228,8 +228,7 @@ func (h *Handler) eval(ctx context.Context, key, pkgPath, expr string, tree bool
 	}
 }
 
-// query handles the `/_/api/eval` endpoint the the tree and non-tree cases. It
-// asks the node for expr in pkgPath, as a tree if asked and it renders
+// query asks the node for expr in pkgPath, as a tree if asked and it renders
 // within maxEvalTreeBytes, else as text.
 func (h *Handler) query(ctx context.Context, pkgPath, expr string, tree bool) evalAnswer {
 	if tree {
