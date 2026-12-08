@@ -3,6 +3,8 @@ package consensus
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/bitarray"
 	"github.com/gnolang/gno/tm2/pkg/crypto/merkle"
 	dbm "github.com/gnolang/gno/tm2/pkg/db"
+	"github.com/gnolang/gno/tm2/pkg/db/memdb"
 	"github.com/gnolang/gno/tm2/pkg/events"
 	"github.com/gnolang/gno/tm2/pkg/log"
 	p2pmock "github.com/gnolang/gno/tm2/pkg/p2p/mock"
@@ -38,21 +41,39 @@ func commitOutsideGenesis(n int) (*types.GenesisDoc, []types.PrivValidator) {
 func commitOutsideState(t *testing.T, n int) (*ConsensusState, []*validatorStub) {
 	t.Helper()
 
+	cs, vss, _ := restartableCommitOutsideState(t, n)
+	return cs, vss
+}
+
+// restartableCommitOutsideState is commitOutsideState with a function that
+// returns the node as it comes back after a stop: a new consensus state over
+// the same databases, application and WAL.
+func restartableCommitOutsideState(t *testing.T, n int) (*ConsensusState, []*validatorStub, func() *ConsensusState) {
+	t.Helper()
+
 	genDoc, privVals := commitOutsideGenesis(n)
 	state, err := sm.MakeGenesisState(genDoc)
 	require.NoError(t, err)
 	require.True(t, state.ConsensusParams.Block.CommitOutsideBody)
 
 	thisConfig, _ := cfg.ResetTestRoot("consensus_last_commit_test")
+	t.Cleanup(func() { os.RemoveAll(thisConfig.RootDir) })
 	thisConfig.Consensus.TimeoutPropose = time.Minute
-	cs := newConsensusStateWithConfig(thisConfig, state, privVals[0], counter.NewCounterApplication(true))
+	ensureDir(filepath.Dir(thisConfig.Consensus.WalFile()), 0o700)
+	var (
+		app = counter.NewCounterApplication(true)
+		db  = memdb.NewMemDB()
+	)
+	cs := newConsensusStateWithConfigAndBlockStore(thisConfig, state, privVals[0], app, db)
 
 	vss := make([]*validatorStub, n)
 	for i := range n {
 		vss[i] = NewValidatorStub(privVals[i], i)
 	}
 	incrementHeight(vss[1:]...)
-	return cs, vss
+	return cs, vss, func() *ConsensusState {
+		return newConsensusStateWithConfigAndBlockStore(thisConfig, sm.LoadState(db), privVals[0], app, db)
+	}
 }
 
 // heightTwo is a block for height 2 that the proposer of round 0 made over a
@@ -253,6 +274,17 @@ func TestStateFetchesWholeLastCommitInCommitStep(t *testing.T) {
 	require.False(t, want.GetIndex(3), "the node asks again for a precommit it has a proof of")
 	msgs := next.serve(t, want)
 	require.Len(t, msgs, 3)
+
+	// A precommit under the proof of another one the node asked for: taken, it
+	// would sit at that index, the true one would come too late, and the
+	// commit would never hash to the header's.
+	moved := *msgs[0]
+	moved.Proof = msgs[1].Proof
+	cs1.peerMsgQueue <- msgInfo{&moved, "some peer"}
+	swapped := *msgs[0]
+	swapped.Proof.Index = msgs[1].Proof.Index
+	cs1.peerMsgQueue <- msgInfo{&swapped, "some peer"}
+
 	for _, msg := range msgs {
 		cs1.peerMsgQueue <- msgInfo{msg, "some peer"}
 	}
@@ -264,6 +296,47 @@ func TestStateFetchesWholeLastCommitInCommitStep(t *testing.T) {
 	assert.Equal(t, next.commit.Hash(), stored.LastCommit.Hash())
 	assert.Equal(t, next.commit.Hash(), cs1.blockStore.LoadBlockCommit(1).Hash())
 	assert.NotEqual(t, next.commit.Hash(), cs1.blockStore.LoadSeenCommit(1).Hash())
+}
+
+// A node that fetched a precommit, then prevoted and locked on the block,
+// comes back from a stop holding that block with its commit and its lock: the
+// fetched precommit is in the WAL, and no peer has to send it again.
+func TestStateReplaysFetchedLastCommitSig(t *testing.T) {
+	t.Parallel()
+
+	cs1, vss, restart := restartableCommitOutsideState(t, 4)
+	newRoundCh := subscribe(cs1.evsw, cstypes.EventNewRound{})
+	voteCh := subscribeToVoter(cs1, cs1.privValidator.PubKey().Address())
+
+	startFrom(cs1, 1, 0)
+	next := commitHeightOneWithout(t, cs1, vss, newRoundCh, voteCh, false)
+	next.propose(t, cs1, vss[1])
+	for _, msg := range next.serve(t, waitForWant(t, cs1, 1)) {
+		cs1.peerMsgQueue <- msgInfo{msg, "some peer"}
+	}
+	ensurePrevote(voteCh, 2, 0)
+	signAddVotes(cs1, types.PrevoteType, next.block.Hash(), next.parts.Header(), vss[1:]...)
+	ensurePrecommit(voteCh, 2, 0)
+	require.True(t, cs1.GetRoundState().LockedBlock.HashesTo(next.block.Hash()), "test setup: the node must lock on the block")
+	drainEvents(t, newRoundCh, voteCh)
+	cs1.Stop()
+	cs1.Wait()
+
+	cs2 := restart()
+	require.NoError(t, cs2.Start())
+	defer func() {
+		cs2.Stop()
+		cs2.Wait()
+	}()
+
+	rs := cs2.GetRoundState()
+	require.Equal(t, int64(2), rs.Height)
+	require.True(t, rs.ProposalBlock.HashesTo(next.block.Hash()), "the node came back without the block")
+	require.Equal(t, next.commit.Hash(), rs.ProposalBlock.LastCommit.Hash())
+	require.True(t, rs.LockedBlock.HashesTo(next.block.Hash()), "the node came back without its lock")
+	require.Equal(t, 0, rs.LockedRound)
+	_, _, want := cs2.lastCommitWant()
+	require.Nil(t, want)
 }
 
 // A ref that names fewer signers than the commit Header.LastCommitHash hashes

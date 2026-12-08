@@ -262,7 +262,10 @@ type BlockParams struct {
 	// LastCommit: the round and who signed. Header.LastCommitHash still
 	// commits to the full commit, which nodes hold and serve beside the block.
 	// It applies from the block after the one whose EndBlock sets it.
-	CommitOutsideBody bool
+	//
+	// Left out of JSON while off, so that clients that know no such field
+	// still decode the parameters of a chain that does not use it.
+	CommitOutsideBody bool `json:",omitempty"`
 }
 
 type ValidatorParams struct {

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
+	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/bitarray"
 )
 
@@ -184,6 +185,30 @@ func TestConsensusParamsHashWithoutCommitOutsideBody(t *testing.T) {
 
 	params.Block.CommitOutsideBody = true
 	assert.NotEqual(t, "B8999A3FF98FCDDCE6035B77FFACF9416385173978BF5E10B130AF8EF26867B0", fmt.Sprintf("%X", params.Hash()))
+}
+
+// With CommitOutsideBody off the parameters' JSON has no such field, so that a
+// client built before the field existed, which refuses unknown fields, still
+// decodes /consensus_params and /genesis.
+func TestConsensusParamsJSONWithoutCommitOutsideBody(t *testing.T) {
+	t.Parallel()
+
+	params := DefaultConsensusParams()
+	bz, err := amino.MarshalJSON(params)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"Block": {"MaxTxBytes": "1000000", "MaxDataBytes": "2000000", "MaxBlockBytes": "0", "MaxGas": "3000000000", "TimeIotaMS": "100"},
+		"Validator": {"PubKeyTypeURLs": ["/tm.PubKeyEd25519"]}
+	}`, string(bz))
+
+	params.Block.CommitOutsideBody = true
+	bz, err = amino.MarshalJSON(params)
+	require.NoError(t, err)
+	assert.Contains(t, string(bz), `"CommitOutsideBody":true`)
+
+	var decoded abci.ConsensusParams
+	require.NoError(t, amino.UnmarshalJSON(bz, &decoded))
+	assert.True(t, decoded.Block.CommitOutsideBody)
 }
 
 // A chain with CommitOutsideBody has to leave room for the commit beside a

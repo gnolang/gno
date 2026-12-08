@@ -171,7 +171,10 @@ Empty block, ed25519, bytes of the block as its parts carry it:
 - With the parameter off, which is the default and the state of every
   existing chain, nothing changes: the same blocks, parts, hashes and
   messages. `ConsensusParams.Hash()` is unchanged, since amino leaves out a
-  false field (pinned in `TestConsensusParamsHashWithoutCommitOutsideBody`).
+  false field (pinned in `TestConsensusParamsHashWithoutCommitOutsideBody`),
+  and so is the parameters' JSON, which leaves the field out while it is off:
+  a client built before the field existed refuses unknown fields
+  (`TestConsensusParamsJSONWithoutCommitOutsideBody`).
 - With it on, a block's size and `MaxDataBytes` no longer depend on the
   validator count or the signature scheme, and each signature is gossiped and
   stored once.
@@ -240,11 +243,14 @@ whose sign bytes do not change.
   taken; a node in the commit step finds its own copy differs, fetches the
   whole commit and stores the proposer's; a ref over another commit is
   refused and no longer asked for; the reactor asks a peer, takes the answer
-  and serves from its round state and from its store; a four-validator
-  network; a crash at every WAL write.
+  and serves from its round state and from its store; a node that fetched a
+  precommit and locked on the block comes back from a stop with the block,
+  its commit and its lock; a four-validator network; a single validator
+  crashing at every WAL write.
 - `gno.land/pkg/integration/commit_outside_body_test.go`: a gno.land node
   with the parameter on, read back over RPC.
 
 Each of these was run against a broken version (proof check off, commit left
 in the parts, form check off, commit not attached on load, no full fetch,
-stray ref kept) and failed.
+stray ref kept, fetched precommits dropped on replay, a proof checked at
+another index than the one it is stored under) and failed.
