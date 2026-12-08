@@ -24,7 +24,7 @@ func (privKey PrivKeySecp256k1) Sign(msg []byte) ([]byte, error) {
 // VerifyBytes verifies a signature of the form R || S.
 // It rejects signatures which are not in lower-S form.
 func (pubKey PubKeySecp256k1) VerifyBytes(msg []byte, sigStr []byte) bool {
-	if len(sigStr) != 64 {
+	if len(sigStr) != SignatureSize {
 		return false
 	}
 

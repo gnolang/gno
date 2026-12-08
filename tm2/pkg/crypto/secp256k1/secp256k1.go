@@ -19,7 +19,7 @@ import (
 var _ crypto.PrivKey = PrivKeySecp256k1{}
 
 // PrivKeySecp256k1 implements PrivKey.
-type PrivKeySecp256k1 [32]byte
+type PrivKeySecp256k1 [PrivKeySecp256k1Size]byte
 
 // Bytes marshalls the private key using amino encoding.
 func (privKey PrivKeySecp256k1) Bytes() []byte {
@@ -110,6 +110,12 @@ var _ crypto.PubKey = PubKeySecp256k1{}
 // PubKeySecp256k1Size is comprised of 32 bytes for one field element
 // (the x-coordinate), plus one byte for the parity of the y-coordinate.
 const PubKeySecp256k1Size = 33
+
+// PrivKeySecp256k1Size is the size of a private key, one scalar.
+const PrivKeySecp256k1Size = 32
+
+// SignatureSize is the size of a signature, R || S.
+const SignatureSize = 64
 
 // PubKeySecp256k1 implements crypto.PubKey.
 // It is the compressed form of the pubkey. The first byte depends is a 0x02 byte
