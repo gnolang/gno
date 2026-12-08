@@ -810,7 +810,7 @@ func (ref *CommitRef) ValidateBasic() error {
 		return nil
 	}
 	if signers.Bits <= 0 || signers.Bits > MaxVotesCount {
-		return fmt.Errorf("Signers holds %d bits, want 1 to %d", signers.Bits, MaxVotesCount)
+		return fmt.Errorf("signers holds %d bits, want 1 to %d", signers.Bits, MaxVotesCount)
 	}
 	if err := signers.ValidateBasic(); err != nil {
 		return fmt.Errorf("wrong Signers: %w", err)

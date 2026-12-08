@@ -152,7 +152,7 @@ func TestBlockWithCommitRefValidateBasic(t *testing.T) {
 		}, "Signers 11 bits"},
 		{"negative round", func(b *Block) { b.LastCommitRef.Round = -1 }, "negative Round"},
 		{"no signer", func(b *Block) { b.LastCommitRef.Signers = bitarray.NewBitArray(10) }, "Signers is empty"},
-		{"too many signers", func(b *Block) { b.LastCommitRef.Signers = bitarray.NewBitArray(MaxVotesCount + 1) }, "Signers holds"},
+		{"too many signers", func(b *Block) { b.LastCommitRef.Signers = bitarray.NewBitArray(MaxVotesCount + 1) }, "signers holds"},
 		{"bit past the size", func(b *Block) { b.LastCommitRef.Signers.Elems[0] |= 1 << 10 }, "past its size"},
 		{"elems short of the size", func(b *Block) { b.LastCommitRef.Signers.Bits = 65 }, "wrong Signers"},
 		{"round without signers", func(b *Block) { b.LastCommitRef = &CommitRef{Round: 1} }, "non-zero Round"},

@@ -353,7 +353,7 @@ func (m *LastCommitRequestMessage) ValidateBasic() error {
 		return errors.New("Empty Want")
 	}
 	if m.Want.Size() > types.MaxVotesCount {
-		return fmt.Errorf("Want bit array is too big: %d, max: %d", m.Want.Size(), types.MaxVotesCount)
+		return fmt.Errorf("want bit array is too big: %d, max: %d", m.Want.Size(), types.MaxVotesCount)
 	}
 	if err := m.Want.ValidateBasic(); err != nil {
 		return fmt.Errorf("wrong Want: %w", err)
@@ -387,10 +387,10 @@ func (m *LastCommitSigMessage) ValidateBasic() error {
 		return fmt.Errorf("wrong Proof: %w", err)
 	}
 	if m.Proof.Total <= 0 || m.Proof.Total > types.MaxVotesCount {
-		return fmt.Errorf("Proof is for %d precommits, want 1 to %d", m.Proof.Total, types.MaxVotesCount)
+		return fmt.Errorf("proof is for %d precommits, want 1 to %d", m.Proof.Total, types.MaxVotesCount)
 	}
 	if m.Proof.Index >= m.Proof.Total {
-		return fmt.Errorf("Proof index %d out of range for total %d", m.Proof.Index, m.Proof.Total)
+		return fmt.Errorf("proof index %d out of range for total %d", m.Proof.Index, m.Proof.Total)
 	}
 	return nil
 }
