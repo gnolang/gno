@@ -1,5 +1,8 @@
 import { BaseController, makeIcon, postEval } from "./controller.js";
 
+// The most results that the history shows.
+const maxHistoryEntries = 20;
+
 export class ActionEvalController extends BaseController {
 	// Past expressions, oldest first, walked with ArrowUp and ArrowDown.
 	private declare history: string[];
@@ -192,6 +195,9 @@ export class ActionEvalController extends BaseController {
 			entry.appendChild(resultPre);
 		}
 		this.historyListEl.prepend(entry);
+		while (this.historyListEl.children.length > maxHistoryEntries) {
+			this.historyListEl.lastElementChild?.remove();
+		}
 	}
 
 	public evalExpression(event: Event): void {
