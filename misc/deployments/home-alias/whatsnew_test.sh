@@ -255,7 +255,7 @@ load() {
   check "and writes a realm" 'grep -q "^package myrealm$" "$work/deploy/myrealm/myrealm.gno"'
   check "with its module path" 'grep -q "gno.land/r/<your-g1-addr>/myrealm" "$work/deploy/myrealm/gnomod.toml"'
   # Pasted twice in one terminal, it stays where it was.
-  (cd "$work/deploy" && PATH="$work/deploy/bin:$PATH" bash -e -c '. ./block.sh; . ./block.sh' >/dev/null 2>&1)
+  (cd "$work/deploy" && PATH="$work/deploy/bin:$PATH" bash -c 'b=$PWD/block.sh; . "$b"; . "$b"' >/dev/null 2>&1)
   check "a second paste still writes into myrealm/" '[ ! -e "$work/deploy/myrealm/myrealm" ] && [ ! -e "$work/deploy/myrealm.gno" ]'
   exit "$failed"
 ) || failed=1

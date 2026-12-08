@@ -329,7 +329,8 @@ older_than() {
 }
 
 # refresh <source> <ttl> runs a source at most every ttl minutes, even when it
-# fails. A failure or an empty output leaves the previous output in place.
+# fails. A failure or an empty output does not replace the previous output;
+# source_used empties it itself in a week without a call.
 refresh() {
   local fragment="$STATE_DIR/$1" stamp="$STATE_DIR/$1.tried" tmp
   if [ "$FORCE" = 0 ] && [ -f "$stamp" ] && ! older_than "$stamp" "$2"; then
@@ -343,7 +344,7 @@ refresh() {
     mv "$tmp" "$fragment"
   else
     # A quiet week, or a full disk that busybox awk does not report.
-    echo "whatsnew: $1 printed nothing, its content stays as it is" >&2
+    echo "whatsnew: $1 printed nothing" >&2
   fi
   rm -f "$tmp" "$tmp.err"
 }
