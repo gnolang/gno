@@ -141,7 +141,7 @@ moderation near zero without making the store poor.
           │     ▲ GovDAO proposals (pause, hide)                                 │
           │  r/sys/names · r/sys/users   namespace ownership, registered names  │
           └─────┼────────────────────────────────────────────────────────────────┘
-                │ vm/qrender "api/v1/…"   one call per page, cached
+                │ vm/qeval_json Home(), Category(…)…   one call per page, cached
                 │ vm/qpkgmeta_json, vm/qfile gnomod.toml   liveness, private flag
           ┌─────▼──────────────────────────────────┐ GraphQL ┌─────────────┐
           │ gnoweb feature/store                   │◄──────►│ tx-indexer  │
@@ -156,7 +156,8 @@ Four parts:
 
 1. **A registry realm**, `r/gnoland/store/v0`: listings, a closed taxonomy,
    stars, GovDAO pause and hide. It renders a markdown store on
-   its own and exposes a versioned JSON API.
+   its own and serves gnoweb typed values, declared in
+   `p/gnoland/store/view/v1`.
 2. **Trust tiers computed by gnoweb**: what each listing may show is a pure
    function of the operator's trust list, the namespace kind and automatic
    reputation.
@@ -191,14 +192,14 @@ taxonomy are therefore permanent for a given path, so the path carries a
 version, as `boards2/v0` and `namereg/v0` do. A future `v1` is a new path
 with a documented migration: apps call `Register` on it again, and stars do
 not carry over. GovDAO names it with `ProposeSuccessor`: `Render`, `Block`
-and `Badge` then point to it, and `api/v1/home` and `build` carry
-`moved_to`, which every page of Explore shows, as every page of the realm's
+and `Badge` then point to it, and `Home()` and `Build()` carry
+`MovedTo`, which every page of Explore shows, as every page of the realm's
 markdown does, because the realms that embed `v0` import it for good.
 
 For the same reason, every duration is measured in block time, not in
 heights. A block every 5 s was the first assumption; mainnet and onyx make
 one every 3.55 s or so, which made every duration about 30% short, and `v0`
-could never correct it. Heights only feed the API's `height`.
+could never correct it. Heights only feed `Home().Height`.
 
 **Why `gnoland`, despite the Hall of Fame review.** When the Hall of Fame
 was proposed as `r/gnoland/hof` (#2842), moul refused the namespace: "It
@@ -285,7 +286,7 @@ and starring in a loop does not inflate the pulse. Until it is confirmed, a
 claimed package or service shows nowhere, and a claimed app only at the end
 of its category, after every confirmed app (`catKey`): a claim costs a free
 address a few GNOT, so a category counts its confirmed apps apart
-(`confirmed`) and claims never push one down its page. Flooding "New" with
+(`Confirmed`) and claims never push one down its page. Flooding "New" with
 fake paths therefore costs three ranked stars per path.
 
 **A claim holds no title, and is never deleted.** Only a visible,
@@ -490,8 +491,8 @@ GovDAO can pause, hide, pick and name a successor, never edit:
   service) or is renamed (the pick keeps the title's folded key): an
   unhide, a change back or the old name again does not bring it back.
   While its tagline, icon or cover differs from what was voted on, the
-  pick is not shown. It emits `StorePicked`; `api/v1/home` carries
-  `"pick": "<slug>"` while it
+  pick is not shown. It emits `StorePicked`; `Home()` carries
+  its slug in `Pick` while it
   lasts, and the markdown home shows it under "Picked by GovDAO".
 
 **The pick is the store's only editorial act**, and it is shaped by the
@@ -505,7 +506,7 @@ The integration test `gno.land/pkg/integration/testdata/store_govdao.txtar`
 covers the path end to end: initialise GovDAO, propose a hide, vote,
 execute, and the listing is gone; then propose a pick, which GovDAO shows
 as "Feature boards as the front page's hero for 7 days", vote, execute,
-and `api/v1/home` carries `"pick":"boards"`. It also deploys an app during a
+and `Home().Pick` is `"boards"`. It also deploys an app during a
 pause, which is refused, and lists it afterwards through its `Relist`, and
 names a successor and takes it back. The realm's own suite ends with random
 sequences of every write (`TestRandomWrites`: listings, claims, stars,
@@ -552,7 +553,7 @@ ranked-star count and, for apps, a trend index and per category (paged with
 Writes move only what changed: an update re-indexes a listing only when its
 kind or category changes, an update moves only its update-time entry, and a
 builder is re-keyed only when its key changes.
-The pulse and 7-day stars are per-epoch rings; `fifth_ranked`, the one fact
+The pulse and 7-day stars are per-epoch rings; `FifthRanked`, the one fact
 of earned reputation that needs the stars, reads one entry of the
 ranked-star tree. **No write removes more than its own entries**: a tree is
 never dropped whole in a user's transaction, which would make one user pay
@@ -595,7 +596,7 @@ No free text means nothing to moderate.
 
 #### Read API
 
-`Render(path)` serves two audiences:
+The realm serves two audiences:
 
 - `Render("")`, `Render("build")`, `Render("c/defi?page=N")`,
   and the lists `Render("top|latest|updated|trending[?page=N]")`: a
@@ -606,32 +607,32 @@ No free text means nothing to moderate.
   page. Its own links use the realm's path, read in `init`, so it works
   wherever it is deployed. It is what gnoweb falls back to when its richer
   view cannot be built (§6). One paged renderer serves categories and lists.
-- `Render("api/v1/home")`, `api/v1/category/<key>/<page>`,
-  `api/v1/list/<key>/<page>`, `api/v1/build`: **JSON**, versioned by path
-  and trimmed to what gnoweb reads. `home` returns the pulse, the taxonomy
-  with counts (`count`, every visible app of a category, the number its
-  pages hold, and `confirmed`, the number it is shown with), every shelf
-  and the listings they reference **in one call**, plus `pick`, GovDAO's
-  picked app while the pick lasts. A shelf carries its `key` (`new`, `top`,
-  `trending`, `updated`, `rediscover`, `core`; `new`, `updated`, `starred`
-  on Build), its `slugs` and `more`, the lists behind it (`{"key",
-  "count"}` each). It carries no words: its title, its
-  note, its empty text and whether it is pinned are gnoweb's, by key, so
-  none is frozen with the realm. A listing carries its total
-  `stars`, its `ranked` stars and how many of them came this week
-  (`stars_7d`), the facts earned reputation is made of
-  (`created`, `fifth_ranked` and `pending`, §2), when it last changed
-  (`updated`), its `core` flag and
-  whether it is `confirmed`: true means on the shelves, not that its path
-  was verified; false only shows on category pages, for claimed apps, and
-  a claim confirmed by stars turns back to false below three ranked stars.
-  `home` also carries the block `height` and `time`, and `moved_to` once
-  GovDAO has named a successor.
-  `api/v1/list/<key>/<page>` serves `top`,
-  `latest` and `updated` (paged by 24) and `trending` (computed, one page
-  of up to 24). `list` answers
-  `{"version":1,"list":{…},"page","pages","listings"}`, paged like a
-  category. `build` does the same as `home` for the Build lens.
+- `Home()`, `Build()`, `Category(key, page)`, `List(key, page)`:
+  **gnoweb's reads**, exported non-crossing functions that return values
+  of the types `p/gnoland/store/view/v1` declares, built fresh on each
+  call, never pointers into state; gnoweb reads them with `vm/qeval_json`
+  (below). `Home` returns the `Pulse`, the taxonomy with counts (`Count`,
+  every visible app of a category, the number its pages hold, and
+  `Confirmed`, the number it is shown with), every shelf and the listings
+  they reference **in one call**, plus `Pick`, GovDAO's picked app while
+  the pick lasts. A shelf carries its `Key` (`new`, `top`, `trending`,
+  `updated`, `rediscover`, `core`; `new`, `updated`, `starred` on Build),
+  its `Slugs` and `More`, the lists behind it (`Key` and `Count` each). It
+  carries no words: its title, its note, its empty text and whether it is
+  pinned are gnoweb's, by key, so none is frozen with the realm. A listing
+  (`view.Listing`) carries its total `Stars`, its `Ranked` stars and how
+  many of them came this week (`Stars7d`), the facts earned reputation is
+  made of (`Created`, `FifthRanked` and `Pending`, §2), when it last
+  changed (`Updated`), its `Core` flag and whether it is `Confirmed`: true
+  means on the shelves, not that its path was verified; false only shows on
+  category pages, for claimed apps, and a claim confirmed by stars turns
+  back to false below three ranked stars. `Home` also carries the block
+  `Height` and `Time`, and `MovedTo` once GovDAO has named a successor.
+  `List` serves `top`, `latest` and `updated` (paged by 24) and `trending`
+  (computed, one page of up to 24). `Category` and `List` return a
+  `view.Page` (the category or the list, `Page`, `Pages`, `Listings`) and
+  false for an unknown key or a page out of range. `Build` does the same as
+  `Home` for the Build lens.
 
 - `Block(list, n)` and `Badge(path)`: **embed helpers**, exported
   non-crossing functions any realm calls from its own `Render`, which read
@@ -646,42 +647,42 @@ No free text means nothing to moderate.
   has named a successor, `Badge` gives only a line pointing to it, and
   `Block` adds that line.
 
-The payloads are **bounded by construction**: fixed shelf sizes,
+The answers are **bounded by construction**: fixed shelf sizes,
 pagination (24 per page), and a path no longer than the chain's own limit
 (256 bytes, `maxPath`: `Claim` takes paths from users, and every read
-carries them). A store full of listings must never push `api/v1/home` past
-`qrender`'s gas limit of 3 billion (T10), which takes more than a bound on
-its size: **its cost must grow with its size, not with its square.** Gno's
-`append` allocates exactly what it is asked for, so a `strings.Builder`
-left to grow as it is written to is copied whole at every write. The
-writer therefore takes room by doubling before each item of every array
-(`writeArray`, `itemRoom`), and writes in one piece what holds nothing to
-escape: the fields whose grammar says so (`writeToken`: slug, kind, path,
-category, content ids, all checked when stored) and the titles and
-taglines free of the few ASCII characters JSON and HTML need escaped
-(`writeText`). Measured with `gno test -print-runtime-metrics` on one
-workload, 60 apps registered with the longest fields a listing may have, an
-icon, a cover and three ranked stars each, of which `api/v1/home` carries
-51: 6.33 billion gas for its 59,564 bytes before, twice the limit; 0.66
-billion for 60,514 bytes after (each listing gained `updated` and
-`stars_7d`). Each figure is the test that renders the page less the test
-that only fills the store. Those titles are 36 characters to escape each,
-the worst a listing can hold; with plain ones, 55 listings and 20,555
-bytes cost 0.20 billion, 7% of the limit. `TestResponseGrowsByDoubling`
-holds the cause: it fails if the buffer is copied once per listing.
+carries them). A store full of listings must never push `Home()` past the
+query gas limit of 3 billion (T10), nor its answer past the node's cap of
+1 MiB a response. Measured with `gno test -v` (its `GAS` line) on one
+workload, 100 apps with the longest fields a listing may have (36
+characters of `<"&>` in each title), an icon and a cover, spread so the
+shelves hold different apps, each read less the test that only fills the
+store: `Home()` costs 19 million gas for its 71 listings, 0.6% of the
+limit, `Category` and `List` 2 million for 24. The same workload cost
+461 million and 161 million when the realm wrote the same answers as JSON
+through `Render` (`api/v1`, before this change). On the wire, `vm/qeval_json`
+answers 228 KB for that home and 68 KB for a page of 24, measured on the
+keeper with every field at its longest; the front holds 88 listings at
+most (five shelves of 16, the 7 essentials and the pick), and 97 come to
+300 KB, 29% of the cap.
 
-`vm/qrender` serves gnoweb, whose client already speaks it (`Client.Realm`),
-in one compact string the realm fully controls. `vm/qeval_json` would save
-the gas of writing JSON in the VM, but gnoweb has no decoder for Amino's
-typed values, which are several times larger on the wire, against a node
-cap of 1 MiB a response. The typed reads below serve the readers that have
-one.
+`vm/qeval_json` serves gnoweb as Amino JSON typed values, which gnoweb's
+store decodes into its own structs (`fromTyped`, `feature/store/api.go`).
+The realm writes no JSON and escapes nothing for it: the node encodes, so
+the realm's code cannot get an answer's syntax wrong, and each read costs
+the VM what building its values costs. The types live in a package, not in
+the realm: a type a realm declares is loaded on every transaction that
+loads the realm. The encoding names no field, it gives them by position,
+so `view/v1` only ever appends a field, and gnoweb reads a value with more
+fields than it knows and refuses a struct of any other package. gnoweb quotes every argument it sends
+(`strconv.Quote`, `strconv.Itoa`), and only for keys its cached front page
+offers.
 
 - `ListingCount()`, `Listings(offset, limit)`, `ListingOf(path)`,
   `StarsOf(path, offset, limit)`, `Successor()`, `Paused()`: **typed
-  reads**, exported non-crossing functions that return copies, 100 rows at
-  most (`readPage`), hidden listings included. They are for other realms
-  and for `vm/qeval_json` clients, and they are **the way out of this
+  reads**, exported non-crossing functions that return copies
+  (`view.Listing`, `view.StarRecord`), 100 rows at most (`readPage`),
+  hidden listings included. They are for other realms and for
+  `vm/qeval_json` clients, and they are **the way out of this
   version**: this path can never be redeployed, so a store that replaces it
   pages through `Listings` and `StarsOf` to take over what this one holds.
   Without them a successor could be named and nothing could follow.
@@ -712,8 +713,8 @@ trusted tier. It is the only strict signal in the store (see §5, "Count
 generously, trust carefully"), and it can be reached by either of two paths:
 
 - **Community path**, computed by gnoweb from facts the realm sends for each
-  listing (`created`, `fifth_ranked`, the time of its fifth-oldest ranked
-  star, and `pending`):
+  listing (`Created`, `FifthRanked`, the time of its fifth-oldest ranked
+  star, and `Pending`):
   - listed for ≥ `earnAge` (14 days at launch);
   - ≥ `earnStars` (5 at launch) ranked stars (from names the store has
     known for 3 days, §5), the fifth-oldest ≥ `earnStarsAge` (3 days) old;
@@ -756,7 +757,7 @@ implemented; the others are planned (Plan, Next).
    Where a typo in `-trusted-paths` trusts less, one here would deny less
    or more, and a deny must not fail quietly. It filters what Explore
    draws, no more: the realm's counts still include the listing, and its
-   own markdown and `api/` pages still show it.
+   own markdown and its reads still show it.
 2. **Private realm** (`private = true` in `gnomod.toml`, read through
    `vm/qfile` and cached): never above the core tier, with a "Code can be
    replaced by its author" chip (T2).
@@ -843,7 +844,7 @@ from gnoweb itself.
 | **Lists** | `:top`, `:latest`, `:updated` (24 per page) and `:trending` (computed, one page), behind each section's "See all". The New section's list keeps the key `latest` (URL `:latest`) while its title is "New". | |
 | **Exploration slots** (later) | Every ranked section reserves 2 of its slots for rotation picks from the same category. | popularity lock-in |
 | **Category pages** | `:c/<key>`, confirmed apps first, then claims, each newest first, 24 per page, apps only; the only place an unconfirmed claimed app shows, at the end and marked "unverified". The category is counted by its confirmed apps ("28 apps, and 2 claimed listings not confirmed yet"). Tag pages and other sorts (*Stars*, *A–Z*, *Random*) are follow-ups. | "popular first" browsing; claims crowding a category |
-| **Floors are gnoweb's** | Top's 3 ranked stars and Trending's 2 this week are the realm's floors for its own markdown and `Block`, permanent for its path. gnoweb applies its own on top (`topStars`, `trendingStars`, the same at launch), from the `ranked` and `stars_7d` each listing carries, on the front's shelves and on the `:trending` page, as it does for earned reputation: a release raises them as the chain grows, with no vote and no new version. | a rank that costs a few GNOT for good |
+| **Floors are gnoweb's** | Top's 3 ranked stars and Trending's 2 this week are the realm's floors for its own markdown and `Block`, permanent for its path. gnoweb applies its own on top (`topStars`, `trendingStars`, the same at launch), from the `Ranked` and `Stars7d` each listing carries, on the front's shelves and on the `:trending` page, as it does for earned reputation: a release raises them as the chain grows, with no vote and no new version. | a rank that costs a few GNOT for good |
 | **Surprise me** | A plain link to a random app's page, picked per request from the listings of the cached home payload. No redirect endpoint. | serendipity |
 | **Auto collections and moments** | See §4. | a store that feels static |
 | **Shown once, and a minimum** | The pinned sections (New, Top, gno.land essentials) set aside only the hero and the Spotlight's apps, so Top shows the true top even when those apps are also new. Trending, Recently updated and Rediscover show no app already shown above them (the realm sends a pool of 16 so 8 remain) and are hidden under 4 cards. | the same 10 apps everywhere |
@@ -1098,7 +1099,7 @@ indexed block. On breaker-open or timeout, the shelf is omitted.
 
 The store is a realm. gnoweb shows it at its own path like any other, and
 `feature/store` only replaces the markdown of its **Content** tab with a
-richer view built from the realm's `api/v1` JSON.
+richer view built from the realm's typed reads (§1, Read API).
 
 #### Pages
 
@@ -1113,7 +1114,7 @@ richer view built from the realm's `api/v1` JSON.
 /explore                             alias of the store realm
 ```
 
-Everything else is the realm as it is: the raw API (`:api/…`), the
+Everything else is the realm as it is: the
 other tabs (`$source`, `$help`,
 `$state`), `Accept: text/markdown`, and every other realm.
 
@@ -1124,14 +1125,14 @@ unchanged. The store duplicates none of them and competes with none of them.
 #### One hook
 
 `feature/store` follows `feature/state`: a local `ClientAdapter` subset
-(`Realm` only), `Deps` (client, realm path, domain, chain id and remote for
+(`EvalJSON` only), `Deps` (client, realm path, domain, chain id and remote for
 the snippets, IPFS gateway, the `Trusted` predicate that drives #6191's
 notice, logger) and `New(deps)`.
 
 `Handler.View(ctx, gnourl)` returns a view for the render paths it owns on the
 configured realm (`""`, `c/<key>`, `top`, `latest`, `trending`,
-`updated`, `build`), nil for the realm's raw API (`api/…`), and the
-store's not-found page for any other render path. `GetPackageView` calls it on the
+`updated`, `build`), and the store's not-found page for any other
+render path. `GetPackageView` calls it on the
 Content tab only, after every other tab dispatch and before the realm
 render, unless markdown was asked for. `HTTPHandler.Store` is nil when
 `-store-realm` is empty: the nil-field switch of #6231, and nothing else
@@ -1166,7 +1167,7 @@ fills the cache. A bad list reference only loses its "See all". The `Register` a
 the chain's domain; the `Claim` command also carries its gas, the chain id
 and the remote.
 
-**Not found.** A render path the store does not own (but `api/…`), an
+**Not found.** A render path the store does not own, an
 unknown category, a list the front page does not name, or a page past the
 last of a category or list is answered by the store's
 own not-found page with status 404, without querying the node: `View`
@@ -1178,7 +1179,7 @@ words, so the head carries them for a store realm under `-trusted-paths`
 only; one an operator points `-store-realm` at without trusting it is
 titled by its path, like any community page.
 
-**Graceful fallback.** If the store API fails, or answers an unknown version
+**Graceful fallback.** If a read fails, or answers values of another shape
 or an oversized payload, `View` returns nil and gnoweb renders the realm's
 markdown. A failure is cached for
 5 s and logged once, at load (`Warn`), never once per reader, and never
@@ -1468,8 +1469,8 @@ costs too much.** A realm's markdown can mimic a gnoweb alert ("Verified by
 gno.land") or a button, and a slow `Render()` would multiply the cost of
 every store page that embedded it.
 *Mitigations*: the store embeds no realm render. Its pages show only
-validated listing fields through `html/template`, and the one `Render()` it
-calls is its own realm's `api/v1`, cached. A listed app's `Render()` shows on
+validated listing fields through `html/template`, and the only realm it
+reads is its own, through its typed reads, cached. A listed app's `Render()` shows on
 its own realm page, as it always did, under gnoweb's existing sanitising
 pipeline, CSP and realm-notice rules. Embedded previews are a follow-up and
 would need framing, a capped height and a timeout first.
@@ -1574,7 +1575,9 @@ escaping slips.
 *Mitigations*: colours are palette indexes; only gnoweb's own SVG reaches
 `template.HTML`; there are no owner links, and image URLs are built by
 gnoweb from a validated CID; paths are validated against `weburl`'s grammar
-and must match the kind (`/r/` or `/p/`). The JSON is capped at 2 MiB, and
+and must match the kind (`/r/` or `/p/`). An answer is capped at 2 MiB
+(the node's cap is 1 MiB) and decoded only into the Go kinds gnoweb
+expects, refused whole on any other shape, and
 every field is re-validated in gnoweb even though the realm validated it
 first: listings (slug, path grammar and kind, title, tagline, category,
 palette, stars), category keys, labels and counts, shelf titles, builders,
@@ -1585,9 +1588,7 @@ Owner text is inert in the realm's own output too. Its markdown passes
 titles and taglines through the sanitizer, then escapes what the sanitizer
 leaves live in gnoweb (`inert`): a `$` opens a formula, and an `@` a link to
 a user page ("Audited by @gnoland"); one already escaped is not escaped
-twice. The `api/` pages are JSON that gnoweb renders as markdown, so there
-`<`, `>`, `&`, `[`, `]`, `$`, `@` and `\` are written as `\uXXXX`: a
-backslash written as two would open a formula before a `(` or a `[`.
+twice.
 *Residual*: a `g1…` address after a space still becomes a link to that
 address's user page; no escape breaks it without changing the text, and it
 names an address, not a trusted name.
@@ -1682,13 +1683,13 @@ gnoweb only queries category pages that exist in the cached taxonomy.
 
 ## Resource bounds
 
-- Front page and Build lens: **1** `vm/qrender` each (`api/v1/home`,
-  `api/v1/build`), cached 30 s, singleflight, 4 s timeout detached from the
+- Front page and Build lens: **1** `vm/qeval_json` each (`Home()`,
+  `Build()`), cached 30 s, singleflight, 4 s timeout detached from the
   request. A cache hit costs neither an RPC nor a decode. The cache is the
   chain map's (`feature/internal/flight`), shared since this review: one
   flight for the front page, one for the Build lens, one for the pages.
-- Category and list pages: 1 `qrender` (`api/v1/category/<key>/<page>` or
-  `api/v1/list/<key>/<page>`, 24 per page) plus the cached home payload,
+- Category and list pages: 1 `qeval_json` (`Category(key, page)` or
+  `List(key, page)`, 24 per page) plus the cached home payload,
   which also decides whether the key and page exist: an unknown one costs no
   query.
 - Failures are cached 5 s and logged once per load. Validation, tiers, short
@@ -1707,10 +1708,11 @@ gnoweb only queries category pages that exist in the cached taxonomy.
   omitted on timeout.
 - Indexer: 1 merged GraphQL request per page on a cold cache; #6231's
   16-slot gate, 8 MiB cap and breaker unchanged.
-- Realm JSON capped at 2 MiB before decoding.
+- A realm answer is capped at 2 MiB before decoding (the node's cap is
+  1 MiB; the fullest front page is under 300 KB, §1, Read API).
 - Storage, measured in an integration test at 100 ugnot per byte:
-  deploying the realm with its 12-listing seed stores about 332 KB (about
-  33 GNOT of deposit): about 110 KB of code (each top-level function
+  deploying the realm with its 12-listing seed stores about 313 KB (about
+  31 GNOT of deposit): about 100 KB of code (each top-level function
   stores about 850 bytes, its function value and its package-block entry),
   49 KB of empty indexes and rings, and about 13 KB per seeded listing. A
   `Register` adds about 12.8 KB (1.3 GNOT), about 20 KB for a namespace's
@@ -1729,7 +1731,7 @@ gnoweb only queries category pages that exist in the cached taxonomy.
   n-th best score (n = 24, at most 8 for `Block`), Rediscover
   a binary search and a window of 16; category
   and list pages hold 24, typed reads 100, and no path is longer than 256
-  bytes. The cost of a response grows with its size (§1, Read API).
+  bytes. The gas of a read grows with its size (§1, Read API).
 
 **Later: "Apps you may like".** Recommendations need to know who is reading.
 gnoweb is stateless and has no accounts, by design. When gnoconnect (#5970)
@@ -1770,6 +1772,15 @@ already cover.
 `Render("")`, and it is the fallback when the richer view cannot be built.
 Rejected as the main surface: no Spotlight, no generative covers, no pulse. That
 would be a directory, not a store.
+
+**JSON written by the realm, served through `Render("api/v1/…")`.** The
+first version of this PR. Rejected in review: the realm wrote and escaped
+JSON by hand in the VM, so a writer bug was an API bug and a store full of
+long titles cost 461 million gas for its front page, against 19 million
+for the same values read with `vm/qeval_json` (§1, Read API). Typed values
+also give other realms and clients the same reads, with static types.
+One `View(path)` returning `any`, as a prototype did, was not kept: one
+function per page keeps the realm's types and gnoweb's arguments typed.
 
 **`r/sys/store`.** Rejected: see §1. Governance can be as strict as `sys`'s
 without putting editorial data in a system namespace.
@@ -1839,7 +1850,7 @@ Epoch rotation gives a provable exposure guarantee with no state.
   existing behaviour.
 - One trust list for all of gnoweb (#6191), not two.
 - Permissionless listing: an app realm registers itself.
-- One cached `qrender` per store page view; off with a flag. Markdown
+- One cached `qeval_json` per store page view; off with a flag. Markdown
   clients and failures see the realm's own render.
 
 ### Negative
@@ -1872,8 +1883,9 @@ Epoch rotation gives a provable exposure guarantee with no state.
   `/explore` alias wins).
 - The store has no detail band on app pages yet: a reader on `/r/acme/swap`
   does not see its stars or category until that follow-up lands.
-- The JSON-over-`Render` contract is versioned by path; gnoweb must tolerate
-  unknown and missing optional fields.
+- The reads' types are versioned by package path (`view/v1`), and their
+  fields are positional: a field is only appended, never moved or removed,
+  and gnoweb ignores trailing fields it does not know.
 - Indexer shelves inherit #6231's caveats (freshness, windowing).
 - The trusted tier inherits #6191's trust model, including its reliance on
   namespace enforcement and on the list being maintained.
@@ -1902,8 +1914,8 @@ Each phase ships on its own.
    a rename and bound to the app's title, tagline, icon and cover, and a
    successor) with an integration test, the seed catalogue (12 listings on
    paths that exist on
-   mainnet and onyx), bounded `api/v1` (`home`,
-   `category`, `build`) and the paged markdown store, linked from the
+   mainnet and onyx), bounded typed reads for gnoweb (`Home`, `Build`,
+   `Category`, `List`) and the paged markdown store, linked from the
    realm's own path so it works at any `-store-realm`. Next: flags, `Retire`
    and deposits. Adversarial tests for T1, T6, T8, T10 and
    T11.
