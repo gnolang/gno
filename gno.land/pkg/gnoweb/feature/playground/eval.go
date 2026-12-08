@@ -70,6 +70,11 @@ var (
 	ErrEvalTimeout     = errors.New("the node did not answer the evaluation in time")
 )
 
+// ErrEvalTooLarge is what a ClientAdapter wraps when the node would not send
+// the result, too large or nested too deep. A tree's result is then asked for
+// as text, which vm/qeval sends without qeval_json's export guards.
+var ErrEvalTooLarge = errors.New("the result is too large")
+
 // EvalHandler returns the http.Handler for POST /_/api/eval.
 func (h *Handler) EvalHandler() http.Handler {
 	return http.HandlerFunc(h.serveEval)
@@ -228,17 +233,18 @@ func (h *Handler) eval(ctx context.Context, key, pkgPath, expr string, tree bool
 	}
 }
 
-// query asks the node for expr in pkgPath, as a tree if asked and it renders
-// within maxEvalTreeBytes, else as text.
+// query asks the node for expr in pkgPath, as a tree if asked and the node
+// sends it and it renders within maxEvalTreeBytes, else as text.
 func (h *Handler) query(ctx context.Context, pkgPath, expr string, tree bool) evalAnswer {
 	if tree {
 		res, err := h.deps.Client.EvalJSON(ctx, pkgPath, expr)
-		if err != nil {
-			return evalAnswer{err: err}
-		}
-		html, err := state.EvalTree(res, "/"+pkgPath, maxEvalResultBytes, maxEvalTreeBytes)
 		if err == nil {
-			return evalAnswer{html: html}
+			var html string
+			if html, err = state.EvalTree(res, "/"+pkgPath, maxEvalResultBytes, maxEvalTreeBytes); err == nil {
+				return evalAnswer{html: html}
+			}
+		} else if !errors.Is(err, ErrEvalTooLarge) {
+			return evalAnswer{err: err}
 		}
 		h.deps.Logger.Debug("playground eval tree not shown", "pkg_path", pkgPath, "error", err)
 	}

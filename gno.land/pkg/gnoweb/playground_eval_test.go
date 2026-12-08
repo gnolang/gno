@@ -135,3 +135,29 @@ func TestPlaygroundEvalErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestPlaygroundEvalTreeTooLarge checks that a tree the node refuses to export
+// is answered as text: vm/qeval has no export guards.
+func TestPlaygroundEvalTreeTooLarge(t *testing.T) {
+	t.Parallel()
+
+	client := &stubClient{
+		evalJSONFunc: func(context.Context, string, string) ([]byte, error) {
+			return nil, fmt.Errorf("%w: rejected by node export size guard", gnoweb.ErrClientResponseTooLarge)
+		},
+		evalFunc: func(context.Context, string, string) ([]byte, error) {
+			return []byte("(slice[(0 int)] []int)"), nil
+		},
+	}
+	h, err := gnoweb.NewHTTPHandler(slog.New(slog.DiscardHandler), newTestHandlerConfig(t, client))
+	require.NoError(t, err)
+
+	body := `{"pkg_path":"r/demo/counter","expression":"make([]int, 40000)","format":"tree"}`
+	req := httptest.NewRequest(http.MethodPost, "/_/api/eval", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.Playground.EvalHandler().ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.JSONEq(t, `{"result":"(slice[(0 int)] []int)"}`, rr.Body.String())
+}

@@ -2007,6 +2007,8 @@ func playgroundEvalAnswer(res []byte, err error) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w", playground.ErrEvalTimeout, err)
 	case errors.Is(err, ErrClientBadRequest), errors.Is(err, context.Canceled):
 		return nil, fmt.Errorf("%w: %w", playground.ErrEvalUnavailable, err)
+	case errors.Is(err, ErrClientResponseTooLarge):
+		return nil, fmt.Errorf("%w: %w", playground.ErrEvalTooLarge, err)
 	case errors.Is(err, ErrClientResponse):
 		// The reader sees the node's own words, as gnokey prints them,
 		// without gnoweb's internal prefix.
