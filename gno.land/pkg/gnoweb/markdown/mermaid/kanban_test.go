@@ -34,10 +34,14 @@ func TestKanbanMetadata(t *testing.T) {
 		`label: "a, priority: High, b: c"`: {label: []string{"a, priority: High, b: c"}, priority: -1},
 		`label: "one#60;br#62;two"`:        {label: []string{"one<br>two"}, priority: -1},
 		`ticket: 'T·', assigned: '·bob'`:   {label: []string{"x"}, details: "T· · ·bob", priority: -1},
-		`assigned: 'bob', priority: 'Low'`: {label: []string{"x"}, details: "bob", priority: 1},
+		`assigned: 'bob', priority: 'Low'`: {label: []string{"x"}, details: "bob · Low", priority: 1},
+		// The priority ends the details line, whatever the key order.
+		`priority: 'Very High', ticket: T-2`: {label: []string{"x"}, details: "T-2 · Very High", priority: 4},
+		// As in Mermaid, the value matches only as spelled.
+		`priority: 'high'`: {label: []string{"x"}, priority: -1},
 		// A quote opens a quoted value only as its first character, as in YAML.
 		`assigned: O'Brien, ticket: D'Arcy-7`: {label: []string{"x"}, details: "O'Brien · D'Arcy-7", priority: -1},
-		`assigned: O'Brien, priority: 'High'`: {label: []string{"x"}, details: "O'Brien", priority: 2},
+		`assigned: O'Brien, priority: 'High'`: {label: []string{"x"}, details: "O'Brien · High", priority: 2},
 	} {
 		card, err := parseKanbanNode(line{text: "x@{ " + meta + " }"})
 		require.NoError(t, err, meta)
@@ -73,7 +77,7 @@ func TestKanbanParse(t *testing.T) {
 	k := d.(*kanban)
 	require.Len(t, k.columns, 2)
 	assert.Equal(t, []string{"To do"}, k.columns[0].label)
-	assert.Equal(t, kanbanCard{label: []string{"First"}, details: "T-1 · ann", priority: 4}, k.columns[0].cards[0])
+	assert.Equal(t, kanbanCard{label: []string{"First"}, details: "T-1 · ann · Very High", priority: 4}, k.columns[0].cards[0])
 	assert.Equal(t, kanbanCard{label: []string{"plain card"}, priority: -1}, k.columns[0].cards[1])
 	assert.Equal(t, kanbanCard{label: []string{"Quoted"}, priority: -1}, k.columns[0].cards[2], "an unknown priority draws no stripe")
 	assert.Equal(t, []string{"done"}, k.columns[1].label)

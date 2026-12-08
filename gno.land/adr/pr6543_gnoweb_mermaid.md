@@ -28,11 +28,11 @@ fits gnoweb:
 
 ### A package of our own: `markdown/mermaid`
 
-`mermaid.Render(src, title string) (svg []byte, width float64, err error)` parses a
-source and draws it as an `<svg>` element `width` px wide. It depends on
-the standard library and on `golang.org/x/text`, which gnoweb already
-uses, copies no code from another renderer, and supports a subset of
-Mermaid, chosen for what realms show:
+`mermaid.Render(src, title string) (svg []byte, width float64, err error)`
+parses a source and draws it as an `<svg>` element `width` px wide. It
+depends on the standard library and on `golang.org/x/text`, which gnoweb
+already uses, copies no code from another renderer, and supports a subset
+of Mermaid, chosen for what realms show:
 
 | Type | Statements |
 |---|---|
@@ -59,7 +59,10 @@ as an unconverted ```` ```math ```` fence does. The rule is never to draw
 a diagram that means something else than in Mermaid: what is not
 understood is refused, not guessed. A few deliberate differences remain:
 unquoted multi-word axis titles keep their spaces, and an xychart without
-a range starts its y-axis at zero. In sequence diagrams and timelines, a
+a range starts its y-axis at zero. A kanban card's priority is also
+written at the end of its details line (`G-12 · alice · High`), where
+Mermaid shows it only as the stripe's color, so it does not rest on color
+alone. In sequence diagrams and timelines, a
 `#` that starts no entity code starts a comment only at the start of a
 line, or of a sequence statement after a `;`, as in Mermaid; elsewhere it
 stays text (Mermaid would end the line there), and a sequence line where a

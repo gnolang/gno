@@ -14,12 +14,14 @@ const (
 
 const classTicket class = "gno-mermaid__ticket"
 
-// priorities maps a card priority to the series color of its stripe.
-var priorities = map[string]int{"very high": 4, "high": 2, "low": 1, "very low": 6}
+// priorities maps a card priority, spelled exactly as Mermaid matches it,
+// to the series color of its stripe. The name also ends the card's details
+// line, so the priority does not rest on color alone.
+var priorities = map[string]int{"Very High": 4, "High": 2, "Low": 1, "Very Low": 6}
 
 type kanbanCard struct {
 	label    []string
-	details  string // ticket and assignee
+	details  string // ticket, assignee and priority
 	priority int    // a series color, or -1
 }
 
@@ -95,6 +97,7 @@ func parseKanbanNode(l line) (kanbanCard, error) {
 			return card, errorf(l.n, "unclosed quote")
 		}
 		var details []string
+		var priority string
 		for _, kv := range pairs {
 			k, v, ok := strings.Cut(kv, ":")
 			if !ok {
@@ -108,10 +111,14 @@ func parseKanbanNode(l line) (kanbanCard, error) {
 					details = append(details, v)
 				}
 			case "priority":
-				if p, ok := priorities[lowerASCII(plain(v))]; ok {
-					card.priority = p
+				v = plain(v)
+				if c, ok := priorities[v]; ok {
+					priority, card.priority = v, c
 				}
 			}
+		}
+		if priority != "" {
+			details = append(details, priority)
 		}
 		card.details = strings.Join(details, " · ")
 	}
