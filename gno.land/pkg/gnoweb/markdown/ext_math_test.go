@@ -1130,6 +1130,7 @@ func TestMathLinkTitlesAndPointyDestinations(t *testing.T) {
 	// not cut a wrapped title's link.
 	for src, n := range map[string]int{
 		`$$ [a](x "t) $$` + "\n":                                            1,
+		`$$ [a](<x> "t) $$` + "\n":                                          1,
 		`\\( [a](x 't) \\)` + "\n":                                          1,
 		"$$ [a](x \"t) $$ see\nnext $$ y $$\n":                              2,
 		`Interval \\( [0,1](x 'y) \\) and` + "\nthen " + `\\( z \\)` + "\n": 2,
