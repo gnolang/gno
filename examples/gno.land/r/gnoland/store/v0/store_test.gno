@@ -389,7 +389,7 @@ func TestTitleLookalikes(t *testing.T) {
 	// drawn as it: a title holds none.
 	for _, block := range [][2]rune{{0xF900, 0xFAFF}, {0x2F800, 0x2FA1F}} {
 		for r := block[0]; r <= block[1]; r++ {
-			uassert.Equal(t, isUnifiedIdeograph(r), validTitle("\u91D1"+string(r)), strconv.Itoa(int(r)))
+			uassert.Equal(t, unicode.Is(unicode.Unified_Ideograph, r), validTitle("\u91D1"+string(r)), strconv.Itoa(int(r)))
 		}
 	}
 	// Twelve of the block are letters of their own, as in names: 山﨑.
