@@ -71,6 +71,18 @@ message VoteSetBitsMessage {
 	BitArray votes = 5 [json_name = "Votes"];
 }
 
+message LastCommitRequestMessage {
+	sint64 height = 1 [json_name = "Height"];
+	bytes last_commit_hash = 2 [json_name = "LastCommitHash"];
+	BitArray want = 3 [json_name = "Want"];
+}
+
+message LastCommitSigMessage {
+	sint64 height = 1 [json_name = "Height"];
+	CommitSig sig = 2 [json_name = "Sig"];
+	SimpleProof proof = 3 [json_name = "Proof"];
+}
+
 message newRoundStepInfo {
 	HRS hrs = 1;
 }

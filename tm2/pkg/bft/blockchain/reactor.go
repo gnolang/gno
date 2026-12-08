@@ -60,6 +60,12 @@ const (
 	// It doubles as the channel's RecvMessageCapacity, so keeping it tight
 	// bounds the per-connection recving-buffer exposure; it was previously
 	// MaxBlockSizeBytes (100MB), far larger than any real block.
+	//
+	// A block with a LastCommitRef (the CommitOutsideBody consensus parameter)
+	// travels with its LastCommit attached, outside what MaxDataBytes bounds.
+	// The limit covers it too: consensus-param validation makes such a chain
+	// leave MaxOutsideCommitBytes under MaxBlockDataBytesLimit, and
+	// Block.ValidateBasic holds the commit to that size.
 	maxMsgSize = int(types.MaxBlockDataBytesLimit) + maxBlockMsgOverhead
 
 	// maxSmallMsgSize bounds every message of this reactor but a block

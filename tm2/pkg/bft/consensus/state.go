@@ -133,6 +133,10 @@ type ConsensusState struct {
 	proposalChecked *types.Block
 	proposalCheck   error
 
+	// commitFetch collects the LastCommit of a proposal block of this height
+	// that has a LastCommitRef. See last_commit.go.
+	commitFetch *lastCommitFetch
+
 	// state changes may be triggered by: msgs from peers,
 	// msgs from ourself, or by timeouts
 	peerMsgQueue     chan msgInfo
@@ -602,6 +606,7 @@ func (cs *ConsensusState) updateToState(state sm.State) {
 	cs.droppedParts = nil
 	cs.proposalChecked = nil
 	cs.proposalCheck = nil
+	cs.commitFetch = nil
 	cs.ValidRound = -1
 	cs.ValidBlock = nil
 	cs.ValidBlockParts = nil
@@ -740,6 +745,9 @@ func (cs *ConsensusState) handleMsg(mi msgInfo) {
 			cs.Logger.Debug("Received block part from wrong round", "height", cs.Height, "csRound", cs.Round, "blockRound", msg.Round)
 			err = nil
 		}
+	case *LastCommitSigMessage:
+		// if it completes the proposal block, we'll enterPrevote or tryFinalizeCommit
+		err = cs.addLastCommitSig(msg)
 	case *VoteMessage:
 		// attempt to add the vote and dupeout the validator if its a duplicate signature
 		// if the vote gives us a 2/3-any or 2/3-one, we transition
@@ -1384,7 +1392,9 @@ func (cs *ConsensusState) repairProposalParts(logger *slog.Logger, blockID types
 }
 
 // decodeBlockParts decodes the block the complete parts carry, or returns nil
-// on a failed decode unless the block is a valid one hashing to keepHash.
+// on a failed decode unless the block is a valid one hashing to keepHash. It
+// returns errLastCommitPending for a block with a LastCommitRef while the node
+// lacks part of the commit the ref names.
 func (cs *ConsensusState) decodeBlockParts(parts *types.PartSet, keepHash []byte) (*types.Block, error) {
 	var block *types.Block
 	_, err := amino.UnmarshalSizedReader(
@@ -1392,6 +1402,17 @@ func (cs *ConsensusState) decodeBlockParts(parts *types.PartSet, keepHash []byte
 		&block,
 		cs.state.ConsensusParams.Block.MaxDataBytes,
 	)
+	if block != nil {
+		// A ref beside a commit is a field past the block's end, and a failed
+		// decode as any other.
+		if block.DropStrayCommitRef() && err == nil {
+			err = errStrayLastCommitRef
+		}
+		// A block with a LastCommitRef is whole only with the commit it names.
+		if err := cs.attachLastCommit(block, parts.Header()); err != nil {
+			return nil, err
+		}
+	}
 	if err == nil {
 		return block, nil
 	}
@@ -1647,75 +1668,88 @@ func (cs *ConsensusState) addProposalBlockPart(msg *BlockPartMessage, peerID p2p
 	}
 	if added && cs.ProposalBlockParts.IsComplete() {
 		// Added and completed!
-		var committedHash []byte
-		if cs.Step == cstypes.RoundStepCommit {
-			blockID, _ := cs.Votes.Precommits(cs.CommitRound).TwoThirdsMajority()
-			committedHash = blockID.Hash
-		}
-		if cs.ProposalBlock, err = cs.decodeBlockParts(cs.ProposalBlockParts, committedHash); err != nil {
-			cs.droppedParts = cs.ProposalBlockParts
-			return added, err
-		}
-		// Part proofs only check the proposer's root, and fast sync re-chunks the
-		// block. The commit step skips both checks: +2/3 precommitted the header.
-		if cs.Step != cstypes.RoundStepCommit {
-			// Hash() fills a header hash the encoding left out, so check the
-			// block as decoded, before anything hashes it.
-			if err = cs.ProposalBlock.ValidateBasic(); err != nil {
-				cs.Logger.Error("Proposal block is invalid as decoded", "height", height, "round", round, "err", err)
-				cs.ProposalBlock = nil
-				cs.droppedParts = cs.ProposalBlockParts
-				return added, err
-			}
-			if canonical := cs.ProposalBlock.MakePartSet(types.BlockPartSizeBytes).Header(); !cs.ProposalBlockParts.HasHeader(canonical) {
-				cs.Logger.Error("Proposal block parts are not the canonical chunking of the block",
-					"height", height,
-					"round", round,
-					"blockHash", cs.ProposalBlock.Hash(),
-					"proposed", cs.ProposalBlockParts.Header(),
-					"canonical", canonical,
-				)
-				// Holding no block keeps the node from prevoting this one.
-				cs.ProposalBlock = nil
-				cs.droppedParts = cs.ProposalBlockParts
-				return added, ErrInvalidProposalPartSetHeader
-			}
-		}
-		// NOTE: it's possible to receive complete proposal blocks for future rounds without having the proposal
-		cs.Logger.Info("Received complete proposal block", "height", cs.ProposalBlock.Height, "hash", cs.ProposalBlock.Hash())
-		cs.evsw.FireEvent(cs.EventCompleteProposal())
-
-		// Update Valid* if we can.
-		prevotes := cs.Votes.Prevotes(cs.Round)
-		blockID, hasTwoThirds := prevotes.TwoThirdsMajority()
-		if hasTwoThirds && !blockID.IsZero() && (cs.ValidRound < cs.Round) {
-			if cs.ProposalBlock.HashesTo(blockID.Hash) {
-				cs.Logger.Info("Updating valid block to new proposal block",
-					"valid-round", cs.Round, "valid-block-hash", cs.ProposalBlock.Hash())
-				cs.ValidRound = cs.Round
-				cs.ValidBlock = cs.ProposalBlock
-				cs.ValidBlockParts = cs.ProposalBlockParts
-			}
-			// TODO: In case there is +2/3 majority in Prevotes set for some
-			// block and cs.ProposalBlock contains different block, either
-			// proposer is faulty or voting power of faulty processes is more
-			// than 1/3. We should trigger in the future accountability
-			// procedure at this point.
-		}
-
-		if cs.Step <= cstypes.RoundStepPropose && cs.isProposalComplete() {
-			// Move onto the next step
-			cs.enterPrevote(height, cs.Round)
-			if hasTwoThirds { // this is optimisation as this will be triggered when prevote is added
-				cs.enterPrecommit(height, cs.Round)
-			}
-		} else if cs.Step == cstypes.RoundStepCommit {
-			// If we're waiting on the proposal block...
-			cs.tryFinalizeCommit(height)
-		}
-		return added, nil
+		return added, cs.handleCompleteProposalParts(height, round)
 	}
 	return added, nil
+}
+
+// handleCompleteProposalParts decodes the block the complete ProposalBlockParts
+// carry and moves on with it: to prevote before the propose step times out, or
+// to finalize the commit the node waits to. addLastCommitSig calls it again
+// for parts whose block lacked precommits of its last commit.
+func (cs *ConsensusState) handleCompleteProposalParts(height int64, round int) (err error) {
+	var committedHash []byte
+	if cs.Step == cstypes.RoundStepCommit {
+		blockID, _ := cs.Votes.Precommits(cs.CommitRound).TwoThirdsMajority()
+		committedHash = blockID.Hash
+	}
+	if cs.ProposalBlock, err = cs.decodeBlockParts(cs.ProposalBlockParts, committedHash); err != nil {
+		cs.droppedParts = cs.ProposalBlockParts
+		if goerrors.Is(err, errLastCommitPending) {
+			cs.Logger.Info("Received complete proposal block parts, waiting for precommits of its last commit",
+				"height", height, "round", round, "want", cs.commitFetch.want)
+			return nil
+		}
+		return err
+	}
+	// Part proofs only check the proposer's root, and fast sync re-chunks the
+	// block. The commit step skips both checks: +2/3 precommitted the header.
+	if cs.Step != cstypes.RoundStepCommit {
+		// Hash() fills a header hash the encoding left out, so check the
+		// block as decoded, before anything hashes it.
+		if err = cs.ProposalBlock.ValidateBasic(); err != nil {
+			cs.Logger.Error("Proposal block is invalid as decoded", "height", height, "round", round, "err", err)
+			cs.ProposalBlock = nil
+			cs.droppedParts = cs.ProposalBlockParts
+			return err
+		}
+		if canonical := cs.ProposalBlock.MakePartSet(types.BlockPartSizeBytes).Header(); !cs.ProposalBlockParts.HasHeader(canonical) {
+			cs.Logger.Error("Proposal block parts are not the canonical chunking of the block",
+				"height", height,
+				"round", round,
+				"blockHash", cs.ProposalBlock.Hash(),
+				"proposed", cs.ProposalBlockParts.Header(),
+				"canonical", canonical,
+			)
+			// Holding no block keeps the node from prevoting this one.
+			cs.ProposalBlock = nil
+			cs.droppedParts = cs.ProposalBlockParts
+			return ErrInvalidProposalPartSetHeader
+		}
+	}
+	// NOTE: it's possible to receive complete proposal blocks for future rounds without having the proposal
+	cs.Logger.Info("Received complete proposal block", "height", cs.ProposalBlock.Height, "hash", cs.ProposalBlock.Hash())
+	cs.evsw.FireEvent(cs.EventCompleteProposal())
+
+	// Update Valid* if we can.
+	prevotes := cs.Votes.Prevotes(cs.Round)
+	blockID, hasTwoThirds := prevotes.TwoThirdsMajority()
+	if hasTwoThirds && !blockID.IsZero() && (cs.ValidRound < cs.Round) {
+		if cs.ProposalBlock.HashesTo(blockID.Hash) {
+			cs.Logger.Info("Updating valid block to new proposal block",
+				"valid-round", cs.Round, "valid-block-hash", cs.ProposalBlock.Hash())
+			cs.ValidRound = cs.Round
+			cs.ValidBlock = cs.ProposalBlock
+			cs.ValidBlockParts = cs.ProposalBlockParts
+		}
+		// TODO: In case there is +2/3 majority in Prevotes set for some
+		// block and cs.ProposalBlock contains different block, either
+		// proposer is faulty or voting power of faulty processes is more
+		// than 1/3. We should trigger in the future accountability
+		// procedure at this point.
+	}
+
+	if cs.Step <= cstypes.RoundStepPropose && cs.isProposalComplete() {
+		// Move onto the next step
+		cs.enterPrevote(height, cs.Round)
+		if hasTwoThirds { // this is optimisation as this will be triggered when prevote is added
+			cs.enterPrecommit(height, cs.Round)
+		}
+	} else if cs.Step == cstypes.RoundStepCommit {
+		// If we're waiting on the proposal block...
+		cs.tryFinalizeCommit(height)
+	}
+	return nil
 }
 
 // Attempt to add the vote. if its a duplicate signature, dupeout the validator

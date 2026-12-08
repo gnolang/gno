@@ -128,6 +128,42 @@ func TestCodecParity_Consensus(t *testing.T) {
 			ProposalPOL:      mustBitArray(8, 0b10101010),
 		}},
 
+		// LastCommitRequestMessage and LastCommitSigMessage: the precommits of
+		// a commit a block names by a LastCommitRef, asked for by index and
+		// sent with a proof. The second is also written to the WAL.
+		{"LastCommitRequestMessage", &LastCommitRequestMessage{
+			Height:         100,
+			LastCommitHash: []byte{0xaa, 0xbb},
+			Want:           mustBitArray(5, 0b10010),
+		}},
+		{"LastCommitSigMessage", &LastCommitSigMessage{
+			Height: 100,
+			Sig: &btypes.CommitSig{
+				Type:             btypes.PrecommitType,
+				Height:           99,
+				Round:            1,
+				BlockID:          btypes.BlockID{Hash: []byte{0xcc, 0xdd}},
+				Timestamp:        stamp,
+				ValidatorAddress: crypto.AddressFromPreimage([]byte("v1")),
+				ValidatorIndex:   4,
+				Signature:        []byte{0xde, 0xad, 0xbe, 0xef},
+			},
+			Proof: merkle.SimpleProof{
+				Total:    5,
+				Index:    4,
+				LeafHash: []byte{0xaa},
+				Aunts:    [][]byte{{0xbb}, {0xcc}},
+			},
+		}},
+		{"msgInfo/LastCommitSigMessage", &msgInfo{
+			Msg: &LastCommitSigMessage{
+				Height: 100,
+				Sig:    &btypes.CommitSig{Type: btypes.PrecommitType, Height: 99, Timestamp: stamp},
+				Proof:  merkle.SimpleProof{Total: 5, Index: 4, LeafHash: []byte{0xaa}},
+			},
+			PeerID: p2pTypes.ID("peer-1"),
+		}},
+
 		// VoteSetBitsMessage: bit-array of votes seen for a BlockID.
 		{"VoteSetBitsMessage", &VoteSetBitsMessage{
 			Height:  100,
