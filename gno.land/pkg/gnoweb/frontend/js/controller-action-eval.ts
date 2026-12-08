@@ -133,7 +133,9 @@ export class ActionEvalController extends BaseController {
 		body.setAttribute("aria-busy", "true");
 		try {
 			const res = await fetch(href, { headers: { "HX-Request": "true" } });
+			if (!res.ok) throw new Error(`HTTP ${res.status}`);
 			body.innerHTML = await res.text();
+			for (const e of body.querySelectorAll("[hx-swap-oob]")) e.remove();
 		} catch {
 			target.removeAttribute("data-loaded");
 			body.textContent = "gnoweb could not be reached, try again shortly";
