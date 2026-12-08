@@ -826,10 +826,10 @@ func titleKey(title string) string {
 	return strings.ReplaceAll(k, "vv", "w")
 }
 
-// foldCapital maps the Greek capitals drawn as Latin ones whose lower case
-// foldRune does not fold to that letter, or returns 0: Nu is an N, its
-// lower case a v. The other Greek and Cyrillic capitals lower-case to a
-// letter foldRune folds.
+// foldCapital maps the Greek and Cyrillic capitals that draw as another
+// letter than their lower case folds to, or returns 0: Nu is an N, its
+// lower case a v, and П is no n. The other capitals lower-case to a letter
+// foldRune folds as they draw.
 func foldCapital(r rune) rune {
 	switch r {
 	case 'Ά':
@@ -850,10 +850,14 @@ func foldCapital(r rune) rune {
 		return 'y'
 	case 'Ζ':
 		return 'z'
-	case 'Γ': // Greek capitals that only draw as Cyrillic ones
-		return 'г'
-	case 'Π':
-		return 'п'
+	case 'Γ', 'Г', 'Ґ', 'Ѓ': // drawn as a Г, though their lower case is an r
+		return 'Г'
+	case 'Π', 'П': // drawn as a П, though their lower case is an n
+		return 'П'
+	case 'Ω', 'Ώ': // drawn as no Latin letter, though their lower case is a w
+		return 'Ω'
+	case 'Ћ', 'Б': // or an h, a 6
+		return r
 	case 'Φ':
 		return 'ф'
 	}

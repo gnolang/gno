@@ -376,6 +376,15 @@ func TestTitleLookalikes(t *testing.T) {
 	} {
 		uassert.True(t, !validTitle(pair[1]) || titleKey(pair[1]) == titleKey(pair[0]), pair[1])
 	}
+	// A capital drawn as no Latin letter keys apart from one, though its
+	// lower case folds to it.
+	for _, pair := range [][2]string{
+		{"Nah", "ПАН"}, {"Nah", "ΠΑΗ"}, {"Rama", "ГАМА"}, {"Rama", "ΓΑΜΑ"}, {"Rama", "ҐАМА"}, {"Rama", "ЃАМА"},
+		{"Way", "ΩΑΥ"}, {"Way", "ΏΑΥ"}, {"Hat", "ЋАТ"}, {"A6", "АБ"},
+	} {
+		uassert.True(t, validTitle(pair[1]), pair[1])
+		uassert.NotEqual(t, titleKey(pair[0]), titleKey(pair[1]), pair[1])
+	}
 	// A CJK compatibility ideograph is a second code point of an ideograph,
 	// drawn as it: a title holds none.
 	for _, block := range [][2]rune{{0xF900, 0xFAFF}, {0x2F800, 0x2FA1F}} {

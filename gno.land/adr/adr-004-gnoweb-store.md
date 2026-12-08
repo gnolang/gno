@@ -1521,7 +1521,8 @@ dashes and dots drawn like them (‐ ‑ ‒ – — ― ⁃ − ﹘ ﹣ · ․ 
 ㅡ, Han 一) dropped; `i`, `1`, `|`, `ı`, Cyrillic `і`, Greek `ι`, Arabic
 alef (with its hamza and madda forms), Hebrew vav and final nun, Hangul ㅣ,
 Han 丨 → `l`; `0`, Hebrew samekh, Arabic heh, Hangul ㅇ → `o`; the Greek
-capitals and letters that only draw as Cyrillic ones (Γ, Π, Φ) → those;
+capitals and letters that only draw as Cyrillic ones (Γ, Π, Φ) → those,
+while the capitals П, Г, Ω, Ћ and Б, drawn as no Latin letter, key as themselves;
 the Han and hiragana letters drawn as katakana (力, 口, へ...) → those;
 typographic quotes → the ASCII ones; Cyrillic and
 Greek letters that look Latin → that letter (an all-Cyrillic "АСМЕ"
@@ -1557,9 +1558,10 @@ words that differ only by a mark: the vowels of Devanagari and Thai are
 marks, and marks are dropped, so "राम" and "रोम" are one title. Of the
 typographic quotes a title holds the four the fold knows; the low and
 reversed ones draw as a comma and an apostrophe and are refused. Where a
-Greek capital and its lower case draw as different Latin letters (`Η` and
-`η`, `Ν` and `ν`, `Μ` and `μ`), the two cases of one word key apart: the
-fold follows the drawing, which is what a copy of a Latin title relies on.
+capital and its lower case draw differently (`Η` and `η`, `Ν` and `ν`,
+`Μ` and `μ`, `П` and `п`), the two cases of one word key apart ("Порт"
+and "порт"): the fold follows the drawing, which is what a copy of a Latin
+title relies on.
 *Residual*: look-alikes these folds miss within the scripts a title may
 use remain, those that show at text size (Hangul jamo drawn small, `ш` and
 `w`, `σ` and `o`, `Θ` and `O`) and those no pass has found yet: folding
