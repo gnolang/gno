@@ -22,8 +22,15 @@ const TX_WATCH_MS = 600_000;
 const TX_START_MS = 10_000;
 // A transaction hash as gnokey prints it, after "TX HASH:".
 const TX_HASH = /^[A-Za-z0-9+/]{43}=$/;
+type TxState =
+	| "ask"
+	| "waiting"
+	| "lost"
+	| "unreachable"
+	| "success"
+	| "failure";
 // The states with no result yet, which a new address can still follow.
-const TX_OPEN = ["ask", "waiting", "lost", "unreachable"];
+const TX_OPEN: TxState[] = ["ask", "waiting", "lost", "unreachable"];
 
 type TxWatch = { caller: string; after: number } | { hash: string };
 
@@ -43,7 +50,7 @@ export class ActionFunctionController extends BaseController {
 	declare _txShown?: number;
 	// The state shown, the last watch, which Keep watching runs again, and the
 	// abort of what is running.
-	declare _txState?: string;
+	declare _txState?: TxState;
 	declare _txWatch?: TxWatch;
 	declare _txAbort?: AbortController;
 
@@ -106,7 +113,8 @@ export class ActionFunctionController extends BaseController {
 			const watch = this._txWatch;
 			if (
 				isAddress(this._address) &&
-				TX_OPEN.includes(this._txState ?? "") &&
+				!!this._txState &&
+				TX_OPEN.includes(this._txState) &&
 				!(watch && ("hash" in watch || watch.caller === this._address))
 			) {
 				this._watchCall();
@@ -331,6 +339,8 @@ export class ActionFunctionController extends BaseController {
 			(await postTxResult({}, AbortSignal.timeout(TX_START_MS)))?.height;
 		if (abort.signal.aborted) return;
 		if (height === undefined) return this._showTx("unreachable");
+		// Every retry starts from the first height that came in.
+		this._txStart = Promise.resolve(height);
 		this._watch({ caller, after: Math.max(height, this._txShown ?? 0) });
 	}
 
@@ -395,7 +405,7 @@ export class ActionFunctionController extends BaseController {
 
 	// Shows the elements of one state, or hides the block for none, and
 	// says it to assistive tech.
-	private _showTx(state: string | null): void {
+	private _showTx(state: TxState | null): void {
 		const block = this.getTarget("tx-result");
 		if (!block) return;
 		const hadFocus = block.contains(document.activeElement);
