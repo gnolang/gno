@@ -198,8 +198,8 @@ func txFee(p std.GasPrice, wanted int64) (GasFee, bool) {
 	return GasFee{Wanted: wanted, Fee: std.NewCoin(p.Price.Denom, fee.Int64())}, true
 }
 
-// WantedText is Wanted for a reader, never above the -gas-wanted beside it:
-// 37.6 M, where FormatGas reads 38 M.
+// WantedText is Wanted for a reader, exact, since Wanted is a multiple of 0.1 M:
+// 37.6 M beside 37_600_000, where FormatGas reads 38 M.
 func (g GasFee) WantedText() string { return millionGas(g.Wanted) }
 
 // millionGas writes gas in millions, rounded up to 0.1 M.
