@@ -79,8 +79,9 @@ message LastCommitRequestMessage {
 
 message LastCommitSigMessage {
 	sint64 height = 1 [json_name = "Height"];
-	CommitSig sig = 2 [json_name = "Sig"];
-	SimpleProof proof = 3 [json_name = "Proof"];
+	bytes last_commit_hash = 2 [json_name = "LastCommitHash"];
+	CommitSig sig = 3 [json_name = "Sig"];
+	SimpleProof proof = 4 [json_name = "Proof"];
 }
 
 message newRoundStepInfo {

@@ -1413,7 +1413,12 @@ func (cs *ConsensusState) decodeBlockParts(parts *types.PartSet, keepHash []byte
 		if block.DropStrayCommitRef() && err == nil {
 			err = errStrayLastCommitRef
 		}
-		// A block with a LastCommitRef is whole only with the commit it names.
+	}
+	if err != nil && !block.HashesTo(keepHash) {
+		return nil, err
+	}
+	// A block with a LastCommitRef is whole only with the commit it names.
+	if block != nil {
 		if err := cs.attachLastCommit(block, parts.Header()); err != nil {
 			return nil, err
 		}

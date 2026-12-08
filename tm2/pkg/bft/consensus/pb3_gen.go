@@ -1337,7 +1337,7 @@ func (goo LastCommitSigMessage) MarshalBinary2(cdc *amino.Codec, buf []byte, off
 		dataLen := before - offset
 		if dataLen > 0 {
 			offset = amino.PrependUvarint(buf, offset, uint64(dataLen))
-			offset = amino.PrependFieldNumberAndTyp3(buf, offset, 3, amino.Typ3ByteLength)
+			offset = amino.PrependFieldNumberAndTyp3(buf, offset, 4, amino.Typ3ByteLength)
 		} else {
 			offset = before
 		}
@@ -1351,7 +1351,19 @@ func (goo LastCommitSigMessage) MarshalBinary2(cdc *amino.Codec, buf []byte, off
 			}
 			dataLen := before - offset
 			offset = amino.PrependUvarint(buf, offset, uint64(dataLen))
-			offset = amino.PrependFieldNumberAndTyp3(buf, offset, 2, amino.Typ3ByteLength)
+			offset = amino.PrependFieldNumberAndTyp3(buf, offset, 3, amino.Typ3ByteLength)
+		}
+	}
+	if len(goo.LastCommitHash) != 0 {
+		{
+			before := offset
+			offset = amino.PrependByteSlice(buf, offset, goo.LastCommitHash)
+			valueLen := before - offset
+			if valueLen > 1 || (valueLen == 1 && buf[offset] != 0x00) {
+				offset = amino.PrependFieldNumberAndTyp3(buf, offset, 2, amino.Typ3ByteLength)
+			} else {
+				offset = before
+			}
 		}
 	}
 	if goo.Height != 0 {
@@ -1373,6 +1385,9 @@ func (goo LastCommitSigMessage) SizeBinary2(cdc *amino.Codec) (int, error) {
 	var s int
 	if goo.Height != 0 {
 		s += 1 + amino.VarintSize(int64(goo.Height))
+	}
+	if len(goo.LastCommitHash) != 0 {
+		s += 1 + amino.ByteSliceSize(goo.LastCommitHash)
 	}
 	if goo.Sig != nil {
 		{
@@ -1424,6 +1439,20 @@ func (goo *LastCommitSigMessage) UnmarshalBinary2(cdc *amino.Codec, bz []byte, a
 			if typ3 != amino.Typ3ByteLength {
 				return fmt.Errorf("field 2: expected typ3 %v, got %v", amino.Typ3ByteLength, typ3)
 			}
+			v, n, err := amino.DecodeByteSlice(bz)
+			if err != nil {
+				return err
+			}
+			bz = bz[n:]
+			if len(v) == 0 {
+				goo.LastCommitHash = nil
+			} else {
+				goo.LastCommitHash = v
+			}
+		case 3:
+			if typ3 != amino.Typ3ByteLength {
+				return fmt.Errorf("field 3: expected typ3 %v, got %v", amino.Typ3ByteLength, typ3)
+			}
 			{
 				var pv types.CommitSig
 				fbz, n, err := amino.DecodeByteSlice(bz)
@@ -1436,9 +1465,9 @@ func (goo *LastCommitSigMessage) UnmarshalBinary2(cdc *amino.Codec, bz []byte, a
 				}
 				goo.Sig = &pv
 			}
-		case 3:
+		case 4:
 			if typ3 != amino.Typ3ByteLength {
-				return fmt.Errorf("field 3: expected typ3 %v, got %v", amino.Typ3ByteLength, typ3)
+				return fmt.Errorf("field 4: expected typ3 %v, got %v", amino.Typ3ByteLength, typ3)
 			}
 			fbz, n, err := amino.DecodeByteSlice(bz)
 			if err != nil {

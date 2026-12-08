@@ -314,9 +314,13 @@ func (conR *ConsensusReactor) Receive(chID byte, src p2p.PeerConn, msgBytes []by
 			ps.SetHasProposalBlockPart(msg.Height, msg.Round, msg.Part.Index)
 			conR.conS.peerMsgQueue <- msgInfo{msg, src.ID()}
 		case *LastCommitRequestMessage:
-			ps.setLastCommitRequest(msg, time.Now(), lastCommitServeGossips*conR.conS.config.PeerGossipSleepDuration)
+			ps.setLastCommitRequest(msg)
 		case *LastCommitSigMessage:
-			conR.conS.peerMsgQueue <- msgInfo{msg, src.ID()}
+			// Only what this node asked this peer for reaches the queue and
+			// the WAL.
+			if ps.takeLastCommitSig(msg) {
+				conR.conS.peerMsgQueue <- msgInfo{msg, src.ID()}
+			}
 		default:
 			conR.Logger.Error(fmt.Sprintf("Unknown message type %v", reflect.TypeOf(msg)))
 		}
@@ -492,7 +496,7 @@ OUTER_LOOP:
 		prs := ps.GetRoundState()
 
 		// Send and ask for precommits of a proposal block's last commit?
-		if conR.gossipLastCommit(peer, ps, prs) {
+		if conR.gossipLastCommit(peer, ps, rs, prs) {
 			continue OUTER_LOOP
 		}
 
@@ -970,10 +974,6 @@ type PeerState struct {
 	catchupParts  partBudget
 
 	lastCommit peerLastCommit
-
-	// When this node last asked the peer for precommits of a last commit.
-	// Only the peer's gossipDataRoutine reads and writes it.
-	lastCommitAsked lastCommitAsk
 }
 
 // partBudget lets copiesPerBlock copies of a block go to a peer unpaced, then

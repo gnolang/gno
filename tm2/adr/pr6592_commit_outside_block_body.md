@@ -86,16 +86,30 @@ for a last part.
 
 The precommits fetched for a commit are kept for the height, by
 `LastCommitHash`, so a block proposed again in a later round does not fetch
-them again. Only a decode of the proposal's own parts records what the
-proposal waits for.
+them again. A `LastCommitSigMessage` names the commit it belongs to, so an
+answer that arrives after another block has become the proposal is kept too.
+Only a decode of the proposal's own parts records what the proposal waits
+for, and parts whose decode fails start no fetch.
 
-Requests go to one peer at a time, to any peer at the node's height or above.
-The first request for a commit goes out at once; after it, at most one per two
-gossip sleeps over all peers, and one per ten to the same peer. A peer answers
-from its proposal, locked or valid block at that height, or from its store for
-a lower one, one precommit per pass of its gossip routine, and takes one
-request per five gossip sleeps from a peer. A precommit whose send fails stays
-next to send. A peer that does not hold the commit sends nothing.
+Asking. A node asks any peer at its height or above, each at most once per
+ten gossip sleeps for one commit; the first request for a commit goes out at
+once. For up to 16 precommits it asks all such peers, since a duplicate
+answer is small. For more, which happens only when one of its own copies
+differs, it asks one peer per two gossip sleeps, and a peer not known to
+hold the block (one past the height, or with every part) only after six
+without another being asked. A request whose send fails is not counted.
+
+Serving. A peer answers from its proposal, locked or valid block at that
+height, or from its store for a lower one, one precommit per pass of its
+gossip routine. The latest request from a peer replaces the one before it at
+once, but a peer is sent no more precommits per five gossip sleeps than one
+commit holds, and only for the block it works on: one at the height it
+reports, or the next. A precommit whose send fails stays next to send. A peer
+that does not hold the commit sends nothing.
+
+Taking. The reactor passes a `LastCommitSigMessage` to the consensus queue
+only if this node asked that peer for that commit, and no more of them than
+it asked for, so unsolicited ones reach neither the queue nor the WAL.
 
 `LastCommitSigMessage` goes through the consensus message queue, so it is
 written to the WAL before it is handled and a replay attaches the same commit.
@@ -189,10 +203,10 @@ Empty block, ed25519, bytes of the block as its parts carry it:
   timeout it prevotes nil for that round.
 - A node catching up through consensus gossip, not block sync, commits each
   height on the first +2/3 precommits it is sent, which are often fewer than
-  the next block's commit names, so it fetches the rest for most heights. A
-  peer serves it one request per five gossip sleeps, which caps such a
-  catch-up from a single peer near two blocks a second at the default
-  settings. Block sync, the path for a node far behind, is not affected.
+  the next block's commit names, so it fetches the rest for most heights, at
+  the cost of one request and its answer per height.
+- A peer can make a node send it one commit's precommits, each with its
+  proof, per five gossip sleeps, for the block the peer reports working on.
 - A validator that signs one precommit twice makes the nodes that hold the
   other copy fetch the whole commit for that block.
 - Turning the parameter on needs every node on a binary that knows it: an
@@ -258,7 +272,9 @@ whose sign bytes do not change.
   and serves from its round state and from its store; a node that fetched a
   precommit and locked on the block comes back from a stop with the block,
   its commit and its lock; proposal parts that start over while a precommit
-  is awaited; fetched precommits kept across other blocks of the height; a four-validator network; a single validator
+  is awaited; fetched precommits kept across other blocks of the height,
+  and an answer for an earlier proposal's commit; the serving budget, the
+  height a peer may ask for, and a precommit from a peer that was not asked; a four-validator network; a single validator
   crashing at every WAL write.
 - `gno.land/pkg/integration/commit_outside_body_test.go`: a gno.land node
   with the parameter on, read back over RPC.
@@ -268,4 +284,7 @@ in the parts, form check off, commit not attached on load, no full fetch,
 stray ref kept, fetched precommits dropped on replay, a proof checked at
 another index than the one it is stored under, no completeness check on the
 proposal parts, one fetch for the whole height, any decode recording the
-wait, a served precommit never counted as sent) and failed.
+wait, a served precommit never counted as sent, no check that a peer was
+asked, answers taken for the proposal's commit only, a fetch started on a
+failed decode, no serving budget, any height served, a send counted against
+a replaced request, an unsent request counted as sent) and failed.

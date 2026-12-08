@@ -107,7 +107,8 @@ func largestMessages(t *testing.T) map[byte][]ConsensusMessage {
 				Want:           fullBitArray(types.MaxVotesCount),
 			},
 			&LastCommitSigMessage{
-				Height: math.MaxInt64,
+				Height:         math.MaxInt64,
+				LastCommitHash: hash,
 				Sig: &types.CommitSig{
 					Type:             types.PrecommitType,
 					Height:           math.MaxInt64,

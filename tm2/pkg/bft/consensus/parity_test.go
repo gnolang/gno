@@ -137,7 +137,8 @@ func TestCodecParity_Consensus(t *testing.T) {
 			Want:           mustBitArray(5, 0b10010),
 		}},
 		{"LastCommitSigMessage", &LastCommitSigMessage{
-			Height: 100,
+			Height:         100,
+			LastCommitHash: []byte{0xaa, 0xbb},
 			Sig: &btypes.CommitSig{
 				Type:             btypes.PrecommitType,
 				Height:           99,

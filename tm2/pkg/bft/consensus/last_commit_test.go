@@ -3,6 +3,7 @@ package consensus
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"sync"
@@ -143,20 +144,23 @@ func (next heightTwo) serve(t *testing.T, want *bitarray.BitArray) []*LastCommit
 	t.Helper()
 
 	ps := NewPeerState(nil)
-	ps.setLastCommitRequest(&LastCommitRequestMessage{Height: 2, LastCommitHash: next.block.LastCommitHash, Want: want}, time.Now(), time.Second)
+	ps.PRS.Height = 2
+	ps.setLastCommitRequest(&LastCommitRequestMessage{Height: 2, LastCommitHash: next.block.LastCommitHash, Want: want})
+	load := func(height int64, hash []byte) *types.Commit {
+		require.Equal(t, int64(2), height)
+		require.Equal(t, next.block.LastCommitHash, hash)
+		return next.commit
+	}
 	var msgs []*LastCommitSigMessage
 	for {
-		msg := ps.nextLastCommitSig(func(height int64, hash []byte) *types.Commit {
-			require.Equal(t, int64(2), height)
-			require.Equal(t, next.block.LastCommitHash, hash)
-			return next.commit
-		})
+		msg, request := ps.nextLastCommitSig(time.Now(), time.Hour, load)
 		if msg == nil {
 			return msgs
 		}
 		require.NoError(t, msg.ValidateBasic())
-		require.Same(t, msg.Sig, ps.nextLastCommitSig(nil).Sig, "a precommit not counted as sent must stay next")
-		ps.sentLastCommitSig(msg)
+		again, _ := ps.nextLastCommitSig(time.Now(), time.Hour, load)
+		require.Same(t, msg.Sig, again.Sig, "a precommit not counted as sent must stay next")
+		ps.sentLastCommitSig(request)
 		msgs = append(msgs, msg)
 	}
 }
@@ -171,15 +175,6 @@ func waitForWant(t *testing.T, cs1 *ConsensusState, count int) *bitarray.BitArra
 		return countBits(want) == count
 	}, 10*time.Second, 5*time.Millisecond, "the node does not ask for %d precommits", count)
 	return want
-}
-
-func countBits(bits *bitarray.BitArray) (count int) {
-	for i := range bits.Size() {
-		if bits.GetIndex(i) {
-			count++
-		}
-	}
-	return count
 }
 
 // A node that lacks a precommit of the commit a proposal block names holds no
@@ -438,6 +433,142 @@ func TestStateKeepsLastCommitFetchesAcrossBlocks(t *testing.T) {
 	drainEvents(t, newRoundCh, voteCh)
 }
 
+// A precommit that answers the request for an earlier proposal's commit is
+// kept when another block has become the proposal, and parts whose decode
+// fails start no fetch.
+func TestStateKeepsLastCommitSigOfEarlierProposal(t *testing.T) {
+	t.Parallel()
+
+	cs1, vss := commitOutsideState(t, 4)
+	newRoundCh := subscribe(cs1.evsw, cstypes.EventNewRound{})
+	voteCh := subscribeToVoter(cs1, cs1.privValidator.PubKey().Address())
+
+	startFrom(cs1, 1, 0)
+	defer func() {
+		cs1.Stop()
+		cs1.Wait()
+	}()
+
+	next := commitHeightOneWithout(t, cs1, vss, newRoundCh, voteCh, false)
+	drainEvents(t, newRoundCh, voteCh)
+
+	// Another block for height 2, over another commit the node lacks the
+	// fourth precommit of: the proposer's without the second.
+	otherSigs := append([]*types.CommitSig(nil), next.commit.Precommits...)
+	otherSigs[1] = nil
+	state := cs1.GetState()
+	other, otherParts := state.MakeBlock(2, nil, types.NewCommit(next.commit.BlockID, otherSigs), vss[1].PubKey().Address())
+	require.NotEqual(t, next.block.LastCommitHash, other.LastCommitHash)
+
+	next.propose(t, cs1, vss[1])
+	msgs := next.serve(t, waitForWant(t, cs1, 1))
+
+	decode := func(parts *types.PartSet) (*types.Block, error) {
+		cs1.mtx.Lock()
+		defer cs1.mtx.Unlock()
+		cs1.ProposalBlock, cs1.ProposalBlockParts = nil, parts
+		return cs1.decodeBlockParts(parts, nil)
+	}
+	_, err := decode(otherParts)
+	require.ErrorIs(t, err, errLastCommitPending)
+	_, hash, _ := cs1.lastCommitWant()
+	require.Equal(t, other.LastCommitHash, hash)
+
+	// The answer to the first request arrives now.
+	cs1.mtx.Lock()
+	require.NoError(t, cs1.addLastCommitSig(msgs[0]))
+	cs1.mtx.Unlock()
+	block, err := decode(next.parts)
+	require.NoError(t, err, "the node dropped a precommit of a commit it collects")
+	require.Equal(t, next.commit.Hash(), block.LastCommit.Hash())
+
+	// Parts of a block with a ref and a field past its end are a failed
+	// decode, not a block waiting for its commit.
+	raw := amino.MustMarshal(mustDecodeBlock(t, otherParts))
+	raw = append(raw, 0x2a, 0x00)
+	garbage := types.NewPartSetFromData(append(binary.AppendUvarint(nil, uint64(len(raw))), raw...), types.BlockPartSizeBytes)
+	_, err = decode(garbage)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errLastCommitPending)
+}
+
+// mustDecodeBlock decodes the block parts carry, without its commit.
+func mustDecodeBlock(t *testing.T, parts *types.PartSet) *types.Block {
+	t.Helper()
+
+	block := new(types.Block)
+	_, err := amino.UnmarshalSizedReader(parts.GetReader(), block, 0)
+	require.NoError(t, err)
+	return block
+}
+
+// A peer is served the latest request it made, at once, but no more precommits
+// per window than one commit holds, and only for the block it works on.
+func TestPeerStateServesLastCommitWithinBudget(t *testing.T) {
+	t.Parallel()
+
+	commit := types.NewCommit(types.BlockID{Hash: make([]byte, 32)}, []*types.CommitSig{
+		{Type: types.PrecommitType, Height: 1, ValidatorIndex: 0},
+		{Type: types.PrecommitType, Height: 1, ValidatorIndex: 1},
+		{Type: types.PrecommitType, Height: 1, ValidatorIndex: 2},
+	})
+	loads := 0
+	load := func(int64, []byte) *types.Commit {
+		loads++
+		return commit
+	}
+	request := func(height int64) *LastCommitRequestMessage {
+		return &LastCommitRequestMessage{Height: height, LastCommitHash: commit.Hash(), Want: fullBitArray(3)}
+	}
+	var (
+		start    = time.Now()
+		interval = time.Second
+		ps       = NewPeerState(nil)
+	)
+	ps.PRS.Height = 2
+
+	// A request replaces the one before it without waiting.
+	first := request(2)
+	ps.setLastCommitRequest(first)
+	msg, served := ps.nextLastCommitSig(start, interval, load)
+	require.Equal(t, 0, msg.Proof.Index)
+	second := request(2)
+	ps.setLastCommitRequest(second)
+	// The send of the first request's precommit ends only now: it does not
+	// count against the second.
+	ps.sentLastCommitSig(served)
+	for want := range 3 {
+		msg, served = ps.nextLastCommitSig(start, interval, load)
+		require.NotNil(t, msg, "precommit %d", want)
+		require.Same(t, second, served)
+		require.Equal(t, want, msg.Proof.Index)
+		require.NoError(t, msg.Proof.Verify(commit.Hash(), msg.Sig.HashLeaf()))
+		ps.sentLastCommitSig(served)
+	}
+
+	// Three precommits went out in this window: a third request waits for the
+	// next, and is not loaded before.
+	loads = 0
+	ps.setLastCommitRequest(request(2))
+	msg, _ = ps.nextLastCommitSig(start.Add(interval-1), interval, load)
+	require.Nil(t, msg)
+	require.Zero(t, loads)
+	msg, _ = ps.nextLastCommitSig(start.Add(interval), interval, load)
+	require.NotNil(t, msg)
+
+	// A request for a block the peer does not work on is dropped unloaded.
+	for _, height := range []int64{1, 4} {
+		loads = 0
+		ps.setLastCommitRequest(request(height))
+		msg, _ = ps.nextLastCommitSig(start.Add(3*interval), interval, load)
+		require.Nil(t, msg, "height %d", height)
+		require.Zero(t, loads, "height %d", height)
+	}
+	ps.setLastCommitRequest(request(3))
+	msg, _ = ps.nextLastCommitSig(start.Add(5*interval), interval, load)
+	require.NotNil(t, msg, "the peer's step message may still be on the way")
+}
+
 // A ref that names fewer signers than the commit Header.LastCommitHash hashes
 // is refused once every precommit it names is proven, and asked for no more.
 func TestStateRefusesLastCommitRefOverOtherCommit(t *testing.T) {
@@ -590,10 +721,31 @@ func TestReactorAsksForAndServesLastCommitSigs(t *testing.T) {
 	require.Equal(t, 1, countBits(request.Want))
 	require.True(t, request.Want.GetIndex(3))
 
-	// The peer answers, and the node prevotes the block.
-	for _, msg := range next.serve(t, request.Want) {
+	answer := next.serve(t, request.Want)
+
+	// A peer the node asked nothing sends the precommit: it does not reach
+	// the consensus queue. Nor is a peer whose send queue is full counted as
+	// asked.
+	stranger, _ := mockConsensusPeer(t)
+	reactor.InitPeer(stranger)
+	reactor.Receive(DataChannel, stranger, amino.MustMarshalAny(answer[0]))
+	deaf, _ := mockConsensusPeer(t)
+	deaf.SendFn = func(byte, []byte) bool { return false }
+	reactor.InitPeer(deaf)
+	reactor.AddPeer(deaf)
+	reactor.Receive(StateChannel, deaf, amino.MustMarshalAny(&NewRoundStepMessage{Height: 2, Round: 0, Step: cstypes.RoundStepPropose, LastCommitRound: 0}))
+	ensureNoNewEvent(voteCh, 200*time.Millisecond, "the node took a precommit from a peer it asked nothing")
+	deafState := deaf.Get(types.PeerStateKey).(*PeerState)
+	require.True(t, deafState.lastCommitAskDue(next.block.LastCommitHash, time.Now(), time.Hour),
+		"a request that was not sent counts as sent")
+
+	// The peer answers, and the node prevotes the block. It takes from the
+	// peer as many precommits as it asked for, and no more.
+	for _, msg := range answer {
 		receive(DataChannel, msg)
 	}
+	peerState := peer.Get(types.PeerStateKey).(*PeerState)
+	require.False(t, peerState.takeLastCommitSig(answer[0]))
 	ensurePrevote(voteCh, 2, 0)
 	validatePrevote(cs1, 0, vss[0], next.block.Hash())
 
@@ -747,9 +899,10 @@ func TestLastCommitSigMessageValidateBasic(t *testing.T) {
 
 	valid := func() *LastCommitSigMessage {
 		return &LastCommitSigMessage{
-			Height: 2,
-			Sig:    &types.CommitSig{Type: types.PrecommitType},
-			Proof:  merkle.SimpleProof{Total: 4, Index: 1, LeafHash: make([]byte, 32)},
+			Height:         2,
+			LastCommitHash: make([]byte, 32),
+			Sig:            &types.CommitSig{Type: types.PrecommitType},
+			Proof:          merkle.SimpleProof{Total: 4, Index: 1, LeafHash: make([]byte, 32)},
 		}
 	}
 	require.NoError(t, valid().ValidateBasic())
@@ -760,6 +913,7 @@ func TestLastCommitSigMessageValidateBasic(t *testing.T) {
 		want   string
 	}{
 		{"zero height", func(m *LastCommitSigMessage) { m.Height = 0 }, "Non-positive Height"},
+		{"short hash", func(m *LastCommitSigMessage) { m.LastCommitHash = []byte{1} }, "wrong LastCommitHash size"},
 		{"no sig", func(m *LastCommitSigMessage) { m.Sig = nil }, "nil Sig"},
 		{"short leaf hash", func(m *LastCommitSigMessage) { m.Proof.LeafHash = nil }, "wrong Proof"},
 		{"negative index", func(m *LastCommitSigMessage) { m.Proof.Index = -1 }, "wrong Proof"},
