@@ -32,6 +32,21 @@ func TestEvalTree(t *testing.T) {
 	assert.ErrorIs(t, err, ErrTreeTooLarge)
 }
 
+// TestEvalTreeSingleResult covers ResolveAddress on r/sys/users: its only
+// result is named result, not 0.
+func TestEvalTreeSingleResult(t *testing.T) {
+	t.Parallel()
+
+	const raw = `{"results":[` +
+		`{"T":{"@type":"/gno.PointerType","Elt":{"@type":"/gno.RefType","ID":"gno.land/r/sys/users.UserData"}},` +
+		`"V":{"@type":"/gno.PointerValue","TV":null,"Base":{"@type":"/gno.RefValue","ObjectID":"0ed754d80e40da2645666583e74d4ab093970a6a:530","Hash":"87e68f3ae19cecd4c65ffd9cb86fa88c20b859eb"},"Index":"0"}}]}`
+
+	html, err := EvalTree([]byte(raw), "/r/sys/users", 1000, 10_000)
+	require.NoError(t, err)
+	assert.Contains(t, html, `<span class="name">result</span>`)
+	assert.Contains(t, html, `aria-label="Open result as standalone page"`)
+}
+
 // TestEvalTreeUnstored covers a value the expression built, such as
 // struct{A int}{1}: its ObjectID has the PkgID but NewTime 0, as it was
 // never stored, so it gets no link.

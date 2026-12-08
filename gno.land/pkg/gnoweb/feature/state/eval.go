@@ -18,11 +18,12 @@ const CutMarker = "… (truncated: first %d of %d bytes shown)"
 // ErrTreeTooLarge is what EvalTree fails with past its maxBytes.
 var ErrTreeTooLarge = errors.New("tree too large")
 
-// EvalTree renders a vm/qeval_json answer as the explorer's tree, one row per
-// result, its stored values expanding through pkgPath's ?state fragments, in
-// up to maxBytes of HTML. A string result is shown up to maxString bytes, not
-// cut like a field. It fails on a result of a declared type with no V, such
-// as a declared int, whose RefType does not say how to read its N.
+// EvalTree renders a vm/qeval_json answer as the explorer's tree in up to
+// maxBytes of HTML, one row per result, named by its index or, if it is the
+// only one, "result". Its stored values expand through pkgPath's ?state
+// fragments. A string result is shown up to maxString bytes, not cut like a
+// field. It fails on a result of a declared type with no V, such as a
+// declared int, whose RefType does not say how to read its N.
 func EvalTree(raw []byte, pkgPath string, maxString, maxBytes int) (html string, err error) {
 	defer recoverToErr(nil, "render eval JSON", &err)
 
@@ -36,7 +37,11 @@ func EvalTree(raw []byte, pkgPath string, maxString, maxBytes int) (html string,
 		if rt, ok := tv.T.(gno.RefType); ok && tv.V == nil {
 			return "", fmt.Errorf("result %d: no value to read for declared type %s", i, rt.ID)
 		}
-		nodes[i] = decodeTypedValue(strconv.Itoa(i), tv)
+		name := strconv.Itoa(i)
+		if len(resp.Results) == 1 {
+			name = "result"
+		}
+		nodes[i] = decodeTypedValue(name, tv)
 		if s, ok := tv.V.(gno.StringValue); ok {
 			nodes[i].Value = quoteCut(string(s), maxString)
 		}
