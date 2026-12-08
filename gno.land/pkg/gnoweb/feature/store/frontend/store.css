@@ -292,10 +292,10 @@
 	outline-offset: 2px;
 }
 
-/* Links in the store's running text (the pulse, the calls to list, the
-   empty states) look like links, in the link's hover tone, which keeps 4.5:1
-   on the dark theme too. */
-:is(.b-store-pulse, .b-store-cta .description, .b-store-empty) a {
+/* Links in the store's running text (the intro's lines, the calls to list,
+   the empty states) look like links, in the link's hover tone, which keeps
+   4.5:1 on the dark theme too. */
+:is(.b-store-intro p, .b-store-cta .description, .b-store-empty) a {
 	color: var(--s-color-text-link-hover);
 	text-decoration-line: underline;
 }
