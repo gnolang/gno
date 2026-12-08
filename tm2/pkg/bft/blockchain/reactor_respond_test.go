@@ -342,7 +342,8 @@ func TestRequesterThatNeverPongsIsDropped(t *testing.T) {
 
 	// The raw client reads slowly and never answers a ping.
 	go func() {
-		buf := make([]byte, 4096)
+		// Drain each buffered write within PongTimeout to exercise unanswered pings.
+		buf := make([]byte, 64<<10)
 		for {
 			if _, err := clientSock.Read(buf); err != nil {
 				return

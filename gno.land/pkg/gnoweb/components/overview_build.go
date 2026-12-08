@@ -1,9 +1,12 @@
 package components
 
 import (
+	"errors"
 	"go/token"
+	"io"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
@@ -218,31 +221,10 @@ func extractSynopsis(packageDoc string) string {
 	return first
 }
 
-// buildFileLinks turns file names into URL-backed entries for the Files section.
-func buildFileLinks(pkgPath string, files []string) []FileLink {
-	out := make([]FileLink, 0, len(files))
-	for _, f := range files {
-		link := pkgPath + "$source&file=" + f
-		entry := FileLink{Name: f, Link: link}
-		c := ClassifyFile(f)
-		switch {
-		case c.IsTest:
-			entry.IsTest = true
-		case c.IsReadme:
-			entry.IsReadme = true
-		}
-		if c.IsLicense {
-			entry.IsLicense = true
-		}
-		out = append(out, entry)
-	}
-	return out
-}
-
-// buildSubpackages keeps direct children only (one level deep) and drops self.
-// Input paths are expected to be domain-relative (e.g. "/r/demo/foo/bar").
-func buildSubpackages(self string, paths []string) []SubpackageLink {
-	out := make([]SubpackageLink, 0)
+// ChildPackages keeps the paths one level below self, without self, each once
+// and in the order given. Paths are domain-relative (e.g. "/r/demo/foo/bar").
+func ChildPackages(self string, paths []string) []string {
+	out := make([]string, 0)
 	seen := map[string]bool{self: true}
 	selfPrefix := self + "/"
 	for _, p := range paths {
@@ -255,7 +237,7 @@ func buildSubpackages(self string, paths []string) []SubpackageLink {
 		if rel == p || rel == "" || strings.Contains(rel, "/") {
 			continue
 		}
-		out = append(out, SubpackageLink{Name: rel, Path: p})
+		out = append(out, p)
 	}
 	return out
 }
@@ -264,7 +246,7 @@ func buildSubpackages(self string, paths []string) []SubpackageLink {
 // hasReadmeSection tells whether the README section was actually rendered. The
 // file being listed is not enough: its fetch may have failed, and the #readme
 // entry must not point at a section the template never emitted.
-func buildOverviewTOC(quality PackageQuality, hasReadmeSection bool, funcs []FuncEntry, types []TypeEntry, values []ValueGroup, graph DepGraph, files []FileLink, subpacks []SubpackageLink) []*TocItem {
+func buildOverviewTOC(quality PackageQuality, hasReadmeSection bool, funcs []FuncEntry, types []TypeEntry, values []ValueGroup, graph DepGraph, files []FileLink, subpacks []PackageCard) []*TocItem {
 	var toc []*TocItem
 	if quality.HasPkgDoc {
 		toc = append(toc, &TocItem{Title: "Overview", ID: "overview"})
@@ -376,6 +358,51 @@ func packageTypeOf(gnourl *weburl.GnoURL) string {
 // the cap is hit so the template can signal truncation to the reader.
 const maxOverviewSymbols = 500
 
+// overviewRenderBudget bounds the time one overview page spends rendering
+// symbol signatures and doc strings, checked before each call, so the page
+// runs at most one call past it, and that call's RenderSource stops at it too
+// when the renderer takes a deadline. RenderSource budgets each call on its
+// own, and go/doc copies a promoted method's doc onto every embedding type, so
+// a small package would otherwise cost one budget per symbol. The package doc,
+// one call per page, is never refused, but it renders after the deadline is
+// taken, so its time comes out of the symbols' budget.
+const overviewRenderBudget = time.Second
+
+var errOverviewRenderBudget = errors.New("overview render budget spent")
+
+// budgetedRenderer refuses every call once the page's deadline has passed, so
+// renderSignature and renderDocString serve the remaining symbols as escaped
+// plain text.
+type budgetedRenderer struct {
+	DocRenderer
+	deadline time.Time
+}
+
+func (r budgetedRenderer) spent() bool { return time.Now().After(r.deadline) }
+
+// deadlineSourceRenderer is a DocRenderer whose RenderSource can stop at a
+// deadline earlier than its own.
+type deadlineSourceRenderer interface {
+	RenderSourceBefore(w io.Writer, name string, src []byte, deadline time.Time) error
+}
+
+func (r budgetedRenderer) RenderSource(w io.Writer, name string, src []byte) error {
+	if r.spent() {
+		return errOverviewRenderBudget
+	}
+	if d, ok := r.DocRenderer.(deadlineSourceRenderer); ok {
+		return d.RenderSourceBefore(w, name, src, r.deadline)
+	}
+	return r.DocRenderer.RenderSource(w, name, src)
+}
+
+func (r budgetedRenderer) RenderDocumentation(w io.Writer, src []byte) error {
+	if r.spent() {
+		return errOverviewRenderBudget
+	}
+	return r.DocRenderer.RenderDocumentation(w, src)
+}
+
 // capSymbols truncates s to at most limit items, reporting whether it was truncated.
 func capSymbols[S ~[]E, E any](s S, limit int) (S, bool) {
 	if len(s) > limit {
@@ -411,8 +438,9 @@ func BuildOverview(in OverviewInput) OverviewData {
 		importPaths = in.Doc.Imports
 	}
 	imports := ImportLinks(importPaths, in.Domain)
-	funcs, types := buildSymbols(in.Doc, in.DocRenderer, in.URL.Path)
-	values := buildValues(in.Doc, in.DocRenderer, in.URL.Path)
+	render := budgetedRenderer{in.DocRenderer, time.Now().Add(overviewRenderBudget)}
+	funcs, types := buildSymbols(in.Doc, render, in.URL.Path)
+	values := buildValues(in.Doc, render, in.URL.Path)
 	funcs, fTrunc := capSymbols(funcs, maxOverviewSymbols)
 	types, tTrunc := capSymbols(types, maxOverviewSymbols)
 	values, vTrunc := capSymbols(values, maxOverviewSymbols)
@@ -431,10 +459,10 @@ func BuildOverview(in OverviewInput) OverviewData {
 	}
 
 	stats := computeStats(in.Files, in.Doc, imports)
-	files := buildFileLinks(in.URL.Path, in.Files)
-	subpacks := buildSubpackages(in.URL.Path, in.Subpaths)
+	listed, _ := listedFiles(in.Files, codeFirst)
+	files := buildFileLinks(in.URL.Path, listed, in.Doc, in.URL.IsRealm())
 	graph := DepGraph{Name: in.URL.Path, Imports: imports, LookupURL: in.DepsURL}
-	toc := buildOverviewTOC(quality, in.Readme != nil, funcs, types, values, graph, files, subpacks)
+	toc := buildOverviewTOC(quality, in.Readme != nil, funcs, types, values, graph, files, in.Subpackages)
 
 	pkgDocSynopsis := ""
 	var pkgDocComp Component
@@ -463,9 +491,10 @@ func BuildOverview(in OverviewInput) OverviewData {
 		Vars:             vars,
 		Graph:            graph,
 		Files:            files,
-		Subpackages:      subpacks,
+		Subpackages:      in.Subpackages,
 		Bugs:             bugs,
 		SymbolsTruncated: symbolsTruncated,
+		DocUnavailable:   in.Doc == nil,
 		ComponentTOC:     NewTemplateComponent("ui/toc_realm", &RealmTOCData{Items: toc}),
 	}
 }
