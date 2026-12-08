@@ -18,6 +18,7 @@ const (
 	protoHTTP  = "http"
 	protoHTTPS = "https"
 	protoTCP   = "tcp"
+	protoUnix  = "unix"
 
 	portHTTP  = "80"
 	portHTTPS = "443"
@@ -26,6 +27,8 @@ const (
 var (
 	ErrRequestResponseIDMismatch = errors.New("http request / response ID mismatch")
 	ErrInvalidBatchResponse      = errors.New("invalid http batch response size")
+	ErrNullResponse              = errors.New("http response is null")
+	ErrResponseTooLarge          = errors.New("http response body too large")
 )
 
 // Client is an HTTP client implementation
@@ -33,10 +36,23 @@ type Client struct {
 	rpcURL string // the remote RPC URL of the node
 
 	client *http.Client
+
+	maxResponseBytes int64 // 0 or less reads any size
+}
+
+// Option configures a Client
+type Option func(*Client)
+
+// WithMaxResponseBytes makes the client refuse a response body longer than n
+// bytes, reading no more than n+1 of it. An n of 0 or less reads any size.
+func WithMaxResponseBytes(n int64) Option {
+	return func(c *Client) {
+		c.maxResponseBytes = n
+	}
 }
 
 // NewClient initializes and creates a new HTTP RPC client
-func NewClient(rpcURL string) (*Client, error) {
+func NewClient(rpcURL string, opts ...Option) (*Client, error) {
 	// Parse the RPC URL
 	address, err := toClientAddress(rpcURL)
 	if err != nil {
@@ -48,15 +64,24 @@ func NewClient(rpcURL string) (*Client, error) {
 		client: defaultHTTPClient(rpcURL),
 	}
 
+	for _, opt := range opts {
+		opt(c)
+	}
+
 	return c, nil
 }
 
 // SendRequest sends a single RPC request to the server
 func (c *Client) SendRequest(ctx context.Context, request types.RPCRequest) (*types.RPCResponse, error) {
 	// Send the request
-	response, err := sendRequestCommon[types.RPCRequest, *types.RPCResponse](ctx, c.client, c.rpcURL, request)
+	response, err := sendRequestCommon[types.RPCRequest, *types.RPCResponse](ctx, c.client, c.rpcURL, c.maxResponseBytes, request)
 	if err != nil {
 		return nil, err
+	}
+
+	// A `null` body decodes into a nil pointer with no error
+	if response == nil {
+		return nil, ErrNullResponse
 	}
 
 	// Make sure the ID matches
@@ -73,9 +98,14 @@ func (c *Client) SendRequest(ctx context.Context, request types.RPCRequest) (*ty
 // SendBatch sends a single RPC batch request to the server
 func (c *Client) SendBatch(ctx context.Context, requests types.RPCRequests) (types.RPCResponses, error) {
 	// Send the batch
-	responses, err := sendRequestCommon[types.RPCRequests, types.RPCResponses](ctx, c.client, c.rpcURL, requests)
+	responses, err := sendRequestCommon[types.RPCRequests, types.RPCResponses](ctx, c.client, c.rpcURL, c.maxResponseBytes, requests)
 	if err != nil {
 		return nil, err
+	}
+
+	// A `null` body decodes into a nil slice with no error
+	if responses == nil {
+		return nil, ErrNullResponse
 	}
 
 	// Make sure the length matches
@@ -116,6 +146,7 @@ func sendRequestCommon[T requestType, R responseType](
 	ctx context.Context,
 	client *http.Client,
 	rpcURL string,
+	maxResponseBytes int64,
 	request T,
 ) (R, error) {
 	// Marshal the request
@@ -150,7 +181,16 @@ func sendRequestCommon[T requestType, R responseType](
 	}
 
 	// Parse the response body
-	responseBytes, err := io.ReadAll(httpResponse.Body)
+	body := httpResponse.Body
+	if maxResponseBytes > 0 {
+		body = http.MaxBytesReader(nil, body, maxResponseBytes)
+	}
+
+	responseBytes, err := io.ReadAll(body)
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return nil, fmt.Errorf("%w: over %d bytes", ErrResponseTooLarge, maxResponseBytes)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("unable to read response body, %w", err)
 	}
@@ -188,6 +228,15 @@ func makeHTTPDialer(remoteAddr string) (net.Conn, error) {
 		protocol = protoTCP
 	}
 
+	// A URL path is part of the request, not of the dial target: net.Dial on
+	// "127.0.0.1:26657/rpc" reads "/rpc" as the port and fails. Unix keeps its
+	// path, which is the socket itself. tcp4 and tcp6 are tcp too.
+	if strings.HasPrefix(protocol, protoTCP) {
+		if host, _, found := strings.Cut(address, "/"); found {
+			address = host
+		}
+	}
+
 	return net.Dial(protocol, address)
 }
 
@@ -206,13 +255,30 @@ func toClientAddrAndParse(remoteAddr string) (string, string) {
 		clientProtocol = protoHTTP
 	}
 
-	// replace / with . for http requests (kvstore domain)
-	trimmedAddress := strings.ReplaceAll(address, "/", ".")
+	// A unix socket's address is a filesystem path, so "/" is encoded as "."
+	// to give the request URL a host. makeHTTPDialer ignores that host and
+	// dials the socket from the raw remote.
+	//
+	// Only for unix sockets (unix and unixpacket, both accepted by the
+	// server's Listen). Doing it to a tcp/http address destroys any URL
+	// path, so an RPC published behind a prefix ("https://host/rpc", the usual
+	// way to serve a chain and its web UI on one hostname) turned into
+	// "https://host.rpc" and failed to parse.
+	if strings.HasPrefix(protocol, protoUnix) {
+		address = strings.ReplaceAll(address, "/", ".")
+	}
 
-	return clientProtocol, trimmedAddress
+	return clientProtocol, address
 }
 
 func toClientAddress(remoteAddr string) (string, error) {
+	// Only a unix socket may have no host: a scheme-less "/var/run/gno.sock"
+	// or "http:///rpc" would otherwise be sent to whatever listens locally.
+	protocol, address := parseRemoteAddr(remoteAddr)
+	if host, _, _ := strings.Cut(address, "/"); host == "" && !strings.HasPrefix(protocol, protoUnix) {
+		return "", fmt.Errorf("no host in %q", remoteAddr)
+	}
+
 	clientProtocol, trimmedAddress := toClientAddrAndParse(remoteAddr)
 
 	return clientProtocol + "://" + trimmedAddress, nil
@@ -233,14 +299,27 @@ func parseRemoteAddr(remoteAddr string) (string, string) {
 		protocol, address = parts[0], parts[1]
 	}
 
-	// Append default ports if not specified
-	if !strings.Contains(address, ":") {
-		switch protocol {
-		case protoHTTPS:
-			address += ":" + portHTTPS
-		case protoHTTP, protoTCP:
-			address += ":" + portHTTP
-		default: // noop
+	// Append default ports if not specified. Split the path off first: the
+	// port belongs to the host, and appending it to the whole string turned
+	// "https://host/rpc" into "https://host/rpc:443".
+	//
+	// Unix sockets are excluded because their address is a path, not a host.
+	// An empty host gets no port either, so toClientAddress can reject it
+	// instead of it becoming ":80", which is localhost.
+	if !strings.HasPrefix(protocol, protoUnix) {
+		host, path, hasPath := strings.Cut(address, "/")
+		if host != "" && !strings.Contains(host, ":") {
+			switch protocol {
+			case protoHTTPS:
+				host += ":" + portHTTPS
+			case protoHTTP, protoTCP:
+				host += ":" + portHTTP
+			default: // noop
+			}
+		}
+		address = host
+		if hasPath {
+			address += "/" + path
 		}
 	}
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
@@ -21,16 +22,33 @@ const (
 	// discoveryInterval is the peer discovery interval, for random peers
 	discoveryInterval = time.Second * 3
 
-	// maxPeersShared is the maximum number of peers shared in the discovery request
+	// maxPeersShared is the maximum number of peers shared in the discovery request.
+	// The switch queues at most maxDialQueuePerSource dials from one source,
+	// so the two stay equal
 	maxPeersShared = 30
+
+	// maxAddressBytes is the longest address a Response carries, encoded as
+	// the string id@host:port:
+	//   - 3: the field tag, and a length prefix of 2 bytes past 127
+	//   - 83: the ID's bech32 prefix at its longest, per BIP 173, which
+	//     crypto.SetBech32Prefixes enforces
+	//   - 39: the rest of the ID, the "1" separator, 32 characters for its 20
+	//     bytes and a 6-character checksum; a gno.land ID is 40 characters
+	//   - 48: the longest IPv6 host and port, with the "@",
+	//     "@[ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]:65535"
+	maxAddressBytes = 3 + 83 + 39 + 48
+
+	// maxMsgSize is the channel's RecvMessageCapacity: a Response carrying
+	// maxPeersShared addresses at maxAddressBytes, and 1 KiB for its envelope
+	maxMsgSize = maxPeersShared*maxAddressBytes + 1024
 )
 
 // descriptor is the constant peer discovery protocol descriptor
 var descriptor = &conn.ChannelDescriptor{
 	ID:                  Channel,
-	Priority:            1,       // peer discovery is high priority
-	SendQueueCapacity:   20,      // more than enough active conns
-	RecvMessageCapacity: 5242880, // 5MB
+	Priority:            1,  // peer discovery is high priority
+	SendQueueCapacity:   20, // more than enough active conns
+	RecvMessageCapacity: maxMsgSize,
 }
 
 // Reactor wraps the logic for the peer exchange protocol
@@ -51,6 +69,11 @@ type Reactor struct {
 
 	// store persists discovered peers to disk.
 	store *Store
+
+	// requested holds the connections sent a Request they have not answered
+	// yet, by peer ID. A Response is taken only from one of them, once
+	requested    map[types.ID]p2p.PeerConn
+	requestedMux sync.Mutex
 }
 
 // NewReactor creates a new peer discovery reactor.
@@ -63,6 +86,7 @@ func NewReactor(store *Store, opts ...Option) *Reactor {
 		cancelFn:          cancelFn,
 		discoveryInterval: discoveryInterval,
 		store:             store,
+		requested:         make(map[types.ID]p2p.PeerConn),
 	}
 
 	r.BaseReactor = *p2p.NewBaseReactor("Reactor", r)
@@ -102,6 +126,13 @@ func (r *Reactor) OnStart() error {
 				if len(peers) == 0 {
 					// No discovery to run
 					continue
+				}
+
+				// Keep the mark of every peer the node dialed and still holds
+				for _, p := range peers {
+					if p.IsOutbound() {
+						r.store.MarkConnected(p.SocketAddr())
+					}
 				}
 
 				// Generate a random peer index
@@ -147,9 +178,9 @@ func (r *Reactor) OnStop() {
 	}
 }
 
-// AddPeer requests the peer set from newly dialed peers, so a fresh
-// connection contributes addresses immediately instead of waiting for
-// the random discovery tick to select it
+// AddPeer records a newly dialed peer's address as connected in the store, and
+// requests its peer set, so a fresh connection contributes addresses
+// immediately instead of waiting for the random discovery tick to select it
 func (r *Reactor) AddPeer(peer p2p.PeerConn) {
 	if !peer.IsOutbound() {
 		// Inbound peers are not solicited: we did not choose them,
@@ -157,7 +188,15 @@ func (r *Reactor) AddPeer(peer p2p.PeerConn) {
 		return
 	}
 
+	// The node dialed this address, and the peer proved its ID on it
+	r.store.MarkConnected(peer.SocketAddr())
+
 	go r.requestPeers(peer)
+}
+
+// RemovePeer forgets a Request the departing connection has not answered
+func (r *Reactor) RemovePeer(peer p2p.PeerConn, _ any) {
+	r.takeRequested(peer)
 }
 
 // requestPeers requests the peer set from the given peer
@@ -176,9 +215,18 @@ func (r *Reactor) requestPeers(peer p2p.PeerConn) {
 		return
 	}
 
+	// Expect the answer before sending, so a fast one is not taken for
+	// unsolicited
+	r.requestedMux.Lock()
+	r.requested[peer.ID()] = peer
+	r.requestedMux.Unlock()
+
 	// Send the request
 	if !peer.Send(Channel, reqBytes) {
 		r.Logger.Warn("unable to send discovery request", "peer", peer.ID())
+
+		// A stopped peer fails here, and may already be past RemovePeer
+		r.takeRequested(peer)
 	}
 }
 
@@ -195,18 +243,20 @@ func (r *Reactor) Receive(chID byte, peer p2p.PeerConn, msgBytes []byte) {
 		"chID", chID,
 	)
 
-	// Unmarshal the message
-	var msg Message
-
-	if err := amino.UnmarshalAny(msgBytes, &msg); err != nil {
-		r.Logger.Error("unable to unmarshal discovery message", "err", err)
+	// Unmarshal the message. No honest peer sends one that fails here or in
+	// validation, so the peer is stopped
+	msg, err := decodeMsg(msgBytes)
+	if err != nil {
+		r.Logger.Error("unable to unmarshal discovery message", "bytes", len(msgBytes), "err", err)
+		r.Switch.StopPeerForError(peer, err)
 
 		return
 	}
 
 	// Validate the message
 	if err := msg.ValidateBasic(); err != nil {
-		r.Logger.Warn("unable to validate discovery message", "err", err)
+		r.Logger.Warn("unable to validate discovery message", "type", fmt.Sprintf("%T", msg), "err", err)
+		r.Switch.StopPeerForError(peer, err)
 
 		return
 	}
@@ -217,14 +267,37 @@ func (r *Reactor) Receive(chID byte, peer p2p.PeerConn, msgBytes []byte) {
 			r.Logger.Warn("unable to handle discovery request", "err", err)
 		}
 	case *Response:
+		// Take only the answer to a Request this node sent, once. Every
+		// address in it reaches the store and the dial queue, so a peer
+		// sending them unasked would fill both at the rate it can send
+		if !r.takeRequested(peer) {
+			r.Logger.Debug("dropping unsolicited discovery response", "peer", peer.ID())
+
+			return
+		}
+
 		// Persist the discovered peers so they survive a restart
 		r.store.AddPeers(msg.Peers...)
 
 		// Make the peers available for dialing on the switch
-		r.Switch.DialPeers(msg.Peers...)
-	default:
-		r.Logger.Warn("invalid message received", "msg", msgBytes)
+		r.Switch.DialPeersSharedBy(peer, msg.Peers...)
 	}
+}
+
+// takeRequested returns a flag indicating if the connection was sent a
+// Request it had not answered yet, and marks it answered. Another connection
+// of the same peer ID, one being replaced, leaves the entry alone
+func (r *Reactor) takeRequested(peer p2p.PeerConn) bool {
+	r.requestedMux.Lock()
+	defer r.requestedMux.Unlock()
+
+	if r.requested[peer.ID()] != peer {
+		return false
+	}
+
+	delete(r.requested, peer.ID())
+
+	return true
 }
 
 // handleDiscoveryRequest prepares a peer list that can be shared
@@ -283,8 +356,8 @@ func (r *Reactor) handleDiscoveryRequest(peer p2p.PeerConn) error {
 		return fmt.Errorf("unable to marshal discovery response, %w", err)
 	}
 
-	// Send the response to the peer
-	if !peer.Send(Channel, preparedResp) {
+	// Receive must keep reading pings even when the shared send budget is full.
+	if !peer.TrySend(Channel, preparedResp) {
 		return fmt.Errorf("unable to send discovery response to peer %s", peer.ID())
 	}
 

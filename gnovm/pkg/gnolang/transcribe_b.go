@@ -8,7 +8,8 @@ type TransformB func(ns []Node, stack []BlockNode, last BlockNode, ftype TransFi
 //
 // Transform node `n` of `ftype`/`index` in context `ns` during `stage` with
 // parent block node `last`.  Return a new node to replace the old one, or the
-// node will be deleted (or set to nil).  NOTE: Do not mutate stack or ns.
+// node will be deleted (or set to nil).  NOTE: Do not mutate stack or ns, and
+// do not keep either past the call.
 //
 // Returns:
 //   - TRANS_CONTINUE to visit children recursively;

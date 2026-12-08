@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"bytes"
 	"errors"
 	"net/url"
 	"strings"
@@ -158,6 +159,27 @@ func resolveDestination(dst []byte) []byte {
 	return util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(dst)))
 }
 
+// escapeDestination is the inverse of resolveDestination: it turns a
+// resolved URL back into destination bytes that resolve to that same URL.
+// Backslashes and ampersands are the only bytes the resolution acts on.
+func escapeDestination(resolved string) []byte {
+	resolved = strings.ReplaceAll(resolved, `\`, `\\`)
+	resolved = strings.ReplaceAll(resolved, "&", "&amp;")
+	return []byte(resolved)
+}
+
+// newRawLabelLink builds an ast.Link to dest whose label is raw text: it
+// is escaped on output, never parsed as markdown. Autolinks and buttons
+// become such links.
+func newRawLabelLink(dest, label []byte) *ast.Link {
+	link := ast.NewLink()
+	link.Destination = dest
+	text := ast.NewString(label)
+	text.SetRaw(true)
+	link.AppendChild(link, text)
+	return link
+}
+
 // trimLeadingControlAndSpace drops the bytes a URL parser strips before it
 // reads the scheme: leading C0 controls and space (WHATWG URL, "remove any
 // leading and trailing C0 control or space"). Any check that compares a
@@ -168,6 +190,13 @@ func trimLeadingControlAndSpace[T string | []byte](s T) T {
 		s = s[1:]
 	}
 	return s
+}
+
+// hasDataScheme reports whether dest is a data: URL, in any letter case.
+// IsDangerousURL admits some data:image URLs, and an SVG one runs script.
+func hasDataScheme(dest []byte) bool {
+	const scheme = "data:"
+	return len(dest) >= len(scheme) && bytes.EqualFold(dest[:len(scheme)], []byte(scheme))
 }
 
 // linkClassAttr carries a class for the rendered <a>, set by parsers that
@@ -245,12 +274,7 @@ func (t *linkTransformer) Transform(doc *ast.Document, reader text.Reader, pc pa
 		} else {
 			rawDest = rawURL
 		}
-		link := ast.NewLink()
-		link.Destination = rawDest
-		labelNode := ast.NewString(n.Label(source))
-		labelNode.SetRaw(true)
-		link.AppendChild(link, labelNode)
-		gnoLink := &GnoLink{Link: link, Untrusted: untrusted}
+		gnoLink := &GnoLink{Link: newRawLabelLink(rawDest, n.Label(source)), Untrusted: untrusted}
 		replaceWithGnoLink(n, gnoLink, rawDest, orig, links)
 	}
 }
@@ -413,7 +437,7 @@ func (r *linkRenderer) renderGnoLink(w util.BufWriter, source []byte, node ast.N
 	if entering {
 		w.WriteString(`<a href="`)
 		dest := resolveDestination(n.Destination)
-		if !html.IsDangerousURL(trimLeadingControlAndSpace(dest)) {
+		if d := trimLeadingControlAndSpace(dest); !html.IsDangerousURL(d) && !hasDataScheme(d) {
 			w.Write(util.EscapeHTML(util.URLEscape(dest, false)))
 		}
 		w.WriteByte('"')

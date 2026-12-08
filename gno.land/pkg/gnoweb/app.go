@@ -14,7 +14,6 @@ import (
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/components"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/indexer"
-	"github.com/gnolang/gno/tm2/pkg/bft/rpc/client"
 	"github.com/yuin/goldmark"
 	mdhtml "github.com/yuin/goldmark/renderer/html"
 )
@@ -120,9 +119,9 @@ type AppConfig struct {
 	// IndexerToken, when set, is sent as a bearer credential to the indexer.
 	IndexerToken string
 	// MaxConcurrentRPC caps in-flight outbound RPCs per gnoweb instance
-	// against the chain node. 0 ⇒ the rpcClient default (32). Tighten on
-	// chain nodes under pressure; relax when capacity allows. ADR-003
-	// §Resource bounds.
+	// against the chain node, evals included: they may hold a quarter of
+	// it at most. 0 ⇒ the rpcClient default (32). Tighten on chain nodes
+	// under pressure; relax when capacity allows. ADR-003 §Resource bounds.
 	MaxConcurrentRPC int
 }
 
@@ -149,6 +148,7 @@ func NewDefaultAppConfig() *AppConfig {
 // NewRouter initializes the gnoweb router with the specified logger and configuration.
 // It sets up all routes, static asset handling, and middleware.
 func NewRouter(logger *slog.Logger, cfg *AppConfig) (http.Handler, error) {
+	logger = slog.New(clipHandler{logger.Handler()})
 	assetsBase := "/" + strings.Trim(cfg.AssetsPath, "/") + "/" // sanitize
 
 	// A canonical is resolved against the page, so an origin without a scheme
@@ -159,10 +159,17 @@ func NewRouter(logger *slog.Logger, cfg *AppConfig) (http.Handler, error) {
 	}
 	logger.Info("crawl policy", "noindex", cfg.NoIndex, "canonical_origin", canonicalOrigin)
 
+	// Normalize the IPFS gateway in place: callers building the CSP
+	// (cmd/gnoweb) read the validated origin back from cfg.
+	ipfsGateway, err := normalizeIPFSGateway(cfg.RenderConfig.IPFSGateway, cfg.Domain, originHost(canonicalOrigin))
+	if err != nil {
+		// The value is not echoed: it may carry a credential or token.
+		return nil, fmt.Errorf("invalid IPFS gateway: %w", err)
+	}
+	cfg.RenderConfig.IPFSGateway = ipfsGateway
+
 	// Initialize RPC Client.
-	rpcclient, err := client.NewHTTPClient(cfg.NodeRemote,
-		client.WithRequestTimeout(cfg.NodeRequestTimeout),
-	)
+	rpcclient, err := newNodeClient(cfg.NodeRemote, cfg.NodeRequestTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("unable to create HTTP client: %w", err)
 	}
@@ -252,11 +259,7 @@ func NewRouter(logger *slog.Logger, cfg *AppConfig) (http.Handler, error) {
 	// Register faucet URL to `/faucet` if specified
 	if cfg.FaucetURL != "" {
 		mux.Handle("/faucet", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, cfg.FaucetURL, http.StatusFound)
-			components.RedirectView(components.RedirectData{
-				To:        cfg.FaucetURL,
-				Analytics: staticMeta.RedirectAnalytics(),
-			}).Render(w)
+			serveRedirect(w, r, cfg.FaucetURL, staticMeta)
 		}))
 	}
 
@@ -279,6 +282,9 @@ func NewRouter(logger *slog.Logger, cfg *AppConfig) (http.Handler, error) {
 	// Handle assets path
 	assetsHandler := cacheAssetHandler(AssetHandler())
 	mux.Handle(assetsBase, http.StripPrefix(assetsBase, assetsHandler))
+
+	// Handle playground API endpoints
+	mux.Handle("/_/api/eval", httphandler.Playground.EvalHandler())
 
 	// Handle status page
 	mux.Handle("/status.json", handlerStatusJSON(logger, rpcclient))

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
@@ -13,6 +15,63 @@ import (
 	storetypes "github.com/gnolang/gno/tm2/pkg/store/types"
 	"github.com/stretchr/testify/require"
 )
+
+// Ristretto keys entries by hash only, so a hit must check the stored path:
+// an entry under a's key that holds another path's ID must not be returned.
+func TestPkgIDFromPkgPathCacheChecksPath(t *testing.T) {
+	cache := pkgIDFromPkgPathCache()
+	t.Cleanup(cache.Clear)
+
+	a := "gno.land/r/test/a"
+	want := PkgIDFromPkgPath(a)
+	cache.Clear()
+	cache.Set(a, pkgIDCacheEntry{path: "gno.land/r/test/b"}, 0)
+	cache.Wait()
+	_, ok := cache.Get(a)
+	require.True(t, ok, "planted entry should be cached")
+	require.Equal(t, want, PkgIDFromPkgPath(a))
+}
+
+// Queries can name any path, so the cache must bound the bytes it keeps,
+// whether the path is long or a short path cut from a long string.
+func TestPkgIDFromPkgPathCacheBoundsBytes(t *testing.T) {
+	cache := pkgIDFromPkgPathCache()
+	t.Cleanup(cache.Clear)
+
+	heapAlloc := func() int64 {
+		runtime.GC()
+		runtime.GC()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		return int64(ms.HeapAlloc)
+	}
+	pad := strings.Repeat("a", 1<<20)
+	n := 4 * pkgIDCacheMaxCost / len(pad)
+	for _, tc := range []struct {
+		name string
+		path func(i int) string
+	}{
+		{"long path", func(i int) string {
+			return fmt.Sprintf("gno.land/r/x/%d%s", i, pad)
+		}},
+		{"short path cut from a long string", func(i int) string {
+			p := fmt.Sprintf("gno.land/r/x/%d", i)
+			return (p + pad)[:len(p)]
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache.Clear()
+			before := heapAlloc()
+			for i := range n {
+				PkgIDFromPkgPath(tc.path(i))
+			}
+			cache.Wait()
+			retained := heapAlloc() - before
+			t.Logf("%d paths retained %d bytes", n, retained)
+			require.Less(t, retained, int64(pkgIDCacheMaxCost+1<<20))
+		})
+	}
+}
 
 // printOwnershipTree logs the ownership chain for the given object IDs,
 // showing each object's type, hash (first 8 bytes), and owner.

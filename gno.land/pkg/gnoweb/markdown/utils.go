@@ -127,6 +127,98 @@ func hasGnoTagPrefix(src, prefix []byte) bool {
 	return c == '/' || c == '>' || util.IsSpace(c)
 }
 
+// hasHTMLTagPrefix reports whether line starts with one of prefixes ("<name"
+// or "</name"), case-insensitively, followed by a byte that ends a tag name
+// for golang.org/x/net/html. ParseHTMLTokens reads no other line as that tag,
+// so the check spares its tokenizer, and the 4 KiB buffer it allocates, on
+// every other line.
+func hasHTMLTagPrefix(line []byte, prefixes ...[]byte) bool {
+	for _, prefix := range prefixes {
+		n := len(prefix)
+		if len(line) > n && bytes.EqualFold(line[:n], prefix) {
+			if c := line[n]; c == '/' || c == '>' || isHTMLSpace(c) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isHTMLSpace reports the bytes golang.org/x/net/html skips as space inside a
+// tag: util.IsSpace plus form feed.
+func isHTMLSpace(c byte) bool {
+	return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f'
+}
+
+// skipHTMLSpace returns the index of the first byte of line from i on that is
+// not isHTMLSpace.
+func skipHTMLSpace(line []byte, i int) int {
+	for i < len(line) && isHTMLSpace(line[i]) {
+		i++
+	}
+	return i
+}
+
+// readHTMLAttr reads the attribute whose name starts at line[start] inside a
+// tag, as golang.org/x/net/html's readTagAttrKey and readTagAttrVal do. It
+// returns where the name and the value end, and the index after the
+// attribute, which is len(line) when the line ends inside it.
+func readHTMLAttr(line []byte, start int) (keyEnd, valEnd, next int) {
+	n, i := len(line), start
+	for i < n && (i == start || line[i] != '=') && line[i] != '/' && line[i] != '>' && !isHTMLSpace(line[i]) {
+		i++ // a leading `=` belongs to the name
+	}
+	keyEnd, valEnd = i, i
+	if i = skipHTMLSpace(line, i); i < n && line[i] == '/' {
+		return keyEnd, valEnd, i + 1
+	}
+	if i == n || line[i] != '=' {
+		return keyEnd, valEnd, i
+	}
+	if i = skipHTMLSpace(line, i+1); i == n {
+		return keyEnd, valEnd, n
+	}
+	if q := line[i]; q == '"' || q == '\'' {
+		end := bytes.IndexByte(line[i+1:], q)
+		if end < 0 {
+			return keyEnd, valEnd, n
+		}
+		valEnd = i + 1 + end
+		return keyEnd, valEnd, valEnd + 1
+	}
+	for i < n && line[i] != '>' && !isHTMLSpace(line[i]) {
+		i++
+	}
+	return keyEnd, i, i
+}
+
+// isUnclosedHTMLTag reports whether golang.org/x/net/html reads no token in
+// rest: it is empty, or one tag the line ends inside of, which the tokenizer
+// drops at the end of its input.
+func isUnclosedHTMLTag(rest []byte) bool {
+	if len(rest) == 0 {
+		return true
+	}
+	i := 1
+	if len(rest) > 1 && rest[1] == '/' {
+		i = 2
+	}
+	if len(rest) <= i || rest[0] != '<' || !isASCIILetter(rest[i]) {
+		return false
+	}
+	for i < len(rest) && rest[i] != '/' && rest[i] != '>' && !isHTMLSpace(rest[i]) {
+		i++ // the tag name
+	}
+	for i = skipHTMLSpace(rest, i); i < len(rest) && rest[i] != '>'; i = skipHTMLSpace(rest, i) {
+		_, _, i = readHTMLAttr(rest, i)
+	}
+	return i == len(rest)
+}
+
+func isASCIILetter(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
 func isGnoTagAttrNameEnd(c byte) bool {
 	return c == '/' || c == '>' || c == '=' || util.IsSpace(c)
 }
@@ -197,10 +289,12 @@ func nodeText(src []byte, n ast.Node) []byte {
 // nodeTextWriter collects a node's text. An icon that renders adds its
 // decoded label, the name it gives the heading or link it sits in, set apart
 // from the text next to it by a space; an icon that renders nothing, or sits
-// in an image's alt text, adds nothing.
+// in an image's alt text, adds nothing. Only images under the walked node
+// count, so the walk must not start inside an image.
 type nodeTextWriter struct {
-	buf   bytes.Buffer
-	space bool // a label was just written: the next text needs a space
+	buf     bytes.Buffer
+	space   bool // a label was just written: the next text needs a space
+	inImage bool // the walk is inside an image's alt text
 }
 
 func (w *nodeTextWriter) walk(src []byte, n ast.Node) {
@@ -216,7 +310,7 @@ func (w *nodeTextWriter) walk(src []byte, n ast.Node) {
 		w.text(util.UnescapePunctuations(n.Value))
 	case *Icon:
 		label := n.accessibleName()
-		if label == nil || inImage(n) {
+		if label == nil || w.inImage {
 			return
 		}
 		if l := w.buf.Len(); l > 0 && !util.IsSpace(w.buf.Bytes()[l-1]) {
@@ -225,9 +319,12 @@ func (w *nodeTextWriter) walk(src []byte, n ast.Node) {
 		w.buf.Write(label)
 		w.space = true
 	default:
+		inImage := w.inImage
+		w.inImage = inImage || n.Kind() == ast.KindImage
 		for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 			w.walk(src, c)
 		}
+		w.inImage = inImage
 	}
 }
 
@@ -242,10 +339,10 @@ func (w *nodeTextWriter) text(b []byte) {
 	w.buf.Write(b)
 }
 
-var titleCaser = cases.Title(language.AmericanEnglish)
-
+// titleCase builds its Caser per call: a Caser keeps state and is not safe
+// for concurrent use, and pages render concurrently.
 func titleCase(s string) string {
-	return titleCaser.String(s)
+	return cases.Title(language.AmericanEnglish).String(s)
 }
 
 // trimTagLine strips 0-3 leading spaces (CM §4.5 indent tolerance) and

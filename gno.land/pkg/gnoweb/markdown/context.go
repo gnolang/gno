@@ -10,6 +10,7 @@ var (
 	gChainIdContextKey       = parser.NewContextKey()
 	gRemoteContextKey        = parser.NewContextKey()
 	gDomainContextKey        = parser.NewContextKey()
+	gIPFSGatewayContextKey   = parser.NewContextKey()
 	gForeignOriginContextKey = parser.NewContextKey()
 	gLinkPolicyContextKey    = parser.NewContextKey()
 )
@@ -19,6 +20,10 @@ type GnoContext struct {
 	ChainId string
 	Remote  string
 	Domain  string
+	// IPFSGateway is the gateway origin (e.g. "https://ipfs.filebase.io")
+	// that ipfs:// URLs and URLs on the gateways in ipfsRewrittenGateways are
+	// rewritten to. Empty disables the rewrite.
+	IPFSGateway string
 	// Links says which links search engines may follow; see LinkPolicy.
 	Links LinkPolicy
 }
@@ -30,8 +35,60 @@ func NewGnoParserContext(mdctx GnoContext) parser.Context {
 	ctx.Set(gChainIdContextKey, mdctx.ChainId)
 	ctx.Set(gRemoteContextKey, mdctx.Remote)
 	ctx.Set(gDomainContextKey, mdctx.Domain)
+	ctx.Set(gIPFSGatewayContextKey, mdctx.IPFSGateway)
 	ctx.Set(gLinkPolicyContextKey, mdctx.Links)
-	return ctx
+	return WithReferenceBudget(ctx)
+}
+
+// MaxReferenceBytesPerConvert caps the destination and title bytes that
+// resolved reference links carry in one Convert. Under gnoweb's 1 MiB input
+// cap, only a definition used more than once can reach it; past it,
+// `[text][label]` stays plain text.
+const MaxReferenceBytesPerConvert = 1 << 20
+
+type referenceBudget struct {
+	left int
+}
+
+// referenceBudgetKey holds the *referenceBudget shared by every parser
+// context of one Convert call.
+var referenceBudgetKey = parser.NewContextKey()
+
+// getReferenceBudget returns the reference budget of pc, creating it on
+// first use.
+func getReferenceBudget(pc parser.Context) *referenceBudget {
+	b, _ := pc.Get(referenceBudgetKey).(*referenceBudget)
+	if b == nil {
+		b = &referenceBudget{left: MaxReferenceBytesPerConvert}
+		pc.Set(referenceBudgetKey, b)
+	}
+	return b
+}
+
+// referenceBudgetContext resolves link references against the budget of
+// its context.
+type referenceBudgetContext struct {
+	parser.Context
+}
+
+// WithReferenceBudget returns pc with every reference lookup charged to
+// MaxReferenceBytesPerConvert.
+func WithReferenceBudget(pc parser.Context) parser.Context {
+	return referenceBudgetContext{pc}
+}
+
+func (c referenceBudgetContext) Reference(label string) (parser.Reference, bool) {
+	ref, ok := c.Context.Reference(label)
+	if !ok {
+		return nil, false
+	}
+	b := getReferenceBudget(c.Context)
+	n := len(ref.Destination()) + len(ref.Title())
+	if n > b.left {
+		return nil, false
+	}
+	b.left -= n
+	return ref, true
 }
 
 // getGnoContext reconstructs the GnoContext set by NewGnoParserContext.
@@ -43,7 +100,11 @@ func getGnoContext(ctx parser.Context) GnoContext {
 	chainId, _ := getChainIdFromContext(ctx)
 	remote, _ := getRemoteFromContext(ctx)
 	domain, _ := getDomainFromContext(ctx)
-	return GnoContext{GnoURL: url, ChainId: chainId, Remote: remote, Domain: domain, Links: getLinkPolicyFromContext(ctx)}
+	gateway, _ := getIPFSGatewayFromContext(ctx)
+	return GnoContext{
+		GnoURL: url, ChainId: chainId, Remote: remote, Domain: domain,
+		IPFSGateway: gateway, Links: getLinkPolicyFromContext(ctx),
+	}
 }
 
 // getUrlFromContext retrieves the GnoURL from the parser context
@@ -74,6 +135,14 @@ func getRemoteFromContext(ctx parser.Context) (remote string, ok bool) {
 // getDomainFromContext retrieves the Domain from the parser context
 func getDomainFromContext(ctx parser.Context) (domain string, ok bool) {
 	if domain, ok = ctx.Get(gDomainContextKey).(string); !ok {
+		return "", false
+	}
+	return
+}
+
+// getIPFSGatewayFromContext retrieves the IPFSGateway from the parser context
+func getIPFSGatewayFromContext(ctx parser.Context) (gateway string, ok bool) {
+	if gateway, ok = ctx.Get(gIPFSGatewayContextKey).(string); !ok {
 		return "", false
 	}
 	return

@@ -1,6 +1,7 @@
 package gnoweb
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"maps"
@@ -19,6 +20,7 @@ import (
 	"github.com/gnolang/gno/gnovm/pkg/gnoenv"
 	"github.com/gnolang/gno/tm2/pkg/bft/node"
 	"github.com/gnolang/gno/tm2/pkg/log"
+	"github.com/gnolang/gno/tm2/pkg/version"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -83,7 +85,8 @@ func TestRoutes(t *testing.T) {
 			{"/about", ok, "blockchain"},
 			{"/r/gnoland/blog", ok, ""}, // Any content
 			{"/r/gnoland/blog$help", ok, "AdminSetAdminAddr"},
-			{"/r/gnoland/blog/", ok, "admin.gno"},
+			// A realm with Render has its Content tab: its files are the overview's.
+			{"/r/gnoland/blog/", found, "/r/gnoland/blog$source#files"},
 			{"/r/gnoland/blog/admin.gno", ok, ">func<"},
 			// Overview view: $source with no file should render the package overview.
 			{"/r/gnoland/blog$source", ok, "Package Index"},
@@ -105,13 +108,15 @@ func TestRoutes(t *testing.T) {
 			{"/r/tests/vm/deep/very/deep:bob", ok, "hi bob"},
 			{"/r/tests/vm/deep/very/deep:bob?arg1=val1&arg2=val2", ok, "hi bob?arg1=val1&amp;arg2=val2"},
 			{"/r/tests/vm/deep/very/deep$help", ok, "Render"},
-			{"/r/tests/vm/deep/very/deep/", ok, "render.gno"},
+			{"/r/tests/vm/deep/very/deep/", found, "/r/tests/vm/deep/very/deep$source#files"},
 			{"/r/tests/vm/deep/very/deep/render.gno", ok, ">package<"},
 			{"/contribute", ok, "Game of Realms"},
 			{"/game-of-realms", found, "/contribute"},
 			{"/gor", found, "/contribute"},
 			{"/blog", found, "/r/gnoland/blog"},
 			{"/r/demo/disperse", http.StatusOK, "gnomod.toml"}, // no Render: falls back to the file listing
+			// Without Render, the files are the Content tab, slash or not.
+			{"/r/demo/disperse/", http.StatusOK, "Module path and Gno version"},
 			{"/r/not/found/", notFound, ""},
 			{"/z/bad/request", badRequest, ""}, // not realm or pure
 			{"/아스키문자가아닌경로", notFound, ""},
@@ -398,6 +403,24 @@ func TestHealthEndpoints(t *testing.T) {
 			assert.Equal(t, http.StatusOK, response.Code)
 			assert.Equal(t, "application/json", response.Header().Get("Content-Type"))
 			assert.Contains(t, response.Body.String(), `{"status":"ready"}`)
+		})
+
+		t.Run("status.json should report the node", func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/status.json", nil)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+
+			var status struct {
+				Gnoland struct {
+					Height  int64  `json:"height"`
+					Version string `json:"version"`
+					ChainID string `json:"chain_id"`
+				} `json:"gnoland"`
+			}
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
+			assert.Greater(t, status.Gnoland.Height, int64(0))
+			assert.Equal(t, "tendermint_test", status.Gnoland.ChainID)
+			assert.Equal(t, version.Version, status.Gnoland.Version)
 		})
 	})
 }

@@ -91,6 +91,7 @@ func (e *GnoExtension) Extend(m goldmark.Markdown) {
 	// Bound goldmark emphasis-parsing cost (yuin/goldmark#555) before anything
 	// else parses attacker-controlled markdown.
 	ExtEmphasis.Extend(m)
+	ExtLinkRefDefs.Extend(m)
 
 	// Add foreign extension. Image validator is forwarded so the
 	// inner instance inherits it. gno-form is intentionally NOT
@@ -107,8 +108,14 @@ func (e *GnoExtension) Extend(m goldmark.Markdown) {
 	// Add alert extension
 	ExtAlerts.Extend(m)
 
+	// Add details (neutral collapsible) extension
+	ExtDetails.Extend(m)
+
 	// Add link extension
 	ExtLinks.Extend(m)
+
+	// Add IPFS gateway rewriting (no-op unless the context sets a gateway)
+	ExtIPFS.Extend(m)
 
 	// Add form / inputs extension
 	ExtForms.Extend(m)

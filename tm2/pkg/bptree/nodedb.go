@@ -548,6 +548,23 @@ func (ndb *nodeDB) endPruning() {
 	ndb.pruneMu.Unlock()
 }
 
+// lowestVersionWithReaders returns the lowest stored version a reader holds,
+// skipping readers of versions already pruned.
+func (ndb *nodeDB) lowestVersionWithReaders() (int64, bool) {
+	ndb.mtx.Lock()
+	defer ndb.mtx.Unlock()
+	lowest, found := int64(0), false
+	for v := range ndb.versionReaders {
+		if v < ndb.firstVersion {
+			continue
+		}
+		if !found || v < lowest {
+			lowest, found = v, true
+		}
+	}
+	return lowest, found
+}
+
 func (ndb *nodeDB) decrVersionReaders(version int64) {
 	ndb.mtx.Lock()
 	defer ndb.mtx.Unlock()

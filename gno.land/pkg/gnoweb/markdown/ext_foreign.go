@@ -33,7 +33,6 @@ import (
 	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
-	"golang.org/x/net/html"
 )
 
 // KindGnoForeign is the node kind for ForeignNode.
@@ -75,6 +74,10 @@ type ForeignNode struct {
 	blockCounter *foreignBlockCounter
 	// icons is the <gno-icon> budget, shared with nested renders the same way.
 	icons *iconBudget
+	// tables is the table-cell budget, shared the same way.
+	tables *tableBudget
+	// references is the reference-link budget, shared the same way.
+	references *referenceBudget
 	// GnoCtx is the render context (GnoURL, chain id, …) captured at
 	// parse time. The renderer rebuilds the inner instance's
 	// parser.Context from it so links inside the sandbox get the same
@@ -133,50 +136,79 @@ const (
 // returned alongside the open kind; close tags and bare openers
 // return an empty label.
 //
-// An opener with any attribute other than `label`, with multiple
-// attributes, or any close tag with attributes returns foreignTagNone
-// — so unsupported forms fail closed (fall through to raw HTML →
-// safe-mode strip) instead of being misinterpreted.
+// An opener with any attribute other than `label` returns
+// foreignTagNone; a repeated `label` keeps its first value, as the
+// tokenizer drops a repeated attribute name. Unsupported forms fail closed
+// (fall through to raw HTML → safe-mode strip) instead of being
+// misinterpreted. A close tag closes whatever its attributes.
 func parseForeignLineTag(line []byte) (foreignTagKind, string) {
+	kind, labelled := scanForeignLineTag(line)
+	if !labelled {
+		return kind, ""
+	}
+	// Only the label's value needs the tokenizer, which decodes its entities.
 	toks, err := ParseHTMLTokens(bytes.NewReader(line))
-	if err != nil || len(toks) != 1 {
+	if err != nil || len(toks) != 1 || len(toks[0].Attr) != 1 {
 		return foreignTagNone, ""
 	}
-	tok := toks[0]
-	// CASE-INSENSITIVE by construction: golang.org/x/net/html lowercases
-	// tag names, so `<GNO-FOREIGN>` / `<Gno-Foreign>` also reach here as
-	// "gno-foreign". This matches the sibling gno-* extensions
-	// (ext_columns.go does the same). The realm-side escaper
-	// (foreign.isForeignSentinelLine) MUST mirror this case-folding; a
-	// case-variant sentinel left unescaped in foreign body bytes would
-	// otherwise be recognized here and break the sandbox boundary. Do
-	// NOT change this to a case-sensitive compare in isolation — the
-	// escaper and parser can't be kept in lockstep across the Gno/Go
-	// boundary, so case-insensitive is the safer shared invariant.
-	if tok.Data != "gno-foreign" {
-		return foreignTagNone, ""
-	}
+	return foreignTagOpen, toks[0].Attr[0].Val
+}
 
-	var label string
-	if len(tok.Attr) != 0 {
-		// Accept exactly one attribute and only when it is `label`.
-		if len(tok.Attr) != 1 || tok.Attr[0].Key != "label" {
-			return foreignTagNone, ""
-		}
-		label = tok.Attr[0].Val
-	}
+var (
+	foreignOpenPrefix  = []byte("<gno-foreign")
+	foreignClosePrefix = []byte("</gno-foreign")
+)
 
-	switch tok.Type {
-	case html.StartTagToken:
-		return foreignTagOpen, label
-	case html.EndTagToken:
-		// Close tags with attributes are malformed — reject.
-		if label != "" {
-			return foreignTagNone, ""
-		}
-		return foreignTagClose, ""
+// scanForeignLineTag returns the tag kind parseForeignLineTag gives line, and
+// whether an opener carries a label, without allocating: Continue runs it on
+// every body line. It reads line as golang.org/x/net/html does, which keeps no
+// attribute on an end tag, and drops a last tag the line ends inside of.
+//
+// CASE-INSENSITIVE, as golang.org/x/net/html lowercases tag and attribute
+// names: `<GNO-FOREIGN>` / `<Gno-Foreign>` are tags too. This matches the
+// sibling gno-* extensions (ext_columns.go does the same). The realm-side
+// escaper (foreign.isForeignSentinelLine) MUST mirror this case-folding; a
+// case-variant sentinel left unescaped in foreign body bytes would otherwise
+// be recognized here and break the sandbox boundary. Do NOT change this to a
+// case-sensitive compare in isolation — the escaper and parser can't be kept
+// in lockstep across the Gno/Go boundary, so case-insensitive is the safer
+// shared invariant.
+func scanForeignLineTag(line []byte) (kind foreignTagKind, labelled bool) {
+	kind, prefix := foreignTagOpen, foreignOpenPrefix
+	if len(line) > 1 && line[1] == '/' {
+		kind, prefix = foreignTagClose, foreignClosePrefix
 	}
-	return foreignTagNone, ""
+	if !hasHTMLTagPrefix(line, prefix) {
+		return foreignTagNone, false
+	}
+	labelEnd := -1 // end of the label's value, once the label is kept
+	i := skipHTMLSpace(line, len(prefix))
+	for i < len(line) && line[i] != '>' {
+		keyEnd, valEnd, next := readHTMLAttr(line, i)
+		// A start tag keeps each named attribute once; one other than the
+		// label makes the line no tag.
+		if kind == foreignTagOpen && keyEnd > i {
+			if !bytes.EqualFold(line[i:keyEnd], []byte("label")) {
+				return foreignTagNone, false
+			}
+			if labelEnd < 0 {
+				labelEnd = valEnd
+			}
+		}
+		i = skipHTMLSpace(line, next)
+	}
+	if i == len(line) || !isUnclosedHTMLTag(line[i+1:]) {
+		return foreignTagNone, false // unclosed, or a second token follows
+	}
+	if kind == foreignTagClose {
+		return foreignTagClose, false
+	}
+	// x/net/html's self-closing test: a `/` before the `>` that does not end
+	// the kept attribute's value.
+	if line[i-1] == '/' && (labelEnd < 0 || i-1 != labelEnd-1) {
+		return foreignTagNone, false
+	}
+	return foreignTagOpen, labelEnd >= 0
 }
 
 // ----- block parser -----
@@ -225,6 +257,8 @@ func (*foreignParser) Open(parent ast.Node, reader text.Reader, pc parser.Contex
 		DepthAtParse: depthBefore + 1,
 		blockCounter: counter,
 		icons:        getIconBudget(pc),
+		tables:       getTableBudget(pc),
+		references:   getReferenceBudget(pc),
 		GnoCtx:       getGnoContext(pc),
 	}
 	// parser.NoChildren — load-bearing opacity invariant: the body must
@@ -244,7 +278,7 @@ func (*foreignParser) Continue(n ast.Node, reader text.Reader, pc parser.Context
 		return parser.Close
 	}
 
-	kind, _ := parseForeignLineTag(trimTagLine(line))
+	kind, _ := scanForeignLineTag(trimTagLine(line))
 	switch kind {
 	case foreignTagOpen:
 		// Inner opener — opaque to outer parsing, increment body
@@ -382,6 +416,8 @@ func (r *foreignRendererHTML) renderForeign(w util.BufWriter, _ []byte, node ast
 	innerCtx := NewGnoParserContext(n.GnoCtx)
 	innerCtx.Set(gnoForeignBlockKey, n.blockCounter)
 	innerCtx.Set(iconBudgetKey, n.icons)
+	innerCtx.Set(tableBudgetKey, n.tables)
+	innerCtx.Set(referenceBudgetKey, n.references)
 	// Flag the inner context as a foreign/untrusted origin so links
 	// inside the sandbox render as user-generated content (rel="ugc",
 	// no first-party tx/internal trust icons) and cannot borrow the
@@ -437,10 +473,11 @@ func (r *foreignRendererHTML) renderForeign(w util.BufWriter, _ []byte, node ast
 // would multiply cross-block ID collisions.
 func buildInnerForeignMarkdown(imgValidator ImageValidatorFunc) goldmark.Markdown {
 	m := goldmark.New(
+		goldmark.WithParser(NewParser()),
 		goldmark.WithExtensions(
 			extension.Strikethrough,
-			extension.Table,
-			extension.Footnote,
+			ExtTable,
+			ExtFootnote,
 			extension.TaskList,
 		),
 	)
@@ -448,13 +485,17 @@ func buildInnerForeignMarkdown(imgValidator ImageValidatorFunc) goldmark.Markdow
 	ExtColumns.Extend(m)
 	ExtFrames.Extend(m)
 	ExtAlerts.Extend(m)
+	ExtDetails.Extend(m)
 	ExtLinks.Extend(m)
+	ExtIPFS.Extend(m)     // ipfs:// and ipfsRewrittenGateways URLs, via the carried context
 	ExtMention.Extend(m)  // @user / g1… mentions (system-resolved, keep chrome)
 	ExtIcons.Extend(m)    // allowlisted static glyphs, no link or script surface
 	ExtEmphasis.Extend(m) // bound emphasis-parsing cost (yuin/goldmark#555)
+	ExtLinkRefDefs.Extend(m)
 	if imgValidator != nil {
 		ExtImageValidator.Extend(m, imgValidator)
 	}
+	ExtLabelValue.Extend(m)
 	return m
 }
 

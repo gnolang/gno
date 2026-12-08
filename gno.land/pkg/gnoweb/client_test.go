@@ -1,25 +1,55 @@
 package gnoweb
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/feature/state"
+	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/bft/rpc/client"
 	ctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/core/types"
+	rpcserver "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/server"
 	rpctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/types"
+	"github.com/gnolang/gno/tm2/pkg/std"
+	"github.com/stretchr/testify/require"
 )
 
-// TestCheckResponseSizeRejectsOversized — defense in depth against a
-// misbehaving or compromised RPC node returning a multi-MB amino blob:
-// gnoweb caps every per-query response so the decode pipeline cannot be
-// pressured into a memory amplification attack.
+// TestClassifyQueryErrorTimeout checks that a query the node stopped at its
+// wall-clock timeout answers 408, not a 500.
+func TestClassifyQueryErrorTimeout(t *testing.T) {
+	// As decoded from an RPC response, and as wrapped on the node.
+	for _, qerr := range []error{std.QueryTimeoutError{}, std.ErrQueryTimeout("stopped")} {
+		_, _, err := classifyQueryError(qerr)
+		require.ErrorIs(t, err, ErrClientTimeout)
+		status, _ := clientErrorMessage(err, 0)
+		require.Equal(t, http.StatusRequestTimeout, status)
+	}
+}
+
+// A node without an endpoint answers UnknownRequestError, which callers that
+// can do without the query tell apart from a failing node.
+func TestClassifyQueryErrorUnknownQuery(t *testing.T) {
+	for _, qerr := range []error{std.UnknownRequestError{}, std.ErrUnknownRequest("unknown vm query endpoint qpkgmeta_json")} {
+		_, level, err := classifyQueryError(qerr)
+		require.ErrorIs(t, err, ErrClientUnknownQuery)
+		require.Equal(t, slog.LevelDebug, level)
+	}
+}
+
+// TestCheckResponseSizeRejectsOversized: checkResponseSize refuses query data
+// longer than maxRPCResponseSize and accepts data up to it.
 func TestCheckResponseSizeRejectsOversized(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -44,6 +74,124 @@ func TestCheckResponseSizeRejectsOversized(t *testing.T) {
 			}
 		})
 	}
+}
+
+// clientAnswering returns a client whose node answers every query with
+// listing as its data.
+func clientAnswering(listing string) ClientAdapter {
+	return NewRPCClientAdapter(newDiscardLogger(), client.NewRPCClient(&pathsCaller{listing: listing}), "gno.land", 0)
+}
+
+// TestRPCResponseSizeCap pins that a realm's Render output, which gnoweb does
+// not decode with amino, returns vm.MaxQueryOutputBytes bytes and refuses one
+// more, like every answer.
+func TestRPCResponseSizeCap(t *testing.T) {
+	t.Parallel()
+
+	realmAnswering := func(size int) error {
+		_, err := clientAnswering(strings.Repeat("x", size)).Realm(context.Background(), "/r/demo", "")
+		return err
+	}
+	require.NoError(t, realmAnswering(vm.MaxQueryOutputBytes))
+	require.ErrorIs(t, realmAnswering(vm.MaxQueryOutputBytes+1), ErrClientResponseTooLarge)
+}
+
+// TestClientErrorMessageTooLarge pins that a refused node answer shows as a
+// 502, as the state explorer shows it, rather than an internal error.
+func TestClientErrorMessageTooLarge(t *testing.T) {
+	t.Parallel()
+
+	err := fmt.Errorf("unable to query qdoc for /r/demo: %w", ErrClientResponseTooLarge)
+	status, msg := clientErrorMessage(err, 0)
+	require.Equal(t, http.StatusBadGateway, status)
+	require.Equal(t, "upstream response too large", msg)
+}
+
+// TestAminoJSONQuerySizeCap pins that every query gnoweb amino-decodes whole
+// returns an answer of exactly vm.MaxQueryOutputBytes and refuses one byte more.
+func TestAminoJSONQuerySizeCap(t *testing.T) {
+	t.Parallel()
+
+	// A qdoc answer, padded with spaces that amino skips.
+	const docJSON = `{"package_path":"gno.land/r/demo","package_line":"","package_doc":"","bugs":[],"values":[],"funcs":[],"types":[]}`
+	docAnswering := func(size int) ClientAdapter {
+		return clientAnswering(docJSON + strings.Repeat(" ", size-len(docJSON)))
+	}
+	queries := map[string]func(ClientAdapter) error{
+		"Doc": func(c ClientAdapter) error {
+			_, err := c.Doc(context.Background(), "/r/demo", 0)
+			return err
+		},
+		"StatePkg": func(c ClientAdapter) error {
+			_, err := c.StatePkg(context.Background(), "/r/demo", 0)
+			return err
+		},
+		"StateObject": func(c ClientAdapter) error {
+			_, err := c.StateObject(context.Background(), "ffffffffffffffffffffffffffffffffffffffff:1", 0)
+			return err
+		},
+		"StateType": func(c ClientAdapter) error {
+			_, err := c.StateType(context.Background(), "gno.land/r/demo.T", 0)
+			return err
+		},
+	}
+	for name, query := range queries {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, query(docAnswering(vm.MaxQueryOutputBytes)))
+			require.ErrorIs(t, query(docAnswering(vm.MaxQueryOutputBytes+1)), ErrClientResponseTooLarge)
+		})
+	}
+}
+
+// The node client refuses a response once it passes maxRPCResponseBodySize,
+// without waiting for the rest of it, and still takes maxRPCResponseSize of data.
+func TestNodeClientResponseBodyCap(t *testing.T) {
+	query := func(t *testing.T, handler http.HandlerFunc) ([]byte, error) {
+		t.Helper()
+		srv := httptest.NewServer(handler)
+		t.Cleanup(srv.Close)
+		cli, err := newNodeClient(srv.URL, 5*time.Second)
+		require.NoError(t, err)
+		adapter := NewRPCClientAdapter(slog.New(slog.DiscardHandler), cli, "gno.land", 0)
+		return adapter.Realm(context.Background(), "/r/test", "")
+	}
+
+	t.Run("over the cap", func(t *testing.T) {
+		_, err := query(t, func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":"x","result":{"response":{"ResponseBase":{"Data":"`))
+			_, _ = w.Write(bytes.Repeat([]byte("A"), maxRPCResponseBodySize))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done() // the body never ends
+		})
+		require.ErrorIs(t, err, ErrClientResponseTooLarge)
+	})
+
+	t.Run("data at maxRPCResponseSize", func(t *testing.T) {
+		data := bytes.Repeat([]byte("a"), maxRPCResponseSize)
+		got, err := query(t, func(w http.ResponseWriter, r *http.Request) {
+			var req rpctypes.RPCRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil {
+				return
+			}
+			// Written as the node writes it, indented, with every field a
+			// vm query fills, so the test covers the JSON around the data.
+			res := rpctypes.NewRPCSuccessResponse(req.ID, &ctypes.ResultABCIQuery{
+				Response: abci.ResponseQuery{
+					ResponseBase: abci.ResponseBase{
+						Data: data,
+						Info: "vm.version=" + strings.Repeat("v", 64),
+						Log:  strings.Repeat("l", 256),
+					},
+					Key:    []byte("vm/qrender"),
+					Height: math.MaxInt64,
+				},
+			})
+			_ = rpcserver.WriteRPCResponseHTTP(w, res)
+		})
+		require.NoError(t, err)
+		require.Equal(t, data, got)
+	})
 }
 
 // TestAcquireRPCSlotBoundsConcurrency pins the semaphore contract:
@@ -114,7 +262,7 @@ func TestStateErrorSentinelPact(t *testing.T) {
 }
 
 // pathsCaller is a JSON-RPC caller that records the abci_query path it is
-// sent and answers with a fixed listing.
+// sent and answers every query with listing as its data.
 type pathsCaller struct {
 	gotPath string
 	listing string
@@ -210,5 +358,80 @@ func TestValidFileName(t *testing.T) {
 		if got := validFileName(name); got != want {
 			t.Errorf("validFileName(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+// errCaller answers every abci_query with a node error.
+type errCaller struct{ pathsCaller }
+
+func (e *errCaller) SendRequest(_ context.Context, req rpctypes.RPCRequest) (*rpctypes.RPCResponse, error) {
+	result, err := amino.MarshalJSON(&ctypes.ResultABCIQuery{
+		Response: abci.ResponseQuery{ResponseBase: abci.ResponseBase{Error: abci.StringError("name NoSuchThing not declared")}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &rpctypes.RPCResponse{JSONRPC: "2.0", ID: req.ID, Result: result}, nil
+}
+
+// Public evals stay within MaxConcurrentRPC, and a quarter of it: with
+// every shared slot held, one waits like any query; with every eval slot
+// held, pages and gnoweb's own evals (the /u/ user lookup) still query.
+func TestEvalSlotsStayUnderTheRPCCap(t *testing.T) {
+	t.Parallel()
+
+	newClient := func() *rpcClient {
+		return NewRPCClientAdapter(newDiscardLogger(), client.NewRPCClient(&pathsCaller{listing: "(1 int)"}), "gno.land", 4).(*rpcClient)
+	}
+	hold := func(t *testing.T, slots chan struct{}) {
+		t.Helper()
+		for range cap(slots) {
+			release, err := acquireRPCSlot(context.Background(), slots)
+			require.NoError(t, err)
+			t.Cleanup(release)
+		}
+	}
+
+	c := newClient()
+	require.Equal(t, 1, cap(c.evalSlots), "a quarter of 4")
+
+	hold(t, c.rpcSlots)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := c.PublicEval(ctx, "r/demo/counter", "Get()")
+	require.ErrorIs(t, err, ErrClientTimeout, "an eval must not query past the cap")
+	require.Len(t, c.evalSlots, 0, "a waiting eval gives its eval slot back")
+
+	c = newClient()
+	hold(t, c.evalSlots)
+	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err = c.ListPaths(ctx, "gno.land/r/", 0)
+	require.NoError(t, err, "pages query while evals hold their slots")
+	_, err = c.Eval(ctx, UserRegistryPath, `ResolveAny("alice")`)
+	require.NoError(t, err, "gnoweb's own evals query while readers' hold their slots")
+}
+
+// A failed public eval is the reader's input: it logs at Debug only,
+// without the expression, while other failed queries still log at Error.
+func TestFailedEvalLogsAtDebug(t *testing.T) {
+	t.Parallel()
+
+	var logs strings.Builder
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	c := NewRPCClientAdapter(logger, client.NewRPCClient(&errCaller{}), "gno.land", 0)
+
+	if _, err := c.PublicEval(context.Background(), "r/demo/counter", "NoSuchThing()"); !errors.Is(err, ErrClientResponse) {
+		t.Fatalf("PublicEval error = %v, want ErrClientResponse", err)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("failed eval logged above Debug: %s", logs.String())
+	}
+
+	if _, err := c.Realm(context.Background(), "r/demo/counter", ""); !errors.Is(err, ErrClientResponse) {
+		t.Fatalf("Realm error = %v, want ErrClientResponse", err)
+	}
+	if !strings.Contains(logs.String(), "level=ERROR") {
+		t.Fatalf("failed render not logged at Error: %q", logs.String())
 	}
 }
