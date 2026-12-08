@@ -32,6 +32,24 @@ func TestEvalTree(t *testing.T) {
 	assert.ErrorIs(t, err, ErrTreeTooLarge)
 }
 
+// TestEvalTreeUnstored covers a value the expression built, such as
+// struct{A int}{1}: its ObjectID has the PkgID but NewTime 0, as it was
+// never stored, so it gets no link.
+func TestEvalTreeUnstored(t *testing.T) {
+	t.Parallel()
+
+	const raw = `{"results":[{"T":{"@type":"/gno.StructType","PkgPath":"gno.land/r/sys/users","Fields":[` +
+		`{"Name":"A","Type":{"@type":"/gno.PrimitiveType","value":"32"}}]},` +
+		`"V":{"@type":"/gno.StructValue","ObjectInfo":{"ID":"0ed754d80e40da2645666583e74d4ab093970a6a:0"},` +
+		`"Fields":[{"T":{"@type":"/gno.PrimitiveType","value":"32"},"N":"AQAAAAAAAAA="}]}}]}`
+
+	html, err := EvalTree([]byte(raw), "/r/sys/users", 1000, 10_000)
+	require.NoError(t, err)
+	assert.Contains(t, html, `<span class="name">A</span>`)
+	assert.NotContains(t, html, "Inspect")
+	assert.NotContains(t, html, ":0")
+}
+
 func TestEvalTreeString(t *testing.T) {
 	t.Parallel()
 

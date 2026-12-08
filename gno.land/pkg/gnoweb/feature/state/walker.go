@@ -984,7 +984,10 @@ func previewTypedValue(tv gno.TypedValue) string {
 // applyObjectInfo copies audit-relevant ObjectInfo fields onto the node,
 // skipping zero values so the template can branch on emptiness.
 func applyObjectInfo(n *StateNode, info gno.ObjectInfo) {
-	if info.ID != (gno.ObjectID{}) {
+	// An object gets its PkgID when allocated but its NewTime only when
+	// stored, so an object built by an eval expression has an ID like
+	// <pkgid>:0 that no object page answers to.
+	if info.ID.NewTime != 0 {
 		n.ObjectID = info.ID.String()
 	}
 	if !info.Hash.IsZero() {
