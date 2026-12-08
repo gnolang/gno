@@ -1823,6 +1823,31 @@ func TestGetHelpView_SendMustBeCoins(t *testing.T) {
 	assert.NotContains(t, body, "data-action-function-send-value")
 }
 
+// A shared evaluator link carries its expression as .expr, encoded as the Share
+// button encodes it; a parameter named expr does not reach the evaluator.
+func TestGetHelpView_EvalExpr(t *testing.T) {
+	t.Parallel()
+
+	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{Funcs: []*doc.JSONFunc{
+		{Name: "Hello", Params: []*doc.JSONField{{Name: "expr", Type: "string"}}},
+	}})
+
+	get := func(webquery string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/r/demo/foo$help"+webquery, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		return rec.Body.String()
+	}
+
+	// encodeURIComponent(`Hello("a & b").Name()`)
+	body := get("&.expr=Hello(%22a%20%26%20b%22).Name()")
+	assert.Contains(t, body, `data-action-eval-target="input" value="Hello(&#34;a &amp; b&#34;).Name()"`)
+	assert.Contains(t, body, `data-action-eval-help-url-value="http://example.com/r/demo/foo$help"`)
+
+	body = get("&func=Hello&expr=Bye()")
+	assert.Contains(t, body, `data-action-eval-target="input" value=""`)
+}
+
 func TestGetHelpView_RendersFunctionDocAsHTML(t *testing.T) {
 	t.Parallel()
 
