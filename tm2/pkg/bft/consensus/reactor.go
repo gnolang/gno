@@ -973,7 +973,7 @@ type PeerState struct {
 
 	// When this node last asked the peer for precommits of a last commit.
 	// Only the peer's gossipDataRoutine reads and writes it.
-	lastCommitAsked time.Time
+	lastCommitAsked lastCommitAsk
 }
 
 // partBudget lets copiesPerBlock copies of a block go to a peer unpaced, then

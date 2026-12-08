@@ -133,9 +133,11 @@ type ConsensusState struct {
 	proposalChecked *types.Block
 	proposalCheck   error
 
-	// commitFetch collects the LastCommit of a proposal block of this height
-	// that has a LastCommitRef. See last_commit.go.
-	commitFetch *lastCommitFetch
+	// commitFetches collects, by Header.LastCommitHash, the LastCommit of the
+	// blocks of this height that have a LastCommitRef, and commitFetch is the
+	// one of the proposal block. See last_commit.go.
+	commitFetches map[string]*lastCommitFetch
+	commitFetch   *lastCommitFetch
 
 	// state changes may be triggered by: msgs from peers,
 	// msgs from ourself, or by timeouts
@@ -606,6 +608,7 @@ func (cs *ConsensusState) updateToState(state sm.State) {
 	cs.droppedParts = nil
 	cs.proposalChecked = nil
 	cs.proposalCheck = nil
+	cs.commitFetches = nil
 	cs.commitFetch = nil
 	cs.ValidRound = -1
 	cs.ValidBlock = nil
@@ -1340,7 +1343,9 @@ func (cs *ConsensusState) enterCommit(height int64, commitRound int) {
 			// A check in addProposalBlockPart dropped the block these parts
 			// carry, and no further part arrives to decode it again.
 			var err error
-			if cs.ProposalBlock, err = cs.decodeBlockParts(cs.ProposalBlockParts, blockID.Hash); err != nil {
+			if cs.ProposalBlock, err = cs.decodeBlockParts(cs.ProposalBlockParts, blockID.Hash); goerrors.Is(err, errLastCommitPending) {
+				logger.Info("Waiting for precommits of the committed block's last commit", "want", cs.commitFetch.want)
+			} else if err != nil {
 				logger.Error("Failed to decode the committed block from its parts", "err", err)
 			}
 		}

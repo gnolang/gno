@@ -155,6 +155,8 @@ func (next heightTwo) serve(t *testing.T, want *bitarray.BitArray) []*LastCommit
 			return msgs
 		}
 		require.NoError(t, msg.ValidateBasic())
+		require.Same(t, msg.Sig, ps.nextLastCommitSig(nil).Sig, "a precommit not counted as sent must stay next")
+		ps.sentLastCommitSig(msg)
 		msgs = append(msgs, msg)
 	}
 }
@@ -337,6 +339,103 @@ func TestStateReplaysFetchedLastCommitSig(t *testing.T) {
 	require.Equal(t, 0, rs.LockedRound)
 	_, _, want := cs2.lastCommitWant()
 	require.Nil(t, want)
+}
+
+// The proposal parts can start over under the same header while the node
+// waits for a precommit: a later round, or the commit step, makes a new part
+// set of it. The precommit that arrives then is kept, the node asks for
+// nothing until the parts are whole again, and then holds the block.
+func TestStateKeepsLastCommitSigWhileProposalPartsStartOver(t *testing.T) {
+	t.Parallel()
+
+	cs1, vss := commitOutsideState(t, 4)
+	newRoundCh := subscribe(cs1.evsw, cstypes.EventNewRound{})
+	voteCh := subscribeToVoter(cs1, cs1.privValidator.PubKey().Address())
+
+	startFrom(cs1, 1, 0)
+	defer func() {
+		cs1.Stop()
+		cs1.Wait()
+	}()
+
+	next := commitHeightOneWithout(t, cs1, vss, newRoundCh, voteCh, false)
+	next.propose(t, cs1, vss[1])
+	msgs := next.serve(t, waitForWant(t, cs1, 1))
+
+	cs1.mtx.Lock()
+	cs1.ProposalBlockParts = types.NewPartSetFromHeader(next.parts.Header())
+	cs1.mtx.Unlock()
+	_, _, want := cs1.lastCommitWant()
+	require.Nil(t, want, "the node asks for precommits of a block whose parts it does not hold")
+
+	cs1.peerMsgQueue <- msgInfo{msgs[0], "some peer"}
+	for i := range next.parts.Total() {
+		require.NoError(t, cs1.AddProposalBlockPart(2, 0, next.parts.GetPart(i), "some peer"))
+	}
+	ensurePrevote(voteCh, 2, 0)
+	validatePrevote(cs1, 0, vss[0], next.block.Hash())
+	select {
+	case <-cs1.done:
+		t.Fatal("the consensus loop exited")
+	default:
+	}
+	drainEvents(t, newRoundCh, voteCh)
+}
+
+// The precommits fetched for a commit stay for the height: decoding a block
+// over another commit, and parts that are not the proposal's, neither drops
+// them nor changes what the proposal block waits for.
+func TestStateKeepsLastCommitFetchesAcrossBlocks(t *testing.T) {
+	t.Parallel()
+
+	cs1, vss := commitOutsideState(t, 4)
+	newRoundCh := subscribe(cs1.evsw, cstypes.EventNewRound{})
+	voteCh := subscribeToVoter(cs1, cs1.privValidator.PubKey().Address())
+
+	startFrom(cs1, 1, 0)
+	defer func() {
+		cs1.Stop()
+		cs1.Wait()
+	}()
+
+	next := commitHeightOneWithout(t, cs1, vss, newRoundCh, voteCh, false)
+	// Another block for height 2, over the commit the node holds whole.
+	state := cs1.GetState()
+	_, otherParts := state.MakeBlock(2, []types.Tx{{0x01}}, cs1.blockStore.LoadSeenCommit(1), vss[1].PubKey().Address())
+	decode := func(parts *types.PartSet) (*types.Block, error) {
+		cs1.mtx.Lock()
+		defer cs1.mtx.Unlock()
+		return cs1.decodeBlockParts(parts, nil)
+	}
+
+	next.propose(t, cs1, vss[1])
+	want := waitForWant(t, cs1, 1)
+
+	// Parts that are not the proposal's decode, and the proposal still waits.
+	block, err := decode(otherParts)
+	require.NoError(t, err)
+	require.NotNil(t, block.LastCommit)
+	require.True(t, waitForWant(t, cs1, 1).GetIndex(3), "decoding other parts changed what the proposal block waits for")
+
+	for _, msg := range next.serve(t, want) {
+		cs1.peerMsgQueue <- msgInfo{msg, "some peer"}
+	}
+	ensurePrevote(voteCh, 2, 0)
+
+	// The other block becomes the proposal, then the first one again: its
+	// commit is still whole.
+	cs1.mtx.Lock()
+	cs1.ProposalBlock, cs1.ProposalBlockParts = nil, otherParts
+	cs1.mtx.Unlock()
+	_, err = decode(otherParts)
+	require.NoError(t, err)
+	cs1.mtx.Lock()
+	cs1.ProposalBlockParts = next.parts
+	cs1.mtx.Unlock()
+	block, err = decode(next.parts)
+	require.NoError(t, err, "the node fetches again a commit it had whole")
+	require.Equal(t, next.commit.Hash(), block.LastCommit.Hash())
+	drainEvents(t, newRoundCh, voteCh)
 }
 
 // A ref that names fewer signers than the commit Header.LastCommitHash hashes
@@ -566,7 +665,7 @@ func TestReactorCommitOutsideBody(t *testing.T) {
 	asked := 0
 	for _, reactor := range reactors {
 		reactor.lastCommitAsks.mtx.Lock()
-		if !reactor.lastCommitAsks.last.IsZero() {
+		if !reactor.lastCommitAsks.ask.last.IsZero() {
 			asked++
 		}
 		reactor.lastCommitAsks.mtx.Unlock()

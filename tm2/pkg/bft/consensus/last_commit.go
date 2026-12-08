@@ -56,8 +56,10 @@ type lastCommitFetch struct {
 }
 
 // attachLastCommit sets the LastCommit of a block decoded from the parts under
-// header. It returns errLastCommitPending, having recorded what to ask peers
-// for, when the node lacks some of it.
+// header. It returns errLastCommitPending when the node lacks some of it,
+// having recorded what to ask peers for if the parts are the proposal's: a
+// decode of other parts, as relockOnOwnPrecommit's, leaves what the proposal
+// block waits for as it is.
 func (cs *ConsensusState) attachLastCommit(block *types.Block, header types.PartSetHeader) error {
 	ref := block.LastCommitRef
 	if ref == nil {
@@ -79,11 +81,17 @@ func (cs *ConsensusState) attachLastCommit(block *types.Block, header types.Part
 		return errors.New("wrong Header.LastCommitHash: empty over a LastCommitRef with signers")
 	}
 
-	fetch := cs.commitFetch
-	if fetch == nil || !bytes.Equal(fetch.hash, block.LastCommitHash) {
+	// One fetch per commit for the height: a block proposed again in a later
+	// round finds the precommits fetched for it before.
+	fetch := cs.commitFetches[string(block.LastCommitHash)]
+	if fetch == nil {
 		fetch = &lastCommitFetch{hash: block.LastCommitHash, sigs: make([]*types.CommitSig, size)}
-		cs.commitFetch = fetch
+		if cs.commitFetches == nil {
+			cs.commitFetches = make(map[string]*lastCommitFetch)
+		}
+		cs.commitFetches[string(block.LastCommitHash)] = fetch
 	}
+	proposal := cs.ProposalBlockParts.HasHeader(header)
 
 	for {
 		sigs := make([]*types.CommitSig, size)
@@ -102,7 +110,10 @@ func (cs *ConsensusState) attachLastCommit(block *types.Block, header types.Part
 			}
 			want.SetIndex(i, sigs[i] == nil)
 		}
-		fetch.parts, fetch.want = header, want
+		if proposal {
+			cs.commitFetch = fetch
+			fetch.parts, fetch.want = header, want
+		}
 		if !want.IsEmpty() {
 			return errLastCommitPending
 		}
@@ -158,10 +169,12 @@ func (cs *ConsensusState) addLastCommitSig(msg *LastCommitSigMessage) error {
 }
 
 // lastCommitWaiting returns the fetch the node's complete proposal parts wait
-// on to become a block, or nil.
+// on to become a block, or nil. Parts under the same header can be incomplete
+// again: a later round, or the commit step, starts them over.
 func (cs *ConsensusState) lastCommitWaiting() *lastCommitFetch {
 	fetch := cs.commitFetch
-	if fetch == nil || cs.ProposalBlock != nil || !cs.ProposalBlockParts.HasHeader(fetch.parts) {
+	if fetch == nil || cs.ProposalBlock != nil ||
+		!cs.ProposalBlockParts.HasHeader(fetch.parts) || !cs.ProposalBlockParts.IsComplete() {
 		return nil
 	}
 	return fetch
@@ -185,8 +198,9 @@ func (cs *ConsensusState) lastCommitWant() (height int64, hash []byte, want *bit
 // Reactor
 
 const (
-	// A node waiting for precommits asks one peer per lastCommitAskGossips
-	// gossip sleeps, and the same peer once per lastCommitAskPeerGossips. A
+	// A node waiting for the precommits of a commit asks one peer per
+	// lastCommitAskGossips gossip sleeps, and the same peer once per
+	// lastCommitAskPeerGossips. A
 	// peer is served one request per lastCommitServeGossips, less than
 	// lastCommitAskPeerGossips so that an honest peer's next one is taken.
 	lastCommitAskGossips     = 2
@@ -194,20 +208,33 @@ const (
 	lastCommitServeGossips   = 5
 )
 
-// lastCommitAsks paces a node's LastCommitRequestMessages over all its peers.
-type lastCommitAsks struct {
-	mtx  sync.Mutex
+// lastCommitAsk paces a node's LastCommitRequestMessages for one commit: the
+// first for a commit goes out at once, so that a node catching up height by
+// height does not wait out the pace of the height before.
+type lastCommitAsk struct {
+	hash string
 	last time.Time
 }
 
+// due reports whether a request for the commit hashing to hash may go out now.
+func (ask *lastCommitAsk) due(hash []byte, now time.Time, interval time.Duration) bool {
+	return ask.hash != string(hash) || now.Sub(ask.last) >= interval
+}
+
+// lastCommitAsks is a lastCommitAsk over all of a node's peers.
+type lastCommitAsks struct {
+	mtx sync.Mutex
+	ask lastCommitAsk
+}
+
 // take reports whether a request may go out now, and counts it.
-func (asks *lastCommitAsks) take(now time.Time, interval time.Duration) bool {
+func (asks *lastCommitAsks) take(hash []byte, now time.Time, interval time.Duration) bool {
 	asks.mtx.Lock()
 	defer asks.mtx.Unlock()
-	if now.Sub(asks.last) < interval {
+	if !asks.ask.due(hash, now, interval) {
 		return false
 	}
-	asks.last = now
+	asks.ask = lastCommitAsk{hash: string(hash), last: now}
 	return true
 }
 
@@ -233,7 +260,8 @@ func (ps *PeerState) setLastCommitRequest(msg *LastCommitRequestMessage, now tim
 
 // nextLastCommitSig returns the next message that serves the peer's request,
 // or nil when nothing is left of it. load returns the commit a request names.
-// Only the peer's gossipDataRoutine calls it.
+// The same message comes back until sentLastCommitSig counts it as sent. Only
+// the peer's gossipDataRoutine calls either.
 func (ps *PeerState) nextLastCommitSig(load func(height int64, hash []byte) *types.Commit) *LastCommitSigMessage {
 	ps.mtx.Lock()
 	request, loaded := ps.lastCommit.request, ps.lastCommit.commit != nil
@@ -270,12 +298,20 @@ func (ps *PeerState) nextLastCommitSig(load func(height int64, hash []byte) *typ
 	for ; serve.next < len(serve.commit.Precommits); serve.next++ {
 		index := serve.next
 		if sig := serve.commit.Precommits[index]; sig != nil && request.Want.GetIndex(index) {
-			serve.next++
 			return &LastCommitSigMessage{Height: request.Height, Sig: sig, Proof: *serve.proofs[index]}
 		}
 	}
 	serve.request, serve.commit, serve.proofs = nil, nil, nil
 	return nil
+}
+
+// sentLastCommitSig moves on from the message nextLastCommitSig returned last.
+func (ps *PeerState) sentLastCommitSig(msg *LastCommitSigMessage) {
+	ps.mtx.Lock()
+	defer ps.mtx.Unlock()
+	if serve := &ps.lastCommit; serve.request != nil && serve.next == msg.Proof.Index {
+		serve.next++
+	}
 }
 
 // loadLastCommit returns the LastCommit of the block at height whose
@@ -310,8 +346,8 @@ func (conR *ConsensusReactor) gossipLastCommit(peer p2p.PeerConn, ps *PeerState,
 		now := time.Now()
 		// Any peer at this height or above may hold the block with its commit,
 		// and one that does not sends nothing back.
-		if now.Sub(ps.lastCommitAsked) >= lastCommitAskPeerGossips*gossip && conR.lastCommitAsks.take(now, lastCommitAskGossips*gossip) {
-			ps.lastCommitAsked = now
+		if ps.lastCommitAsked.due(hash, now, lastCommitAskPeerGossips*gossip) && conR.lastCommitAsks.take(hash, now, lastCommitAskGossips*gossip) {
+			ps.lastCommitAsked = lastCommitAsk{hash: string(hash), last: now}
 			msg := &LastCommitRequestMessage{Height: height, LastCommitHash: hash, Want: want}
 			conR.Logger.Debug("Asking for last commit sigs", "peer", peer, "height", height, "want", want)
 			peer.Send(DataChannel, amino.MustMarshalAny(msg))
@@ -322,8 +358,11 @@ func (conR *ConsensusReactor) gossipLastCommit(peer p2p.PeerConn, ps *PeerState,
 	if msg == nil {
 		return false
 	}
-	if !peer.Send(DataChannel, amino.MustMarshalAny(msg)) {
-		// Send fails at once to a peer whose node info leaves out DataChannel.
+	if peer.Send(DataChannel, amino.MustMarshalAny(msg)) {
+		ps.sentLastCommitSig(msg)
+	} else {
+		// The precommit stays next to send. Send fails at once to a peer whose
+		// node info leaves out DataChannel.
 		time.Sleep(gossip)
 	}
 	return true
