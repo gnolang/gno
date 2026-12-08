@@ -60,6 +60,21 @@ func TestEvalTreeDeclaredPrimitive(t *testing.T) {
 	assert.ErrorContains(t, err, "declared type gno.land/r/gov/dao.ProposalID")
 }
 
+// TestEvalTreeTypedNil covers ResolveName("nobody") on r/sys/users: a nil
+// *UserData, and false.
+func TestEvalTreeTypedNil(t *testing.T) {
+	t.Parallel()
+
+	const raw = `{"results":[` +
+		`{"T":{"@type":"/gno.PointerType","Elt":{"@type":"/gno.RefType","ID":"gno.land/r/sys/users.UserData"}}},` +
+		`{"T":{"@type":"/gno.PrimitiveType","value":"4"}}]}`
+
+	html, err := EvalTree([]byte(raw), "/r/sys/users", 1000, 10_000)
+	require.NoError(t, err)
+	assert.Contains(t, html, `data-type="*users.UserData" data-value="nil">nil<`)
+	assert.Contains(t, html, `data-value="false"`)
+}
+
 func TestEvalTreeString(t *testing.T) {
 	t.Parallel()
 

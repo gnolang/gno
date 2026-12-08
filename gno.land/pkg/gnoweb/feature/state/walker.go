@@ -349,7 +349,12 @@ func decodeTypedValueAt(depth int, name string, tv gno.TypedValue) StateNode {
 
 	// Zero value (type but no value).
 	if tv.V == nil {
-		return StateNode{Name: name, Type: tName, Kind: kind, Value: "<zero>"}
+		value := "<zero>"
+		switch kind {
+		case KindPointer, KindSlice, KindMap, KindFunc:
+			value = "nil"
+		}
+		return StateNode{Name: name, Type: tName, Kind: kind, Value: value}
 	}
 
 	// Fallback.

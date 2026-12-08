@@ -809,6 +809,28 @@ func TestDecodePointerHeapItemBase(t *testing.T) {
 	assert.Equal(t, "7", nodes[0].Children[0].Value)
 }
 
+// TestDecodeTypedNil covers a nil of each nilable kind: a type and no V.
+func TestDecodeTypedNil(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["p", "s", "m", "f"],
+		"values": [
+			{"T": {"@type": "/gno.PointerType", "Elt": {"@type": "/gno.RefType", "ID": "gno.land/r/sys/users.UserData"}}},
+			{"T": {"@type": "/gno.SliceType", "Elt": {"@type": "/gno.PrimitiveType", "value": "32"}, "Vrd": false}},
+			{"T": {"@type": "/gno.MapType", "Key": {"@type": "/gno.PrimitiveType", "value": "16"}, "Value": {"@type": "/gno.PrimitiveType", "value": "32"}}},
+			{"T": {"@type": "/gno.FuncType", "Params": [], "Results": []}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 4)
+	for _, n := range nodes {
+		assert.Equal(t, "nil", n.Value, n.Name)
+	}
+}
+
 // TestDecodeRefTypeString covers a declared string type such as address,
 // whose type comes as a RefType.
 func TestDecodeRefTypeString(t *testing.T) {
