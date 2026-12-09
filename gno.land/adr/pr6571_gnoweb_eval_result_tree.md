@@ -79,3 +79,6 @@ would start on it.
   it would take a `vm/qtype_json` query per type.
 - `feature/playground` now imports `feature/state`.
 - The state explorer itself now shows addresses and inline pointer targets.
+- a stored pointer (e.g. `ResolveName("moul")` → `*UserData`) needs two expands
+  before its fields show, where the `qeval` text had them inline. Could be
+  improved in a future PR.
