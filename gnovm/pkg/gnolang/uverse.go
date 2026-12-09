@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	bm "github.com/gnolang/gno/gnovm/pkg/benchops"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
@@ -1976,10 +1977,40 @@ func copyListToData(dst []byte, tvs []TypedValue) {
 	}
 }
 
-func copyListToRunes(dst []rune, tvs []TypedValue) {
+// runesStringLen returns the length of string(runes) for the runes in tvs.
+func runesStringLen(tvs []TypedValue) int {
+	size := 0
 	for i := range tvs {
-		dst[i] = tvs[i].GetInt32()
+		n := utf8.RuneLen(tvs[i].GetInt32())
+		if n < 0 {
+			n = utf8.RuneLen(utf8.RuneError)
+		}
+		size += n
 	}
+	return size
+}
+
+// listToString builds the size-byte string of the bytes, or runes, in tvs.
+func listToString(tvs []TypedValue, size int, runes bool) string {
+	var b strings.Builder
+	b.Grow(size)
+	if !runes {
+		for i := range tvs {
+			b.WriteByte(tvs[i].GetUint8())
+		}
+		return b.String()
+	}
+	var buf [256]byte
+	n := 0
+	for i := range tvs {
+		if n > len(buf)-utf8.UTFMax {
+			b.Write(buf[:n])
+			n = 0
+		}
+		n += utf8.EncodeRune(buf[n:], tvs[i].GetInt32())
+	}
+	b.Write(buf[:n])
+	return b.String()
 }
 
 func consumeGas(m *Machine, amount types.Gas) {

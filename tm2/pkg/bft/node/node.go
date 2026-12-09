@@ -629,6 +629,7 @@ func NewNode(config *cfg.Config,
 		*nodeKey,
 		conn.MConfigFromP2P(config.P2P),
 		p2pLogger.With("transport", "multiplex"),
+		p2p.WithTransportAllowDuplicateIP(config.P2P.AllowDuplicateIP),
 	)
 
 	var discoveryReactor *discovery.Reactor

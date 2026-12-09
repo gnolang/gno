@@ -172,6 +172,27 @@
       },
       "ran_as": null,
       "release": "https://github.com/gnolang/gno/releases/tag/v1.8.0"
+    },
+    {
+      "kind": "rolling",
+      "version": "v1.8.1",
+      "commit": "296f29ac3a70e2110bdc84c0975aa43625b31132",
+      "halt_height": null,
+      "halt_time": null,
+      "halt_min_version": null,
+      "proposal": null,
+      "image": {
+        "ref": "ghcr.io/gnolang/gno/gnoland:v1.8.1",
+        "digest": "sha256:f7cc58ed70735eebeacafa75af62553238e52a4b792229f93807ee6f29e65ada"
+      },
+      "binaries": {
+        "darwin/amd64": "https://github.com/gnolang/gno/releases/download/v1.8.1/gnoland_darwin_amd64?checksum=sha256:3e8772a2c256754125f78270ee7e2b871afdaabcd92e7e407ff3d11e295213a5",
+        "darwin/arm64": "https://github.com/gnolang/gno/releases/download/v1.8.1/gnoland_darwin_arm64?checksum=sha256:c4c34f8991f1f56bbec22dc51a76d212df6a3443764f5a0fa03f83542bc827b7",
+        "linux/amd64": "https://github.com/gnolang/gno/releases/download/v1.8.1/gnoland_linux_amd64?checksum=sha256:38ca41d2b5f971d7a98fe834a9f4437ed3203c718e687868364c74e22a2a8d37",
+        "linux/arm64": "https://github.com/gnolang/gno/releases/download/v1.8.1/gnoland_linux_arm64?checksum=sha256:4de460ea5b8a279c744f759ffdb5d404e529a47cd20fe903aa92fa491eea59bd"
+      },
+      "ran_as": null,
+      "release": "https://github.com/gnolang/gno/releases/tag/v1.8.1"
     }
   ]
 }

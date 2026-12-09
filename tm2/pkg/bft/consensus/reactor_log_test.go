@@ -12,7 +12,6 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/bitarray"
 	"github.com/gnolang/gno/tm2/pkg/crypto/merkle"
-	"github.com/gnolang/gno/tm2/pkg/crypto/tmhash"
 	p2pTesting "github.com/gnolang/gno/tm2/pkg/internal/p2p"
 	"github.com/stretchr/testify/require"
 )
@@ -52,6 +51,12 @@ func TestReceiveBoundsLogOfPeerMessage(t *testing.T) {
 		Votes:  bitarray.NewBitArray(types.MaxVotesCount),
 	})
 
+	// A part of a block the node does not hold, and a copy of it carrying bytes
+	// its proof does not prove.
+	partOfOtherBlock := types.NewPartSetFromData([]byte("block"), types.BlockPartSizeBytes).GetPart(0)
+	partWithOtherBytes := *partOfOtherBlock
+	partWithOtherBytes.Bytes = []byte("other bytes")
+
 	cases := []struct {
 		name string
 		chID byte
@@ -73,7 +78,15 @@ func TestReceiveBoundsLogOfPeerMessage(t *testing.T) {
 		{"unknown type URL", StateChannel, p2pTesting.UnknownTypeURLMessage(1_000_000), true},
 		{"invalid message of another module", StateChannel, rejected, true},
 		{"malformed message of another module", StateChannel, p2pTesting.MalformedMessage(1_000_000), true},
+		{"BlockPartMessage proving other bytes", DataChannel, amino.MustMarshalAny(&BlockPartMessage{
+			Height: 1,
+			Part:   &partWithOtherBytes,
+		}), true},
 		{"valid ProposalPOLMessage", DataChannel, pol, false},
+		{"BlockPartMessage of another block", DataChannel, amino.MustMarshalAny(&BlockPartMessage{
+			Height: 1,
+			Part:   partOfOtherBlock,
+		}), false},
 		{"valid VoteSetBitsMessage", VoteSetBitsChannel, vsb, false},
 		{"VoteSetBitsMessage on VoteChannel", VoteChannel, vsb, false},
 	}
@@ -126,8 +139,8 @@ func TestReceiveBoundsLogOfPeerMessage(t *testing.T) {
 }
 
 // TestHandleMsgBoundsLogOfRejectedBlockPart hands the consensus state a block
-// part from a peer that it refuses, carrying the 100 aunts validation admits,
-// and bounds the line that reports it.
+// part from a peer that it refuses, carrying the deepest proof validation
+// admits, and bounds the line that reports it.
 func TestHandleMsgBoundsLogOfRejectedBlockPart(t *testing.T) {
 	t.Parallel()
 
@@ -143,14 +156,9 @@ func TestHandleMsgBoundsLogOfRejectedBlockPart(t *testing.T) {
 	// The proposal has one part, and this part's index is past it.
 	cs.ProposalBlockParts = types.NewPartSetFromHeader(types.PartSetHeader{Total: 1})
 
-	aunts := make([][]byte, 100)
-	for i := range aunts {
-		aunts[i] = make([]byte, tmhash.Size)
-	}
-	part := &types.Part{
-		Index: 1,
-		Proof: merkle.SimpleProof{Total: 1, LeafHash: make([]byte, tmhash.Size), Aunts: aunts},
-	}
+	// Index 1 of the largest part set a header admits sits at its deepest level.
+	_, proofs := merkle.SimpleProofsFromByteSlices(make([][]byte, types.MaxBlockPartsCount))
+	part := &types.Part{Index: 1, Proof: *proofs[1]}
 	require.NoError(t, part.ValidateBasic())
 
 	cs.handleMsg(msgInfo{&BlockPartMessage{Height: cs.Height, Round: cs.Round, Part: part}, "peer"})

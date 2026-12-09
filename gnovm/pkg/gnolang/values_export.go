@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"unicode/utf8"
 )
 
 // ErrExportSizeExceeded is returned by ExportValues / ExportObject when the
@@ -99,6 +100,49 @@ func (l *exportLimiter) add(n int64) {
 	if l.size > l.max {
 		panic(ErrExportSizeExceeded)
 	}
+}
+
+func (l *exportLimiter) addString(s string) {
+	if l != nil {
+		l.add(jsonStringLen(s))
+	}
+}
+
+func exportRefNode(bn BlockNode, lim *exportLimiter) RefNode {
+	ref := toRefNode(bn)
+	// Beyond its two strings, a RefNode emits its type tag, its field names
+	// and the span's five numbers: 158 bytes with single-digit positions.
+	lim.add(6 * exportNodeEst)
+	lim.addString(ref.Location.PkgPath)
+	lim.addString(ref.Location.File)
+	return ref
+}
+
+func jsonStringLen(s string) int64 {
+	n := int64(2)
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			switch {
+			case b == '"', b == '\\', b == '\b', b == '\f', b == '\n', b == '\r', b == '\t':
+				n += 2
+			case b < 0x20, b == '<', b == '>', b == '&':
+				n += 6
+			default:
+				n++
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if (r == utf8.RuneError && size == 1) || r == '\u2028' || r == '\u2029' {
+			n += 6
+		} else {
+			n += int64(size)
+		}
+		i += size
+	}
+	return n
 }
 
 // enter descends one level of value nesting, panicking with
@@ -331,7 +375,7 @@ func exportCopyValue(val Value, seen map[Object]int, lim *exportLimiter) Value {
 	case nil:
 		return nil
 	case StringValue:
-		lim.add(int64(len(cv)))
+		lim.addString(string(cv))
 		return cv
 	case BigintValue:
 		// Amino emits the decimal text. 1 digit ≈ 3.32 bits; ÷3 over-charges
@@ -415,7 +459,7 @@ func exportCopyValue(val Value, seen map[Object]int, lim *exportLimiter) Value {
 			Fields:     fields,
 		}
 	case *FuncValue:
-		source := toRefNode(cv.Source)
+		source := exportRefNode(cv.Source, lim)
 		var parent Value
 		if cv.Parent != nil {
 			parent = exportToRefOrCopy(cv.Parent, seen, lim)
@@ -429,8 +473,13 @@ func exportCopyValue(val Value, seen map[Object]int, lim *exportLimiter) Value {
 		}
 		// Emitted identifiers, charged for the same reason as field
 		// names/tags (see exportCopyFieldsWithRefs).
-		lim.add(int64(len(cv.Name) + len(cv.FileName) + len(cv.PkgPath) +
+		lim.add(int64(len(cv.Name) + len(cv.PkgPath) +
 			len(cv.NativePkg) + len(cv.NativeName)))
+		lim.addString(cv.FileName)
+		// The fields no string charge covers: the type tag, ObjectInfo, the
+		// booleans and every field name. A closure emits 293 bytes of them,
+		// and 350 when its ObjectInfo carries an OwnerID.
+		lim.add(14 * exportNodeEst)
 		ft := exportCopyTypeWithRefs(cv.Type, seen, lim)
 		return &FuncValue{
 			ObjectInfo: cv.ObjectInfo.Copy(),
@@ -498,7 +547,7 @@ func exportCopyValue(val Value, seen map[Object]int, lim *exportLimiter) Value {
 	case *PackageValue:
 		return RefValue{PkgPath: cv.PkgPath}
 	case *Block:
-		source := toRefNode(cv.Source)
+		source := exportRefNode(cv.Source, lim)
 		vals := make([]TypedValue, len(cv.Values))
 		for i, tv := range cv.Values {
 			vals[i] = exportValue(tv, seen, lim)
@@ -534,7 +583,8 @@ func exportRefOrCopyType(typ Type, seen map[Object]int, lim *exportLimiter) Type
 		id := dt.TypeID()
 		// The RefType node and its ID are both emitted here; this branch
 		// never reaches exportCopyTypeWithRefs, so charge them locally.
-		lim.add(exportNodeEst + int64(len(id)))
+		lim.add(exportNodeEst)
+		lim.addString(string(id))
 		return RefType{ID: id}
 	}
 	return exportCopyTypeWithRefs(typ, seen, lim)
@@ -629,7 +679,7 @@ func exportCopyTypeWithRefs(typ Type, seen map[Object]int, lim *exportLimiter) T
 			Elts: elts2,
 		}
 	case RefType:
-		lim.add(int64(len(ct.ID)))
+		lim.addString(string(ct.ID))
 		return RefType{ID: ct.ID}
 	case heapItemType:
 		return ct
@@ -647,7 +697,8 @@ func exportCopyFieldsWithRefs(fields []FieldType, seen map[Object]int, lim *expo
 	lim.add(int64(len(fields)) * exportNodeEst)
 	fieldsCpy := make([]FieldType, len(fields))
 	for i, field := range fields {
-		lim.add(int64(len(field.Name) + len(field.Tag) + len(field.PkgPath)))
+		lim.add(int64(len(field.Name) + len(field.PkgPath)))
+		lim.addString(string(field.Tag))
 		fieldsCpy[i] = FieldType{
 			Name:     field.Name,
 			Type:     exportRefOrCopyType(field.Type, seen, lim),
