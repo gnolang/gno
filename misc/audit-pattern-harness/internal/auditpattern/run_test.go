@@ -83,19 +83,21 @@ func f(_ int, rlm realm) {
 		`Sub("treasury")`, "Subpath()",
 		"IsUser()", "IsUserCall()", "IsUserRun()", "IsCode()",
 	} {
-		dir := t.TempDir()
-		src := fmt.Sprintf(tmpl, accessor)
-		if err := os.WriteFile(filepath.Join(dir, "a.gno"), []byte(src), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		t.Run(accessor, func(t *testing.T) {
+			dir := t.TempDir()
+			src := fmt.Sprintf(tmpl, accessor)
+			if err := os.WriteFile(filepath.Join(dir, "a.gno"), []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
 
-		hits, err := RunRule("current_guard", dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(hits) != 1 {
-			t.Errorf("unguarded rlm.%s: expected 1 hit, got %d", accessor, len(hits))
-		}
+			hits, err := RunRule("current_guard", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(hits) != 1 {
+				t.Errorf("unguarded rlm.%s: expected 1 hit, got %d", accessor, len(hits))
+			}
+		})
 	}
 }
 

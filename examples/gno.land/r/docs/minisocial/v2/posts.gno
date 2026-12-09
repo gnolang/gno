@@ -132,9 +132,6 @@ func Render(path string) string {
 	for _, item := range page.Items {
 		post := item.Value.(*Post)
 
-		// The author is resolved once, in Post.String below. Naming it here as
-		// well would repeat it on the page and cost a second r/sys/users
-		// lookup for every post on every page view.
 		out += md.H4("Post #" + post.id.String())
 
 		out += post.String()

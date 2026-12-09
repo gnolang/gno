@@ -184,8 +184,7 @@ func TestRenderNamesAuthorOnce(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice))
 	uassert.NoError(t, CreatePost(cross(cur), "hello"))
 
-	// The heading and the post body both used to print the author, which also
-	// resolved the address against r/sys/users twice per post per page view.
+	// One author mention per post means one r/sys/users lookup per post.
 	if got := strings.Count(Render(""), alice.String()); got != 1 {
 		t.Fatalf("author should appear once per post, got %d", got)
 	}
@@ -196,13 +195,14 @@ func TestRenderMarksAnEditedPost(cur realm, t *testing.T) {
 	alice := testutils.TestAddress("alice")
 	testing.SetRealm(testing.NewUserRealm(alice))
 	uassert.NoError(t, CreatePost(cross(cur), "first"))
+	id := postID.String()
 
 	if strings.Contains(Render(""), "edited") {
 		t.Fatalf("an untouched post must not be marked edited")
 	}
 
 	testing.SkipHeights(1)
-	uassert.NoError(t, UpdatePost(cross(cur), "0000001", "second"))
+	uassert.NoError(t, UpdatePost(cross(cur), id, "second"))
 	if !strings.Contains(Render(""), "edited") {
 		t.Fatalf("an edited post must say so; updatedAt is otherwise dead state")
 	}

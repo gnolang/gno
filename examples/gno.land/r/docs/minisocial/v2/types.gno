@@ -23,7 +23,7 @@ type Post struct {
 func (p Post) String() string {
 	// Post text is user-authored and echoed into the gnoweb markdown page;
 	// sanitize it so it cannot inject markdown/HTML block constructs.
-	out := sanitize.Block(p.text) + "\n\n"
+	out := sanitize.Block(p.text)
 
 	author := p.author.String()
 	// We can import and use the r/sys/users package to resolve addresses
