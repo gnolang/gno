@@ -35,6 +35,11 @@ const (
 	aeadSizeOverhead = 16 // overhead of poly 1305 authentication tag
 	aeadKeySize      = chacha20poly1305.KeySize
 	aeadNonceSize    = chacha20poly1305.NonceSize
+
+	// maxHandshakeMsgSize bounds each message a peer sends in the handshake,
+	// before it is authenticated: its ephemeral key takes 35 bytes and its
+	// auth signature message 101, both with the length prefix.
+	maxHandshakeMsgSize = 1024
 )
 
 var ErrSmallOrderRemotePubKey = errors.New("detected low order point from remote peer")
@@ -279,7 +284,7 @@ func shareEphPubKey(conn io.ReadWriteCloser, locEphPub *[32]byte) (remEphPub *[3
 		},
 		func(_ int) (val any, err error, abort bool) {
 			var _remEphPub [32]byte
-			_, err2 := amino.UnmarshalSizedReader(conn, &_remEphPub, 1024*1024) // TODO
+			_, err2 := amino.UnmarshalSizedReader(conn, &_remEphPub, maxHandshakeMsgSize)
 			if err2 != nil {
 				return nil, err2, true // abort
 			}
@@ -433,7 +438,7 @@ func shareAuthSignature(sc *SecretConnection, pubKey ed25519.PubKeyEd25519, sign
 		},
 		func(_ int) (val any, err error, abort bool) {
 			var _recvMsg authSigMessage
-			_, err2 := amino.UnmarshalSizedReader(sc, &_recvMsg, 1024*1024) // TODO
+			_, err2 := amino.UnmarshalSizedReader(sc, &_recvMsg, maxHandshakeMsgSize)
 			if err2 != nil {
 				return nil, err2, true // abort
 			}

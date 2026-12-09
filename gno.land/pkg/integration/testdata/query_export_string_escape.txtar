@@ -1,0 +1,36 @@
+loadpkg gno.land/r/test/strescape $WORK/realm
+
+gnoland start
+
+gnokey query vm/qeval_json --data "gno.land/r/test/strescape.Lt(3)"
+stdout '\\u003c\\u003c\\u003c'
+
+! gnokey query vm/qeval_json --data "gno.land/r/test/strescape.TaggedSlice()"
+stderr 'export size limit exceeded'
+stdout 'estimated response size exceeds'
+
+! gnokey query vm/qeval_json --data "gno.land/r/test/strescape.Lt(9000000)"
+stderr 'export size limit exceeded'
+stdout 'estimated response size exceeds'
+
+! gnokey query vm/qeval_json --data "gno.land/r/test/strescape.A(9000000)"
+stderr 'export size limit exceeded'
+! stdout 'estimated response size exceeds'
+
+-- realm/gnomod.toml --
+module = "gno.land/r/test/strescape"
+gno = "0.9"
+
+-- realm/realm.gno --
+package strescape
+
+import "strings"
+
+func A(n int) string  { return strings.Repeat("A", n) }
+func Lt(n int) string  { return strings.Repeat("<", n) }
+
+type Tagged = struct {
+	A int "<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<"
+}
+
+func TaggedSlice() []Tagged { return make([]Tagged, 2_000) }

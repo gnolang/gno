@@ -171,7 +171,12 @@ func TestPartValidateBasic(t *testing.T) {
 	}{
 		{"Good Part", func(pt *Part) {}, false},
 		{"Negative index", func(pt *Part) { pt.Index = -1 }, true},
-		{"Too big part", func(pt *Part) { pt.Bytes = make([]byte, BlockPartSizeBytes+1) }, true},
+		{"Too big part", func(pt *Part) {
+			// The proof covers the oversized bytes, so only the size refuses them.
+			pt.Bytes = make([]byte, BlockPartSizeBytes+1)
+			_, proofs := merkle.SimpleProofsFromByteSlices([][]byte{pt.Bytes})
+			pt.Proof = *proofs[0]
+		}, true},
 		{"Too big proof", func(pt *Part) {
 			pt.Proof = merkle.SimpleProof{
 				Total:    1,
@@ -192,4 +197,55 @@ func TestPartValidateBasic(t *testing.T) {
 			assert.Equal(t, tc.expectErr, part.ValidateBasic() != nil, "Validate Basic had an unexpected result")
 		})
 	}
+}
+
+// TestPartValidateBasicChecksProofAgainstItsOwnRoot refuses a part whose index
+// or bytes its proof does not prove, or whose aunts fit no tree of its total,
+// and keeps one whose proof yields another root than the proposal's part set
+// header, which a peer holding another proposal for the round sends.
+func TestPartValidateBasicChecksProofAgainstItsOwnRoot(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		testName     string
+		malleatePart func(*Part)
+		expectErr    string
+	}{
+		{"Proof under another root", func(pt *Part) { pt.Proof.Aunts[0][0] ^= 0x01 }, ""},
+		{"Index differs from proof index", func(pt *Part) { pt.Index = 0 }, "differs from proof index"},
+		{"Bytes the proof does not cover", func(pt *Part) { pt.Bytes[0] ^= 0x01 }, "invalid leaf hash"},
+		{"Too few aunts for the total", func(pt *Part) { pt.Proof.Aunts = pt.Proof.Aunts[1:] }, "sibling hashes"},
+		{"Aunt longer than a hash", func(pt *Part) { pt.Proof.Aunts[0] = append(pt.Proof.Aunts[0], 0x00) }, "Aunts#0 size"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.testName, func(t *testing.T) {
+			t.Parallel()
+
+			ps := NewPartSetFromData(random.RandBytes(testPartSize*3), testPartSize)
+			part := ps.GetPart(1)
+			require.NoError(t, part.ValidateBasic())
+			tc.malleatePart(part)
+			err := part.ValidateBasic()
+			if tc.expectErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.expectErr)
+			}
+		})
+	}
+}
+
+// TestPartValidateBasicCapsProofTotal keeps a part of the largest part set a
+// header admits and refuses one whose proof counts a part more.
+func TestPartValidateBasicCapsProofTotal(t *testing.T) {
+	t.Parallel()
+
+	_, proofs := merkle.SimpleProofsFromByteSlices(make([][]byte, MaxBlockPartsCount))
+	last := &Part{Index: MaxBlockPartsCount - 1, Proof: *proofs[MaxBlockPartsCount-1]}
+	require.NoError(t, last.ValidateBasic())
+
+	_, proofs = merkle.SimpleProofsFromByteSlices(make([][]byte, MaxBlockPartsCount+1))
+	pastLast := &Part{Index: MaxBlockPartsCount, Proof: *proofs[MaxBlockPartsCount]}
+	require.ErrorContains(t, pastLast.ValidateBasic(), "more parts than any part set header admits")
 }
