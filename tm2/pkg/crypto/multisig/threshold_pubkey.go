@@ -27,19 +27,20 @@ type PubKeyMultisigThreshold struct {
 // bounded by auth's TxSigLimit either: std.CountSubKeys counts leaves, and a
 // chain of 1-of-1 keys has exactly one however deep it runs.
 //
-// 6 is the deepest a key that branches at every level can nest while spending
-// no more than TxSigLimit's 7 leaves. The deep shape that stays inside a leaf
-// budget is the unbalanced one — each level holding one leaf and one subkey —
-// and d such levels spend d+1 leaves and 2d+1 keys, so 7 leaves reach depth 6
-// at 13 keys. That is the same shape MaxTotalKeys admits, which is why the two
-// bounds agree here: neither is the binding one for a branching key.
+// 15 is the deepest a key that branches at every level can nest while spending
+// no more than 16 leaves, the highest TxSigLimit auth admits (see
+// MaxTotalKeys). The deep shape that stays inside a leaf budget is the
+// unbalanced one — each level holding one leaf and one subkey — and d such
+// levels spend d+1 leaves and 2d+1 keys, so 16 leaves reach depth 15 at 31
+// keys. That is the same shape MaxTotalKeys admits, which is why the two bounds
+// agree here: neither is the binding one for a branching key.
 //
 // Anything deeper needs a level holding a single subkey, which delegates its
 // whole threshold to that subkey and so expresses nothing the subkey did not
 // already express. Those are reachable within MaxTotalKeys alone — a 1-of-1
 // chain is one key per level — which is why the depth bound is a separate
 // check and not a consequence of the key budget.
-const MaxNestingDepth = 6
+const MaxNestingDepth = 15
 
 // MaxTotalKeys is how many keys a PubKeyMultisigThreshold may contain in
 // total, counting itself, every threshold key nested within it, and every leaf
@@ -52,19 +53,17 @@ const MaxNestingDepth = 6
 // leaves, and a constituent holding no keys at all contributes none however
 // many of them are listed.
 //
-// 14 is twice auth's default TxSigLimit of 7, which is the most leaves a
-// transaction may present. A key that spends all 7 on leaves and branches at
-// every level needs at most 6 threshold keys above them, so 14 admits every
+// auth's Params.Validate caps TxSigLimit at (MaxTotalKeys+1)/2, 16 here, so
+// this constant is how far governance can raise the limit without a binary
+// release. A key that spends all 16 leaves and branches at every level holds at
+// most 15 threshold keys above them, 31 keys in all, so 32 admits every
 // branching key TxSigLimit permits.
 //
-// It does not admit every degenerate one: 7 leaves each behind a 1-of-1 wrapper
-// of its own is 15 keys, and is rejected here although it counts 7 against
-// TxSigLimit. Wrapping a lone subkey expresses nothing that subkey did not
-// already express, which is the same reasoning MaxNestingDepth rests on.
-//
-// It is deliberately the tighter of the two bounds and can be raised later:
-// a chain configuring TxSigLimit above 7 has to raise this with it.
-const MaxTotalKeys = 14
+// It does not admit every degenerate one: 16 leaves each behind a 1-of-1
+// wrapper of its own is 33 keys, and is rejected here although it counts 16
+// against TxSigLimit. Wrapping a lone subkey expresses nothing that subkey did
+// not already express, which is the same reasoning MaxNestingDepth rests on.
+const MaxTotalKeys = 32
 
 var _ crypto.PubKey = PubKeyMultisigThreshold{}
 

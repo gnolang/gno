@@ -463,6 +463,52 @@ func leaflessTx(t *testing.T, env testEnv, n, k0 int, fee std.Fee) std.Tx {
 	return std.Tx{Msgs: []std.Msg{tu.NewTestMsg(addrs...)}, Fee: fee, Signatures: sigs}
 }
 
+// A 4-of-8 multisig counts 8 against TxSigLimit however few of its keys sign:
+// std.CountSubKeys counts the key's leaves, not the signatures present. At the
+// default limit of 7 it is refused before its fee is deducted or its sequence
+// moves, so the same signed transaction passes unchanged once the limit is 8.
+func TestAnteHandlerMultisigFourOfEight(t *testing.T) {
+	t.Parallel()
+
+	env := setupTestEnv()
+	anteHandler := NewAnteHandler(env.acck, env.bankk, DefaultSigVerificationGasConsumer, defaultAnteOptions())
+
+	privs := make([]crypto.PrivKey, 8)
+	keys := make([]crypto.PubKey, len(privs))
+	for i := range privs {
+		privs[i], keys[i], _ = tu.KeyTestPubAddr()
+	}
+	pub := multisig.NewPubKeyMultisigThreshold(4, keys)
+	require.Equal(t, 8, std.CountSubKeys(pub))
+
+	tx, acc := newFundedTx(t, env, pub)
+	signBytes, err := tx.GetSignBytes(env.ctx.ChainID(), acc.GetAccountNumber(), acc.GetSequence())
+	require.NoError(t, err)
+	msig := multisig.NewMultisig(len(keys))
+	for i := range 4 {
+		sig, err := privs[i].Sign(signBytes)
+		require.NoError(t, err)
+		require.NoError(t, msig.AddSignature(sig, i))
+	}
+	tx.Signatures = []std.Signature{{PubKey: pub, Signature: msig.Marshal()}}
+
+	t.Run("refused at the default limit, charging nothing", func(t *testing.T) {
+		require.Equal(t, int64(7), DefaultParams().TxSigLimit)
+		checkInvalidTx(t, anteHandler, env.ctx, tx, false, std.TooManySignaturesError{})
+
+		after := env.acck.GetAccount(env.ctx, pub.Address())
+		require.Equal(t, acc.GetCoins(), after.GetCoins())
+		require.Equal(t, acc.GetSequence(), after.GetSequence())
+	})
+
+	t.Run("accepted at a limit of 8", func(t *testing.T) {
+		params := DefaultParams()
+		params.TxSigLimit = 8
+		require.NoError(t, params.Validate())
+		checkValidTx(t, anteHandler, env.ctx.WithValue(AuthParamsContextKey{}, params), tx, false)
+	})
+}
+
 // A multisignature must carry exactly its key's K signatures, at every level of
 // a nested key, and in simulate too: the gas consumer applies the rule, and it
 // runs whether or not the signatures are then verified.
