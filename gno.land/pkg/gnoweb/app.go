@@ -14,7 +14,6 @@ import (
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/components"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/indexer"
-	"github.com/gnolang/gno/tm2/pkg/bft/rpc/client"
 	"github.com/yuin/goldmark"
 	mdhtml "github.com/yuin/goldmark/renderer/html"
 )
@@ -149,6 +148,7 @@ func NewDefaultAppConfig() *AppConfig {
 // NewRouter initializes the gnoweb router with the specified logger and configuration.
 // It sets up all routes, static asset handling, and middleware.
 func NewRouter(logger *slog.Logger, cfg *AppConfig) (http.Handler, error) {
+	logger = slog.New(clipHandler{logger.Handler()})
 	assetsBase := "/" + strings.Trim(cfg.AssetsPath, "/") + "/" // sanitize
 
 	// A canonical is resolved against the page, so an origin without a scheme
@@ -169,9 +169,7 @@ func NewRouter(logger *slog.Logger, cfg *AppConfig) (http.Handler, error) {
 	cfg.RenderConfig.IPFSGateway = ipfsGateway
 
 	// Initialize RPC Client.
-	rpcclient, err := client.NewHTTPClient(cfg.NodeRemote,
-		client.WithRequestTimeout(cfg.NodeRequestTimeout),
-	)
+	rpcclient, err := newNodeClient(cfg.NodeRemote, cfg.NodeRequestTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("unable to create HTTP client: %w", err)
 	}
@@ -269,11 +267,7 @@ func NewRouter(logger *slog.Logger, cfg *AppConfig) (http.Handler, error) {
 	// Register faucet URL to `/faucet` if specified
 	if cfg.FaucetURL != "" {
 		mux.Handle("/faucet", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, cfg.FaucetURL, http.StatusFound)
-			components.RedirectView(components.RedirectData{
-				To:        cfg.FaucetURL,
-				Analytics: staticMeta.RedirectAnalytics(),
-			}).Render(w)
+			serveRedirect(w, r, cfg.FaucetURL, staticMeta)
 		}))
 	}
 

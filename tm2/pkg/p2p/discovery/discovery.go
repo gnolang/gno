@@ -22,16 +22,33 @@ const (
 	// discoveryInterval is the peer discovery interval, for random peers
 	discoveryInterval = time.Second * 3
 
-	// maxPeersShared is the maximum number of peers shared in the discovery request
+	// maxPeersShared is the maximum number of peers shared in the discovery request.
+	// The switch queues at most maxDialQueuePerSource dials from one source,
+	// so the two stay equal
 	maxPeersShared = 30
+
+	// maxAddressBytes is the longest address a Response carries, encoded as
+	// the string id@host:port:
+	//   - 3: the field tag, and a length prefix of 2 bytes past 127
+	//   - 83: the ID's bech32 prefix at its longest, per BIP 173, which
+	//     crypto.SetBech32Prefixes enforces
+	//   - 39: the rest of the ID, the "1" separator, 32 characters for its 20
+	//     bytes and a 6-character checksum; a gno.land ID is 40 characters
+	//   - 48: the longest IPv6 host and port, with the "@",
+	//     "@[ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]:65535"
+	maxAddressBytes = 3 + 83 + 39 + 48
+
+	// maxMsgSize is the channel's RecvMessageCapacity: a Response carrying
+	// maxPeersShared addresses at maxAddressBytes, and 1 KiB for its envelope
+	maxMsgSize = maxPeersShared*maxAddressBytes + 1024
 )
 
 // descriptor is the constant peer discovery protocol descriptor
 var descriptor = &conn.ChannelDescriptor{
 	ID:                  Channel,
-	Priority:            1,       // peer discovery is high priority
-	SendQueueCapacity:   20,      // more than enough active conns
-	RecvMessageCapacity: 5242880, // 5MB
+	Priority:            1,  // peer discovery is high priority
+	SendQueueCapacity:   20, // more than enough active conns
+	RecvMessageCapacity: maxMsgSize,
 }
 
 // Reactor wraps the logic for the peer exchange protocol
@@ -226,11 +243,12 @@ func (r *Reactor) Receive(chID byte, peer p2p.PeerConn, msgBytes []byte) {
 		"chID", chID,
 	)
 
-	// Unmarshal the message
-	var msg Message
-
-	if err := amino.UnmarshalAny(msgBytes, &msg); err != nil {
+	// Unmarshal the message. No honest peer sends one that fails here or in
+	// validation, so the peer is stopped
+	msg, err := decodeMsg(msgBytes)
+	if err != nil {
 		r.Logger.Error("unable to unmarshal discovery message", "bytes", len(msgBytes), "err", err)
+		r.Switch.StopPeerForError(peer, err)
 
 		return
 	}
@@ -238,6 +256,7 @@ func (r *Reactor) Receive(chID byte, peer p2p.PeerConn, msgBytes []byte) {
 	// Validate the message
 	if err := msg.ValidateBasic(); err != nil {
 		r.Logger.Warn("unable to validate discovery message", "type", fmt.Sprintf("%T", msg), "err", err)
+		r.Switch.StopPeerForError(peer, err)
 
 		return
 	}
@@ -261,9 +280,7 @@ func (r *Reactor) Receive(chID byte, peer p2p.PeerConn, msgBytes []byte) {
 		r.store.AddPeers(msg.Peers...)
 
 		// Make the peers available for dialing on the switch
-		r.Switch.DialPeers(msg.Peers...)
-	default:
-		r.Logger.Warn("invalid message received", "type", fmt.Sprintf("%T", msg), "bytes", len(msgBytes))
+		r.Switch.DialPeersSharedBy(peer, msg.Peers...)
 	}
 }
 

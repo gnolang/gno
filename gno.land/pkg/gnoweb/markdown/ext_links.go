@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"bytes"
 	"errors"
 	"net/url"
 	"strings"
@@ -189,6 +190,13 @@ func trimLeadingControlAndSpace[T string | []byte](s T) T {
 		s = s[1:]
 	}
 	return s
+}
+
+// hasDataScheme reports whether dest is a data: URL, in any letter case.
+// IsDangerousURL admits some data:image URLs, and an SVG one runs script.
+func hasDataScheme(dest []byte) bool {
+	const scheme = "data:"
+	return len(dest) >= len(scheme) && bytes.EqualFold(dest[:len(scheme)], []byte(scheme))
 }
 
 // linkClassAttr carries a class for the rendered <a>, set by parsers that
@@ -449,7 +457,7 @@ func (r *linkRenderer) renderGnoLink(w util.BufWriter, source []byte, node ast.N
 	if entering {
 		w.WriteString(`<a href="`)
 		dest := resolveDestination(n.Destination)
-		if !html.IsDangerousURL(trimLeadingControlAndSpace(dest)) {
+		if d := trimLeadingControlAndSpace(dest); !html.IsDangerousURL(d) && !hasDataScheme(d) {
 			w.Write(util.EscapeHTML(util.URLEscape(dest, false)))
 		}
 		w.WriteByte('"')

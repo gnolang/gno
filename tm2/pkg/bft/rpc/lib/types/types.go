@@ -178,8 +178,9 @@ func (response *RPCResponse) UnmarshalJSON(data []byte) error {
 		Error   *RPCError       `json:"error,omitempty"`
 	}{}
 
-	// Parse the response
-	if err := json.Unmarshal(data, &unsafeResp); err != nil {
+	// Decode into the struct, not into the pointer: `null` would set the
+	// pointer to nil and the reads below would panic.
+	if err := json.Unmarshal(data, unsafeResp); err != nil {
 		return fmt.Errorf("unable to JSON-parse the RPC response, %w", err)
 	}
 

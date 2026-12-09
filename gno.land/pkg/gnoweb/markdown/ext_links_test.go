@@ -68,6 +68,26 @@ func TestExtLinksRejectsObfuscatedDangerousURLs(t *testing.T) {
 	}
 }
 
+// goldmark's IsDangerousURL admits data:image/{png,gif,jpeg,webp,svg+xml},
+// so each spelling of a link reaching an href needs the data: check.
+func TestExtLinksDropsDataURLs(t *testing.T) {
+	const svg = "data:image/svg+xml;base64,PHN2Zz4="
+	for _, src := range []string{
+		"[x](" + svg + ")",
+		"[x](DATA:image/png;base64,iVBO)",
+		"[x](&#x64;ata:image/svg+xml;base64,PHN2Zz4=)",
+		"[x][r]\n\n[r]: " + svg,
+		"<" + svg + ">",
+		"[![i](" + svg + ")](" + svg + ")",
+	} {
+		t.Run(src, func(t *testing.T) {
+			html := renderExtLinks(t, src)
+			require.Contains(t, html, `<a href=""`)
+			require.NotRegexp(t, `(?i)href="data:`, html)
+		})
+	}
+}
+
 func TestExtLinksPreservesSafeURLs(t *testing.T) {
 	cases := map[string]string{
 		`[x](https://example.com/path)`:                   `href="https://example.com/path"`,

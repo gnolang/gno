@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"net"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -240,6 +241,118 @@ func TestQueue_Remove(t *testing.T) {
 		require.Len(t, q.items, 1)
 		assert.Equal(t, queued, q.items[0].Address)
 	})
+}
+
+func TestQueue_PushBounded(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a popped or removed item frees one slot of its source", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			addrs = make([]*types.NetAddress, 0, 5)
+			q     = NewQueue()
+		)
+
+		for port := range uint16(cap(addrs)) {
+			addrs = append(addrs, generateAddr(t, 26656+port))
+		}
+
+		push := func(addr *types.NetAddress) error {
+			return q.PushBounded(Item{Address: addr, Source: "source"}, 10, 2)
+		}
+
+		require.NoError(t, push(addrs[0]))
+		require.NoError(t, push(addrs[1]))
+		require.ErrorIs(t, push(addrs[2]), errSourceFull)
+
+		// The dial loop takes the head
+		require.NotNil(t, q.PopDue(time.Now()))
+		require.NoError(t, push(addrs[2]))
+		require.ErrorIs(t, push(addrs[3]), errSourceFull)
+
+		q.Remove(addrs[2])
+		require.NoError(t, push(addrs[3]))
+		assert.ErrorIs(t, push(addrs[4]), errSourceFull)
+	})
+
+	t.Run("an item with no source is bound by maxLen alone", func(t *testing.T) {
+		t.Parallel()
+
+		q := NewQueue()
+
+		assert.NoError(t, q.PushBounded(Item{Address: generateAddr(t, 26656)}, 10, 0))
+	})
+
+	t.Run("an address already queued is skipped with room left", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			queued = generateAddr(t, 26656)
+			q      = NewQueue()
+		)
+
+		require.NoError(t, q.PushBounded(Item{Address: queued, Source: "source"}, 10, 10))
+
+		assert.ErrorIs(t, q.PushBounded(Item{Address: queued, Source: "source"}, 10, 10), ErrQueued)
+		assert.Equal(t, 1, q.Len())
+	})
+
+	t.Run("a full queue refuses before the address is searched", func(t *testing.T) {
+		t.Parallel()
+
+		const maxLen = 3
+
+		var (
+			queued = generateAddr(t, 26656)
+			q      = NewQueue()
+		)
+
+		require.NoError(t, q.PushBounded(Item{Address: queued}, maxLen, maxLen))
+
+		for port := range uint16(maxLen - 1) {
+			require.NoError(t, q.PushBounded(Item{Address: generateAddr(t, 26657+port)}, maxLen, maxLen))
+		}
+
+		assert.ErrorIs(t, q.PushBounded(Item{Address: queued}, maxLen, maxLen), errQueueFull)
+	})
+
+	concurrentTable := []struct {
+		name                 string
+		source               string
+		maxLen, maxPerSource int
+		want                 int
+	}{
+		{"concurrent callers cannot pass maxLen together", "", 10, 10, 10},
+		{"concurrent callers cannot pass maxPerSource together", "source", 100, 5, 5},
+	}
+
+	for _, testCase := range concurrentTable {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				q     = NewQueue()
+				start = make(chan struct{})
+				wg    sync.WaitGroup
+			)
+
+			// One item per goroutine, all released together
+			for port := range uint16(64) {
+				item := Item{Address: generateAddr(t, 26656+port), Source: testCase.source}
+
+				wg.Go(func() {
+					<-start
+					_ = q.PushBounded(item, testCase.maxLen, testCase.maxPerSource)
+				})
+			}
+
+			close(start)
+			wg.Wait()
+
+			assert.Equal(t, testCase.want, q.Len())
+		})
+	}
 }
 
 func TestQueue_PopDue(t *testing.T) {
