@@ -15,6 +15,8 @@ export class ActionEvalController extends BaseController {
 	private declare resultEl: HTMLElement;
 	// Holds a result shown as a tree, in place of resultEl.
 	private declare treeEl: HTMLElement;
+	// Tells a screen reader that an answer is in, not the whole tree.
+	private declare statusEl: HTMLElement;
 	private declare historyListEl: HTMLElement | null;
 	private declare historySection: HTMLElement | null;
 	// The template's placeholder, shown again when a new expression arrives.
@@ -31,13 +33,15 @@ export class ActionEvalController extends BaseController {
 		this.inputEl = this.getTarget("input") as HTMLInputElement;
 		this.resultEl = this.getTarget("result") as HTMLElement;
 		this.treeEl = this.getTarget("tree") as HTMLElement;
+		this.statusEl = this.getTarget("status") as HTMLElement;
 		this.historyListEl = this.getTarget("history-list") as HTMLElement | null;
 		this.historySection = this.getTarget("history") as HTMLElement | null;
 		this.placeholder = this.resultEl?.textContent ?? "";
 		this.evalSeq = 0;
 		this.evalAbort = null;
 
-		if (!this.inputEl || !this.resultEl || !this.treeEl) return;
+		if (!this.inputEl || !this.resultEl || !this.treeEl || !this.statusEl)
+			return;
 
 		// Served hidden: the form and its result only work from here on.
 		for (const el of this.getTargets("js-only")) el.hidden = false;
@@ -94,6 +98,8 @@ export class ActionEvalController extends BaseController {
 		this.evalAbort?.abort();
 		const abort = new AbortController();
 		this.evalAbort = abort;
+		// Emptied so that the same message is announced again.
+		this.statusEl.textContent = "";
 		this._show("Evaluating...", false);
 		const { text, html, isError, unavailable } = await postEval(
 			this.getValue("pkg-path"),
@@ -105,6 +111,7 @@ export class ActionEvalController extends BaseController {
 		this.evalAbort = null;
 		const shown = text || "(empty result)";
 		this._show(shown, isError, html);
+		this.statusEl.textContent = isError ? shown : "Result shown below";
 		// A rate limit or an outage says nothing about the expression: keep
 		// it out of history.
 		if (!unavailable) this._addToHistory(expression, shown, isError, html);
