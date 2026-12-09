@@ -112,6 +112,10 @@ func (p Params) Validate() error {
 	// past that admits keys the signature check then rejects with
 	// ErrInvalidPubKey — a shape the chain's own limit permits and its verifier
 	// refuses. Reject the desynchronised parameter rather than the keys.
+	//
+	// The cap covers the key count only. Past MaxNestingDepth+1 leaves, a key
+	// branching at every level can nest deeper than MaxNestingDepth, and is
+	// refused although this limit counts its leaves (see MaxNestingDepth).
 	if maxLeaves := int64((multisig.MaxTotalKeys + 1) / 2); p.TxSigLimit > maxLeaves {
 		return fmt.Errorf(
 			"invalid tx signature limit: %d exceeds %d, the most leaves multisig.MaxTotalKeys (%d) admits",

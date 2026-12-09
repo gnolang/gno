@@ -31,21 +31,17 @@ type PubKeyMultisigThreshold struct {
 // no more than 8 leaves. The deep shape that stays inside a leaf budget is the
 // unbalanced one — each level holding one leaf and one subkey — and d such
 // levels spend d+1 leaves and 2d+1 keys, so 8 leaves reach depth 7 at 15 keys.
-// Up to a TxSigLimit of 8, no branching key is refused for its depth; within 8
-// leaves, anything deeper needs a level holding a single subkey, which
-// delegates its whole threshold to that subkey and so expresses nothing the
-// subkey did not already express.
+// Within 8 leaves, anything deeper needs a level holding a single subkey,
+// which delegates its whole threshold to that subkey and so expresses nothing
+// the subkey did not already express. Those are reachable within MaxTotalKeys
+// alone — a 1-of-1 chain is one key per level — which is why the depth bound
+// is a separate check and not a consequence of the key budget.
 //
 // It stops short of the 15 levels the highest TxSigLimit could reach (16
 // leaves, see MaxTotalKeys) because each level is decoded before any gas is
 // charged for it, and a transaction the ante handler refuses pays nothing.
-// Above a limit of 8, then, a key spending 9 to 16 leaves is admitted only if
-// it nests within 7 levels: flat and balanced keys do, and the deepest
+// Above a limit of 8, flat and balanced keys still fit, and the deepest
 // unbalanced ones are refused although TxSigLimit counts their leaves.
-//
-// Degenerate levels are reachable within MaxTotalKeys alone — a 1-of-1 chain
-// is one key per level — which is why the depth bound is a separate check and
-// not a consequence of the key budget.
 const MaxNestingDepth = 7
 
 // MaxTotalKeys is how many keys a PubKeyMultisigThreshold may contain in
