@@ -1,4 +1,4 @@
-# PR #xxxx: Raise the multisig key bounds so governance can set tx_sig_limit up to 16
+# PR #6602: Raise the multisig key bounds so governance can set tx_sig_limit up to 16
 
 ## Context
 
