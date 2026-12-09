@@ -175,6 +175,28 @@ func TestExportRefValueCycle(t *testing.T) {
 	assert.Equal(t, "<cycle :1>", nodes[0].Value)
 }
 
+// TestPointerCycle covers n.next = n: the pointer's Base is the
+// ExportRefValue, not its V.
+func TestPointerCycle(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["next"],
+		"values": [
+			{"T": {"@type": "/gno.PointerType", "Elt": {"@type": "/gno.RefType", "ID": "gno.land/r/test.Node"}},
+			 "V": {"@type": "/gno.PointerValue", "Base": {"@type": "/gno.ExportRefValue", "ObjectID": ":1"}, "Index": "0"}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+
+	assert.Equal(t, "pointer", nodes[0].Kind)
+	assert.False(t, nodes[0].Expandable)
+	assert.Equal(t, "<cycle :1>", nodes[0].Value)
+}
+
 // TestHeapItemValueUnwrap verifies that a HeapItemValue is transparently
 // unwrapped — its child becomes the visible node.
 func TestHeapItemValueUnwrap(t *testing.T) {

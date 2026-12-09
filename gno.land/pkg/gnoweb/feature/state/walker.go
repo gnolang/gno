@@ -681,6 +681,12 @@ func decodePointer(depth int, name, tName, typeID string, pv gno.PointerValue) S
 			PointerIndex: intPtr(pv.Index),
 		}
 	}
+	if erv, ok := pv.Base.(gno.ExportRefValue); ok {
+		return StateNode{
+			Name: name, Type: tName, Kind: KindPointer,
+			Value: fmt.Sprintf("<cycle %s>", erv.ObjectID),
+		}
+	}
 	tv := pv.TV
 	if tv == nil {
 		// An inline Base holds the value at Index, as a stored one does.
