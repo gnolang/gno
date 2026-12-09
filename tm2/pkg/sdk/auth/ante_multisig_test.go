@@ -506,6 +506,83 @@ func TestAnteHandlerMultisigFourOfEight(t *testing.T) {
 	checkValidTx(t, anteHandler, env.ctx.WithValue(AuthParamsContextKey{}, params), tx, false)
 }
 
+// The keys the highest TxSigLimit governance can set permits pass the ante
+// handler: the widest flat key, and the deepest key branching at every level,
+// whose levels each hold one leaf and one subkey.
+func TestAnteHandlerMultisigAtHighestTxSigLimit(t *testing.T) {
+	t.Parallel()
+
+	maxLeaves := (multisig.MaxTotalKeys + 1) / 2
+	params := DefaultParams()
+	params.TxSigLimit = int64(maxLeaves)
+	require.NoError(t, params.Validate())
+
+	privs := make([]crypto.PrivKey, maxLeaves)
+	keys := make([]crypto.PubKey, maxLeaves)
+	for i := range privs {
+		privs[i], keys[i], _ = tu.KeyTestPubAddr()
+	}
+
+	// Every key signs the flat key.
+	flat := multisig.NewPubKeyMultisigThreshold(maxLeaves, keys)
+	signFlat := func(signBytes []byte) []byte {
+		msig := multisig.NewMultisig(maxLeaves)
+		for i, priv := range privs {
+			sig, err := priv.Sign(signBytes)
+			require.NoError(t, err)
+			require.NoError(t, msig.AddSignature(sig, i))
+		}
+		return msig.Marshal()
+	}
+
+	// The branching key is 1 of 2 at every level, signed through its subkey
+	// down to the bottom leaf, so every level is decoded and verified.
+	var branching crypto.PubKey = multisig.PubKeyMultisigThreshold{K: 1, PubKeys: keys[:2]}
+	for _, leaf := range keys[2:] {
+		branching = multisig.PubKeyMultisigThreshold{K: 1, PubKeys: []crypto.PubKey{leaf, branching}}
+	}
+	signBranching := func(signBytes []byte) []byte {
+		sig, err := privs[0].Sign(signBytes)
+		require.NoError(t, err)
+		bottom := multisig.NewMultisig(2)
+		require.NoError(t, bottom.AddSignature(sig, 0))
+		sig = bottom.Marshal()
+		for range keys[2:] {
+			level := multisig.NewMultisig(2)
+			require.NoError(t, level.AddSignature(sig, 1))
+			sig = level.Marshal()
+		}
+		return sig
+	}
+
+	for _, tt := range []struct {
+		name string
+		pub  crypto.PubKey
+		sign func(signBytes []byte) []byte
+	}{
+		{"flat", flat, signFlat},
+		{"branching", branching, signBranching},
+	} {
+		for _, simulate := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/simulate=%v", tt.name, simulate), func(t *testing.T) {
+				t.Parallel()
+
+				require.Equal(t, maxLeaves, std.CountSubKeys(tt.pub))
+				env := setupTestEnv()
+				anteHandler := NewAnteHandler(env.acck, env.bankk, DefaultSigVerificationGasConsumer, defaultAnteOptions())
+				tx, acc := newFundedTx(t, env, tt.pub)
+				signBytes, err := tx.GetSignBytes(env.ctx.ChainID(), acc.GetAccountNumber(), acc.GetSequence())
+				require.NoError(t, err)
+				tx.Signatures = []std.Signature{{PubKey: tt.pub, Signature: tt.sign(signBytes)}}
+
+				var decoded std.Tx
+				require.NoError(t, amino.Unmarshal(amino.MustMarshal(tx), &decoded))
+				checkValidTx(t, anteHandler, env.ctx.WithValue(AuthParamsContextKey{}, params), decoded, simulate)
+			})
+		}
+	}
+}
+
 // A multisignature must carry exactly its key's K signatures, at every level of
 // a nested key, and in simulate too: the gas consumer applies the rule, and it
 // runs whether or not the signatures are then verified.
