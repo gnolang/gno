@@ -183,7 +183,8 @@ export class ActionEvalController extends BaseController {
 		entry.appendChild(exprDiv);
 		if (html) {
 			const tree = document.createElement("div");
-			tree.className = "b-state-explorer";
+			tree.className =
+				"b-state-explorer b-state-explorer--inline b-state-explorer--compact";
 			tree.innerHTML = html;
 			for (const d of tree.querySelectorAll("details[open]")) d.open = false;
 			entry.appendChild(tree);

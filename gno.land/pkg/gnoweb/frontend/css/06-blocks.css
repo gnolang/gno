@@ -2430,31 +2430,6 @@ main.is-dev-mode .b-toc a {
 	display: none;
 }
 
-/* A result shown as the state explorer's tree. A row's preview of its
-   children shows only while they are hidden. */
-.b-action-eval .b-state-explorer {
-	margin: 0;
-	padding: var(--g-space-4);
-	max-height: var(--g-space-96);
-	overflow: auto;
-
-	details[open] > summary .preview {
-		display: none;
-	}
-}
-
-.b-action-eval-history-entry .b-state-explorer {
-	padding: 0;
-	font-size: var(--g-font-size-80);
-
-	.val {
-		display: -webkit-box;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 3;
-		overflow: hidden;
-	}
-}
-
 .b-action-eval-history-list {
 	display: flex;
 	flex-direction: column;
