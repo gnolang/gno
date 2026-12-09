@@ -249,7 +249,7 @@ func (h *Handler) Search(ctx context.Context, q *Query) (groups []Group, unknown
 		g.Truncated, g.Notice = true, part.Error()
 	case errors.Is(err, indexer.ErrPartial):
 		g.Truncated, g.Notice = true, recentNotice
-		// Bare, the walk ran out of steps; wrapped, a band failed.
+		// Bare, the walk ran out of steps or budget; wrapped, a band failed.
 		if err != indexer.ErrPartial { //nolint:errorlint // identity is the question
 			h.deps.Logger.Warn("omnisearch: partial answer",
 				"selector", sel.Name, "term_length", len(term), "error", err)
