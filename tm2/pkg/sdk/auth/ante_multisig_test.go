@@ -492,21 +492,18 @@ func TestAnteHandlerMultisigFourOfEight(t *testing.T) {
 	}
 	tx.Signatures = []std.Signature{{PubKey: pub, Signature: msig.Marshal()}}
 
-	t.Run("refused at the default limit, charging nothing", func(t *testing.T) {
-		require.Equal(t, int64(7), DefaultParams().TxSigLimit)
-		checkInvalidTx(t, anteHandler, env.ctx, tx, false, std.TooManySignaturesError{})
+	// Refused at the default limit, charging nothing.
+	require.Equal(t, int64(7), DefaultParams().TxSigLimit)
+	checkInvalidTx(t, anteHandler, env.ctx, tx, false, std.TooManySignaturesError{})
+	after := env.acck.GetAccount(env.ctx, pub.Address())
+	require.Equal(t, acc.GetCoins(), after.GetCoins())
+	require.Equal(t, acc.GetSequence(), after.GetSequence())
 
-		after := env.acck.GetAccount(env.ctx, pub.Address())
-		require.Equal(t, acc.GetCoins(), after.GetCoins())
-		require.Equal(t, acc.GetSequence(), after.GetSequence())
-	})
-
-	t.Run("accepted at a limit of 8", func(t *testing.T) {
-		params := DefaultParams()
-		params.TxSigLimit = 8
-		require.NoError(t, params.Validate())
-		checkValidTx(t, anteHandler, env.ctx.WithValue(AuthParamsContextKey{}, params), tx, false)
-	})
+	// Accepted unchanged at a limit of 8.
+	params := DefaultParams()
+	params.TxSigLimit = 8
+	require.NoError(t, params.Validate())
+	checkValidTx(t, anteHandler, env.ctx.WithValue(AuthParamsContextKey{}, params), tx, false)
 }
 
 // A multisignature must carry exactly its key's K signatures, at every level of
