@@ -801,16 +801,34 @@ func TestPageDocRenderer_ChromaStop(t *testing.T) {
 	}
 }
 
-// A signature still lexing when the page's deadline passes stops at the next
-// token, well before maxSourceHighlightDuration, chroma's own limit.
+// chroma lexes a signature until the page's deadline, not for its own
+// maxSourceHighlightDuration: past the deadline it stops at the first token.
 func TestPageDocRenderer_ChromaStopsAtThePageDeadline(t *testing.T) {
 	t.Parallel()
 	p := newDocPage(newTestRenderer(), "", 0)
-	p.deadline = time.Now().Add(100 * time.Millisecond)
-	src := []byte("package p\n\nvar x = `" + strings.Repeat("{{/*a}}", (64<<10)/7) + "`\n")
+	p.deadline = time.Now().Add(-time.Second)
 
-	out := renderTimed(t, maxSourceHighlightDuration, func(w io.Writer) error { return p.RenderSource(w, "slow.gno", src) })
-	assert.Contains(t, out, "too slow to render")
+	err := p.highlight(io.Discard, "sig.gno", []byte("func F()"))
+	assert.ErrorIs(t, err, errSlowHighlight)
+}
+
+// A deadline that passes between two calls spends the page from the next one.
+func TestPageDocRenderer_DeadlinePassingMidPageSpendsTheRest(t *testing.T) {
+	t.Parallel()
+	p := newDocPage(newTestRenderer(), "", 0)
+	p.deadline = time.Now().Add(time.Hour)
+
+	var buf bytes.Buffer
+	require.NoError(t, p.RenderSource(&buf, "sig.gno", []byte("func F()")))
+	p.deadline = time.Now().Add(-time.Second)
+	require.NoError(t, p.RenderDocumentation(&buf, []byte("hello *world*")))
+	require.NoError(t, p.RenderSource(&buf, "sig.gno", []byte("func G()")))
+
+	out := buf.String()
+	assert.Contains(t, out, "chroma-", "the call before the deadline renders")
+	assert.NotContains(t, out, "<em>")
+	assert.Equal(t, 2, strings.Count(out, "gno-render-plaintext"))
+	assert.Equal(t, 1, strings.Count(out, "too slow to render"))
 }
 
 // Before its deadline the page renders.

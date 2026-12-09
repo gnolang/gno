@@ -18,13 +18,14 @@ Implemented.
 - Past the deadline the page is spent, as when its byte budget runs out. That doc comment or signature and every later one are written as `<pre class="gno-render-plaintext">`, charged to the page, under one notice, "Content too slow to render". The page logs `render deadline passed` once.
 - `formatSource` takes one deadline, and when it stops it writes nothing and reports it. A page with a deadline counts the stop as its deadline passing. A page without one, such as the source view, serves that file alone as plain text under "Content too slow to highlight", as before.
 - `BuildOverview` reads no clock, and hands its symbols the renderer it is given.
-- `HTTPHandler` keeps the budget in an unexported field, which the tests set through `export_test.go`.
+- `HTTPHandler` keeps the budget in an unexported field, which the tests set through `export_test.go`. Left zero, as in a handler built as a struct literal, it takes the default second.
+- A `Renderer` that is not an `*HTMLRenderer` gets no byte budget, as before, but gets the deadline: past it, each of its calls is refused and the overview writes that source escaped, as `budgetedRenderer` did.
 
 ## What stays the same
 
 - The signatures and doc comments of one page share one second, checked before each call. Past it, each costs one escape of its source.
 - The README is not charged to the deadline.
-- The package doc renders before the deadline: `BuildOverview` renders it at once, while the symbols render as the template writes them. It is not exempt by construction.
+- The package doc renders first: `BuildOverview` renders it at once, while the symbols render as the template writes them.
 
 ## Alternatives considered
 
@@ -38,6 +39,7 @@ Implemented.
 
 - An overview past its deadline shows the remaining symbols as plain-text blocks under one notice, as a page past its byte budget does, and logs it.
 - When the page's deadline cuts a signature in chroma, the page shows its own notice once, rather than the source view's notice over that signature and bare text after it.
-- gnoweb's tests of the overview's time limit set the deadline instead of waiting for it. One test times chroma: it gives a signature a 100 ms deadline and fails at one second, chroma's own limit.
+- gnoweb's tests of the overview's time limit set the deadline instead of waiting for it. The chroma test gives a signature a deadline already past and expects chroma to stop at its first token.
 - A page whose deadline is more than one second away gives a signature that long, not one second. The overview's deadline is one second away when its symbols start, so only the tests' longer deadline reaches this case.
+- The package doc goes through the page's deadline. On a server so loaded that the second passes before it renders, it shows as plain text too, where `budgetedRenderer` never refused it.
 - The app hash and gas costs do not change. gnoweb is its own binary and holds no chain state.

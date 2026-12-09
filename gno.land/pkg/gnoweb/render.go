@@ -320,16 +320,44 @@ type pageDocRenderer struct {
 }
 
 // newPageDocRenderer returns r with the page budget left after used bytes, its
-// doc comments and signatures past deadline served as plain text, or r itself
-// when it is not an *HTMLRenderer.
+// doc comments and signatures past deadline served as plain text. A Renderer
+// that is not an *HTMLRenderer gets no byte budget, and only its deadline.
 func newPageDocRenderer(r Renderer, path string, used int, deadline time.Time) Renderer {
 	base, ok := r.(*HTMLRenderer)
-	if !ok {
+	switch {
+	case ok:
+		p := newDocPage(base, path, used)
+		p.deadline = deadline
+		return p
+	case deadline.IsZero():
 		return r
+	default:
+		return deadlineRenderer{r, deadline}
 	}
-	p := newDocPage(base, path, used)
-	p.deadline = deadline
-	return p
+}
+
+// errPastDeadline is what deadlineRenderer returns once its deadline has passed.
+var errPastDeadline = errors.New("page render deadline passed")
+
+// deadlineRenderer refuses every doc comment and signature once deadline has
+// passed, so the overview writes the rest of them HTML-escaped.
+type deadlineRenderer struct {
+	Renderer
+	deadline time.Time
+}
+
+func (r deadlineRenderer) RenderSource(w io.Writer, name string, src []byte) error {
+	if time.Now().After(r.deadline) {
+		return errPastDeadline
+	}
+	return r.Renderer.RenderSource(w, name, src)
+}
+
+func (r deadlineRenderer) RenderDocumentation(w io.Writer, src []byte) error {
+	if time.Now().After(r.deadline) {
+		return errPastDeadline
+	}
+	return r.Renderer.RenderDocumentation(w, src)
 }
 
 func newDocPage(r *HTMLRenderer, path string, used int) *pageDocRenderer {
@@ -354,13 +382,15 @@ func (p *pageDocRenderer) RenderSource(w io.Writer, name string, src []byte) err
 	if len(src) > maxMarkdownRenderBytes {
 		return p.writePlain(w, oversizeNotice, src)
 	}
-	return p.render(w, src, func(out *cappedBuffer) error {
-		deadline := p.deadline
-		if deadline.IsZero() {
-			deadline = time.Now().Add(maxSourceHighlightDuration)
-		}
-		return p.formatSource(out, name, src, deadline)
-	})
+	return p.render(w, src, func(out *cappedBuffer) error { return p.highlight(out, name, src) })
+}
+
+func (p *pageDocRenderer) highlight(w io.Writer, name string, src []byte) error {
+	deadline := p.deadline
+	if deadline.IsZero() {
+		deadline = time.Now().Add(maxSourceHighlightDuration)
+	}
+	return p.formatSource(w, name, src, deadline)
 }
 
 // render writes what fn renders, charged to the page. A render past what is left
@@ -372,9 +402,11 @@ func (p *pageDocRenderer) render(w io.Writer, src []byte, fn func(*cappedBuffer)
 	if p.spent {
 		return p.writePlain(w, "", src)
 	}
+
 	if !p.deadline.IsZero() && time.Now().After(p.deadline) {
 		return p.spendOnDeadline(w, src)
 	}
+
 	if p.left > 0 {
 		cw := countingWriter{w: w}
 		fellBack, err := renderCapped(&cw, p.left, fn)
@@ -388,6 +420,7 @@ func (p *pageDocRenderer) render(w io.Writer, src []byte, fn func(*cappedBuffer)
 			return err
 		}
 	}
+
 	p.spent = true
 	p.logCapped(p.path, src)
 	return p.writePlain(w, oversizeNotice, src)

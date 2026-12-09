@@ -194,7 +194,8 @@ type HTTPHandler struct {
 	pkgFiles packageFileCache
 	// counterparts caches the project listings behind the breadcrumb switch.
 	counterparts counterpartCache
-	// overviewRenderBudget is defaultOverviewRenderBudget outside tests.
+	// overviewRenderBudget, when not zero, replaces defaultOverviewRenderBudget.
+	// Only tests set it.
 	overviewRenderBudget time.Duration
 }
 
@@ -218,8 +219,6 @@ func NewHTTPHandler(logger *slog.Logger, cfg *HTTPHandlerConfig) (*HTTPHandler, 
 		Timeout:  cfg.Timeout,
 		Logger:   logger,
 		policy:   newPagePolicy(cfg.TrustedPaths, cfg.Aliases, cfg.IndexCommunity, cfg.NoIndex),
-
-		overviewRenderBudget: defaultOverviewRenderBudget,
 	}
 	rate := cfg.StateRateLimitPerMinute
 	if rate <= 0 {
@@ -2138,7 +2137,7 @@ func (h *HTTPHandler) GetOverviewView(ctx context.Context, gnourl *weburl.GnoURL
 		Sources:     sources,
 		Readme:      readme,
 		Domain:      h.Static.Domain,
-		DocRenderer: newPageDocRenderer(h.Renderer, pkgPath, readmeLen, time.Now().Add(h.overviewRenderBudget)),
+		DocRenderer: newPageDocRenderer(h.Renderer, pkgPath, readmeLen, time.Now().Add(cmp.Or(h.overviewRenderBudget, defaultOverviewRenderBudget))),
 		DepsURL:     h.ChainMap.DepsURL(pkgPath),
 		Subpackages: subpackages,
 	}

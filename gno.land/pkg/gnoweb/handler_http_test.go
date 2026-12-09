@@ -1644,6 +1644,53 @@ func TestHTTPHandler_OverviewPastItsDeadlineServesPlainText(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(body, "Content too slow to render"))
 }
 
+// countingRenderer counts the doc comments and signatures it renders.
+type countingRenderer struct {
+	gnoweb.Renderer
+	calls *int
+}
+
+func (r countingRenderer) RenderSource(w io.Writer, name string, src []byte) error {
+	*r.calls++
+	return r.Renderer.RenderSource(w, name, src)
+}
+
+func (r countingRenderer) RenderDocumentation(w io.Writer, src []byte) error {
+	*r.calls++
+	return r.Renderer.RenderDocumentation(w, src)
+}
+
+// The overview's deadline also bounds a renderer other than gnoweb's own:
+// past it, the overview writes its symbols escaped, without calling it.
+func TestHTTPHandler_OverviewDeadlineBoundsAnyRenderer(t *testing.T) {
+	t.Parallel()
+
+	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{Funcs: docFuncs(2, "F is *called*.")})
+	calls := 0
+	h.Renderer = countingRenderer{h.Renderer, &calls}
+	h.SetOverviewRenderBudget(-time.Second)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/r/demo/foo$source", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Zero(t, calls)
+	assert.Contains(t, rec.Body.String(), "F is *called*.")
+}
+
+// A handler whose overview budget is zero, as one built as a struct literal,
+// gives the overview the default budget rather than a deadline already past.
+func TestHTTPHandler_OverviewZeroBudgetTakesTheDefault(t *testing.T) {
+	t.Parallel()
+
+	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{Funcs: docFuncs(1, "F is *called*.")})
+	h.SetOverviewRenderBudget(0)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/r/demo/foo$source", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "<em>called</em>")
+}
+
 // On $help the package doc shows above three doc comments that spend the
 // page's budget, so it renders before them.
 func TestGetHelpView_PackageDocRendersFirst(t *testing.T) {
