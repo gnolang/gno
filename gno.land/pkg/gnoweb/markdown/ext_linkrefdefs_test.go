@@ -5,11 +5,15 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/text"
 )
 
 // TestLinkRefDefsMatchGoldmark renders documents whose paragraphs run past
@@ -77,13 +81,73 @@ func TestLinkRefDefsPastKeptLine(t *testing.T) {
 	require.Contains(t, renderMarkdownString(t, m, midLine), `<a href="/z" title="t">c</a> <a href="/e">e</a>`)
 }
 
-// TestLinkRefDefsLinear checks that a paragraph of definitions costs linear
-// time. The instance parses no inline syntax, so only the transforms are timed.
+// refDefLines runs goldmark's link reference definition transform and records
+// the most lines it reads in one call.
+type refDefLines struct{ most *int }
+
+func (r refDefLines) Transform(node *ast.Paragraph, reader text.Reader, pc parser.Context) {
+	*r.most = max(*r.most, node.Lines().Len())
+	parser.LinkReferenceParagraphTransformer.Transform(node, reader, pc)
+}
+
+// windowQuote is a blockquote that records the most lines of a paragraph
+// inserted into it: linkRefDefWindows inserts there each window it hands
+// goldmark's transform.
+type windowQuote struct {
+	ast.Blockquote
+	most *int
+}
+
+func (q *windowQuote) InsertBefore(self, v1, insertee ast.Node) {
+	if p, ok := insertee.(*ast.Paragraph); ok {
+		*q.most = max(*q.most, p.Lines().Len())
+	}
+	q.Blockquote.InsertBefore(self, v1, insertee)
+}
+
+// windowQuoteParser opens a windowQuote where goldmark opens a blockquote.
+type windowQuoteParser struct {
+	parser.BlockParser
+	most *int
+}
+
+func (p windowQuoteParser) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
+	node, state := p.BlockParser.Open(parent, reader, pc)
+	if node == nil {
+		return nil, state
+	}
+	return &windowQuote{most: p.most}, state
+}
+
+// TestLinkRefDefsLinear checks that each call of goldmark's transform, which
+// costs its definitions times its lines, reads a bounded part of a long
+// paragraph of definitions: linkRefDefWindows hands it a window at a time, at
+// most 2*linkRefDefWindow lines, and goldmark's own call reads at most one
+// line. The definitions sit in a quote, which records each window.
 func TestLinkRefDefsLinear(t *testing.T) {
+	var most, window int
+	// Swapped in place, each keeps goldmark's priority: linkRefDefWindows and
+	// linkRefDefRestore run around the transform's.
+	transforms := parser.DefaultParagraphTransformers()
+	blocks := parser.DefaultBlockParsers()
+	swapped := 0
+	for i, v := range transforms {
+		if v.Value == parser.LinkReferenceParagraphTransformer {
+			transforms[i].Value = refDefLines{&most}
+			swapped++
+		}
+	}
+	for i, v := range blocks {
+		if v.Value == parser.NewBlockquoteParser() {
+			blocks[i].Value = windowQuoteParser{parser.NewBlockquoteParser(), &window}
+			swapped++
+		}
+	}
+	require.Equal(t, 2, swapped)
 	m := goldmark.New(
 		goldmark.WithParser(parser.NewParser(
-			parser.WithBlockParsers(parser.DefaultBlockParsers()...),
-			parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
+			parser.WithBlockParsers(blocks...),
+			parser.WithParagraphTransformers(transforms...),
 		)),
 		goldmark.WithExtensions(ExtLinkRefDefs),
 	)
@@ -98,6 +162,14 @@ func TestLinkRefDefsLinear(t *testing.T) {
 			return strings.Repeat("[a]: /x\n", linkRefDefWindow-1) + "[b]: /y \"t\n[t\"\n" + strings.Repeat("[a]: /x\n", n)
 		},
 	} {
-		t.Run(name, func(t *testing.T) { assertLinear(t, m, gen, 20000) })
+		t.Run(name, func(t *testing.T) {
+			most, window = 0, 0
+			quoted := "> " + strings.ReplaceAll(gen(20000), "\n", "\n> ")
+			_, err := convertWithin(t, m, quoted, time.Minute)
+			require.NoError(t, err)
+			require.Positive(t, window, "linkRefDefWindows handed goldmark no window")
+			assert.LessOrEqual(t, window, 2*linkRefDefWindow, "a window held %d lines", window)
+			assert.LessOrEqual(t, most, 1, "goldmark's own call read %d lines", most)
+		})
 	}
 }

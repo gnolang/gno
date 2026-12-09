@@ -2,15 +2,16 @@ package markdown
 
 import (
 	"bytes"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // newGnoMarkdown returns goldmark with the Gno extensions.
@@ -177,11 +178,52 @@ func TestFrameNoAllocPaths(t *testing.T) {
 	}
 }
 
+// steppedBlock is a block that counts the steps taken to and from it among
+// its siblings.
+type steppedBlock struct {
+	ast.BaseBlock
+	steps *int
+}
+
+var kindSteppedBlock = ast.NewNodeKind("SteppedBlock")
+
+func (n *steppedBlock) Kind() ast.NodeKind { return kindSteppedBlock }
+
+func (n *steppedBlock) Dump(src []byte, level int) { ast.DumpHelper(n, src, level, nil, nil) }
+
+func (n *steppedBlock) NextSibling() ast.Node {
+	*n.steps++
+	return n.BaseBlock.NextSibling()
+}
+
+func (n *steppedBlock) PreviousSibling() ast.Node {
+	*n.steps++
+	return n.BaseBlock.PreviousSibling()
+}
+
+// steppedLines parses a line opening with x as a steppedBlock, so the steps
+// between the page's blocks count from parsing on.
+type steppedLines struct{ steps *int }
+
+func (steppedLines) Trigger() []byte { return []byte{'x'} }
+
+func (s steppedLines) Open(_ ast.Node, reader text.Reader, _ parser.Context) (ast.Node, parser.State) {
+	reader.AdvanceToEOL()
+	return &steppedBlock{steps: s.steps}, parser.NoChildren
+}
+
+func (steppedLines) Continue(ast.Node, text.Reader, parser.Context) parser.State { return parser.Close }
+
+func (steppedLines) Close(ast.Node, text.Reader, parser.Context) {}
+
+func (steppedLines) CanInterruptParagraph() bool { return false }
+
+func (steppedLines) CanAcceptIndentedLine() bool { return false }
+
 // TestFrameGridScanLinear guards the look-ahead that checks whether a grid
 // opened in a frame closes inside it: on pages where it never does, or
-// always does, four times the input must not cost much more than four
-// times the time. A scan restarted per block would take about 16 times;
-// the bound is 10 so a GC or scheduler pause on a CI runner does not trip it.
+// always does, four times the input must not take many more than four times
+// the steps between blocks. A scan restarted per block takes about 16 times.
 func TestFrameGridScanLinear(t *testing.T) {
 	body := strings.Repeat("x\n\n", 50)
 	pages := map[string]string{
@@ -189,30 +231,21 @@ func TestFrameGridScanLinear(t *testing.T) {
 		"inside":      "<gno-frame>\n<gno-columns>\n<gno-frame>\n" + body + "</gno-frame>\n<gno-columns-sep>\n" + body + "</gno-columns>\n</gno-frame>\n",
 		"unclosed":    "<gno-frame>\n<gno-columns>\n" + body,
 	}
+	steps := 0
 	m := newGnoMarkdown()
-	render := func(src []byte) time.Duration {
-		best := time.Duration(1<<63 - 1)
-		for range 5 {
-			var buf bytes.Buffer
-			runtime.GC()
-			start := time.Now()
-			if err := convertGno(m, src, &buf); err != nil {
-				t.Fatal(err)
-			}
-			best = min(best, time.Since(start))
-		}
-		return best
-	}
+	m.Parser().AddOptions(parser.WithBlockParsers(util.Prioritized(steppedLines{&steps}, 0)))
 	for name, page := range pages {
-		// Sizes keep both runs in the milliseconds: sub-millisecond runs on
-		// a CI runner gave 11x on a linear page.
-		small := render([]byte(strings.Repeat(page, 400)))
-		large := render([]byte(strings.Repeat(page, 1600)))
-		if large < 20*time.Millisecond {
-			continue // below this the ratio is noise; nothing quadratic stays there
-		}
-		if ratio := float64(large) / float64(small); ratio > 10 {
-			t.Errorf("%s: 4x the input took %.1fx the time", name, ratio)
-		}
+		t.Run(name, func(t *testing.T) {
+			count := func(repeats int) int {
+				src := []byte(strings.Repeat(page, repeats))
+				steps = 0
+				finishWithin(t, time.Minute, "parsing", func() {
+					m.Parser().Parse(text.NewReader(src), parser.WithContext(NewGnoParserContext(GnoContext{})))
+				})
+				return steps
+			}
+			small, large := count(100), count(400)
+			assert.Less(t, large, 8*small, "n pages took %d steps, 4n took %d", small, large)
+		})
 	}
 }
