@@ -1,6 +1,6 @@
 # Bounds on the structure of a multisig threshold key
 
-> **Values superseded by [`prxxxx_multisig_tx_sig_limit_headroom.md`](prxxxx_multisig_tx_sig_limit_headroom.md):** `MaxTotalKeys` is 32 and `MaxNestingDepth` 7, so governance can set `TxSigLimit` up to 16. The reasoning below holds up to a limit of 8; above it, the depth bound binds first.
+> **Values superseded by [`prxxxx_multisig_tx_sig_limit_headroom.md`](prxxxx_multisig_tx_sig_limit_headroom.md):** `MaxTotalKeys` is 32 and `MaxNestingDepth` 7, so governance can set `TxSigLimit` up to 16. The two bounds no longer stop the same shape: up to a limit of 8 the depth bound refuses no multisig branching at every level that the limit counts, and above 8 it refuses the deepest of them first.
 
 ## Status
 
