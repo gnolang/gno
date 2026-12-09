@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/feature/internal/flight"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/indexer"
 )
 
@@ -73,15 +74,18 @@ type Activity struct {
 // weekActivity is the window's aggregate, shared by every map and listing:
 // one indexer scan answers them all. It needs an indexer.
 func (h *Handler) weekActivity(ctx context.Context) (*Activity, error) {
-	return h.activity.get(ctx, activityKey, func(ctx context.Context) (*Activity, error) {
-		a, err := computeActivity(ctx, h.deps.Indexer, h.closedBands)
-		// Logged here, once per scan: a warm flight serves its last aggregate
-		// over the failure, and a cold one hands it to every reader.
-		if err != nil && !errors.Is(err, errFetchPanicked) { // the flight logs a panic
-			h.deps.Logger.Warn("activity: scan failed", "error", err)
-		}
-		return a, err
-	})
+	return h.activity.Get(ctx, activityKey, h.fetchActivity)
+}
+
+// fetchActivity scans the window for the activity flight.
+func (h *Handler) fetchActivity(ctx context.Context) (*Activity, error) {
+	a, err := computeActivity(ctx, h.deps.Indexer, h.closedBands)
+	// Logged here, once per scan: a warm flight serves its last aggregate
+	// over the failure, and a cold one hands it to every reader.
+	if err != nil && !errors.Is(err, flight.ErrFetchPanicked) { // the flight logs a panic
+		h.deps.Logger.Warn("activity: scan failed", "error", err)
+	}
+	return a, err
 }
 
 // activityKey is the one aggregate's key in its flight.
@@ -101,8 +105,8 @@ func (a *Activity) timeOf(height int) time.Time {
 // newActivityFlight holds the one aggregate. A stale one is served at once
 // while a request refreshes it, so after the first map nobody waits on the
 // indexer for activity.
-func newActivityFlight(logger *slog.Logger) *flight[*Activity] {
-	return &flight[*Activity]{ttl: activityTTL, errTTL: failureTTL, timeout: activityTimeout, max: 1, stale: true, logger: logger}
+func newActivityFlight(logger *slog.Logger) *flight.Flight[*Activity] {
+	return &flight.Flight[*Activity]{TTL: activityTTL, ErrTTL: failureTTL, Timeout: activityTimeout, Max: 1, Stale: true, Logger: logger}
 }
 
 // bandCounts are the successful calls of one band, per package.
@@ -230,7 +234,7 @@ func computeActivity(ctx context.Context, idx Indexer, closed *closedBands) (*Ac
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(bandConcurrency)
-	w := &workers{g: g}
+	w := &flight.Workers{G: g}
 	for i := range bands {
 		if bands[i] != nil {
 			continue

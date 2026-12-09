@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/feature/internal/flight"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/indexer"
 )
 
@@ -61,14 +62,14 @@ type Deps struct {
 // Handler renders maps and answers the indexer-backed queries behind them.
 type Handler struct {
 	deps     Deps
-	activity *flight[*Activity]
+	activity *flight.Flight[*Activity]
 	// closedBands keeps the activity of whole bands across refreshes.
 	closedBands *closedBands
 	importers   importerFlights
 	// summaries and blockTimes back the listing cards; cardSlots admits
 	// maxCardFetches package reads at a time.
-	summaries  *flight[cardSummary]
-	blockTimes *flight[time.Time]
+	summaries  *flight.Flight[cardSummary]
+	blockTimes *flight.Flight[time.Time]
 	cardSlots  chan struct{}
 }
 

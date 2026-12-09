@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/feature/internal/flight"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/indexer"
 )
 
@@ -308,7 +309,7 @@ func TestComputeActivityPanickingBandFails(t *testing.T) {
 		Domain:  "gno.land",
 		Logger:  logs.logger(),
 	})
-	if _, err := h.weekActivity(context.Background()); !errors.Is(err, errFetchPanicked) {
+	if _, err := h.weekActivity(context.Background()); !errors.Is(err, flight.ErrFetchPanicked) {
 		t.Fatalf("weekActivity = %v, want a panicked fetch", err)
 	}
 	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 || !strings.Contains(logs.String(), "CallsBetween") {
@@ -345,7 +346,7 @@ func TestComputeActivityPanicAfterASiblingFailsIsLogged(t *testing.T) {
 		Domain:  "gno.land",
 		Logger:  logs.logger(),
 	})
-	if _, err := h.weekActivity(context.Background()); !errors.Is(err, errFetchPanicked) {
+	if _, err := h.weekActivity(context.Background()); !errors.Is(err, flight.ErrFetchPanicked) {
 		t.Fatalf("weekActivity = %v, want the panic over the sibling's error", err)
 	}
 	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 || !strings.Contains(logs.String(), "boom after a sibling failed") {

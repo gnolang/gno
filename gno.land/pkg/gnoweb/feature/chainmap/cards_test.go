@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -157,49 +158,51 @@ func TestCards_SlowIndexerDoesNotStarveCards(t *testing.T) {
 // it off. An old tip alone says nothing: a chain without empty blocks, or a
 // quiet spell with no listing to refresh the aggregate, leaves one behind.
 func TestCards_ActivityAfterAFailedRefreshIsLeftOff(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		idx := &fakeIndexer{tip: 1000, t0: time.Now().Add(-1000 * time.Second)}
+		h := New(Deps{Indexer: idx, Imports: fakeImports{}, Packages: fakePackages{summaries: cardSummaries}, Domain: "gno.land"})
+		old := time.Now().Add(-time.Hour)
+		seed(h.activity, activityKey, &Activity{
+			Callers: map[string]int{"gno.land/r/demo/blog": 2},
+			Last:    map[string]int{"gno.land/r/demo/blog": 900},
+			From:    1, To: 1000, Since: old.Add(-7 * 24 * time.Hour), Until: old,
+		}, nil)
 
-	idx := &fakeIndexer{tip: 1000, t0: time.Now().Add(-1000 * time.Second)}
-	h := New(Deps{Indexer: idx, Imports: fakeImports{}, Packages: fakePackages{summaries: cardSummaries}, Domain: "gno.land"})
-	old := time.Now().Add(-time.Hour)
-	h.activity.store(activityKey, &Activity{
-		Callers: map[string]int{"gno.land/r/demo/blog": 2},
-		Last:    map[string]int{"gno.land/r/demo/blog": 900},
-		From:    1, To: 1000, Since: old.Add(-7 * 24 * time.Hour), Until: old,
-	}, nil)
+		cards := h.Cards(context.Background(), []string{"/r/demo/blog"})
+		assert.Equal(t, 2, cards[0].WeeklyUsers, "an old tip from a good scan is shown")
 
-	cards := h.Cards(context.Background(), []string{"/r/demo/blog"})
-	assert.Equal(t, 2, cards[0].WeeklyUsers, "an old tip from a good scan is shown")
-
-	h.activity.store(activityKey, nil, errors.New("indexer down"))
-	cards = h.Cards(context.Background(), []string{"/r/demo/blog"})
-	assert.True(t, cards[0].Known)
-	assert.Zero(t, cards[0].WeeklyUsers)
-	assert.True(t, cards[0].LastUsed.IsZero())
+		time.Sleep(activityTTL) // the aggregate expires, and its refresh fails
+		seed(h.activity, activityKey, nil, errors.New("indexer down"))
+		synctest.Wait()
+		cards = h.Cards(context.Background(), []string{"/r/demo/blog"})
+		assert.True(t, cards[0].Known)
+		assert.Zero(t, cards[0].WeeklyUsers)
+		assert.True(t, cards[0].LastUsed.IsZero())
+	})
 }
 
 // A failed scan is logged once, where it ends: a warm flight serves its last
 // aggregate over the failure, so no reader would see it, and readers no
 // longer log what they read.
 func TestCards_FailedScanIsLoggedOnce(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var logs syncBuffer
+		idx := &fakeIndexer{tip: 1000, t0: time.Now().Add(-1000 * time.Second), failBands: true}
+		h := New(Deps{Indexer: idx, Imports: fakeImports{}, Packages: fakePackages{summaries: cardSummaries}, Domain: "gno.land", Logger: logs.logger()})
+		seed(h.activity, activityKey, &Activity{Callers: map[string]int{"gno.land/r/demo/blog": 2}, From: 1, To: 1000}, nil)
+		time.Sleep(2 * activityTTL)
 
-	var logs syncBuffer
-	idx := &fakeIndexer{tip: 1000, t0: time.Now().Add(-1000 * time.Second), failBands: true}
-	h := New(Deps{Indexer: idx, Imports: fakeImports{}, Packages: fakePackages{summaries: cardSummaries}, Domain: "gno.land", Logger: logs.logger()})
-	h.activity.entries = map[string]flightEntry[*Activity]{activityKey: {
-		val: &Activity{Callers: map[string]int{"gno.land/r/demo/blog": 2}, From: 1, To: 1000},
-		at:  time.Now().Add(-2 * activityTTL),
-	}}
-
-	h.Cards(context.Background(), []string{"/r/demo/blog"}) // starts the refresh
-	assert.Eventually(t, func() bool { _, ok := h.activity.current(activityKey); return !ok }, time.Second, 10*time.Millisecond, "the refresh failed")
-	for range 3 {
-		assert.Zero(t, h.Cards(context.Background(), []string{"/r/demo/blog"})[0].WeeklyUsers)
-	}
-	_, held := h.activity.held(activityKey)
-	assert.True(t, held, "a warm flight: the last week is still held")
-	assert.Equal(t, 1, strings.Count(logs.String(), "activity: scan failed"), logs.String())
+		h.Cards(context.Background(), []string{"/r/demo/blog"}) // starts the refresh
+		synctest.Wait()
+		_, current := h.activity.Current(activityKey)
+		assert.False(t, current, "the refresh failed")
+		for range 3 {
+			assert.Zero(t, h.Cards(context.Background(), []string{"/r/demo/blog"})[0].WeeklyUsers)
+		}
+		_, held := h.activity.Held(activityKey)
+		assert.True(t, held, "a warm flight: the last week is still held")
+		assert.Equal(t, 1, strings.Count(logs.String(), "activity: scan failed"), logs.String())
+	})
 }
 
 // panickingPackages panics on every read, as a doc comment that trips the

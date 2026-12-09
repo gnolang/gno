@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/components"
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/feature/internal/flight"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/markdown"
 )
 
@@ -81,7 +82,7 @@ const (
 
 // errCardsBusy is returned when every card fetch slot is taken. Transient, so
 // never remembered.
-var errCardsBusy = fmt.Errorf("%w: every card fetch slot is taken", errTransient)
+var errCardsBusy = fmt.Errorf("%w: every card fetch slot is taken", flight.ErrTransient)
 
 // cardSummary is a package's card as cached: the doc comment already reduced
 // to its description, so a listing never parses markdown.
@@ -94,16 +95,16 @@ type cardSummary struct {
 // newSummaryFlight keeps genesis packages over the others when full: the
 // chain bounds those, while anyone can deploy enough packages to push out
 // the rest.
-func newSummaryFlight(logger *slog.Logger) *flight[cardSummary] {
-	return &flight[cardSummary]{
-		ttl: summaryTTL, errTTL: failureTTL, timeout: summaryTimeout, max: cardCacheMax, stale: true,
-		keep:   func(s cardSummary) bool { return s.height == 0 },
-		logger: logger,
+func newSummaryFlight(logger *slog.Logger) *flight.Flight[cardSummary] {
+	return &flight.Flight[cardSummary]{
+		TTL: summaryTTL, ErrTTL: failureTTL, Timeout: summaryTimeout, Max: cardCacheMax, Stale: true,
+		Keep:   func(s cardSummary) bool { return s.height == 0 },
+		Logger: logger,
 	}
 }
 
-func newBlockTimeFlight(logger *slog.Logger) *flight[time.Time] {
-	return &flight[time.Time]{ttl: blockTimeTTL, errTTL: failureTTL, timeout: summaryTimeout, max: cardCacheMax, logger: logger}
+func newBlockTimeFlight(logger *slog.Logger) *flight.Flight[time.Time] {
+	return &flight.Flight[time.Time]{TTL: blockTimeTTL, ErrTTL: failureTTL, Timeout: summaryTimeout, Max: cardCacheMax, Logger: logger}
 }
 
 // Cards describes each package of a listing, in the order given. Whatever is
@@ -153,7 +154,7 @@ func (h *Handler) Cards(ctx context.Context, paths []string) []components.Packag
 	if !activity {
 		return cards
 	}
-	if week, ok := h.activity.current(activityKey); ok {
+	if week, ok := h.activity.Current(activityKey); ok {
 		for i := range cards {
 			if cards[i].Realm {
 				fillActivity(&cards[i], week, h.deps.Domain+cards[i].Path)
@@ -166,7 +167,7 @@ func (h *Handler) Cards(ctx context.Context, paths []string) []components.Packag
 // fillCard sets what the chain says about c's package, and when an indexer
 // can date it, its deploy date.
 func (h *Handler) fillCard(ctx context.Context, c *components.PackageCard) {
-	s, err := h.summaries.get(ctx, c.Path, func(ctx context.Context) (cardSummary, error) {
+	s, err := h.summaries.Get(ctx, c.Path, func(ctx context.Context) (cardSummary, error) {
 		release, err := h.takeCardSlot()
 		if err != nil {
 			return cardSummary{}, err
@@ -180,8 +181,8 @@ func (h *Handler) fillCard(ctx context.Context, c *components.PackageCard) {
 	})
 	switch {
 	case err == nil:
-	case errors.Is(err, ErrPending), errors.Is(err, ErrNotLive), errors.Is(err, errTransient),
-		errors.Is(err, errFetchPanicked): // the flight logged the panic
+	case errors.Is(err, flight.ErrPending), errors.Is(err, ErrNotLive), errors.Is(err, flight.ErrTransient),
+		errors.Is(err, flight.ErrFetchPanicked): // the flight logged the panic
 		return
 	default:
 		h.deps.Logger.Debug("cards: package unreadable", "path", c.Path, "error", err)
@@ -219,7 +220,7 @@ func (h *Handler) startActivity(ctx context.Context) {
 // blockTime is when height was produced, or the zero time when the indexer
 // cannot say in time.
 func (h *Handler) blockTime(ctx context.Context, height int) time.Time {
-	t, err := h.blockTimes.get(ctx, strconv.Itoa(height), func(ctx context.Context) (time.Time, error) {
+	t, err := h.blockTimes.Get(ctx, strconv.Itoa(height), func(ctx context.Context) (time.Time, error) {
 		release, err := h.takeCardSlot()
 		if err != nil {
 			return time.Time{}, err
