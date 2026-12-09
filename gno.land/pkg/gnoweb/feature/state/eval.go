@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/gnolang/gno/gno.land/pkg/sdk/vm/utils"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
@@ -43,7 +42,7 @@ func EvalTree(raw []byte, pkgPath string, maxString, maxBytes int) (html string,
 		}
 		nodes[i] = decodeTypedValue(name, tv)
 		if s, ok := tv.V.(gno.StringValue); ok {
-			nodes[i].Value = quoteCut(string(s), maxString)
+			nodes[i].Value = quoteString(string(s), maxString)
 		}
 	}
 
@@ -68,16 +67,4 @@ func (w *capWriter) Write(p []byte) (int, error) {
 	}
 	w.room -= len(p)
 	return w.b.Write(p)
-}
-
-// quoteCut quotes s, cut to its first limit bytes with how much was cut.
-func quoteCut(s string, limit int) string {
-	if len(s) <= limit {
-		return strconv.Quote(s)
-	}
-	n := limit
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return strconv.Quote(s[:n]) + fmt.Sprintf(CutMarker, n, len(s))
 }

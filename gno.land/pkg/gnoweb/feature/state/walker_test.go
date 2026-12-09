@@ -294,8 +294,16 @@ func TestDecodeStringTruncated(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, nodes, 1)
 
-	assert.Less(t, len(nodes[0].Value), len(long)+10, "long strings should be truncated, not echoed")
-	assert.Contains(t, nodes[0].Value, "...", "truncated strings end with ellipsis")
+	assert.Equal(t, `"`+long[:256]+`"… (truncated: first 256 of 300 bytes shown)`, nodes[0].Value)
+}
+
+func TestCutString(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "abc", cutString("abc", 3))
+	assert.Equal(t, "ab", cutString("abc", 2))
+	assert.Equal(t, "a", cutString("aé", 2), "the cut does not split a rune")
+	assert.Equal(t, "aé", cutString("aéb", 3))
 }
 
 func makeLongString(n int) string {
