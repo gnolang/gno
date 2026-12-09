@@ -1609,6 +1609,9 @@ func TestHTTPHandler_DocPagesShareOneRenderBudget(t *testing.T) {
 	t.Parallel()
 
 	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{Funcs: docFuncs(3, bigDoc)})
+	// On a slow machine the overview's time limit would end the doc comments
+	// before the byte budget under test does.
+	h.SetOverviewRenderBudget(time.Hour)
 
 	for _, page := range []string{"$help", "$source"} {
 		rec := httptest.NewRecorder()
@@ -1616,6 +1619,29 @@ func TestHTTPHandler_DocPagesShareOneRenderBudget(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, page)
 		assert.Equal(t, 1, bytes.Count(rec.Body.Bytes(), []byte(`class="gno-render-plaintext"`)), page)
 	}
+}
+
+// Past its deadline, the overview serves every signature and doc comment left
+// as plain text, under one notice.
+func TestHTTPHandler_OverviewPastItsDeadlineServesPlainText(t *testing.T) {
+	t.Parallel()
+
+	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{
+		Funcs:  docFuncs(2, "F is *called*."),
+		Types:  []*doc.JSONType{{Name: "T", Type: "int", Doc: "T is *typed*."}},
+		Values: []*doc.JSONValueDecl{{Signature: "var X int", Doc: "X is *set*.", Values: []*doc.JSONValue{{Name: "X"}}}},
+	})
+	h.SetOverviewRenderBudget(-time.Second)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/r/demo/foo$source", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	body := rec.Body.String()
+	for _, src := range []string{"func F0()", "F is *called*.", "type T int", "T is *typed*.", "var X int", "X is *set*."} {
+		assert.Contains(t, body, `<pre class="gno-render-plaintext">`+src+`</pre>`)
+	}
+	assert.Equal(t, 1, strings.Count(body, "Content too slow to render"))
 }
 
 // On $help the package doc shows above three doc comments that spend the

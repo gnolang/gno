@@ -30,8 +30,9 @@ import (
 // the same cap before chroma.
 const maxMarkdownRenderBytes = 1 << 20 // 1 MiB
 
-// maxSourceHighlightDuration is how long chroma may lex one source file before
-// RenderSource serves it as plain text; one slow token can run past it.
+// maxSourceHighlightDuration is how long chroma may lex one source file, on a
+// page with no deadline, before RenderSource serves it as plain text; one slow
+// token can run past it.
 const maxSourceHighlightDuration = time.Second
 
 // plainTextNotice precedes a plain-text fallback so a visitor understands why
@@ -60,6 +61,10 @@ var (
 	// chroma took longer than maxSourceHighlightDuration to lex.
 	slowHighlightNotice = plainTextNotice("Content too slow to highlight",
 		"Highlighting this file exceeded the time limit, so it is shown as plain text below.")
+	// slowRenderNotice explains a page whose doc comments and signatures ran
+	// past its deadline.
+	slowRenderNotice = plainTextNotice("Content too slow to render",
+		"Rendering this page's documentation took too long, so the rest is shown as plain text below.")
 )
 
 // writePlainText writes src as HTML-escaped plain text, under notice when it
@@ -248,9 +253,13 @@ func (r *HTMLRenderer) RenderSource(w io.Writer, name string, src []byte) error 
 	return newDocPage(r, name, 0).RenderSource(w, name, src)
 }
 
-// formatSource highlights src for at most maxSourceHighlightDuration, or until
-// before when that is set and comes first.
-func (r *HTMLRenderer) formatSource(w io.Writer, name string, src []byte, before time.Time) error {
+// errSlowHighlight reports that formatSource passed its deadline and wrote
+// nothing.
+var errSlowHighlight = errors.New("source highlighting past its deadline")
+
+// formatSource highlights src, or returns errSlowHighlight once lexing passes
+// deadline.
+func (r *HTMLRenderer) formatSource(w io.Writer, name string, src []byte, deadline time.Time) error {
 	var lexer chroma.Lexer
 
 	// Determine the lexer to be used based on the file extension.
@@ -276,14 +285,10 @@ func (r *HTMLRenderer) formatSource(w io.Writer, name string, src []byte, before
 
 	// The iterator lexes lazily, so checking the clock between tokens stops a
 	// slow lexer one token past the deadline.
-	deadline := time.Now().Add(maxSourceHighlightDuration)
-	if !before.IsZero() && before.Before(deadline) {
-		deadline = before
-	}
 	var tokens []chroma.Token
 	for token := range iterator.Stdlib() {
 		if time.Now().After(deadline) {
-			return writePlainText(w, slowHighlightNotice, src)
+			return errSlowHighlight
 		}
 		tokens = append(tokens, token)
 	}
@@ -302,25 +307,29 @@ func (r *HTMLRenderer) RenderDocumentation(w io.Writer, src []byte) error {
 }
 
 // pageDocRenderer renders the doc comments, signatures and cards of one page
-// against one maxRenderOutputBytes budget. It is built per request and used
-// sequentially.
+// against one maxRenderOutputBytes budget and, when it has one, a deadline. It
+// is built per request and used sequentially.
 type pageDocRenderer struct {
 	*HTMLRenderer
-	path            string // logged when the budget runs out
-	left            int    // bytes the page may still write
-	spent           bool   // later doc comments and signatures are plain text
+	path            string    // logged when a budget runs out
+	left            int       // bytes the page may still write
+	deadline        time.Time // zero sets no time limit
+	spent           bool      // later doc comments and signatures are plain text
 	noticed         bool
 	highlightBudget *md.HighlightBudget // shared by the page's code blocks
 }
 
-// newPageDocRenderer returns r with the page budget left after used bytes, or
-// r itself when it is not an *HTMLRenderer.
-func newPageDocRenderer(r Renderer, path string, used int) Renderer {
+// newPageDocRenderer returns r with the page budget left after used bytes, its
+// doc comments and signatures past deadline served as plain text, or r itself
+// when it is not an *HTMLRenderer.
+func newPageDocRenderer(r Renderer, path string, used int, deadline time.Time) Renderer {
 	base, ok := r.(*HTMLRenderer)
 	if !ok {
 		return r
 	}
-	return newDocPage(base, path, used)
+	p := newDocPage(base, path, used)
+	p.deadline = deadline
+	return p
 }
 
 func newDocPage(r *HTMLRenderer, path string, used int) *pageDocRenderer {
@@ -332,7 +341,7 @@ func (p *pageDocRenderer) RenderDocumentation(w io.Writer, src []byte) error {
 		return nil
 	}
 	if len(src) > maxMarkdownRenderBytes {
-		return p.writePlain(w, src)
+		return p.writePlain(w, oversizeNotice, src)
 	}
 	return p.render(w, src, func(out *cappedBuffer) error {
 		pctx := md.WithReferenceBudget(md.WithHighlightBudget(parser.NewContext(), p.highlightBudget))
@@ -341,18 +350,15 @@ func (p *pageDocRenderer) RenderDocumentation(w io.Writer, src []byte) error {
 }
 
 func (p *pageDocRenderer) RenderSource(w io.Writer, name string, src []byte) error {
-	return p.RenderSourceBefore(w, name, src, time.Time{})
-}
-
-// RenderSourceBefore is RenderSource stopping chroma at deadline when that
-// comes first, so the overview's shared budget also ends the call running
-// when it passes.
-func (p *pageDocRenderer) RenderSourceBefore(w io.Writer, name string, src []byte, deadline time.Time) error {
 	// Input past maxMarkdownRenderBytes never reaches chroma either.
 	if len(src) > maxMarkdownRenderBytes {
-		return p.writePlain(w, src)
+		return p.writePlain(w, oversizeNotice, src)
 	}
 	return p.render(w, src, func(out *cappedBuffer) error {
+		deadline := p.deadline
+		if deadline.IsZero() {
+			deadline = time.Now().Add(maxSourceHighlightDuration)
+		}
 		return p.formatSource(out, name, src, deadline)
 	})
 }
@@ -360,20 +366,39 @@ func (p *pageDocRenderer) RenderSourceBefore(w io.Writer, name string, src []byt
 // render writes what fn renders, charged to the page. A render past what is left
 // spends the rest, so no later one renders up to the remainder only to fall back;
 // one finding nothing left, a README having used it, spends it too. Either logs.
+// So does a render past the page's deadline, checked before fn and, for a
+// signature, by chroma between tokens.
 func (p *pageDocRenderer) render(w io.Writer, src []byte, fn func(*cappedBuffer) error) error {
-	if !p.spent {
-		if p.left > 0 {
-			cw := countingWriter{w: w}
-			fellBack, err := renderCapped(&cw, p.left, fn)
-			p.left -= cw.n
-			if !fellBack {
-				return err
-			}
-		}
-		p.spent = true
-		p.logCapped(p.path, src)
+	if p.spent {
+		return p.writePlain(w, "", src)
 	}
-	return p.writePlain(w, src)
+	if !p.deadline.IsZero() && time.Now().After(p.deadline) {
+		return p.spendOnDeadline(w, src)
+	}
+	if p.left > 0 {
+		cw := countingWriter{w: w}
+		fellBack, err := renderCapped(&cw, p.left, fn)
+		p.left -= cw.n
+		switch {
+		case errors.Is(err, errSlowHighlight) && !p.deadline.IsZero():
+			return p.spendOnDeadline(w, src)
+		case errors.Is(err, errSlowHighlight):
+			return p.writePlain(w, slowHighlightNotice, src)
+		case !fellBack:
+			return err
+		}
+	}
+	p.spent = true
+	p.logCapped(p.path, src)
+	return p.writePlain(w, oversizeNotice, src)
+}
+
+// spendOnDeadline serves src and the page's later doc comments and signatures
+// as plain text, and logs it.
+func (p *pageDocRenderer) spendOnDeadline(w io.Writer, src []byte) error {
+	p.spent = true
+	p.logger.Warn("render deadline passed, serving plain text", "path", p.path)
+	return p.writePlain(w, slowRenderNotice, src)
 }
 
 // renderPart writes what fn renders for a part of the page that is not
@@ -398,13 +423,12 @@ func renderPart(r Renderer, w io.Writer, held, beside int, fn func(io.Writer) er
 	return true, nil
 }
 
-// writePlain writes src as plain text charged to the page, under the notice the
+// writePlain writes src as plain text charged to the page, under notice the
 // first time the page's doc comments and signatures fall back.
-func (p *pageDocRenderer) writePlain(w io.Writer, src []byte) error {
+func (p *pageDocRenderer) writePlain(w io.Writer, notice string, src []byte) error {
 	cw := countingWriter{w: w}
-	notice := ""
-	if !p.noticed {
-		notice = oversizeNotice
+	if p.noticed {
+		notice = ""
 	}
 	err := writePlainText(&cw, notice, src)
 	p.noticed = true
