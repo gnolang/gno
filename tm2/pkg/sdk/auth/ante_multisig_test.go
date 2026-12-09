@@ -555,7 +555,7 @@ func TestAnteHandlerMultisigAtHighestTxSigLimit(t *testing.T) {
 			msig := multisig.NewMultisig(bottom)
 			require.NoError(t, msig.AddSignature(sig, 0))
 			sig = msig.Marshal()
-			for range keys[bottom:] {
+			for range depth - 1 {
 				level := multisig.NewMultisig(2)
 				require.NoError(t, level.AddSignature(sig, 1))
 				sig = level.Marshal()
