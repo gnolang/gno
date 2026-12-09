@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
+	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
 	"github.com/gnolang/gno/tm2/pkg/crypto/mock"
@@ -506,9 +507,10 @@ func TestAnteHandlerMultisigFourOfEight(t *testing.T) {
 	checkValidTx(t, anteHandler, env.ctx.WithValue(AuthParamsContextKey{}, params), tx, false)
 }
 
-// The keys the highest TxSigLimit governance can set permits pass the ante
-// handler: the widest flat key, and the deepest key branching at every level,
-// whose levels each hold one leaf and one subkey.
+// At the highest TxSigLimit governance can set, the ante handler accepts the
+// widest flat key and the deepest key multisig.MaxNestingDepth admits over the
+// same leaves. A key one level deeper is refused for its depth, although the
+// limit counts its leaves.
 func TestAnteHandlerMultisigAtHighestTxSigLimit(t *testing.T) {
 	t.Parallel()
 
@@ -525,7 +527,8 @@ func TestAnteHandlerMultisigAtHighestTxSigLimit(t *testing.T) {
 
 	// Every key signs the flat key.
 	flat := multisig.NewPubKeyMultisigThreshold(maxLeaves, keys)
-	signFlat := func(signBytes []byte) []byte {
+	signFlat := func(t *testing.T, signBytes []byte) []byte {
+		t.Helper()
 		msig := multisig.NewMultisig(maxLeaves)
 		for i, priv := range privs {
 			sig, err := priv.Sign(signBytes)
@@ -535,33 +538,44 @@ func TestAnteHandlerMultisigAtHighestTxSigLimit(t *testing.T) {
 		return msig.Marshal()
 	}
 
-	// The branching key is 1 of 2 at every level, signed through its subkey
-	// down to the bottom leaf, so every level is decoded and verified.
-	var branching crypto.PubKey = multisig.PubKeyMultisigThreshold{K: 1, PubKeys: keys[:2]}
-	for _, leaf := range keys[2:] {
-		branching = multisig.PubKeyMultisigThreshold{K: 1, PubKeys: []crypto.PubKey{leaf, branching}}
-	}
-	signBranching := func(signBytes []byte) []byte {
-		sig, err := privs[0].Sign(signBytes)
-		require.NoError(t, err)
-		bottom := multisig.NewMultisig(2)
-		require.NoError(t, bottom.AddSignature(sig, 0))
-		sig = bottom.Marshal()
-		for range keys[2:] {
-			level := multisig.NewMultisig(2)
-			require.NoError(t, level.AddSignature(sig, 1))
-			sig = level.Marshal()
+	// nested(depth) holds one leaf and one subkey at every level above its
+	// bottom, which holds the remaining leaves. It is 1 of n at every level,
+	// signed through its subkey down to the bottom, so every level is decoded
+	// and verified.
+	nested := func(depth int) (crypto.PubKey, func(*testing.T, []byte) []byte) {
+		bottom := maxLeaves - (depth - 1)
+		var pub crypto.PubKey = multisig.PubKeyMultisigThreshold{K: 1, PubKeys: keys[:bottom]}
+		for _, leaf := range keys[bottom:] {
+			pub = multisig.PubKeyMultisigThreshold{K: 1, PubKeys: []crypto.PubKey{leaf, pub}}
 		}
-		return sig
+		sign := func(t *testing.T, signBytes []byte) []byte {
+			t.Helper()
+			sig, err := privs[0].Sign(signBytes)
+			require.NoError(t, err)
+			msig := multisig.NewMultisig(bottom)
+			require.NoError(t, msig.AddSignature(sig, 0))
+			sig = msig.Marshal()
+			for range keys[bottom:] {
+				level := multisig.NewMultisig(2)
+				require.NoError(t, level.AddSignature(sig, 1))
+				sig = level.Marshal()
+			}
+			return sig
+		}
+		return pub, sign
 	}
+	deepest, signDeepest := nested(multisig.MaxNestingDepth)
+	deeper, signDeeper := nested(multisig.MaxNestingDepth + 1)
 
 	for _, tt := range []struct {
 		name string
 		pub  crypto.PubKey
-		sign func(signBytes []byte) []byte
+		sign func(t *testing.T, signBytes []byte) []byte
+		err  abci.Error // nil if the ante handler accepts the transaction
 	}{
-		{"flat", flat, signFlat},
-		{"branching", branching, signBranching},
+		{"flat", flat, signFlat, nil},
+		{"deepest", deepest, signDeepest, nil},
+		{"one level deeper", deeper, signDeeper, std.InvalidPubKeyError{}},
 	} {
 		for _, simulate := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/simulate=%v", tt.name, simulate), func(t *testing.T) {
@@ -573,11 +587,16 @@ func TestAnteHandlerMultisigAtHighestTxSigLimit(t *testing.T) {
 				tx, acc := newFundedTx(t, env, tt.pub)
 				signBytes, err := tx.GetSignBytes(env.ctx.ChainID(), acc.GetAccountNumber(), acc.GetSequence())
 				require.NoError(t, err)
-				tx.Signatures = []std.Signature{{PubKey: tt.pub, Signature: tt.sign(signBytes)}}
+				tx.Signatures = []std.Signature{{PubKey: tt.pub, Signature: tt.sign(t, signBytes)}}
 
 				var decoded std.Tx
 				require.NoError(t, amino.Unmarshal(amino.MustMarshal(tx), &decoded))
-				checkValidTx(t, anteHandler, env.ctx.WithValue(AuthParamsContextKey{}, params), decoded, simulate)
+				ctx := env.ctx.WithValue(AuthParamsContextKey{}, params)
+				if tt.err == nil {
+					checkValidTx(t, anteHandler, ctx, decoded, simulate)
+				} else {
+					checkInvalidTx(t, anteHandler, ctx, decoded, simulate, tt.err)
+				}
 			})
 		}
 	}

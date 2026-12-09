@@ -27,20 +27,26 @@ type PubKeyMultisigThreshold struct {
 // bounded by auth's TxSigLimit either: std.CountSubKeys counts leaves, and a
 // chain of 1-of-1 keys has exactly one however deep it runs.
 //
-// 15 is the deepest a key that branches at every level can nest while spending
-// no more than 16 leaves, the highest TxSigLimit auth admits (see
-// MaxTotalKeys). The deep shape that stays inside a leaf budget is the
+// 7 is the deepest a key that branches at every level can nest while spending
+// no more than 8 leaves. The deep shape that stays inside a leaf budget is the
 // unbalanced one — each level holding one leaf and one subkey — and d such
-// levels spend d+1 leaves and 2d+1 keys, so 16 leaves reach depth 15 at 31
-// keys. That is the same shape MaxTotalKeys admits, which is why the two bounds
-// agree here: neither is the binding one for a branching key.
+// levels spend d+1 leaves and 2d+1 keys, so 8 leaves reach depth 7 at 15 keys.
+// Up to a TxSigLimit of 8, no branching key is refused for its depth; within 8
+// leaves, anything deeper needs a level holding a single subkey, which
+// delegates its whole threshold to that subkey and so expresses nothing the
+// subkey did not already express.
 //
-// Anything deeper needs a level holding a single subkey, which delegates its
-// whole threshold to that subkey and so expresses nothing the subkey did not
-// already express. Those are reachable within MaxTotalKeys alone — a 1-of-1
-// chain is one key per level — which is why the depth bound is a separate
-// check and not a consequence of the key budget.
-const MaxNestingDepth = 15
+// It stops short of the 15 levels the highest TxSigLimit could reach (16
+// leaves, see MaxTotalKeys) because each level is decoded before any gas is
+// charged for it, and a transaction the ante handler refuses pays nothing.
+// Above a limit of 8, then, a key spending 9 to 16 leaves is admitted only if
+// it nests within 7 levels: flat and balanced keys do, and the deepest
+// unbalanced ones are refused although TxSigLimit counts their leaves.
+//
+// Degenerate levels are reachable within MaxTotalKeys alone — a 1-of-1 chain
+// is one key per level — which is why the depth bound is a separate check and
+// not a consequence of the key budget.
+const MaxNestingDepth = 7
 
 // MaxTotalKeys is how many keys a PubKeyMultisigThreshold may contain in
 // total, counting itself, every threshold key nested within it, and every leaf
@@ -56,8 +62,8 @@ const MaxNestingDepth = 15
 // auth's Params.Validate caps TxSigLimit at (MaxTotalKeys+1)/2, 16 here, so
 // this constant is how far governance can raise the limit without a binary
 // release. A key that spends all 16 leaves and branches at every level holds at
-// most 15 threshold keys above them, 31 keys in all, so 32 admits every
-// branching key TxSigLimit permits.
+// most 15 threshold keys above them, 31 keys in all, so 32 refuses no branching
+// key TxSigLimit permits; MaxNestingDepth may still refuse one for its depth.
 //
 // It does not admit every degenerate one: 16 leaves each behind a 1-of-1
 // wrapper of its own is 33 keys, and is rejected here although it counts 16

@@ -727,17 +727,27 @@ func TestTotalKeys(t *testing.T) {
 		require.False(t, pk.VerifyBytes(msg, amino.MustMarshal(NewMultisig(len(pk.PubKeys)))))
 	})
 
-	t.Run("every key TxSigLimit permits still validates", func(t *testing.T) {
+	t.Run("every branching key TxSigLimit permits fits", func(t *testing.T) {
 		t.Parallel()
 
 		// Twice the highest limit, so (MaxTotalKeys+1)/2 is that limit.
 		require.Equal(t, 2*maxTxSigLimit, MaxTotalKeys)
 
-		// The highest limit allows 16 leaves as a flat 16 of 16. A branching
-		// key holding the most threshold keys for them, 31 keys in all, is
-		// TestBranchingKeyDepth's deepest.
+		// The highest limit allows 16 leaves: as a flat 16 of 16,
 		pubkeys, _ := generatePubKeysAndSignatures(maxTxSigLimit, msg)
 		require.NotPanics(t, func() { NewPubKeyMultisigThreshold(maxTxSigLimit, pubkeys) })
+
+		// and under a threshold key over every pair at every level, the most
+		// keys a key branching at every level holds over 16 leaves: 31.
+		level := pubkeys
+		for len(level) > 1 {
+			var next []crypto.PubKey
+			for i := 0; i < len(level); i += 2 {
+				next = append(next, PubKeyMultisigThreshold{K: 2, PubKeys: level[i : i+2]})
+			}
+			level = next
+		}
+		require.NoError(t, level[0].(PubKeyMultisigThreshold).validate())
 	})
 }
 
@@ -863,13 +873,17 @@ func TestNilConstituentAtAnyDepth(t *testing.T) {
 }
 
 // MaxNestingDepth admits every key that branches at every level and spends no
-// more leaves than the highest TxSigLimit. The deep shape inside a leaf budget
-// is the unbalanced one: each level holds one leaf and one subkey, so no level
-// is a degenerate wrapper, and d levels spend d+1 leaves.
+// more than 8 leaves, and refuses the deepest of those spending more, although
+// the highest TxSigLimit counts them. The deep shape inside a leaf budget is
+// the unbalanced one: each level holds one leaf and one subkey, so no level is
+// a degenerate wrapper, and d levels spend d+1 leaves.
 func TestBranchingKeyDepth(t *testing.T) {
 	t.Parallel()
 
 	msg := []byte{1, 2, 3, 4}
+	// The TxSigLimit MaxNestingDepth is sized for: up to it, no key branching
+	// at every level is refused for its depth.
+	const branchingLeaves = 8
 
 	// countLeaves is std.CountSubKeys, which is what TxSigLimit is applied to.
 	var countLeaves func(crypto.PubKey) int
@@ -896,7 +910,7 @@ func TestBranchingKeyDepth(t *testing.T) {
 		return pk
 	}
 
-	for d := 2; d <= maxTxSigLimit-1; d++ {
+	for d := 2; d <= branchingLeaves-1; d++ {
 		pk := caterpillar(d)
 
 		// No level delegates to a lone subkey, so none of these is degenerate.
@@ -914,13 +928,14 @@ func TestBranchingKeyDepth(t *testing.T) {
 			return deepest + 1
 		}
 		require.Equal(t, d, levels(pk))
-		require.LessOrEqual(t, countLeaves(pk), maxTxSigLimit, "depth %d", d)
+		require.LessOrEqual(t, countLeaves(pk), branchingLeaves, "depth %d", d)
 		require.NoError(t, pk.ValidateStructure(), "depth %d", d)
 	}
 
-	// And the deepest such key is still what the bound stops: one more level
-	// needs one more leaf than the highest TxSigLimit allows, so
-	// MaxNestingDepth and MaxTotalKeys bite at the same shape.
-	require.Equal(t, MaxNestingDepth, maxTxSigLimit-1)
-	require.Error(t, caterpillar(MaxNestingDepth+1).ValidateStructure())
+	// One more level needs one more leaf than that. The highest TxSigLimit
+	// counts it, and MaxNestingDepth refuses it.
+	deeper := caterpillar(branchingLeaves)
+	require.LessOrEqual(t, countLeaves(deeper), maxTxSigLimit)
+	require.Error(t, deeper.ValidateStructure())
+	require.Equal(t, MaxNestingDepth, branchingLeaves-1)
 }
