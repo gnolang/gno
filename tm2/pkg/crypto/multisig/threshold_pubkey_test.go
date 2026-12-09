@@ -733,7 +733,7 @@ func TestTotalKeys(t *testing.T) {
 		// Twice the highest limit, so (MaxTotalKeys+1)/2 is that limit.
 		require.Equal(t, 2*maxTxSigLimit, MaxTotalKeys)
 
-		// The highest limit allows 16 leaves as a flat 16 of 16. The branching
+		// The highest limit allows 16 leaves as a flat 16 of 16. A branching
 		// key holding the most threshold keys for them, 31 keys in all, is
 		// TestBranchingKeyDepth's deepest.
 		pubkeys, _ := generatePubKeysAndSignatures(maxTxSigLimit, msg)

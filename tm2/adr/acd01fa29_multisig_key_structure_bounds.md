@@ -1,5 +1,7 @@
 # Bounds on the structure of a multisig threshold key
 
+> **Values superseded by [`prxxxx_multisig_tx_sig_limit_headroom.md`](prxxxx_multisig_tx_sig_limit_headroom.md):** `MaxTotalKeys` is 32 and `MaxNestingDepth` 15, so governance can set `TxSigLimit` up to 16. The reasoning below still holds with those numbers.
+
 ## Status
 
 Implemented, landed in commit `acd01fa29`.
