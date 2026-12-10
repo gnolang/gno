@@ -19,15 +19,16 @@ var (
 
 func n(s string) *u256.Uint { return u256.MustFromDecimal(s) }
 
-// newFamily builds a family and attaches every unit token, created from a
-// test code realm as the registry realm would.
+// newFamily builds a family and creates every unit token, as an owner realm
+// would.
 func newFamily(cur realm, t *testing.T, name, symbol string, decimals int, tag string) *Family {
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/test/units_" + strings.ToLower(symbol)))
 	f, err := NewFamily(name, symbol, decimals, tag)
 	urequire.NoError(t, err)
 	for _, u := range f.Units() {
-		tok, led := grc20.NewToken(f.UnitName(u), u.TokenSymbol(), 0, 0, cur)
-		urequire.NoError(t, f.Attach(u.Symbol(), tok, led))
+		_, created, err := f.Ensure(u.Symbol(), cur)
+		urequire.NoError(t, err)
+		urequire.True(t, created)
 	}
 	return f
 }
@@ -202,31 +203,77 @@ func TestSupplyOverflow(cur realm, t *testing.T) {
 	uassert.ErrorIs(t, err, ErrInvalidAmount)
 }
 
-func TestNotAttached(t *testing.T) {
+func TestNotCreated(t *testing.T) {
 	f, _ := NewFamily("Ether", "ETH", 18, "")
-	uassert.ErrorIs(t, f.Wrap(alice, "mETH", 1), ErrNotAttached)
+	uassert.ErrorIs(t, f.Wrap(alice, "mETH", 1), ErrNotCreated)
 	uassert.ErrorIs(t, f.Wrap(alice, "zETH", 1), ErrUnknownUnit)
-	uassert.ErrorIs(t, f.Attach("mETH", nil, nil), ErrTokenMismatch)
+	uassert.ErrorIs(t, f.TransferUnit("mETH", alice, bob, 1), ErrNotCreated)
 	uassert.True(t, f.CanWrap("mETH", math.MaxInt64))
+	uassert.Equal(t, int64(0), f.Units()[1].Supply())
 }
 
-func TestAttachRefusals(cur realm, t *testing.T) {
+func TestEnsure(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/test/bridge"))
+	f, _ := NewFamily("Ether", "ETH", 18, "")
+	tok, created, err := f.Ensure("mETH", cur)
+	urequire.NoError(t, err)
+	uassert.True(t, created)
+	uassert.Equal(t, "mETH", tok.GetSymbol())
+	uassert.Equal(t, "Ether (mETH)", tok.GetName())
+	uassert.Equal(t, 0, tok.GetDecimals())
+	uassert.True(t, strings.HasPrefix(tok.ID(), "gno.land/r/test/bridge.mETH."), tok.ID())
+	m, _ := f.Unit("mETH")
+	uassert.True(t, m.Token() == tok)
+
+	// Idempotent: the same token, not created again.
+	again, created, err := f.Ensure("mETH", cur)
+	urequire.NoError(t, err)
+	uassert.False(t, created)
+	uassert.True(t, again == tok)
+	_, _, err = f.Ensure("METH", cur)
+	uassert.ErrorIs(t, err, ErrUnknownUnit)
+
+	// A tag ends every token symbol, display symbols unchanged.
+	g, _ := NewFamily("USD Coin", "USDC", 6, "b")
+	tagged, _, _ := g.Ensure("uUSDC", cur)
+	uassert.Equal(t, "uUSDC-b", tagged.GetSymbol())
+	uassert.Equal(t, "USD Coin (uUSDC)", tagged.GetName())
+}
+
+func TestMintWrapped(cur realm, t *testing.T) {
 	f := newFamily(cur, t, "Ether", "ETH", 18, "")
-	tok, led := grc20.NewToken("x", "mETH", 0, 1, cur)
-	uassert.ErrorIs(t, f.Attach("mETH", tok, led), ErrAlreadyAttached)
+	u, _ := f.Unit("uETH")
 
+	// 0.25 ETH plus 7 wei of dust: the dust stays in uint256.
+	n1, fb, err := f.MintWrapped(alice, n("250000000000000007"), "uETH")
+	urequire.NoError(t, err)
+	uassert.Equal(t, int64(250000), n1)
+	uassert.False(t, fb)
+	uassert.Equal(t, int64(250000), u.Token().BalanceOf(alice))
+	uassert.Equal(t, "7", f.BalanceOf(alice).Dec())
+
+	// Below one unit: nothing wrapped, no fallback.
+	n2, fb, err := f.MintWrapped(bob, n("5"), "uETH")
+	urequire.NoError(t, err)
+	uassert.Equal(t, int64(0), n2)
+	uassert.False(t, fb)
+	uassert.Equal(t, "5", f.BalanceOf(bob).Dec())
+
+	// Past the int64 cap of aETH: everything stays uint256, fallback set.
+	n3, fb, err := f.MintWrapped(bob, n("10000000000000000000"), "aETH")
+	urequire.NoError(t, err)
+	uassert.Equal(t, int64(0), n3)
+	uassert.True(t, fb)
+	uassert.Equal(t, "10000000000000000005", f.BalanceOf(bob).Dec())
+	uassert.True(t, f.CheckInvariant())
+
+	// The receive needs a created unit token once something wraps.
 	g, _ := NewFamily("Ether", "ETH", 18, "")
-	wrongDec, wl := grc20.NewToken("x", "mETH", 6, 2, cur)
-	uassert.ErrorIs(t, g.Attach("mETH", wrongDec, wl), ErrTokenMismatch)
-	wrongSym, sl := grc20.NewToken("x", "uETH", 0, 3, cur)
-	uassert.ErrorIs(t, g.Attach("mETH", wrongSym, sl), ErrTokenMismatch)
-
-	// A tagged family wants the tagged symbol.
-	h, _ := NewFamily("Ether", "ETH", 18, "7")
-	untagged, ul := grc20.NewToken("x", "mETH", 0, 4, cur)
-	uassert.ErrorIs(t, h.Attach("mETH", untagged, ul), ErrTokenMismatch)
-	tagged, tl := grc20.NewToken("x", "mETH-7", 0, 5, cur)
-	uassert.NoError(t, h.Attach("mETH", tagged, tl))
+	_, _, err = g.MintWrapped(alice, n("1000000000000"), "uETH")
+	uassert.ErrorIs(t, err, ErrNotCreated)
+	uassert.Equal(t, "0", g.TotalSupply().Dec(), "refused before minting")
+	_, _, err = g.MintWrapped(alice, n("1"), "xETH")
+	uassert.ErrorIs(t, err, ErrUnknownUnit)
 }
 
 // TestInvariantRandomSequence drives a deterministic pseudo-random sequence

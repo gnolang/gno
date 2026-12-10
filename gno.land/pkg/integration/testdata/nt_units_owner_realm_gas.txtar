@@ -1,0 +1,185 @@
+# Gas of a uint256 token owner realm that embeds gno.land/p/nt/units/v0, one
+# transaction per call, against a plain grc20 v0 Transfer (foo20) as the
+# baseline. The owner realm is a mock bridge defined below; test1 is its
+# admin, the only one allowed to mint.
+loadpkg gno.land/r/demo/defi/foo20
+loadpkg gno.land/p/nt/units/v0
+loadpkg gno.land/r/nt/grc20reg/v0
+loadpkg gno.land/r/test/ethbridge $WORK/ethbridge
+
+gnoland start
+
+# Baseline: grc20 v0 Transfer to a new holder.
+gnokey maketx call -pkgpath gno.land/r/demo/defi/foo20 -func Faucet -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+gnokey maketx call -pkgpath gno.land/r/demo/defi/foo20 -func Transfer -args g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj -args 1000 -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+
+# Mint 1.5 ETH of base units to test1.
+gnokey maketx call -pkgpath gno.land/r/test/ethbridge -func Mint -args g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 -args 1500000000000000000 -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+
+# First Wrap into a unit also creates its grc20 token and registers it in
+# grc20reg under gno.land/r/test/ethbridge.
+gnokey maketx call -pkgpath gno.land/r/test/ethbridge -func Wrap -args mETH -args 1000 -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+
+gnokey maketx call -pkgpath gno.land/r/test/ethbridge -func Wrap -args mETH -args 100 -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+
+# First Convert into a unit creates and registers the target token.
+gnokey maketx call -pkgpath gno.land/r/test/ethbridge -func Convert -args mETH -args uETH -args 10 -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+
+gnokey maketx call -pkgpath gno.land/r/test/ethbridge -func Convert -args mETH -args uETH -args 10 -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+
+gnokey maketx call -pkgpath gno.land/r/test/ethbridge -func Unwrap -args mETH -args 1 -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+
+# uint256 Transfer to a new holder.
+gnokey maketx call -pkgpath gno.land/r/test/ethbridge -func Transfer -args g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj -args 1000 -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+
+# Unit token transfer to a new holder, the grc20 v0 transfer of a unit.
+gnokey maketx call -pkgpath gno.land/r/test/ethbridge -func TransferUnit -args uETH -args g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj -args 5 -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+
+# Receive into an existing unit: 0.25 ETH plus 7 wei of dust.
+gnokey maketx call -pkgpath gno.land/r/test/ethbridge -func Receive -args g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj -args 250000000000000007 -args uETH -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+stdout '\(250000 int64\)'
+
+# Return path: test1 sends uint256 back to the bridge, the bridge burns its
+# own balance.
+gnokey maketx call -pkgpath gno.land/r/test/ethbridge -func SendBack -args 1000 -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+gnokey maketx call -pkgpath gno.land/r/test/ethbridge -func Burn -args 1000 -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED:'
+
+# The unit tokens are listed under the owner realm's path.
+gnokey query vm/qeval --data 'gno.land/r/test/ethbridge.RegisteredUETHSupply()'
+stdout '270000 int64'
+gnokey query vm/qeval --data 'gno.land/r/test/ethbridge.CheckInvariant()'
+stdout 'true bool'
+
+-- ethbridge/gnomod.toml --
+module = "gno.land/r/test/ethbridge"
+gno = "0.9"
+-- ethbridge/ethbridge.gno --
+// Package ethbridge is a mock uint256 token owner: it embeds one units
+// Family for an 18-decimal ETH-like denom and registers its unit tokens in
+// grc20reg under its own path.
+package ethbridge
+
+import (
+	"chain"
+
+	"gno.land/p/nt/units/v0"
+	u256 "gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/nt/grc20reg/v0"
+)
+
+const admin = address("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5") // test1
+
+// eth stays unexported: a realm never hands out its Family.
+var eth *units.Family
+
+func init() {
+	f, err := units.NewFamily("Ether", "ETH", 18, "")
+	check(err)
+	eth = f
+}
+
+func Mint(cur realm, to address, amount string) {
+	onlyAdmin(cur)
+	check(eth.Mint(to, u256.MustFromDecimal(amount)))
+}
+
+// Receive mints and wraps in one call, the bridge receive path.
+func Receive(cur realm, to address, amount string, unit string) int64 {
+	onlyAdmin(cur)
+	ensure(cur, unit)
+	n, _, err := eth.MintWrapped(to, u256.MustFromDecimal(amount), unit)
+	check(err)
+	return n
+}
+
+// SendBack moves the caller's base units to the bridge, the first half of
+// a return.
+func SendBack(cur realm, amount string) {
+	check(eth.Transfer(cur.Previous().Address(), self(), u256.MustFromDecimal(amount)))
+}
+
+// Burn destroys base units of the bridge's own balance only.
+func Burn(cur realm, amount string) {
+	onlyAdmin(cur)
+	check(eth.Burn(self(), u256.MustFromDecimal(amount)))
+}
+
+func self() address { return chain.PackageAddress("gno.land/r/test/ethbridge") }
+
+func Transfer(cur realm, to address, amount string) {
+	check(eth.Transfer(cur.Previous().Address(), to, u256.MustFromDecimal(amount)))
+}
+
+func Wrap(cur realm, unit string, amount int64) {
+	ensure(cur, unit)
+	check(eth.Wrap(cur.Previous().Address(), unit, amount))
+}
+
+func Unwrap(cur realm, unit string, amount int64) {
+	check(eth.Unwrap(cur.Previous().Address(), unit, amount))
+}
+
+func Convert(cur realm, from, to string, amount int64) (int64, int64) {
+	ensure(cur, to)
+	out, rem, err := eth.Convert(cur.Previous().Address(), from, to, amount)
+	check(err)
+	return out, rem
+}
+
+func TransferUnit(cur realm, unit string, to address, amount int64) {
+	check(eth.TransferUnit(unit, cur.Previous().Address(), to, amount))
+}
+
+func CheckInvariant() bool { return eth.CheckInvariant() }
+
+// RegisteredUETHSupply reads the uETH token back from grc20reg by the key
+// this realm's path gives it.
+func RegisteredUETHSupply() int64 {
+	return grc20reg.MustGet("gno.land/r/test/ethbridge.uETH").TotalSupply()
+}
+
+func ensure(cur realm, unit string) {
+	tok, created, err := eth.Ensure(unit, cur)
+	check(err)
+	if created {
+		grc20reg.Register(cross(cur), tok, "")
+	}
+}
+
+func onlyAdmin(cur realm) {
+	if cur.Previous().Address() != admin {
+		panic("ethbridge: admin only")
+	}
+}
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
