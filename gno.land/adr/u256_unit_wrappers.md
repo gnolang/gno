@@ -17,9 +17,9 @@ only needed where denoms meet: at the bridge.
 Keep uint256 at the boundary and give gno plain int64 grc20 tokens, one per SI
 unit, at an exact fixed rate.
 
-- `gno.land/p/moul/u256ledger/v0`: one denom's uint256 balances, minted,
+- `gno.land/p/nt/u256ledger/v0`: one denom's uint256 balances, minted,
   burned and a locked escrow. Every mutation refuses overflow and underflow.
-- `gno.land/p/moul/units/v0`: from a denom with D decimals, derive one unit
+- `gno.land/p/nt/units/v0`: from a denom with D decimals, derive one unit
   every 3 decimals, from the whole token down to the finest SI step that is a
   whole number of base units: ETH, mETH, uETH, nETH, pETH, fETH, aETH; for
   BTC (8) BTC, mBTC, uBTC. A unit at exponent e is worth 10^(D-e) base
@@ -30,7 +30,7 @@ unit, at an exact fixed rate.
   through its own methods, so a getter returning a *Unit or *Token cannot leak
   mint power. A *Family can (it exports Mint, Burn and Transfer): a realm must
   never return one.
-- `gno.land/r/moul/denoms/v0`: the registry, described below.
+- `gno.land/r/nt/denoms/v0`: the registry, described below.
 
 ### Denom identity
 
@@ -112,8 +112,9 @@ uint256 library: `gno.land/p/gnoswap/uint256/v1` is not in `examples/` on
 master, so this uses `gno.land/p/onbloc/uint256/v0`. Every Div uses fresh,
 non-aliased operands (aliased Div/Mod are known to corrupt results).
 
-Paths are under `p/moul` and `r/moul`, deployable on gnoland-1 after genesis
-(`p/nt` is genesis only).
+Paths are under `p/nt` and `r/nt`, next to `p/nt/grc20` and `r/nt/grc20reg`.
+The `nt` namespace is registered at genesis, so deploying them on gnoland-1
+needs its key holder or a GovDAO decision; on a fresh chain they go in genesis.
 
 ## How the gno-realms transfer app could use it (sketch)
 
@@ -163,7 +164,7 @@ is.
 - IBC forwarding of a unit needs the conversion undone first (Unwrap, then
   transfer to the bridge, which burns): the bridge packet carries base units.
 - Gas, one transaction each, as printed by
-  `gno.land/pkg/integration/testdata/moul_denoms_gas.txtar`:
+  `gno.land/pkg/integration/testdata/nt_denoms_gas.txtar`:
 
   | call | gas used |
   |---|---|

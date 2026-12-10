@@ -11,7 +11,7 @@ import (
 	"chain"
 
 	"gno.land/p/nt/testutils/v0"
-	denoms "gno.land/r/moul/denoms/v0"
+	denoms "gno.land/r/nt/denoms/v0"
 )
 
 const id = "transfer/channel-0/0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
@@ -44,5 +44,5 @@ func main(cur realm) {
 // 1000 500000 0
 // 250000 250000 7
 // 1650000000000000007 1650000000000000000 true
-// gno.land/r/moul/denoms/v0.uETH-1
+// gno.land/r/nt/denoms/v0.uETH-1
 // ETH-1,mETH-1,uETH-1,nETH-1,pETH-1,fETH-1,aETH-1

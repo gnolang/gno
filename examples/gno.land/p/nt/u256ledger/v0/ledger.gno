@@ -2,7 +2,7 @@
 //
 // It keeps per-address balances, the total minted and burned, and a locked
 // amount: value moved out of balances into an escrow that some other
-// representation (for example the int64 unit tokens of p/moul/units) stands
+// representation (for example the int64 unit tokens of p/nt/units) stands
 // for. Every mutation refuses overflow and underflow instead of wrapping.
 //
 // The ledger holds no authority model of its own. Its mutating methods are

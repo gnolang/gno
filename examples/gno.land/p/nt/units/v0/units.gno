@@ -37,8 +37,8 @@ import (
 	"errors"
 	"math"
 
-	"gno.land/p/moul/u256ledger/v0"
 	"gno.land/p/nt/grc20/v0"
+	"gno.land/p/nt/u256ledger/v0"
 	u256 "gno.land/p/onbloc/uint256/v0"
 )
 

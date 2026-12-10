@@ -24,12 +24,12 @@ import (
 	"strconv"
 	"strings"
 
-	"gno.land/p/moul/md/v0"
-	"gno.land/p/moul/units/v0"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/grc20/v0"
+	"gno.land/p/nt/markdown/sanitize/v0"
 	"gno.land/p/nt/seqid/v0"
 	"gno.land/p/nt/ufmt/v0"
+	"gno.land/p/nt/units/v0"
 	u256 "gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/nt/grc20reg/v0"
 )
@@ -40,8 +40,8 @@ const (
 	// PageSize is the number of denoms per Render page.
 	PageSize = 20
 
-	realmPath  = "gno.land/r/moul/denoms/v0"
-	renderPath = "/r/moul/denoms/v0"
+	realmPath  = "gno.land/r/nt/denoms/v0"
+	renderPath = "/r/nt/denoms/v0"
 	maxInt64   = int64(^uint64(0) >> 1)
 )
 
@@ -330,7 +330,7 @@ func renderHome(path string) string {
 
 func renderDenom(d *denom) string {
 	f := d.fam
-	s := ufmt.Sprintf("# %s (%s)\n\n", md.EscapeText(f.Name()), f.Symbol())
+	s := ufmt.Sprintf("# %s (%s)\n\n", sanitize.InlineText(f.Name()), f.Symbol())
 	s += ufmt.Sprintf("- minter: `%s`\n- denom id: `%s`\n- decimals: %d\n- total supply: %s\n- uint256 held: %s\n- wrapped: %s\n- holders: %d\n\n",
 		d.minterName(), d.id, f.Decimals(), f.TotalSupply().Dec(),
 		new(u256.Uint).Sub(f.TotalSupply(), f.Locked()).Dec(), f.Locked().Dec(), f.Accounts())

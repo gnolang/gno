@@ -89,8 +89,8 @@ func TestSquattingDoesNotBlockBridge(cur realm, t *testing.T) {
 	// Distinct unit tokens and registry keys, distinct supplies.
 	uassert.Equal(t, int64(2000), UnitBalanceOf("mETH-"+tag, alice))
 	uassert.Equal(t, int64(0), UnitBalanceOf("mETH-"+evilTag, alice))
-	uassert.Equal(t, "gno.land/r/moul/denoms/v0.mETH-"+tag, UnitTokenKey("mETH-"+tag))
-	uassert.Equal(t, "gno.land/r/moul/denoms/v0.mETH-"+evilTag, UnitTokenKey("mETH-"+evilTag))
+	uassert.Equal(t, "gno.land/r/nt/denoms/v0.mETH-"+tag, UnitTokenKey("mETH-"+tag))
+	uassert.Equal(t, "gno.land/r/nt/denoms/v0.mETH-"+evilTag, UnitTokenKey("mETH-"+evilTag))
 	uassert.Equal(t, int64(2000), grc20reg.MustGet(UnitTokenKey("mETH-"+tag)).TotalSupply())
 	uassert.Equal(t, int64(1000), grc20reg.MustGet(UnitTokenKey("mETH-"+evilTag)).TotalSupply())
 	uassert.Equal(t, "2000000000000000000", TotalSupply(bridge, ethID))
@@ -153,7 +153,7 @@ func TestWrapConvertUnwrap(cur realm, t *testing.T) {
 
 	// The unit is a plain grc20 in the mainnet registry.
 	key := UnitTokenKey(milli)
-	uassert.Equal(t, "gno.land/r/moul/denoms/v0."+milli, key)
+	uassert.Equal(t, "gno.land/r/nt/denoms/v0."+milli, key)
 	tok := grc20reg.MustGet(key)
 	uassert.Equal(t, int64(12345), tok.BalanceOf(alice))
 	uassert.Equal(t, 0, tok.GetDecimals())
@@ -346,13 +346,13 @@ func TestRenderPaging(cur realm, t *testing.T) {
 	first := Render("")
 	uassert.Equal(t, PageSize, strings.Count(first, "\n- ["), first)
 	urequire.True(t, strings.Contains(first, "Page 1 of "+strconv.Itoa(pages)), first)
-	urequire.True(t, strings.Contains(first, "[next](/r/moul/denoms/v0:?page=2)"), first)
+	urequire.True(t, strings.Contains(first, "[next](/r/nt/denoms/v0:?page=2)"), first)
 	urequire.False(t, strings.Contains(first, "[previous]"), first)
 
 	mid := Render("?page=2")
 	uassert.Equal(t, PageSize, strings.Count(mid, "\n- ["), mid)
-	urequire.True(t, strings.Contains(mid, "[previous](/r/moul/denoms/v0:?page=1)"), mid)
-	urequire.True(t, strings.Contains(mid, "[next](/r/moul/denoms/v0:?page=3)"), mid)
+	urequire.True(t, strings.Contains(mid, "[previous](/r/nt/denoms/v0:?page=1)"), mid)
+	urequire.True(t, strings.Contains(mid, "[next](/r/nt/denoms/v0:?page=3)"), mid)
 
 	last := Render("?page=" + strconv.Itoa(pages))
 	urequire.False(t, strings.Contains(last, "[next]"), last)
