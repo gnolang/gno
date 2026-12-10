@@ -83,6 +83,26 @@ func (k nodeParamsKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 			panic(fmt.Sprintf("halt_min_version must be a string, got %T", value))
 		}
 		k.haltParamWritten(ctx)
+	case "p:halt_image":
+		// Data for operators and their tooling: no node reads it, so it
+		// needs no flush point.
+		s, ok := value.(string)
+		if !ok {
+			panic(fmt.Sprintf("halt_image must be a string, got %T", value))
+		}
+		if s != "" {
+			if _, err := parseHaltArtifact(s); err != nil {
+				panic(fmt.Sprintf("invalid halt_image %q: %v", s, err))
+			}
+		}
+	case "p:halt_binaries":
+		list, ok := value.([]string)
+		if !ok {
+			panic(fmt.Sprintf("halt_binaries must be []string, got %T", value))
+		}
+		if err := validateHaltBinaries(list); err != nil {
+			panic(fmt.Sprintf("invalid halt_binaries: %v", err))
+		}
 	case "valset:dirty":
 		// Just type-check; the bool value is opaque.
 		// Note: dirty has no ctx-sentinel gate because the realm side
@@ -162,6 +182,105 @@ func (k nodeParamsKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 			panic(fmt.Sprintf("unknown valset key: %q", key))
 		}
 	}
+}
+
+// Bounds on the artifact keys. A release publishes a handful of platforms and
+// short version tags; the bounds keep what a proposal can write small, and
+// small enough for the set_halt event that NewSetHaltWithArtifactsRequest
+// emits: chain.Emit refuses an attribute longer than 4096 bytes, and 16
+// binaries at the longest entry (16+1+16+1+64+1+71 bytes) join to 2735.
+// Keep in sync with examples/gno.land/r/sys/params/halt.gno, and give any rule
+// changed here or in parseHaltArtifact and validateHaltBinaries a case in
+// node_params_halt_artifacts_test.go, which the realm's tests share.
+const (
+	maxHaltBinaries        = 16
+	maxHaltVersionLen      = 64
+	maxHaltPlatformPartLen = 16
+)
+
+// parseHaltArtifact checks an artifact reference "vX.Y.Z@sha256:<64 hex>" and
+// returns its version. The version is part of the value so that a reader can
+// tell whether the reference belongs to the current halt_min_version: a later
+// halt that rewrites only halt_min_version to another version leaves an older
+// reference behind, and that reference must not pass for the new release's.
+//
+// The version must be a release tag exactly as pushed, vMAJOR.MINOR.PATCH with
+// an optional pre-release: no build metadata, and not betanet's retired
+// chain/gnolandX.Y shape, which no published image or binary carries.
+func parseHaltArtifact(ref string) (string, error) {
+	version, digest, found := strings.Cut(ref, "@")
+	if !found {
+		return "", fmt.Errorf("want vX.Y.Z@sha256:<hex>")
+	}
+	if len(version) > maxHaltVersionLen {
+		return "", fmt.Errorf("version longer than %d bytes", maxHaltVersionLen)
+	}
+	if canon, ok := parseReleaseVersion(version); !ok || canon != version || strings.HasPrefix(version, legacyChainPrefix) {
+		return "", fmt.Errorf("version %q is not a release tag vMAJOR.MINOR.PATCH[-PRERELEASE]", version)
+	}
+	hexPart, ok := strings.CutPrefix(digest, "sha256:")
+	if !ok {
+		return "", fmt.Errorf("digest %q: want the sha256 algorithm", digest)
+	}
+	if len(hexPart) != 64 {
+		return "", fmt.Errorf("digest %q must have 64 hex characters", digest)
+	}
+	for _, c := range hexPart {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return "", fmt.Errorf("digest %q must be lowercase hex", digest)
+		}
+	}
+	return version, nil
+}
+
+// validateHaltBinaries checks halt_binaries: one "<os>/<arch>=<artifact>"
+// entry per platform, every artifact naming the same version, since the list
+// describes one release. An empty list clears the key.
+func validateHaltBinaries(list []string) error {
+	if len(list) > maxHaltBinaries {
+		return fmt.Errorf("%d entries, at most %d", len(list), maxHaltBinaries)
+	}
+	seen := make(map[string]bool, len(list))
+	var version string
+	for _, entry := range list {
+		platform, ref, found := strings.Cut(entry, "=")
+		if !found {
+			return fmt.Errorf("entry %q: want <os>/<arch>=vX.Y.Z@sha256:<hex>", entry)
+		}
+		if len(platform) > 2*maxHaltPlatformPartLen+1 {
+			return fmt.Errorf("platform longer than %d bytes", 2*maxHaltPlatformPartLen+1)
+		}
+		goos, goarch, found := strings.Cut(platform, "/")
+		if !found || !isPlatformPart(goos) || !isPlatformPart(goarch) {
+			return fmt.Errorf("entry %q: platform must be <os>/<arch>, each 1 to %d lowercase letters and digits", entry, maxHaltPlatformPartLen)
+		}
+		if seen[platform] {
+			return fmt.Errorf("entry %q: platform %s listed twice", entry, platform)
+		}
+		seen[platform] = true
+		v, err := parseHaltArtifact(ref)
+		if err != nil {
+			return fmt.Errorf("entry %q: %w", entry, err)
+		}
+		if version == "" {
+			version = v
+		} else if v != version {
+			return fmt.Errorf("entry %q: version %s differs from %s", entry, v, version)
+		}
+	}
+	return nil
+}
+
+func isPlatformPart(s string) bool {
+	if s == "" || len(s) > maxHaltPlatformPartLen {
+		return false
+	}
+	for _, c := range s {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // haltParamWritten asks for a flush point after a delivered block that writes
