@@ -1778,13 +1778,29 @@ func TestSetHaltHeight(t *testing.T) {
 	t.Parallel()
 
 	app := setupBaseApp(t)
-	require.Equal(t, uint64(0), app.haltHeight)
+	require.Equal(t, uint64(0), app.HaltHeight())
 
 	app.SetHaltHeight(100)
-	require.Equal(t, uint64(100), app.haltHeight)
+	require.Equal(t, uint64(100), app.HaltHeight())
 
 	app.SetHaltHeight(0)
-	require.Equal(t, uint64(0), app.haltHeight)
+	require.Equal(t, uint64(0), app.HaltHeight())
+}
+
+func TestLastBlockChainID(t *testing.T) {
+	t.Parallel()
+
+	app := setupBaseApp(t)
+	require.Equal(t, "", app.LastBlockChainID(), "a chain ID before the first block")
+
+	app.InitChain(abci.RequestInitChain{ChainID: "test-chain"})
+	require.Equal(t, "test-chain", app.LastBlockChainID())
+
+	header := &bft.Header{ChainID: "test-chain", Height: 1}
+	app.BeginBlock(abci.RequestBeginBlock{Header: header})
+	app.EndBlock(abci.RequestEndBlock{Height: 1})
+	app.Commit()
+	require.Equal(t, "test-chain", app.LastBlockChainID())
 }
 
 // TestInitChain_SetsInitialVersion verifies that BaseApp.InitChain with

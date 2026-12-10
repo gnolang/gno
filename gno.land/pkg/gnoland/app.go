@@ -51,6 +51,7 @@ type AppOptions struct {
 	QueryMaxGas                int64         // optional, 0 keeps vm.DefaultQueryMaxGas
 	QueryMaxAlloc              int64         // optional, 0 keeps vm.DefaultQueryMaxAlloc
 	QueryTimeout               time.Duration // optional, 0 derives it from the query gas budget
+	UpgradeInfoPath            string        // optional, where to write the post-halt handoff (see UpgradeInfo); "" disables it
 }
 
 // TestAppOptions provides a "ready" default [AppOptions] for use with
@@ -298,6 +299,21 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 		return nil, err
 	}
 
+	// The post-halt handoff is recovered right after loading the committed state,
+	// before anything at startup can fail: a binary that the startup gates refuse,
+	// or that panics while initializing the VM, still leaves the file for its
+	// supervisor.
+	var upgradeInfo *upgradeInfoWriter
+	if cfg.UpgradeInfoPath != "" {
+		upgradeInfo = &upgradeInfoWriter{
+			path:   cfg.UpgradeInfoPath,
+			app:    baseApp,
+			prmk:   prmk,
+			logger: cfg.Logger,
+		}
+		upgradeInfo.recoverAtStartup()
+	}
+
 	// Initialize the VMKeeper.
 	ms := baseApp.GetCacheMultiStore()
 	vmk.Initialize(cfg.Logger, ms)
@@ -306,6 +322,10 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 	// Verify node startup constraints set by governance halt proposals.
 	if err := checkNodeStartupParams(prmk, baseApp.GetCacheMultiStore(), baseApp.LastBlockHeight(), cfg.SkipUpgradeHeight); err != nil {
 		return nil, err
+	}
+
+	if upgradeInfo != nil {
+		upgradeInfo.listen(cfg.EventSwitch)
 	}
 
 	return baseApp, nil
@@ -351,6 +371,7 @@ func NewApp(
 		QueryMaxGas:                appCfg.QueryMaxGas,
 		QueryMaxAlloc:              appCfg.QueryMaxAlloc,
 		QueryTimeout:               appCfg.QueryTimeout,
+		UpgradeInfoPath:            filepath.Join(dataRootDir, UpgradeInfoFile),
 	}
 	if genesisCfg.SkipFailingTxs {
 		cfg.GenesisTxResultHandler = NoopGenesisTxResultHandler
