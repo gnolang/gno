@@ -64,7 +64,7 @@ var (
 	// slowRenderNotice explains a page whose doc comments and signatures ran
 	// past its deadline.
 	slowRenderNotice = plainTextNotice("Content too slow to render",
-		"Rendering this page's documentation took too long, so the rest is shown as plain text below.")
+		"Rendering this page's documentation exceeded the time limit, so the rest is shown as plain text below.")
 )
 
 // writePlainText writes src as HTML-escaped plain text, under notice when it
@@ -315,7 +315,7 @@ type pageDocRenderer struct {
 	left            int       // bytes the page may still write
 	deadline        time.Time // zero sets no time limit
 	spent           bool      // later doc comments and signatures are plain text
-	noticed         bool
+	noticed         string
 	highlightBudget *md.HighlightBudget // shared by the page's code blocks
 }
 
@@ -456,15 +456,16 @@ func renderPart(r Renderer, w io.Writer, held, beside int, fn func(io.Writer) er
 	return true, nil
 }
 
-// writePlain writes src as plain text charged to the page, under notice the
-// first time the page's doc comments and signatures fall back.
+// writePlain writes src as plain text charged to the page, under notice unless
+// it is the last notice the page wrote.
 func (p *pageDocRenderer) writePlain(w io.Writer, notice string, src []byte) error {
 	cw := countingWriter{w: w}
-	if p.noticed {
+	if notice == p.noticed {
 		notice = ""
+	} else if notice != "" {
+		p.noticed = notice
 	}
 	err := writePlainText(&cw, notice, src)
-	p.noticed = true
 	p.left -= cw.n
 	return err
 }

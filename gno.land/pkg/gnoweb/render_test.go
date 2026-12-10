@@ -831,6 +831,25 @@ func TestPageDocRenderer_DeadlinePassingMidPageSpendsTheRest(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(out, "too slow to render"))
 }
 
+// A doc comment too large to render does not silence the notice of a deadline
+// passing after it: each cause of plain text is named once.
+func TestPageDocRenderer_EachFallbackCauseGetsItsNotice(t *testing.T) {
+	t.Parallel()
+	p := newDocPage(newTestRenderer(), "", 0)
+	p.deadline = time.Now().Add(time.Hour)
+
+	var buf bytes.Buffer
+	require.NoError(t, p.RenderDocumentation(&buf, bytes.Repeat([]byte("x"), maxMarkdownRenderBytes+1)))
+	p.deadline = time.Now().Add(-time.Second)
+	require.NoError(t, p.RenderDocumentation(&buf, []byte("hello *world*")))
+	require.NoError(t, p.RenderSource(&buf, "sig.gno", []byte("func G()")))
+
+	out := buf.String()
+	assert.Equal(t, 3, strings.Count(out, "gno-render-plaintext"))
+	assert.Equal(t, 1, strings.Count(out, "too large to render"))
+	assert.Equal(t, 1, strings.Count(out, "too slow to render"))
+}
+
 // Before its deadline the page renders.
 func TestPageDocRenderer_DeadlineAheadRenders(t *testing.T) {
 	t.Parallel()
