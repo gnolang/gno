@@ -58,6 +58,12 @@ func (ah authHandler) handleMsgCreateSession(ctx sdk.Context, msg MsgCreateSessi
 		}
 	}
 
+	// The ante handler refuses a disabled Falcon-512 session key when it signs;
+	// refusing it here as well keeps the disabled key type out of state.
+	if !ah.acck.GetParams(ctx).Falcon512Enabled && ContainsFalcon512(msg.SessionKey) {
+		return abciResult(errFalcon512Disabled())
+	}
+
 	sessionAddr := msg.SessionKey.Address()
 
 	// Check collision with existing regular account.

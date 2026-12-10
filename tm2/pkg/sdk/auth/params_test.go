@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/multisig"
 	"github.com/gnolang/gno/tm2/pkg/std"
@@ -28,11 +29,27 @@ func TestValidate(t *testing.T) {
 				TxSizeCostPerByte:         1,
 				SigVerifyCostED25519:      100,
 				SigVerifyCostSecp256k1:    200,
+				SigVerifyCostFalcon512:    300,
 				GasPricesChangeCompressor: 1,
 				TargetGasRatio:            50,
 				FeeCollector:              crypto.AddressFromPreimage([]byte("test_collector")),
 			},
 			expectsError: false,
+		},
+		{
+			name: "Invalid SigVerifyCostFalcon512",
+			params: Params{
+				MaxMemoBytes:              256,
+				TxSigLimit:                7,
+				TxSizeCostPerByte:         1,
+				SigVerifyCostED25519:      100,
+				SigVerifyCostSecp256k1:    200,
+				SigVerifyCostFalcon512:    0,
+				GasPricesChangeCompressor: 1,
+				TargetGasRatio:            50,
+				FeeCollector:              crypto.AddressFromPreimage([]byte("test_collector")),
+			},
+			expectsError: true,
 		},
 		{
 			// TxSigLimit counts leaves; multisig.MaxTotalKeys counts the whole
@@ -162,6 +179,7 @@ func TestNewParams(t *testing.T) {
 	txSizeCostPerByte := int64(5)
 	sigVerifyCostED25519 := int64(100)
 	sigVerifyCostSecp256k1 := int64(200)
+	sigVerifyCostFalcon512 := int64(300)
 	gasPricesChangeCompressor := int64(50)
 	targetGasRatio := int64(75)
 	feeCollector := crypto.AddressFromPreimage([]byte("test_collector"))
@@ -173,6 +191,7 @@ func TestNewParams(t *testing.T) {
 		txSizeCostPerByte,
 		sigVerifyCostED25519,
 		sigVerifyCostSecp256k1,
+		sigVerifyCostFalcon512,
 		gasPricesChangeCompressor,
 		targetGasRatio,
 		feeCollector,
@@ -185,6 +204,7 @@ func TestNewParams(t *testing.T) {
 		TxSizeCostPerByte:         txSizeCostPerByte,
 		SigVerifyCostED25519:      sigVerifyCostED25519,
 		SigVerifyCostSecp256k1:    sigVerifyCostSecp256k1,
+		SigVerifyCostFalcon512:    sigVerifyCostFalcon512,
 		GasPricesChangeCompressor: gasPricesChangeCompressor,
 		TargetGasRatio:            targetGasRatio,
 		FeeCollector:              feeCollector,
@@ -207,6 +227,92 @@ func TestInitialGasPriceParamRoundTrip(t *testing.T) {
 	params.InitialGasPrice = want
 	require.NoError(t, env.acck.SetParams(env.ctx, params))
 	require.Equal(t, params, env.acck.GetParams(env.ctx))
+}
+
+// A genesis or a stored params struct from before SigVerifyCostFalcon512 existed
+// carries a zero there. It must load with the default, not fail validation and
+// not make Falcon-512 verification free.
+func TestParamsWithoutFalcon512CostGetDefault(t *testing.T) {
+	old := DefaultParams()
+	old.SigVerifyCostFalcon512 = 0
+
+	t.Run("genesis", func(t *testing.T) {
+		env := setupTestEnv()
+		require.NoError(t, ValidateGenesis(NewGenesisState(old)))
+		env.acck.InitGenesis(env.ctx, NewGenesisState(old))
+		assert.Equal(t, DefaultSigVerifyCostFalcon512, env.acck.GetParams(env.ctx).SigVerifyCostFalcon512)
+	})
+
+	t.Run("stored", func(t *testing.T) {
+		env := setupTestEnv()
+		// Written straight to the store, as a chain running the previous
+		// binary would have left it.
+		env.acck.prmk.SetStruct(env.ctx, "p", old)
+		assert.Equal(t, DefaultSigVerifyCostFalcon512, env.acck.GetParams(env.ctx).SigVerifyCostFalcon512)
+		// Any later auth param write revalidates the whole struct.
+		require.NotPanics(t, func() {
+			env.acck.WillSetParam(env.ctx, "p:max_memo_bytes", int64(1024))
+		})
+	})
+}
+
+// The Falcon-512 switch is off unless a chain turns it on: in DefaultParams, in
+// a genesis or stored params from before the field existed (ApplyLegacyDefaults
+// leaves it false), and it survives a genesis and a governance write that set
+// it, through the same params store the ante handler reads.
+func TestFalcon512EnabledParam(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, DefaultParams().Falcon512Enabled)
+	assert.False(t, DefaultParams().ApplyLegacyDefaults().Falcon512Enabled)
+	require.NoError(t, DefaultParams().Validate())
+
+	t.Run("genesis written before the field existed", func(t *testing.T) {
+		t.Parallel()
+
+		// The params JSON a previous binary exported, with no falcon512_enabled.
+		bz := amino.MustMarshalJSON(NewGenesisState(DefaultParams()))
+		legacy := strings.Replace(string(bz), `,"falcon512_enabled":false`, "", 1)
+		require.NotEqual(t, string(bz), legacy)
+		var gs GenesisState
+		require.NoError(t, amino.UnmarshalJSON([]byte(legacy), &gs))
+		require.NoError(t, ValidateGenesis(gs))
+		env := setupTestEnv()
+		env.acck.InitGenesis(env.ctx, gs)
+		assert.False(t, env.acck.GetParams(env.ctx).Falcon512Enabled)
+	})
+
+	t.Run("genesis enables", func(t *testing.T) {
+		t.Parallel()
+
+		env := setupTestEnv()
+		p := DefaultParams()
+		p.Falcon512Enabled = true
+		require.NoError(t, ValidateGenesis(NewGenesisState(p)))
+		env.acck.InitGenesis(env.ctx, NewGenesisState(p))
+		assert.True(t, env.acck.GetParams(env.ctx).Falcon512Enabled)
+		assert.True(t, env.acck.ExportGenesis(env.ctx).Params.Falcon512Enabled)
+	})
+
+	t.Run("genesis omits it", func(t *testing.T) {
+		t.Parallel()
+
+		env := setupTestEnv()
+		env.acck.InitGenesis(env.ctx, NewGenesisState(DefaultParams()))
+		assert.False(t, env.acck.GetParams(env.ctx).Falcon512Enabled)
+	})
+
+	t.Run("governance flips it", func(t *testing.T) {
+		t.Parallel()
+
+		env := setupTestEnv()
+		env.acck.InitGenesis(env.ctx, NewGenesisState(DefaultParams()))
+		env.acck.prmk.SetBool(env.ctx, "p:falcon512_enabled", true)
+		assert.True(t, env.acck.GetParams(env.ctx).Falcon512Enabled)
+		env.acck.prmk.SetBool(env.ctx, "p:falcon512_enabled", false)
+		assert.False(t, env.acck.GetParams(env.ctx).Falcon512Enabled)
+		assert.Panics(t, func() { env.acck.prmk.SetString(env.ctx, "p:falcon512_enabled", "true") })
+	})
 }
 
 func TestWillSetParam(t *testing.T) {
@@ -347,6 +453,50 @@ func TestWillSetParam(t *testing.T) {
 			value:       int64(0),
 			shouldPanic: true,
 		},
+		// sig_verify_cost_falcon512
+		{
+			name:        "valid sig_verify_cost_falcon512",
+			key:         "p:sig_verify_cost_falcon512",
+			value:       int64(590),
+			shouldPanic: false,
+		},
+		{
+			name:        "wrong type for sig_verify_cost_falcon512",
+			key:         "p:sig_verify_cost_falcon512",
+			value:       "not_int64",
+			shouldPanic: true,
+		},
+		{
+			name:        "invalid sig_verify_cost_falcon512 value",
+			key:         "p:sig_verify_cost_falcon512",
+			value:       int64(0),
+			shouldPanic: true,
+		},
+		// falcon512_enabled
+		{
+			name:        "enable falcon512_enabled",
+			key:         "p:falcon512_enabled",
+			value:       true,
+			shouldPanic: false,
+		},
+		{
+			name:        "disable falcon512_enabled",
+			key:         "p:falcon512_enabled",
+			value:       false,
+			shouldPanic: false,
+		},
+		{
+			name:        "wrong type for falcon512_enabled",
+			key:         "p:falcon512_enabled",
+			value:       "true",
+			shouldPanic: true,
+		},
+		{
+			name:        "int64 for falcon512_enabled",
+			key:         "p:falcon512_enabled",
+			value:       int64(1),
+			shouldPanic: true,
+		},
 		// gas_price_change_compressor
 		{
 			name:        "valid gas_price_change_compressor",
@@ -454,11 +604,11 @@ func TestParamsString(t *testing.T) {
 		params Params
 		want   string
 	}{
-		{"blank params", Params{}, "Params: \nMaxMemoBytes: 0\nTxSigLimit: 0\nTxSizeCostPerByte: 0\nSigVerifyCostED25519: 0\nSigVerifyCostSecp256k1: 0\nGasPricesChangeCompressor: 0\nTargetGasRatio: 0\nFeeCollector: g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe\n"},
+		{"blank params", Params{}, "Params: \nMaxMemoBytes: 0\nTxSigLimit: 0\nTxSizeCostPerByte: 0\nSigVerifyCostED25519: 0\nSigVerifyCostSecp256k1: 0\nSigVerifyCostFalcon512: 0\nFalcon512Enabled: false\nGasPricesChangeCompressor: 0\nTargetGasRatio: 0\nFeeCollector: g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe\n"},
 		{"some values", Params{
 			MaxMemoBytes:      1_000_000,
 			TxSizeCostPerByte: 8192,
-		}, "Params: \nMaxMemoBytes: 1000000\nTxSigLimit: 0\nTxSizeCostPerByte: 8192\nSigVerifyCostED25519: 0\nSigVerifyCostSecp256k1: 0\nGasPricesChangeCompressor: 0\nTargetGasRatio: 0\nFeeCollector: g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe\n"},
+		}, "Params: \nMaxMemoBytes: 1000000\nTxSigLimit: 0\nTxSizeCostPerByte: 8192\nSigVerifyCostED25519: 0\nSigVerifyCostSecp256k1: 0\nSigVerifyCostFalcon512: 0\nFalcon512Enabled: false\nGasPricesChangeCompressor: 0\nTargetGasRatio: 0\nFeeCollector: g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe\n"},
 	}
 
 	for _, tt := range cases {
