@@ -247,7 +247,20 @@ import (
 // Re-derived for the mainnet release line, which keeps markdown.gno identical
 // to the source gnoland-1 holds in state, so the CodeFence comment is not in
 // it. With develop's markdown.gno, develop's value above still holds.
-const expectedCrossrealm38Hash = "91649bb8181ca02d61f2880ddb7b5c9f59359d14d8e5a4c2cb429ab7893937b4"
+//
+// Bumped by native int256/uint256 (gnovm/adr/pr6387_native_int256.md): the
+// stdlib gained strconv/int256.gno and its test, 256-bit functions in
+// math/overflow (and overflow256_test.gno), and the math.MaxInt256,
+// MinInt256 and MaxUint256 constants. Those source bytes are in genesis
+// state, so the root moves; crossrealm38 uses none of them. With the master
+// versions of strconv and math, this branch reproduces the previous root.
+// Re-derived when the 256-bit helpers and constants moved to files of their
+// own (math/overflow/overflow256_generated.gno, math/const256.gno), so that
+// tools turning Gno into Go can leave them out whole. Re-derived again when
+// strconv's ParseUint256 digit loop became a native (strconv/int256.gno) and
+// math/overflow gained checked 256-bit conversions (convert256.gno and its
+// tests): stdlib source bytes only, crossrealm38 uses neither.
+const expectedCrossrealm38Hash = "f76025cfbb751915d5419f144276dbf7a2cafee2b1ce765477e7b58321135ab6"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()

@@ -516,6 +516,16 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 			Name: "(string)", Type: "string", Kind: KindPrimitive,
 			Value: quoteString(string(cv)),
 		}}
+	case gno.Uint256Value:
+		return []StateNode{{
+			Name: "(uint256)", Type: "uint256", Kind: KindPrimitive,
+			Value: cv.String(),
+		}}
+	case gno.Int256Value:
+		return []StateNode{{
+			Name: "(int256)", Type: "int256", Kind: KindPrimitive,
+			Value: cv.String(),
+		}}
 	}
 	return nil
 }
