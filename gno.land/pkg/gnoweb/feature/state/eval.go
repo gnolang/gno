@@ -31,6 +31,10 @@ func EvalTree(raw []byte, pkgPath string, maxString, maxBytes int) (html string,
 		return "", fmt.Errorf("decode eval JSON: %w", err)
 	}
 
+	if len(resp.Results) == 0 {
+		return "", nil
+	}
+
 	nodes := make([]StateNode, len(resp.Results))
 	for i, tv := range resp.Results {
 		if rt, ok := tv.T.(gno.RefType); ok && tv.V == nil {
