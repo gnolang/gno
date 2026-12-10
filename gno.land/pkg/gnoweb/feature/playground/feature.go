@@ -18,6 +18,10 @@ type ClientAdapter interface {
 	// Eval evaluates expr inside pkgPath through vm/qeval. pkgPath carries
 	// no domain: the client adds its own.
 	Eval(ctx context.Context, pkgPath, expr string) ([]byte, error)
+
+	// EvalJSON evaluates expr inside pkgPath through vm/qeval_json. pkgPath
+	// carries no domain: the client adds its own.
+	EvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error)
 }
 
 // File is one file of a package, as a copy hands it to the editor.

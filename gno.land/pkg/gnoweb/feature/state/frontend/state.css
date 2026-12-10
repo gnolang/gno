@@ -1389,6 +1389,46 @@ body:has(#state-view-tree:checked) .b-state-toc .toc-tree {
 	}
 }
 
+/* The tree shown inside another block, such as the evaluator's result. A
+   row's preview of its children shows only while they are hidden, and only
+   a long value shrinks, not the labels before it. */
+.b-state-explorer--inline {
+	margin: 0;
+	padding: var(--g-space-4);
+	max-height: var(--g-space-96);
+	overflow: auto;
+
+	details[open] > summary .preview {
+		display: none;
+	}
+
+	.row > :is(.name, .sep, .type, .meta) {
+		flex-shrink: 0;
+	}
+}
+
+/* Chrome copies each item of a flex row on its own line: while a copy
+   reads the selection, a row is laid out as one line of text. */
+.is-copying .b-state-explorer .row[data-shape] {
+	display: block;
+
+	&::before {
+		content: none;
+	}
+}
+
+.b-state-explorer--compact {
+	padding: 0;
+	font-size: var(--g-font-size-80);
+
+	.val {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+		overflow: hidden;
+	}
+}
+
 /* Permalinking to a pretty-view card needs the same visual landing
    confirmation the tree view's `.row:target` gives. */
 .b-state-decl[id]:target {

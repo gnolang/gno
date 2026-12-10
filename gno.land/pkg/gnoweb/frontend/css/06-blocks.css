@@ -2426,7 +2426,7 @@ main.is-dev-mode .b-toc a {
 /* The Eval buttons and the evaluator's form, result and history are served
    hidden until their controller shows them: they need JS. */
 .b-action-function .b-btn[hidden],
-.b-action-eval > [hidden] {
+.b-action-eval [hidden] {
 	display: none;
 }
 

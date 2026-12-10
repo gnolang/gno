@@ -18,11 +18,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// funcClient answers Eval with fn and counts the calls.
+// funcClient answers Eval with fn and EvalJSON with jsonFn, and counts the
+// calls.
 type funcClient struct {
 	stubClient
-	calls atomic.Int32
-	fn    func(ctx context.Context, pkgPath, expr string) ([]byte, error)
+	calls  atomic.Int32
+	fn     func(ctx context.Context, pkgPath, expr string) ([]byte, error)
+	jsonFn func(ctx context.Context, pkgPath, expr string) ([]byte, error)
 }
 
 func (c *funcClient) Eval(ctx context.Context, pkgPath, expr string) ([]byte, error) {
@@ -30,18 +32,29 @@ func (c *funcClient) Eval(ctx context.Context, pkgPath, expr string) ([]byte, er
 	return c.fn(ctx, pkgPath, expr)
 }
 
+func (c *funcClient) EvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error) {
+	c.calls.Add(1)
+	return c.jsonFn(ctx, pkgPath, expr)
+}
+
 func serveEvalJSON(t *testing.T, h *Handler, pkgPath, expr string) (int, evalResponse) {
 	t.Helper()
 
+	return serveEval(t, h, evalRequest{PkgPath: pkgPath, Expression: expr})
+}
+
+func serveEval(t *testing.T, h *Handler, er evalRequest) (int, evalResponse) {
+	t.Helper()
+
 	rr := httptest.NewRecorder()
-	h.EvalHandler().ServeHTTP(rr, newEvalRequest(t, pkgPath, expr))
+	h.EvalHandler().ServeHTTP(rr, newEvalRequest(t, er))
 	return decodeEval(t, rr)
 }
 
-func newEvalRequest(t *testing.T, pkgPath, expr string) *http.Request {
+func newEvalRequest(t *testing.T, er evalRequest) *http.Request {
 	t.Helper()
 
-	body, err := json.Marshal(evalRequest{PkgPath: pkgPath, Expression: expr})
+	body, err := json.Marshal(er)
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/_/api/eval", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
@@ -114,7 +127,7 @@ func TestEvalCache(t *testing.T) {
 		var wg sync.WaitGroup
 		recs := make([]*httptest.ResponseRecorder, readers)
 		for i := range readers {
-			req := newEvalRequest(t, "r/a", "X()")
+			req := newEvalRequest(t, evalRequest{PkgPath: "r/a", Expression: "X()"})
 			recs[i] = httptest.NewRecorder()
 			wg.Go(func() { h.EvalHandler().ServeHTTP(recs[i], req) })
 		}
@@ -130,6 +143,90 @@ func TestEvalCache(t *testing.T) {
 			assert.Equal(t, http.StatusOK, code)
 			assert.Equal(t, "ok", resp.Result)
 		}
+	})
+}
+
+func TestEvalTree(t *testing.T) {
+	t.Parallel()
+
+	serve := func(h *Handler, format, expr string) (int, evalResponse) {
+		return serveEval(t, h, evalRequest{PkgPath: "r/a", Expression: expr, Format: format})
+	}
+	newClient := func() *funcClient {
+		return &funcClient{
+			fn: func(context.Context, string, string) ([]byte, error) { return []byte("(true bool)"), nil },
+			jsonFn: func(_ context.Context, _, e string) ([]byte, error) {
+				switch e {
+				case "Odd()":
+					return []byte(`{"results":[{"T":{"@type":"/gno.Unknown"}}]}`), nil
+				case "Big()":
+					return nil, fmt.Errorf("%w: rejected by node export size guard", ErrEvalTooLarge)
+				case "Bad()":
+					return nil, fmt.Errorf("name Bad not declared")
+				}
+				return []byte(`{"results":[{"T":{"@type":"/gno.PrimitiveType","value":"4"},"N":"AQAAAAAAAAA="}]}`), nil
+			},
+		}
+	}
+
+	t.Run("a tree is answered as html", func(t *testing.T) {
+		t.Parallel()
+		h := New(Deps{Packages: &stubPackages{}, Client: newClient(), Logger: discardLogger()})
+		code, resp := serve(h, evalFormatTree, "F()")
+		require.Equal(t, http.StatusOK, code)
+		assert.Empty(t, resp.Result)
+		assert.Contains(t, resp.HTML, `data-value="true"`)
+	})
+
+	t.Run("a tree that does not decode is answered as text", func(t *testing.T) {
+		t.Parallel()
+		c := newClient()
+		h := New(Deps{Packages: &stubPackages{}, Client: c, Logger: discardLogger()})
+		_, resp := serve(h, evalFormatTree, "Odd()")
+		assert.Empty(t, resp.HTML)
+		assert.Equal(t, "(true bool)", resp.Result)
+		assert.EqualValues(t, 2, c.calls.Load())
+	})
+
+	t.Run("a tree the node would not send is answered as text", func(t *testing.T) {
+		t.Parallel()
+		c := newClient()
+		h := New(Deps{Packages: &stubPackages{}, Client: c, Logger: discardLogger()})
+		_, resp := serve(h, evalFormatTree, "Big()")
+		assert.Empty(t, resp.HTML)
+		assert.Empty(t, resp.Error)
+		assert.Equal(t, "(true bool)", resp.Result)
+		assert.EqualValues(t, 2, c.calls.Load())
+	})
+
+	t.Run("a chain error on a tree is not asked again as text", func(t *testing.T) {
+		t.Parallel()
+		c := newClient()
+		h := New(Deps{Packages: &stubPackages{}, Client: c, Logger: discardLogger()})
+		_, resp := serve(h, evalFormatTree, "Bad()")
+		assert.Equal(t, "name Bad not declared", resp.Error)
+		assert.EqualValues(t, 1, c.calls.Load())
+	})
+
+	t.Run("text and tree are cached apart", func(t *testing.T) {
+		t.Parallel()
+		c := newClient()
+		h := New(Deps{Packages: &stubPackages{}, Client: c, Logger: discardLogger()})
+		_, text := serve(h, "", "F()")
+		_, tree := serve(h, evalFormatTree, "F()")
+		assert.Equal(t, "(true bool)", text.Result)
+		assert.NotEmpty(t, tree.HTML)
+		assert.EqualValues(t, 2, c.calls.Load())
+	})
+
+	t.Run("an unknown format is refused", func(t *testing.T) {
+		t.Parallel()
+		c := newClient()
+		h := New(Deps{Packages: &stubPackages{}, Client: c, Logger: discardLogger()})
+		code, resp := serve(h, "xml", "F()")
+		assert.Equal(t, http.StatusBadRequest, code)
+		assert.Equal(t, "unknown format", resp.Error)
+		assert.Zero(t, c.calls.Load())
 	})
 }
 
@@ -204,7 +301,7 @@ func TestEvalDeadline(t *testing.T) {
 	// writes to its own recorder only.
 	serve := func(t *testing.T, h *Handler) (int, evalResponse) {
 		t.Helper()
-		req := newEvalRequest(t, "r/a", "Slow()")
+		req := newEvalRequest(t, evalRequest{PkgPath: "r/a", Expression: "Slow()"})
 		rr := httptest.NewRecorder()
 		done := make(chan struct{})
 		go func() {
@@ -288,7 +385,7 @@ func TestEvalInFlightCap(t *testing.T) {
 	for i := range maxEvalsInFlight {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel() // the reader leaves; its query keeps waiting on the node
-		req := newEvalRequest(t, "r/a", fmt.Sprintf("X%d()", i)).WithContext(ctx)
+		req := newEvalRequest(t, evalRequest{PkgPath: "r/a", Expression: fmt.Sprintf("X%d()", i)}).WithContext(ctx)
 		h.EvalHandler().ServeHTTP(httptest.NewRecorder(), req)
 	}
 	require.Eventually(t, func() bool { return c.calls.Load() == maxEvalsInFlight }, time.Second, time.Millisecond)

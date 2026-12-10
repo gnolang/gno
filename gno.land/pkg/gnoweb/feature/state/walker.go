@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gnolang/gno/gno.land/pkg/sdk/vm/utils"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
@@ -312,6 +313,11 @@ func decodeTypedValueAt(depth int, name string, tv gno.TypedValue) StateNode {
 		return decodePrimitive(name, tName, pt, tv)
 	}
 
+	// A declared string type, address among them, comes as a RefType.
+	if sv, ok := tv.V.(gno.StringValue); ok {
+		return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: quoteString(string(sv), stringTruncateLimit)}
+	}
+
 	// Struct (inline).
 	if sv, ok := tv.V.(*gno.StructValue); ok {
 		return decodeStruct(depth, name, tName, typeID, bt, sv)
@@ -344,7 +350,12 @@ func decodeTypedValueAt(depth int, name string, tv gno.TypedValue) StateNode {
 
 	// Zero value (type but no value).
 	if tv.V == nil {
-		return StateNode{Name: name, Type: tName, Kind: kind, Value: "<zero>"}
+		value := "<zero>"
+		switch kind {
+		case KindPointer, KindSlice, KindMap, KindFunc:
+			value = "nil"
+		}
+		return StateNode{Name: name, Type: tName, Kind: kind, Value: value}
 	}
 
 	// Fallback.
@@ -514,7 +525,7 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 	case gno.StringValue:
 		return []StateNode{{
 			Name: "(string)", Type: "string", Kind: KindPrimitive,
-			Value: quoteString(string(cv)),
+			Value: quoteString(string(cv), stringTruncateLimit),
 		}}
 	}
 	return nil
@@ -526,7 +537,7 @@ func decodePrimitive(name, tName string, pt gno.PrimitiveType, tv gno.TypedValue
 	// Strings live in V (StringValue); all other primitives in N.
 	if pt == gno.StringType || pt == gno.UntypedStringType {
 		s := tv.GetString()
-		return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: quoteString(s)}
+		return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: quoteString(s, stringTruncateLimit)}
 	}
 	if tv.V == nil && tv.N == [8]byte{} {
 		return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: zeroValueFor(pt)}
@@ -670,8 +681,21 @@ func decodePointer(depth int, name, tName, typeID string, pv gno.PointerValue) S
 			PointerIndex: intPtr(pv.Index),
 		}
 	}
-	if pv.TV != nil {
-		child := decodeTypedValueAt(depth+1, "*", *pv.TV)
+	if erv, ok := pv.Base.(gno.ExportRefValue); ok {
+		return StateNode{
+			Name: name, Type: tName, Kind: KindPointer,
+			Value: fmt.Sprintf("<cycle %s>", erv.ObjectID),
+		}
+	}
+	tv := pv.TV
+	if tv == nil {
+		// An inline Base holds the value at Index, as a stored one does.
+		if v, err := pointedTo(pv.Base, intPtr(pv.Index)); err == nil {
+			tv = &v.(*gno.HeapItemValue).Value
+		}
+	}
+	if tv != nil {
+		child := decodeTypedValueAt(depth+1, "*", *tv)
 		return StateNode{
 			Name: name, Type: tName, Kind: KindPointer,
 			Expandable: true, Children: []StateNode{child},
@@ -907,11 +931,25 @@ func zeroValueFor(pt gno.PrimitiveType) string {
 
 const stringTruncateLimit = 256
 
-func quoteString(s string) string {
-	if len(s) > stringTruncateLimit {
-		return strconv.Quote(s[:stringTruncateLimit]) + "..."
+// cutString returns the first limit bytes of s, fewer if needed not to split
+// a rune.
+func cutString(s string, limit int) string {
+	if len(s) <= limit {
+		return s
 	}
-	return strconv.Quote(s)
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit]
+}
+
+// quoteString quotes s, cut to its first limit bytes with how much was cut.
+func quoteString(s string, limit int) string {
+	cut := cutString(s, limit)
+	if len(cut) == len(s) {
+		return strconv.Quote(s)
+	}
+	return strconv.Quote(cut) + fmt.Sprintf(CutMarker, len(cut), len(s))
 }
 
 const inlinePreviewMaxFields = 3
@@ -939,7 +977,7 @@ func previewChildValue(c StateNode) string {
 	if c.Value != "" {
 		v := c.Value
 		if len(v) > previewLimit {
-			v = v[:previewLimit] + "…"
+			v = cutString(v, previewLimit) + "…"
 		}
 		return v
 	}
@@ -960,7 +998,7 @@ func previewTypedValue(tv gno.TypedValue) string {
 		if pt == gno.StringType || pt == gno.UntypedStringType {
 			s := tv.GetString()
 			if len(s) > previewLimit {
-				return strconv.Quote(s[:previewLimit]) + "..."
+				return strconv.Quote(cutString(s, previewLimit)) + "..."
 			}
 			return strconv.Quote(s)
 		}
@@ -972,7 +1010,10 @@ func previewTypedValue(tv gno.TypedValue) string {
 // applyObjectInfo copies audit-relevant ObjectInfo fields onto the node,
 // skipping zero values so the template can branch on emptiness.
 func applyObjectInfo(n *StateNode, info gno.ObjectInfo) {
-	if info.ID != (gno.ObjectID{}) {
+	// An object gets its PkgID when allocated but its NewTime only when
+	// stored, so an object built by an eval expression has an ID like
+	// <pkgid>:0 that no object page answers to.
+	if info.ID.NewTime != 0 {
 		n.ObjectID = info.ID.String()
 	}
 	if !info.Hash.IsZero() {

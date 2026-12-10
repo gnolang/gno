@@ -40,6 +40,10 @@ func (s *stubClient) Eval(_ context.Context, pkgPath, expr string) ([]byte, erro
 	return s.evalResult, s.evalErr
 }
 
+func (s *stubClient) EvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error) {
+	return s.Eval(ctx, pkgPath, expr)
+}
+
 // stubPackages is a PackageFetcher answering files or err, and recording
 // the path it was asked for.
 type stubPackages struct {

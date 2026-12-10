@@ -48,6 +48,7 @@ type stubClient struct {
 	listFilesFunc func(ctx context.Context, path string) ([]string, error)
 	listPathsFunc func(ctx context.Context, prefix string, limit int) ([]string, error)
 	evalFunc      func(ctx context.Context, pkgPath, expr string) ([]byte, error)
+	evalJSONFunc  func(ctx context.Context, pkgPath, expr string) ([]byte, error)
 }
 
 func (s *stubClient) Eval(ctx context.Context, pkgPath, expr string) ([]byte, error) {
@@ -60,6 +61,13 @@ func (s *stubClient) Eval(ctx context.Context, pkgPath, expr string) ([]byte, er
 }
 
 func (s *stubClient) PublicEval(ctx context.Context, pkgPath, expr string) ([]byte, error) {
+	return s.Eval(ctx, pkgPath, expr)
+}
+
+func (s *stubClient) PublicEvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error) {
+	if s.evalJSONFunc != nil {
+		return s.evalJSONFunc(ctx, pkgPath, expr)
+	}
 	return s.Eval(ctx, pkgPath, expr)
 }
 

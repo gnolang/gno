@@ -175,6 +175,28 @@ func TestExportRefValueCycle(t *testing.T) {
 	assert.Equal(t, "<cycle :1>", nodes[0].Value)
 }
 
+// TestPointerCycle covers n.next = n: the pointer's Base is the
+// ExportRefValue, not its V.
+func TestPointerCycle(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["next"],
+		"values": [
+			{"T": {"@type": "/gno.PointerType", "Elt": {"@type": "/gno.RefType", "ID": "gno.land/r/test.Node"}},
+			 "V": {"@type": "/gno.PointerValue", "Base": {"@type": "/gno.ExportRefValue", "ObjectID": ":1"}, "Index": "0"}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+
+	assert.Equal(t, "pointer", nodes[0].Kind)
+	assert.False(t, nodes[0].Expandable)
+	assert.Equal(t, "<cycle :1>", nodes[0].Value)
+}
+
 // TestHeapItemValueUnwrap verifies that a HeapItemValue is transparently
 // unwrapped — its child becomes the visible node.
 func TestHeapItemValueUnwrap(t *testing.T) {
@@ -294,8 +316,16 @@ func TestDecodeStringTruncated(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, nodes, 1)
 
-	assert.Less(t, len(nodes[0].Value), len(long)+10, "long strings should be truncated, not echoed")
-	assert.Contains(t, nodes[0].Value, "...", "truncated strings end with ellipsis")
+	assert.Equal(t, `"`+long[:256]+`"… (truncated: first 256 of 300 bytes shown)`, nodes[0].Value)
+}
+
+func TestCutString(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "abc", cutString("abc", 3))
+	assert.Equal(t, "ab", cutString("abc", 2))
+	assert.Equal(t, "a", cutString("aé", 2), "the cut does not split a rune")
+	assert.Equal(t, "aé", cutString("aéb", 3))
 }
 
 func makeLongString(n int) string {
@@ -785,6 +815,70 @@ func TestDecodePointerInline(t *testing.T) {
 	require.Len(t, p.Children, 1, "inline pointer exposes its target as child")
 	assert.Equal(t, "*", p.Children[0].Name)
 	assert.Equal(t, "7", p.Children[0].Value)
+}
+
+// TestDecodePointerHeapItemBase covers a pointer to an escaped value that is
+// not stored, as eval returns `&T{}`: no TV, its target inline in the Base.
+func TestDecodePointerHeapItemBase(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["p"],
+		"values": [
+			{"T": {"@type": "/gno.PointerType", "Elt": {"@type": "/gno.PrimitiveType", "value": "32"}},
+			 "V": {"@type": "/gno.PointerValue", "TV": null,
+				"Base": {"@type": "/gno.HeapItemValue", "Value": {"T": {"@type": "/gno.PrimitiveType", "value": "32"}, "N": "BwAAAAAAAAA="}},
+				"Index": "0"}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	require.Len(t, nodes[0].Children, 1, "the pointer exposes its target, not nil")
+	assert.Equal(t, "7", nodes[0].Children[0].Value)
+}
+
+// TestDecodeTypedNil covers a nil of each nilable kind: a type and no V.
+func TestDecodeTypedNil(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["p", "s", "m", "f"],
+		"values": [
+			{"T": {"@type": "/gno.PointerType", "Elt": {"@type": "/gno.RefType", "ID": "gno.land/r/sys/users.UserData"}}},
+			{"T": {"@type": "/gno.SliceType", "Elt": {"@type": "/gno.PrimitiveType", "value": "32"}, "Vrd": false}},
+			{"T": {"@type": "/gno.MapType", "Key": {"@type": "/gno.PrimitiveType", "value": "16"}, "Value": {"@type": "/gno.PrimitiveType", "value": "32"}}},
+			{"T": {"@type": "/gno.FuncType", "Params": [], "Results": []}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 4)
+	for _, n := range nodes {
+		assert.Equal(t, "nil", n.Value, n.Name)
+	}
+}
+
+// TestDecodeRefTypeString covers a declared string type such as address,
+// whose type comes as a RefType.
+func TestDecodeRefTypeString(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["addr"],
+		"values": [
+			{"T": {"@type": "/gno.RefType", "ID": ".uverse.address"},
+			 "V": {"@type": "/gno.StringValue", "value": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	assert.Equal(t, KindPrimitive, nodes[0].Kind)
+	assert.Equal(t, `"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"`, nodes[0].Value)
 }
 
 // TestDecodeObjectJSON_Map covers the qobject_json path for a MapValue —
