@@ -12,6 +12,7 @@ import (
 	"github.com/gnolang/gno/gnovm/pkg/gnoenv"
 	"github.com/gnolang/gno/gnovm/pkg/packages/pkgdownload"
 	"github.com/gnolang/gno/gnovm/pkg/packages/pkgdownload/examplespkgfetcher"
+	"github.com/gnolang/gno/tm2/pkg/std"
 	"github.com/gnolang/gno/tm2/pkg/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -659,4 +660,29 @@ func testChdir(t *testing.T, dir string) {
 			panic("testing.Chdir: " + err.Error())
 		}
 	})
+}
+
+// Packages in the modcache must get a slash-separated import path, and that
+// same path must be handed to the fetcher, whatever the OS path separator is.
+func TestLoadSinglePkgModCacheImportPath(t *testing.T) {
+	t.Setenv("GNOHOME", t.TempDir())
+
+	const pkgPath = "gno.example.com/p/demo/foo"
+	fetcher := pkgdownload.NewInMemoryFetcher(&std.MemPackage{
+		Name: "foo",
+		Path: pkgPath,
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: "module = \"" + pkgPath + "\"\ngno = \"0.9\"\n"},
+			{Name: "foo.gno", Body: "package foo\n"},
+		},
+	})
+
+	out := &writeCloser{}
+	pkg := loadSinglePkg(out, fetcher, PackageDir(pkgPath), nil)
+
+	require.Empty(t, pkg.Errors)
+	assert.Equal(t, pkgPath, pkg.ImportPath)
+	assert.NotContains(t, pkg.ImportPath, `\`)
+	assert.Equal(t, "foo", pkg.Name)
+	assert.Equal(t, "gno: downloading "+pkgPath+"\n", out.String())
 }
