@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
+	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
 	"github.com/gnolang/gno/tm2/pkg/crypto/mock"
@@ -461,6 +462,144 @@ func leaflessTx(t *testing.T, env testEnv, n, k0 int, fee std.Fee) std.Tx {
 		sigs[i] = std.Signature{PubKey: pub, Signature: multisig.NewMultisig(1).Marshal()}
 	}
 	return std.Tx{Msgs: []std.Msg{tu.NewTestMsg(addrs...)}, Fee: fee, Signatures: sigs}
+}
+
+// A 4-of-8 multisig counts 8 against TxSigLimit however few of its keys sign:
+// std.CountSubKeys counts the key's leaves, not the signatures present. At the
+// default limit of 7 it is refused before its fee is deducted or its sequence
+// moves, so the same signed transaction passes unchanged once the limit is 8.
+func TestAnteHandlerMultisigFourOfEight(t *testing.T) {
+	t.Parallel()
+
+	env := setupTestEnv()
+	anteHandler := NewAnteHandler(env.acck, env.bankk, DefaultSigVerificationGasConsumer, defaultAnteOptions())
+
+	privs := make([]crypto.PrivKey, 8)
+	keys := make([]crypto.PubKey, len(privs))
+	for i := range privs {
+		privs[i], keys[i], _ = tu.KeyTestPubAddr()
+	}
+	pub := multisig.NewPubKeyMultisigThreshold(4, keys)
+	require.Equal(t, 8, std.CountSubKeys(pub))
+
+	tx, acc := newFundedTx(t, env, pub)
+	signBytes, err := tx.GetSignBytes(env.ctx.ChainID(), acc.GetAccountNumber(), acc.GetSequence())
+	require.NoError(t, err)
+	msig := multisig.NewMultisig(len(keys))
+	for i := range 4 {
+		sig, err := privs[i].Sign(signBytes)
+		require.NoError(t, err)
+		require.NoError(t, msig.AddSignature(sig, i))
+	}
+	tx.Signatures = []std.Signature{{PubKey: pub, Signature: msig.Marshal()}}
+
+	// Refused at the default limit, charging nothing.
+	require.Equal(t, int64(7), DefaultParams().TxSigLimit)
+	checkInvalidTx(t, anteHandler, env.ctx, tx, false, std.TooManySignaturesError{})
+	after := env.acck.GetAccount(env.ctx, pub.Address())
+	require.Equal(t, acc.GetCoins(), after.GetCoins())
+	require.Equal(t, acc.GetSequence(), after.GetSequence())
+
+	// Accepted unchanged at a limit of 8.
+	params := DefaultParams()
+	params.TxSigLimit = 8
+	require.NoError(t, params.Validate())
+	checkValidTx(t, anteHandler, env.ctx.WithValue(AuthParamsContextKey{}, params), tx, false)
+}
+
+// At the highest TxSigLimit governance can set, the ante handler accepts the
+// widest flat key and the deepest key multisig.MaxNestingDepth admits over the
+// same leaves. A key one level deeper is refused for its depth, although the
+// limit counts its leaves.
+func TestAnteHandlerMultisigAtHighestTxSigLimit(t *testing.T) {
+	t.Parallel()
+
+	maxLeaves := (multisig.MaxTotalKeys + 1) / 2
+	params := DefaultParams()
+	params.TxSigLimit = int64(maxLeaves)
+	require.NoError(t, params.Validate())
+
+	privs := make([]crypto.PrivKey, maxLeaves)
+	keys := make([]crypto.PubKey, maxLeaves)
+	for i := range privs {
+		privs[i], keys[i], _ = tu.KeyTestPubAddr()
+	}
+
+	// Every key signs the flat key.
+	flat := multisig.NewPubKeyMultisigThreshold(maxLeaves, keys)
+	signFlat := func(t *testing.T, signBytes []byte) []byte {
+		t.Helper()
+		msig := multisig.NewMultisig(maxLeaves)
+		for i, priv := range privs {
+			sig, err := priv.Sign(signBytes)
+			require.NoError(t, err)
+			require.NoError(t, msig.AddSignature(sig, i))
+		}
+		return msig.Marshal()
+	}
+
+	// nested(depth) holds one leaf and one subkey at every level above its
+	// bottom, which holds the remaining leaves. It is 1 of n at every level,
+	// signed through its subkey down to the bottom, so every level is decoded
+	// and verified.
+	nested := func(depth int) (crypto.PubKey, func(*testing.T, []byte) []byte) {
+		bottom := maxLeaves - (depth - 1)
+		var pub crypto.PubKey = multisig.PubKeyMultisigThreshold{K: 1, PubKeys: keys[:bottom]}
+		for _, leaf := range keys[bottom:] {
+			pub = multisig.PubKeyMultisigThreshold{K: 1, PubKeys: []crypto.PubKey{leaf, pub}}
+		}
+		sign := func(t *testing.T, signBytes []byte) []byte {
+			t.Helper()
+			sig, err := privs[0].Sign(signBytes)
+			require.NoError(t, err)
+			msig := multisig.NewMultisig(bottom)
+			require.NoError(t, msig.AddSignature(sig, 0))
+			sig = msig.Marshal()
+			for range depth - 1 {
+				level := multisig.NewMultisig(2)
+				require.NoError(t, level.AddSignature(sig, 1))
+				sig = level.Marshal()
+			}
+			return sig
+		}
+		return pub, sign
+	}
+	deepest, signDeepest := nested(multisig.MaxNestingDepth)
+	deeper, signDeeper := nested(multisig.MaxNestingDepth + 1)
+
+	for _, tt := range []struct {
+		name string
+		pub  crypto.PubKey
+		sign func(t *testing.T, signBytes []byte) []byte
+		err  abci.Error // nil if the ante handler accepts the transaction
+	}{
+		{"flat", flat, signFlat, nil},
+		{"deepest", deepest, signDeepest, nil},
+		{"one level deeper", deeper, signDeeper, std.InvalidPubKeyError{}},
+	} {
+		for _, simulate := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/simulate=%v", tt.name, simulate), func(t *testing.T) {
+				t.Parallel()
+
+				require.Equal(t, maxLeaves, std.CountSubKeys(tt.pub))
+				env := setupTestEnv()
+				anteHandler := NewAnteHandler(env.acck, env.bankk, DefaultSigVerificationGasConsumer, defaultAnteOptions())
+				tx, acc := newFundedTx(t, env, tt.pub)
+				signBytes, err := tx.GetSignBytes(env.ctx.ChainID(), acc.GetAccountNumber(), acc.GetSequence())
+				require.NoError(t, err)
+				tx.Signatures = []std.Signature{{PubKey: tt.pub, Signature: tt.sign(t, signBytes)}}
+
+				var decoded std.Tx
+				require.NoError(t, amino.Unmarshal(amino.MustMarshal(tx), &decoded))
+				ctx := env.ctx.WithValue(AuthParamsContextKey{}, params)
+				if tt.err == nil {
+					checkValidTx(t, anteHandler, ctx, decoded, simulate)
+				} else {
+					checkInvalidTx(t, anteHandler, ctx, decoded, simulate, tt.err)
+				}
+			})
+		}
+	}
 }
 
 // A multisignature must carry exactly its key's K signatures, at every level of
