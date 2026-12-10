@@ -194,6 +194,10 @@ func DefaultTestingTMConfig(gnoroot string) *tmcfg.Config {
 	tmconfig.Consensus.CreateEmptyBlocks = false
 	tmconfig.RPC.ListenAddress = defaultListenAddr
 	tmconfig.P2P.ListenAddress = defaultListenAddr
+	// A query must stop on gas, not on the clock: a loaded runner burns gas
+	// slower than the 2 ns per gas the derived timeout assumes. Keep it under
+	// the RPC server's 30 s write timeout, past which the client gets EOF.
+	tmconfig.Application.QueryTimeout = 25 * time.Second
 	return tmconfig
 }
 
