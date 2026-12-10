@@ -35,7 +35,7 @@ Each test fails with the guard it protects reverted:
 | link reference definitions | windows off | windows of 256 lines, then at most 1 line | no window |
 | link reference definitions | the rest handed back whole | windows of 256 lines, then at most 1 line | 20,002 to 39,873 lines in goldmark's own call |
 | link reference definitions | the whole paragraph in one window | windows of 256 lines | windows of 20,000 to 40,002 lines |
-| link reference definitions | a window that doubled keeps doubling | windows of 256 lines | windows of 8,192 to 16,384 lines |
+| link reference definitions, long title | a window doubles until it holds two definitions | windows of 512 lines at most | windows of 16,384 lines |
 | math | expression read back through `block.Value` | 0 steps | 8,386,560 steps over 4,096 lines |
 | math | the paragraph's lines walked up to each expression | 1 MiB renders | still running after 10s |
 | chroma | `highlight` ignores the page's deadline | `errSlowHighlight` | nil |

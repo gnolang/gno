@@ -163,6 +163,11 @@ func TestLinkRefDefsLinear(t *testing.T) {
 		"split-title": func(n int) string {
 			return strings.Repeat("[a]: /x\n", linkRefDefWindow-1) + "[b]: /y \"t\n[t\"\n" + strings.Repeat("[a]: /x\n", n)
 		},
+		// A definition longer than a window holds none of its window: the
+		// window doubles once, not until it reaches the definitions after it.
+		"long-title": func(n int) string {
+			return "[a]: /x \"t\n" + strings.Repeat("t\n", n/2) + "t\"\n" + strings.Repeat("[b]: /y\n", n/2)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Per subtest: a render a timeout left running keeps counting.
