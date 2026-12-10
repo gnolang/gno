@@ -40,7 +40,7 @@ Each test fails with the guard it protects reverted:
 | math | the paragraph's lines walked up to each expression | 1 MiB renders | still running after 10s |
 | chroma | `highlight` ignores the page's deadline | `errSlowHighlight` | nil |
 
-`TestIconParseLinear`'s table-cells case rendered no table at 4n: 10,000 rows of 2 cells pass `MaxTableCellsPerConvert`, so the input stayed a paragraph. Its n is now 2,047, the most that keeps 4n rows a table.
+`TestIconParseLinear`'s table-cells case rendered no table at 4n: 10,000 rows of 2 cells pass `MaxTableCellsPerConvert`, so the input stayed a paragraph. Its n is now 2,047, the most that keeps 4n rows a table. The 4n input now renders a table and takes about `assertLinear`'s 20 ms floor, below which no ratio is compared, so a busy machine fails this case more often than master's version did. With 32 busy loops on 16 CPUs it failed 25 of 80 runs, where master's version failed 12 of 80; idle, neither failed in 40.
 
 ## What stays timed
 
@@ -64,7 +64,7 @@ The other linear-time tests keep the wall clock, and their flakiness. In none of
 ## Consequences
 
 - The counts read no clock, and the chroma test sets a deadline already past. A busy runner cannot fail them. The clocks left are `finishWithin`'s minute and the 1 MiB math render's 10 s, which never failed on CI.
-- A count covers the regressions it sees, not every quadratic in the path. The math count sees reads through `block.Value`, and its 10 s bound catches another quadratic only near the original bug's size. The frame count sees steps between blocks, so a look-ahead that scans the source text instead goes uncounted.
+- A count covers the regressions it sees, not every quadratic in the path. The math count sees reads through `block.Value`, and its 10 s bound catches another quadratic only near the original bug's size. The frame count sees steps between blocks, so a look-ahead that scans the source text instead goes uncounted. The link reference count sees the lines of each window, so a walk to a window's definitions that starts at the parent's first child goes uncounted; the timed `TestRenderer_LinkRefDefsLinear` fails it, at ratios of 15 to 18 against a bound of 10.
 - The link reference test counts windows inside a quote. `linkRefDefWindows` runs the same code under any parent, and `TestLinkRefDefsMatchGoldmark` covers top-level paragraphs.
 - The math reader counts the steps goldmark v1.8.2's block reader takes back in `Value`. If goldmark searched there instead, the count would still fail a parser that reads expressions back through `Value`.
 - With a guard reverted, the counted tests fail in seconds. Against a scan restarted per block, the frame test fails in under a second, where the timed one took 160 s.
