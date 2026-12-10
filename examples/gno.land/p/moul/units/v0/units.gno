@@ -1,14 +1,16 @@
 // Package units derives int64 grc20 unit tokens from a uint256 denom.
 //
 // A denom with D decimals (ETH has 18, BTC has 8) gets one unit every three
-// decimals, from G (1e9 whole tokens) down to the finest SI step that is still
-// a whole number of base units. Each unit is named with an SI prefix on the
-// symbol: GETH, METH, kETH, ETH, mETH, uETH, nETH, pETH, fETH, aETH.
+// decimals, from the whole token down to the finest SI step that is still a
+// whole number of base units. Each unit is named with an SI prefix on the
+// symbol: ETH, mETH, uETH, nETH, pETH, fETH, aETH. There is no unit above the
+// whole token: METH (mega) and mETH (milli) differ only by case, and an int64
+// of whole tokens already counts 9.2e18 of them.
 //
 // A unit token counts its own unit: one atom of mETH is one milli-ether, so
 // its grc20 decimals are 0 and the number a wallet shows is the number of
 // mETH. A unit at exponent e (decimals kept of the whole token, e = 3 for
-// milli, e = -3 for kilo) is worth 10^(D-e) base units.
+// milli) is worth 10^(D-e) base units.
 //
 // Conversions are exact at a fixed rate:
 //
@@ -20,10 +22,15 @@
 // Nothing ever lets a unit's int64 supply overflow: a Wrap or Convert that
 // would is refused before any state changes.
 //
+// A Family can carry a tag, appended to every unit token symbol after a dash
+// (mETH-1f), so that two denoms with the same display symbol get distinct
+// grc20 tokens. A registry gives each denom its own tag.
+//
 // The unit grc20 tokens must be created by the realm that stores the Family,
 // since grc20.NewToken binds a token to its creating realm; the realm then
-// hands them over with Attach. Like u256ledger, a Family has no authority
-// model: only the storing realm may call its mutating methods.
+// hands them over with Attach. A Family has no authority model: only the
+// storing realm may call its mutating methods, and it never hands out the
+// ledgers inside, so a read-only getter cannot leak mint power.
 package units
 
 import (
@@ -36,17 +43,19 @@ import (
 )
 
 const (
-	// MinExp is the biggest unit, G: 1e9 whole tokens.
-	MinExp = -9
 	// MaxDecimals bounds D so that every unit has an SI prefix (q, 1e-30).
 	MaxDecimals = 30
 	// MaxSymbolLen leaves room for a one-letter prefix within grc20's 11.
 	MaxSymbolLen = grc20.MaxSymbolLen - 1
+	// MaxTagLen bounds the tag appended to unit token symbols.
+	MaxTagLen = 8
 )
 
 var (
 	ErrInvalidDecimals = errors.New("units: decimals out of range")
 	ErrInvalidSymbol   = errors.New("units: invalid symbol")
+	ErrInvalidTag      = errors.New("units: invalid tag")
+	ErrSymbolTooLong   = errors.New("units: unit token symbol longer than grc20 allows")
 	ErrInvalidName     = errors.New("units: invalid name")
 	ErrUnknownUnit     = errors.New("units: unknown unit")
 	ErrNotAttached     = errors.New("units: unit token not attached")
@@ -54,27 +63,30 @@ var (
 	ErrTokenMismatch   = errors.New("units: token does not match unit")
 	ErrInvalidAmount   = errors.New("units: amount must be positive")
 	ErrSupplyOverflow  = errors.New("units: unit supply would overflow int64")
-	ErrBaseOverflow    = errors.New("units: base amount overflows uint256")
 	ErrSameUnit        = errors.New("units: source and target unit are the same")
 	ErrBelowUnit       = errors.New("units: amount is below one target unit")
 )
 
 var prefixes = map[int]string{
-	-9: "G", -6: "M", -3: "k", 0: "",
-	3: "m", 6: "u", 9: "n", 12: "p", 15: "f", 18: "a", 21: "z", 24: "y", 27: "r", 30: "q",
+	0: "", 3: "m", 6: "u", 9: "n", 12: "p", 15: "f", 18: "a", 21: "z", 24: "y", 27: "r", 30: "q",
 }
 
 // Unit is one int64 representation of a denom.
 type Unit struct {
-	symbol string
-	exp    int
-	factor *u256.Uint // 10^(D-exp) base units per unit
-	token  *grc20.Token
-	ledger *grc20.PrivateLedger
+	symbol      string // display symbol, mETH
+	tokenSymbol string // grc20 symbol, mETH or mETH-<tag>
+	exp         int
+	factor      *u256.Uint // 10^(D-exp) base units per unit
+	token       *grc20.Token
+	ledger      *grc20.PrivateLedger
 }
 
-// Symbol returns the unit symbol, for example "mETH".
+// Symbol returns the display symbol, for example "mETH".
 func (u *Unit) Symbol() string { return u.symbol }
+
+// TokenSymbol returns the grc20 symbol of the unit token, for example
+// "mETH-1f" for a tagged family.
+func (u *Unit) TokenSymbol() string { return u.tokenSymbol }
 
 // Exp returns the decimals of the whole token this unit keeps: 3 for milli.
 func (u *Unit) Exp() int { return u.exp }
@@ -82,7 +94,8 @@ func (u *Unit) Exp() int { return u.exp }
 // Factor returns a copy of the base units per unit.
 func (u *Unit) Factor() *u256.Uint { return u.factor.Clone() }
 
-// Token returns the attached grc20 token, or nil before Attach.
+// Token returns the attached grc20 token, or nil before Attach. A Token
+// only has read methods.
 func (u *Unit) Token() *grc20.Token { return u.token }
 
 // Supply returns the unit's int64 supply, 0 before Attach.
@@ -93,18 +106,29 @@ func (u *Unit) Supply() int64 {
 	return u.token.TotalSupply()
 }
 
+// BaseValue returns amount units in base units. amount x factor always fits:
+// 2^63 x 10^30 is far below 2^256.
+func (u *Unit) BaseValue(amount int64) (*u256.Uint, error) {
+	if amount <= 0 {
+		return nil, ErrInvalidAmount
+	}
+	return new(u256.Uint).Mul(u256.NewUint(uint64(amount)), u.factor), nil
+}
+
 // Family is a denom: its uint256 ledger and its derived units.
 type Family struct {
 	name     string
 	symbol   string
 	decimals int
+	tag      string
 	base     *u256ledger.Ledger
-	units    []*Unit // biggest first
+	units    []*Unit // whole unit first, finest last
 }
 
-// NewFamily validates the denom and derives its units. Units have no token
-// until Attach.
-func NewFamily(name, symbol string, decimals int) (*Family, error) {
+// NewFamily validates the denom and derives its units. tag may be empty; if
+// set, every unit token symbol ends with "-" + tag. Units have no token until
+// Attach.
+func NewFamily(name, symbol string, decimals int, tag string) (*Family, error) {
 	// Unit token names are name + " (" + unit symbol + ")".
 	if name == "" || len(name) > grc20.MaxNameLen-grc20.MaxSymbolLen-3 {
 		return nil, ErrInvalidName
@@ -114,55 +138,45 @@ func NewFamily(name, symbol string, decimals int) (*Family, error) {
 			return nil, ErrInvalidName
 		}
 	}
-	if !validSymbol(symbol) {
+	if len(symbol) > MaxSymbolLen || !alnum(symbol) {
 		return nil, ErrInvalidSymbol
+	}
+	if tag != "" && (len(tag) > MaxTagLen || !alnum(tag)) {
+		return nil, ErrInvalidTag
 	}
 	if decimals < 0 || decimals > MaxDecimals {
 		return nil, ErrInvalidDecimals
 	}
-	f := &Family{name: name, symbol: symbol, decimals: decimals, base: u256ledger.New()}
-	for exp := MinExp; exp <= decimals; exp += 3 {
+	suffix := ""
+	if tag != "" {
+		suffix = "-" + tag
+	}
+	f := &Family{name: name, symbol: symbol, decimals: decimals, tag: tag, base: u256ledger.New()}
+	for exp := 0; exp <= decimals; exp += 3 {
+		s := prefixes[exp] + symbol
+		if len(s+suffix) > grc20.MaxSymbolLen {
+			return nil, ErrSymbolTooLong
+		}
 		f.units = append(f.units, &Unit{
-			symbol: prefixes[exp] + symbol,
-			exp:    exp,
-			factor: pow10(decimals - exp),
+			symbol:      s,
+			tokenSymbol: s + suffix,
+			exp:         exp,
+			factor:      pow10(decimals - exp),
 		})
 	}
 	return f, nil
 }
 
-// UnitSymbols lists the unit symbols a denom would get, biggest first,
-// without building it. Registries use it to reserve symbols.
-func UnitSymbols(symbol string, decimals int) []string {
-	var out []string
-	for exp := MinExp; exp <= decimals && exp <= MaxDecimals; exp += 3 {
-		out = append(out, prefixes[exp]+symbol)
-	}
-	return out
-}
-
 func (f *Family) Name() string   { return f.name }
 func (f *Family) Symbol() string { return f.symbol }
 func (f *Family) Decimals() int  { return f.decimals }
+func (f *Family) Tag() string    { return f.tag }
 func (f *Family) Units() []*Unit { return f.units }
 func (f *Family) UnitName(u *Unit) string {
 	return f.name + " (" + u.symbol + ")"
 }
 
-// Base returns the uint256 ledger. Only the storing realm should ever see it.
-func (f *Family) Base() *u256ledger.Ledger { return f.base }
-
-// UnitLedger returns the grc20 ledger of an attached unit, nil otherwise.
-// Only the storing realm should ever see it.
-func (f *Family) UnitLedger(symbol string) *grc20.PrivateLedger {
-	u, err := f.Unit(symbol)
-	if err != nil {
-		return nil
-	}
-	return u.ledger
-}
-
-// Unit finds a unit by symbol.
+// Unit finds a unit by display symbol.
 func (f *Family) Unit(symbol string) (*Unit, error) {
 	for _, u := range f.units {
 		if u.symbol == symbol {
@@ -172,8 +186,26 @@ func (f *Family) Unit(symbol string) (*Unit, error) {
 	return nil, ErrUnknownUnit
 }
 
+// Read-only views of the uint256 ledger.
+
+func (f *Family) BalanceOf(addr address) *u256.Uint { return f.base.BalanceOf(addr) }
+func (f *Family) TotalSupply() *u256.Uint           { return f.base.TotalSupply() }
+func (f *Family) Locked() *u256.Uint                { return f.base.Locked() }
+func (f *Family) Accounts() int                     { return f.base.Accounts() }
+
+// Mint credits amount base units to to.
+func (f *Family) Mint(to address, amount *u256.Uint) error { return f.base.Mint(to, amount) }
+
+// Burn destroys amount base units of from's free uint256 balance.
+func (f *Family) Burn(from address, amount *u256.Uint) error { return f.base.Burn(from, amount) }
+
+// Transfer moves amount free base units from from to to.
+func (f *Family) Transfer(from, to address, amount *u256.Uint) error {
+	return f.base.Transfer(from, to, amount)
+}
+
 // Attach hands a freshly created grc20 token to its unit. The token must
-// carry the unit symbol, 0 decimals and an empty supply.
+// carry the unit token symbol, 0 decimals and an empty supply.
 func (f *Family) Attach(symbol string, tok *grc20.Token, led *grc20.PrivateLedger) error {
 	u, err := f.Unit(symbol)
 	if err != nil {
@@ -182,23 +214,39 @@ func (f *Family) Attach(symbol string, tok *grc20.Token, led *grc20.PrivateLedge
 	if u.token != nil {
 		return ErrAlreadyAttached
 	}
-	if tok == nil || led == nil || tok.GetSymbol() != symbol || tok.GetDecimals() != 0 || tok.TotalSupply() != 0 {
+	if tok == nil || led == nil || tok.GetSymbol() != u.tokenSymbol || tok.GetDecimals() != 0 || tok.TotalSupply() != 0 {
 		return ErrTokenMismatch
 	}
 	u.token, u.ledger = tok, led
 	return nil
 }
 
-// BaseValue returns amount units in base units, refusing a uint256 overflow.
-func (u *Unit) BaseValue(amount int64) (*u256.Uint, error) {
-	if amount <= 0 {
-		return nil, ErrInvalidAmount
+// TransferUnit moves amount of an attached unit token from from to to.
+func (f *Family) TransferUnit(symbol string, from, to address, amount int64) error {
+	u, err := f.attached(symbol)
+	if err != nil {
+		return err
 	}
-	v, overflow := new(u256.Uint).MulOverflow(u256.NewUint(uint64(amount)), u.factor)
-	if overflow {
-		return nil, ErrBaseOverflow
+	return u.ledger.Transfer(from, to, amount)
+}
+
+// ApproveUnit sets spender's allowance on owner's unit tokens.
+func (f *Family) ApproveUnit(symbol string, owner, spender address, amount int64) error {
+	u, err := f.attached(symbol)
+	if err != nil {
+		return err
 	}
-	return v, nil
+	return u.ledger.Approve(owner, spender, amount)
+}
+
+// CanWrap reports whether amount more of the unit fits its int64 supply. An
+// unattached unit has an empty supply.
+func (f *Family) CanWrap(symbol string, amount int64) bool {
+	u, err := f.Unit(symbol)
+	if err != nil || amount <= 0 {
+		return false
+	}
+	return amount <= math.MaxInt64-u.Supply()
 }
 
 // Wrap locks owner's base units and mints amount of the unit to owner.
@@ -211,7 +259,7 @@ func (f *Family) Wrap(owner address, symbol string, amount int64) error {
 	if err != nil {
 		return err
 	}
-	if !canMint(u, amount) {
+	if !f.CanWrap(symbol, amount) {
 		return ErrSupplyOverflow
 	}
 	if err := f.base.Lock(owner, v); err != nil {
@@ -289,7 +337,7 @@ func (f *Family) Convert(owner address, from, to string, amount int64) (out, rem
 	if err != nil {
 		return 0, 0, err
 	}
-	if !canMint(dst, out) {
+	if !f.CanWrap(to, out) {
 		return 0, 0, ErrSupplyOverflow
 	}
 	if err := src.ledger.Burn(owner, amount-rem); err != nil {
@@ -305,10 +353,10 @@ func (f *Family) Convert(owner address, from, to string, amount int64) (out, rem
 func (f *Family) WrappedValue() *u256.Uint {
 	sum := u256.Zero()
 	for _, u := range f.units {
-		if u.token == nil || u.token.TotalSupply() == 0 {
+		if u.Supply() == 0 {
 			continue
 		}
-		v := new(u256.Uint).Mul(u256.NewUint(uint64(u.token.TotalSupply())), u.factor)
+		v := new(u256.Uint).Mul(u256.NewUint(uint64(u.Supply())), u.factor)
 		sum = new(u256.Uint).Add(sum, v)
 	}
 	return sum
@@ -336,12 +384,8 @@ func (f *Family) attached(symbol string) (*Unit, error) {
 	return u, nil
 }
 
-func canMint(u *Unit, amount int64) bool {
-	return amount <= math.MaxInt64-u.token.TotalSupply()
-}
-
-func validSymbol(s string) bool {
-	if s == "" || len(s) > MaxSymbolLen {
+func alnum(s string) bool {
+	if s == "" {
 		return false
 	}
 	for _, c := range s {

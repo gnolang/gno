@@ -2,10 +2,17 @@
 // unit wrappers.
 //
 // A bridge (or anyone) registers a denom with its decimals and becomes its
-// minter. Balances live in uint256. Holders wrap them into standard int64
-// grc20 unit tokens (ETH, mETH, uETH, ...), created on first use and listed
-// in r/nt/grc20reg/v0, so wallets and DEXes see ordinary grc20 tokens. See
-// gno.land/adr/u256_unit_wrappers.md.
+// minter. A denom is identified by (minter, denom id): the id is chosen by
+// the minter, for example an ICS20 trace such as transfer/channel-0/0xabc...
+// or ibc/<64 hex>, and two minters can never collide or block each other.
+// The display symbol and name are metadata, not unique.
+//
+// Balances live in uint256. Holders wrap them into standard int64 grc20
+// unit tokens (ETH, mETH, uETH, ...), created on first use and listed in
+// r/nt/grc20reg/v0, so wallets and DEXes see ordinary grc20 tokens. Each
+// denom gets a tag, and its unit token symbols end with it (mETH-1f), so unit
+// tokens of two denoms with the same display symbol never share a registry
+// key. See gno.land/adr/u256_unit_wrappers.md.
 //
 // Authorisation: every caller identity comes from cur.Previous(), the realm
 // or user that crossed into this realm. A realm calling through another realm
@@ -27,107 +34,156 @@ import (
 	"gno.land/r/nt/grc20reg/v0"
 )
 
+const (
+	// MaxIDLen bounds a denom id; an ICS20 trace hash form ibc/<64 hex> is 68.
+	MaxIDLen = 128
+	// PageSize is the number of denoms per Render page.
+	PageSize = 20
+
+	realmPath  = "gno.land/r/moul/denoms/v0"
+	renderPath = "/r/moul/denoms/v0"
+	maxInt64   = int64(^uint64(0) >> 1)
+)
+
 type denom struct {
-	fam    *units.Family
-	minter address
+	fam        *units.Family
+	id         string
+	minter     address
+	minterPath string // realm path of the minter, empty for a user
+}
+
+// unitRef points a unit token symbol back at its denom and display unit.
+type unitRef struct {
+	d    *denom
+	unit string
 }
 
 var (
-	denoms  avl.Tree // base symbol -> *denom
-	symbols avl.Tree // every reserved unit symbol -> base symbol
-	nextID  seqid.ID
+	denoms    avl.Tree // minter + "/" + id -> *denom
+	tokens    avl.Tree // unit token symbol -> *unitRef
+	nextDenom uint64   // source of denom tags
+	nextID    seqid.ID // grc20 token ids
 )
 
-// Register creates a denom. The caller (cur.Previous()) becomes its minter.
-// Every unit symbol the denom derives is reserved, so no other denom can
-// later claim, say, mETH.
-func Register(cur realm, name, symbol string, decimals int) {
-	fam, err := units.NewFamily(name, symbol, decimals)
+// Register creates the denom (caller, id). The caller (cur.Previous())
+// becomes its minter. id is the denom identity within the caller's
+// namespace, up to MaxIDLen characters of [A-Za-z0-9/:._-] starting with a
+// letter or digit; symbol and name are display metadata. It returns the tag
+// that ends every unit token symbol of the denom.
+func Register(cur realm, id, name, symbol string, decimals int) string {
+	if !validID(id) {
+		panic("denoms: invalid denom id")
+	}
+	prev := cur.Previous()
+	minter := prev.Address()
+	key := denomKey(minter, id)
+	if denoms.Has(key) {
+		panic("denoms: denom already registered by this minter: " + id)
+	}
+	nextDenom++
+	tag := strconv.FormatUint(nextDenom, 36)
+	fam, err := units.NewFamily(name, symbol, decimals, tag)
 	checkErr(err)
-	syms := units.UnitSymbols(symbol, decimals)
-	for _, s := range syms {
-		if symbols.Has(s) {
-			panic("denoms: symbol already reserved: " + s)
+	d := &denom{fam: fam, id: id, minter: minter, minterPath: prev.PkgPath()}
+	for _, u := range fam.Units() {
+		if tokens.Has(u.TokenSymbol()) {
+			// Tags are unique and symbols cannot hold a dash, so this is
+			// unreachable; refuse rather than alias two denoms.
+			panic("denoms: unit token symbol taken: " + u.TokenSymbol())
 		}
 	}
-	for _, s := range syms {
-		symbols.Set(s, symbol)
+	for _, u := range fam.Units() {
+		tokens.Set(u.TokenSymbol(), &unitRef{d: d, unit: u.Symbol()})
 	}
-	minter := cur.Previous().Address()
-	denoms.Set(symbol, &denom{fam: fam, minter: minter})
-	chain.Emit("DenomRegistered", "symbol", symbol, "decimals", strconv.Itoa(decimals), "minter", minter.String())
+	denoms.Set(key, d)
+	chain.Emit("DenomRegistered", "minter", minter.String(), "id", id, "symbol", symbol,
+		"decimals", strconv.Itoa(decimals), "tag", tag)
+	return tag
 }
 
-// Mint credits amount (a decimal uint256 string, in base units) to to.
-// Only the denom's minter may call it.
-func Mint(cur realm, symbol string, to address, amount string) {
-	d := mustMinter(cur, symbol)
-	checkErr(d.fam.Base().Mint(to, parse(amount)))
-	chain.Emit("Mint", "symbol", symbol, "to", to.String(), "amount", amount)
+// Mint credits amount (a decimal uint256 string, in base units) of the
+// caller's denom id to to.
+func Mint(cur realm, id string, to address, amount string) {
+	d := mustOwn(cur, id)
+	checkErr(d.fam.Mint(to, parse(amount)))
+	chain.Emit("Mint", "minter", d.minter.String(), "id", id, "to", to.String(), "amount", amount)
 }
 
-// MintWrapped mints amount base units to to and wraps as many whole units of
-// unit as it can for to, leaving the remainder in to's uint256 balance. It
-// returns the wrapped units. This is the bridge receive path: the user gets
-// a plain grc20 balance in one call. Minter only.
-func MintWrapped(cur realm, symbol string, to address, amount string, unit string) int64 {
-	d := mustMinter(cur, symbol)
+// MintWrapped mints amount base units of the caller's denom id to to and
+// wraps as many whole units of unit (a display symbol such as "uETH") as it
+// can for to, leaving the remainder in to's uint256 balance. It returns the
+// wrapped units. This is the bridge receive path: the user gets a plain grc20
+// balance in one call.
+//
+// A receive never fails on the unit's int64 cap: if wrapping would overflow
+// the unit's supply, the whole amount stays in to's uint256 balance, the
+// call returns 0 and the Mint event carries "fallback", "supply_overflow".
+func MintWrapped(cur realm, id string, to address, amount string, unit string) int64 {
+	d := mustOwn(cur, id)
 	v := parse(amount)
-	checkErr(d.fam.Base().Mint(to, v))
 	u, err := d.fam.Unit(unit)
 	checkErr(err)
+	checkErr(d.fam.Mint(to, v))
 	q := new(u256.Uint).Div(v, u.Factor()) // fresh operands, no aliasing
 	if q.IsZero() {
+		chain.Emit("Mint", "minter", d.minter.String(), "id", id, "to", to.String(), "amount", amount, "wrapped", "0")
 		return 0
 	}
 	n, overflow := q.Uint64WithOverflow()
-	if overflow || n > uint64(maxInt64) {
-		panic(units.ErrSupplyOverflow)
+	if overflow || n > uint64(maxInt64) || !d.fam.CanWrap(unit, int64(n)) {
+		chain.Emit("Mint", "minter", d.minter.String(), "id", id, "to", to.String(), "amount", amount,
+			"wrapped", "0", "fallback", "supply_overflow")
+		return 0
 	}
 	ensureUnit(cur, d, unit)
 	checkErr(d.fam.Wrap(to, unit, int64(n)))
-	chain.Emit("Mint", "symbol", symbol, "to", to.String(), "amount", amount, "wrapped", unit)
+	chain.Emit("Mint", "minter", d.minter.String(), "id", id, "to", to.String(), "amount", amount,
+		"wrapped", strconv.FormatInt(int64(n), 10), "unit", u.TokenSymbol())
 	return int64(n)
 }
 
-// Burn destroys amount base units from from's uint256 balance. Minter only:
-// like an ICS20 voucher, the minter holds burn authority over the denom.
-func Burn(cur realm, symbol string, from address, amount string) {
-	d := mustMinter(cur, symbol)
-	checkErr(d.fam.Base().Burn(from, parse(amount)))
-	chain.Emit("Burn", "symbol", symbol, "from", from.String(), "amount", amount)
+// Burn destroys amount base units of the caller's denom id from the
+// caller's own uint256 balance. A minter never burns from anyone else: a
+// holder sending back first unwraps and transfers to the minter, or approves
+// the minter on a unit token so the minter pulls, unwraps and burns.
+func Burn(cur realm, id string, amount string) {
+	d := mustOwn(cur, id)
+	checkErr(d.fam.Burn(d.minter, parse(amount)))
+	chain.Emit("Burn", "minter", d.minter.String(), "id", id, "amount", amount)
 }
 
-// Transfer moves amount base units of the caller's uint256 balance to to.
-func Transfer(cur realm, symbol string, to address, amount string) {
-	d := mustDenom(symbol)
+// Transfer moves amount base units of the caller's uint256 balance of the
+// denom (minter, id) to to.
+func Transfer(cur realm, minter address, id string, to address, amount string) {
+	d := mustDenom(minter, id)
 	from := cur.Previous().Address()
-	checkErr(d.fam.Base().Transfer(from, to, parse(amount)))
-	chain.Emit("Transfer", "symbol", symbol, "from", from.String(), "to", to.String(), "amount", amount)
+	checkErr(d.fam.Transfer(from, to, parse(amount)))
+	chain.Emit("Transfer", "minter", minter.String(), "id", id, "from", from.String(), "to", to.String(), "amount", amount)
 }
 
-// Wrap locks the caller's base units and mints amount of unit to the caller.
-func Wrap(cur realm, unit string, amount int64) {
-	d := mustDenomOfUnit(unit)
-	ensureUnit(cur, d, unit)
-	checkErr(d.fam.Wrap(cur.Previous().Address(), unit, amount))
+// The unit entry points take a unit token symbol, such as "uETH-1f", which
+// names one unit of one denom.
+
+// Wrap locks the caller's base units and mints amount of the unit token to
+// the caller.
+func Wrap(cur realm, token string, amount int64) {
+	r := mustRef(token)
+	ensureUnit(cur, r.d, r.unit)
+	checkErr(r.d.fam.Wrap(cur.Previous().Address(), r.unit, amount))
 }
 
-// Unwrap burns amount of the caller's unit and credits its base value.
-func Unwrap(cur realm, unit string, amount int64) {
-	d := mustDenomOfUnit(unit)
-	checkErr(d.fam.Unwrap(cur.Previous().Address(), unit, amount))
+// Unwrap burns amount of the caller's unit token and credits its base value.
+func Unwrap(cur realm, token string, amount int64) {
+	r := mustRef(token)
+	checkErr(r.d.fam.Unwrap(cur.Previous().Address(), r.unit, amount))
 }
 
 // Convert turns amount of the caller's from-unit into to-units at the exact
 // fixed rate. It floors; the remainder stays in from. Returns (out, rem).
 func Convert(cur realm, from, to string, amount int64) (int64, int64) {
-	d := mustDenomOfUnit(from)
-	if dt := mustDenomOfUnit(to); dt != d {
-		panic("denoms: units belong to different denoms")
-	}
-	ensureUnit(cur, d, to)
-	out, rem, err := d.fam.Convert(cur.Previous().Address(), from, to, amount)
+	src, dst := mustPair(from, to)
+	ensureUnit(cur, dst.d, dst.unit)
+	out, rem, err := src.d.fam.Convert(cur.Previous().Address(), src.unit, dst.unit, amount)
 	checkErr(err)
 	return out, rem
 }
@@ -137,124 +193,165 @@ func Convert(cur realm, from, to string, amount int64) (int64, int64) {
 // unit tokens they hold through r/nt/grc20reg/v0.
 
 // TransferUnit moves amount of the caller's unit tokens to to.
-func TransferUnit(cur realm, unit string, to address, amount int64) {
-	led := mustLedger(unit)
-	checkErr(led.Transfer(cur.Previous().Address(), to, amount))
+func TransferUnit(cur realm, token string, to address, amount int64) {
+	r := mustRef(token)
+	checkErr(r.d.fam.TransferUnit(r.unit, cur.Previous().Address(), to, amount))
 }
 
 // ApproveUnit lets spender draw amount of the caller's unit tokens, for
-// example a DEX pool through grc20reg.TransferFrom.
-func ApproveUnit(cur realm, unit string, spender address, amount int64) {
-	led := mustLedger(unit)
-	checkErr(led.Approve(cur.Previous().Address(), spender, amount))
+// example a DEX pool, or a bridge pulling a return, through
+// grc20reg.TransferFrom.
+func ApproveUnit(cur realm, token string, spender address, amount int64) {
+	r := mustRef(token)
+	checkErr(r.d.fam.ApproveUnit(r.unit, cur.Previous().Address(), spender, amount))
 }
 
 // Queries.
 
-// BalanceOf returns addr's uint256 balance of symbol as a decimal string.
-func BalanceOf(symbol string, addr address) string {
-	return mustDenom(symbol).fam.Base().BalanceOf(addr).Dec()
+// BalanceOf returns addr's uint256 balance of (minter, id) as a decimal.
+func BalanceOf(minter address, id string, addr address) string {
+	return mustDenom(minter, id).fam.BalanceOf(addr).Dec()
+}
+
+// TotalSupply returns minted minus burned base units of (minter, id).
+func TotalSupply(minter address, id string) string {
+	return mustDenom(minter, id).fam.TotalSupply().Dec()
+}
+
+// Locked returns the base units held in escrow behind the unit tokens.
+func Locked(minter address, id string) string {
+	return mustDenom(minter, id).fam.Locked().Dec()
+}
+
+// Units lists the unit token symbols of (minter, id), whole unit first,
+// comma separated.
+func Units(minter address, id string) string {
+	var out []string
+	for _, u := range mustDenom(minter, id).fam.Units() {
+		out = append(out, u.TokenSymbol())
+	}
+	return strings.Join(out, ",")
+}
+
+// DenomOf returns the minter and denom id behind a unit token symbol.
+func DenomOf(token string) (address, string) {
+	r := mustRef(token)
+	return r.d.minter, r.d.id
 }
 
 // UnitBalanceOf returns addr's balance of a unit token, 0 if not created yet.
-func UnitBalanceOf(unit string, addr address) int64 {
-	u := mustUnit(unit)
+func UnitBalanceOf(token string, addr address) int64 {
+	u := mustUnit(token)
 	if u.Token() == nil {
 		return 0
 	}
 	return u.Token().BalanceOf(addr)
 }
 
-// TotalSupply returns minted minus burned base units of symbol.
-func TotalSupply(symbol string) string {
-	return mustDenom(symbol).fam.Base().TotalSupply().Dec()
-}
-
-// Locked returns the base units held in escrow behind the unit tokens.
-func Locked(symbol string) string {
-	return mustDenom(symbol).fam.Base().Locked().Dec()
-}
-
-// Minter returns the address allowed to mint and burn symbol.
-func Minter(symbol string) address {
-	return mustDenom(symbol).minter
-}
-
-// Units lists the unit symbols of symbol, biggest first, comma separated.
-func Units(symbol string) string {
-	var out []string
-	for _, u := range mustDenom(symbol).fam.Units() {
-		out = append(out, u.Symbol())
-	}
-	return strings.Join(out, ",")
-}
-
-// UnitTokenKey returns the r/nt/grc20reg/v0 key of a unit, empty if the unit
-// token was not created yet.
-func UnitTokenKey(unit string) string {
-	if mustUnit(unit).Token() == nil {
+// UnitTokenKey returns the r/nt/grc20reg/v0 key of a unit token, empty if
+// it was not created yet.
+func UnitTokenKey(token string) string {
+	if mustUnit(token).Token() == nil {
 		return ""
 	}
-	return realmPath + "." + unit
+	return realmPath + "." + token
 }
 
 // Quote previews Convert without changing state.
 func Quote(from, to string, amount int64) (int64, int64) {
-	out, rem, err := mustDenomOfUnit(from).fam.Quote(from, to, amount)
+	src, dst := mustPair(from, to)
+	out, rem, err := src.d.fam.Quote(src.unit, dst.unit, amount)
 	checkErr(err)
 	return out, rem
 }
 
-// CheckInvariant reports whether symbol's units are exactly backed. It walks
-// every balance; call it from queries and tests, not from transactions.
-func CheckInvariant(symbol string) bool {
-	return mustDenom(symbol).fam.CheckInvariant()
+// CheckInvariant reports whether the units of (minter, id) are exactly
+// backed. It walks every balance; call it from queries and tests, not from
+// transactions.
+func CheckInvariant(minter address, id string) bool {
+	return mustDenom(minter, id).fam.CheckInvariant()
 }
 
-// Render lists denoms, their units and supplies.
+// Render lists denoms, PageSize per page with ?page=N, or shows one denom
+// at <minter address>/<denom id>.
 func Render(path string) string {
-	if path != "" {
-		d := getDenom(path)
-		if d == nil {
-			return "Unknown denom."
-		}
-		return renderDenom(d)
+	if path == "" || strings.HasPrefix(path, "?") {
+		return renderHome(path)
 	}
-	if denoms.Size() == 0 {
+	i := strings.Index(path, "/")
+	if i < 0 {
+		return "Unknown denom."
+	}
+	minter := address(path[:i])
+	if !minter.IsValid() {
+		return "Unknown denom."
+	}
+	d := getDenom(minter, path[i+1:])
+	if d == nil {
+		return "Unknown denom."
+	}
+	return renderDenom(d)
+}
+
+func renderHome(path string) string {
+	total := denoms.Size()
+	if total == 0 {
 		return "# Denoms\n\nNo denom registered yet.\n"
 	}
-	s := "# Denoms\n\nuint256 denoms with int64 grc20 units.\n\n"
-	denoms.Iterate("", "", func(k string, v any) bool {
+	pages := (total + PageSize - 1) / PageSize
+	page := 1
+	if strings.HasPrefix(path, "?page=") {
+		p, err := strconv.Atoi(path[len("?page="):])
+		if err != nil || p < 1 || p > pages {
+			return "Unknown page."
+		}
+		page = p
+	}
+	s := "# Denoms\n\nuint256 denoms with int64 grc20 units. A denom is its minter plus its id: the same symbol from two minters is two denoms.\n\n"
+	denoms.IterateByOffset((page-1)*PageSize, PageSize, func(_ string, v any) bool {
 		d := v.(*denom)
-		s += ufmt.Sprintf("- [%s](%s:%s): %d decimals, supply %s\n",
-			d.fam.Symbol(), renderPath, d.fam.Symbol(), d.fam.Decimals(), d.fam.Base().TotalSupply().Dec())
+		s += ufmt.Sprintf("- [%s](%s:%s) `%s` by `%s`: %d decimals, supply %s\n",
+			d.fam.Symbol(), renderPath, denomKey(d.minter, d.id), d.id, d.minterName(),
+			d.fam.Decimals(), d.fam.TotalSupply().Dec())
 		return false
 	})
+	if pages > 1 {
+		s += ufmt.Sprintf("\nPage %d of %d.", page, pages)
+		if page > 1 {
+			s += ufmt.Sprintf(" [previous](%s:?page=%d)", renderPath, page-1)
+		}
+		if page < pages {
+			s += ufmt.Sprintf(" [next](%s:?page=%d)", renderPath, page+1)
+		}
+		s += "\n"
+	}
 	return s
 }
 
 func renderDenom(d *denom) string {
 	f := d.fam
-	b := f.Base()
 	s := ufmt.Sprintf("# %s (%s)\n\n", md.EscapeText(f.Name()), f.Symbol())
-	s += ufmt.Sprintf("- decimals: %d\n- minter: %s\n- total supply: %s\n- uint256 held: %s\n- wrapped: %s\n- holders: %d\n\n",
-		f.Decimals(), d.minter.String(), b.TotalSupply().Dec(), new(u256.Uint).Sub(b.TotalSupply(), b.Locked()).Dec(), b.Locked().Dec(), b.Accounts())
-	s += "| unit | base units each | supply |\n|---|---|---|\n"
+	s += ufmt.Sprintf("- minter: `%s`\n- denom id: `%s`\n- decimals: %d\n- total supply: %s\n- uint256 held: %s\n- wrapped: %s\n- holders: %d\n\n",
+		d.minterName(), d.id, f.Decimals(), f.TotalSupply().Dec(),
+		new(u256.Uint).Sub(f.TotalSupply(), f.Locked()).Dec(), f.Locked().Dec(), f.Accounts())
+	s += "| unit token | base units each | supply |\n|---|---|---|\n"
 	for _, u := range f.Units() {
 		supply := "not created"
 		if u.Token() != nil {
 			supply = strconv.FormatInt(u.Supply(), 10)
 		}
-		s += ufmt.Sprintf("| %s | %s | %s |\n", u.Symbol(), u.Factor().Dec(), supply)
+		s += ufmt.Sprintf("| %s | %s | %s |\n", u.TokenSymbol(), u.Factor().Dec(), supply)
 	}
 	return s
 }
 
-const (
-	realmPath  = "gno.land/r/moul/denoms/v0"
-	renderPath = "/r/moul/denoms/v0"
-	maxInt64   = int64(^uint64(0) >> 1)
-)
+// minterName is the minter's realm path, or its address for a user.
+func (d *denom) minterName() string {
+	if d.minterPath != "" {
+		return d.minterPath
+	}
+	return d.minter.String()
+}
 
 // ensureUnit creates and registers a unit token on first use. cur is this
 // realm's own crossing token, so grc20.NewToken binds the token here.
@@ -264,55 +361,74 @@ func ensureUnit(cur realm, d *denom, unit string) {
 	if u.Token() != nil {
 		return
 	}
-	tok, led := grc20.NewToken(d.fam.UnitName(u), unit, 0, nextID.Next(), cur)
+	tok, led := grc20.NewToken(d.fam.UnitName(u), u.TokenSymbol(), 0, nextID.Next(), cur)
 	checkErr(d.fam.Attach(unit, tok, led))
 	grc20reg.Register(cross(cur), tok, "")
 }
 
-func mustMinter(cur realm, symbol string) *denom {
-	d := mustDenom(symbol)
-	if cur.Previous().Address() != d.minter {
-		panic("denoms: caller is not the minter of " + symbol)
-	}
-	return d
+func denomKey(minter address, id string) string {
+	return minter.String() + "/" + id
 }
 
-func getDenom(symbol string) *denom {
-	v := denoms.Get(symbol)
+func validID(id string) bool {
+	if id == "" || len(id) > MaxIDLen {
+		return false
+	}
+	for i, c := range id {
+		alnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if alnum {
+			continue
+		}
+		if i == 0 || !strings.ContainsRune("/:._-", c) {
+			return false
+		}
+	}
+	return true
+}
+
+// mustOwn finds the caller's own denom id: a minter can only ever reach
+// denoms in its own namespace.
+func mustOwn(cur realm, id string) *denom {
+	return mustDenom(cur.Previous().Address(), id)
+}
+
+func getDenom(minter address, id string) *denom {
+	v := denoms.Get(denomKey(minter, id))
 	if v == nil {
 		return nil
 	}
 	return v.(*denom)
 }
 
-func mustDenom(symbol string) *denom {
-	d := getDenom(symbol)
+func mustDenom(minter address, id string) *denom {
+	d := getDenom(minter, id)
 	if d == nil {
-		panic("denoms: unknown denom " + symbol)
+		panic("denoms: unknown denom " + id + " of " + minter.String())
 	}
 	return d
 }
 
-func mustDenomOfUnit(unit string) *denom {
-	v := symbols.Get(unit)
+func mustRef(token string) *unitRef {
+	v := tokens.Get(token)
 	if v == nil {
-		panic("denoms: unknown unit " + unit)
+		panic("denoms: unknown unit token " + token)
 	}
-	return mustDenom(v.(string))
+	return v.(*unitRef)
 }
 
-func mustUnit(unit string) *units.Unit {
-	u, err := mustDenomOfUnit(unit).fam.Unit(unit)
+func mustPair(from, to string) (*unitRef, *unitRef) {
+	src, dst := mustRef(from), mustRef(to)
+	if src.d != dst.d {
+		panic("denoms: units belong to different denoms")
+	}
+	return src, dst
+}
+
+func mustUnit(token string) *units.Unit {
+	r := mustRef(token)
+	u, err := r.d.fam.Unit(r.unit)
 	checkErr(err)
 	return u
-}
-
-func mustLedger(unit string) *grc20.PrivateLedger {
-	led := mustDenomOfUnit(unit).fam.UnitLedger(unit)
-	if led == nil {
-		panic("denoms: unit token not created yet: " + unit)
-	}
-	return led
 }
 
 func parse(amount string) *u256.Uint {
