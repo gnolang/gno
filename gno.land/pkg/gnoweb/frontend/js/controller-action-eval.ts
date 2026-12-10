@@ -1,4 +1,4 @@
-import { BaseController, makeIcon, postEval } from "./controller.js";
+import { BaseController, copyTree, makeIcon, postEval } from "./controller.js";
 
 // The most results that the history shows.
 const maxHistoryEntries = 20;
@@ -52,6 +52,9 @@ export class ActionEvalController extends BaseController {
 			"toggle",
 			(e: Event) => this._expand(e.target),
 			true,
+		);
+		this.element.addEventListener("copy", (e: ClipboardEvent) =>
+			copyTree(e, this.element),
 		);
 	}
 

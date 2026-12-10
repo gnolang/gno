@@ -41,6 +41,23 @@ explorer (`feature/state`) already decodes and renders from `vm/qobject_json`.
    as a `RefType`, showed `<gnolang.StringValue>`; a pointer whose target is
    held inline in a `HeapItemValue` base (`&T{}` that was never stored)
    showed `nil`. The latter reuses `pointedTo`, as stored pointers do.
+7. A tree copies one row to a line. A row is a flex box, and Chrome copies
+   each item of a flex box on its own line, so `result : string = "hello"`
+   came out as five lines. On a `copy` whose selection covers a tree row,
+   `copyTree` (`utils.ts`), used by the evaluator and the state explorer,
+   adds `.is-copying`, which lays the rows out as text, reads
+   `getSelection().toString()`, which lays the page out first, and removes
+   the class before anything is painted. `_nodes.html` puts a space between
+   `=` and the value and before the `closure` tag: flex ignores it, the
+   copied text needs it.
+8. The state explorer's listeners never ran, so it remembered no open
+   branch and did not apply open branches or doc comments to the fragments
+   htmx loads: `onToggle` and `onAfterSwap` were arrow-function class
+   fields, which are set only after `BaseController`'s constructor has run
+   `connect`, so `connect` registered `undefined`. They are now methods
+   that `connect` binds. `toggle`, which does not bubble, is now caught in
+   the capture phase, and `docIndex`, which its `= {}` initializer cleared
+   after `connect` had loaded it, is now set in `loadDocIndex`.
 
 History entries keep the tree, collapsed, parsed again from the answer rather
 than cloned from the result: a clone made after the page's MutationObserver
@@ -60,6 +77,12 @@ would start on it.
   document listener behind, and htmx would process the whole page.
 - **Query both `qeval` and `qeval_json` every time.** Rejected: two node
   queries per eval; the text is only needed as a fallback.
+- **Lay out a tree row as text instead of flex.** Rejected: a long value
+  would wrap back under the row's name rather than in its own column, and
+  the Inspect link would no longer sit at the row's end.
+- **Build the copied text in TypeScript.** Rejected: it would repeat the
+  browser's handling of partial selections and hidden elements, which
+  `toString` already does.
 
 ## Consequences
 
@@ -82,3 +105,9 @@ would start on it.
 - A stored pointer (e.g. `ResolveName("moul")` → `*UserData`) needs two expands
   before its fields show, where the `qeval` text had them inline. Could be
   improved in a future PR.
+- A copy that covers a tree row puts only plain text on the clipboard,
+  without the HTML a rich-text paste would keep. A row's hidden object ID
+  and its "Inspect →" are copied, as before.
+- The state explorer's tree now reopens the branches a reader left open, on
+  load and in fragments htmx loads, and scrolls to an `#anchor` inside such
+  a fragment once it loads.

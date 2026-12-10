@@ -1,6 +1,7 @@
 import {
 	addressSlotText,
 	argSlotText,
+	copyTree,
 	debounce,
 	downloadBlob,
 	evalArgs,
@@ -257,6 +258,7 @@ export abstract class BaseController {
 export {
 	addressSlotText,
 	argSlotText,
+	copyTree,
 	debounce,
 	downloadBlob,
 	evalArgs,

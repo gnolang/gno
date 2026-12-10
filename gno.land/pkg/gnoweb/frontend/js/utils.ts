@@ -235,6 +235,22 @@ export function makeCopyIcon(): SVGSVGElement {
 	return svg;
 }
 
+// copyTree copies a selection that covers rows of a state tree under root
+// with each row on one line, read while .is-copying lays the rows out as
+// text.
+export function copyTree(e: ClipboardEvent, root: HTMLElement): void {
+	const sel = document.getSelection();
+	if (!e.clipboardData || !sel || sel.isCollapsed) return;
+	const range = sel.getRangeAt(0);
+	const rows = root.querySelectorAll(".row[data-shape]");
+	if (!Array.from(rows).some((r) => range.intersectsNode(r))) return;
+	root.classList.add("is-copying");
+	const text = sel.toString();
+	root.classList.remove("is-copying");
+	e.clipboardData.setData("text/plain", text);
+	e.preventDefault();
+}
+
 // setPrefCookie writes a SameSite=Lax preference cookie, adding Secure
 // on HTTPS. Used by controllers that mirror a JS preference to a cookie
 // so the server can stamp the right state on first paint.

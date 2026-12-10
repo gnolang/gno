@@ -1407,6 +1407,16 @@ body:has(#state-view-tree:checked) .b-state-toc .toc-tree {
 	}
 }
 
+/* Chrome copies each item of a flex row on its own line: while a copy
+   reads the selection, a row is laid out as one line of text. */
+.is-copying .b-state-explorer .row[data-shape] {
+	display: block;
+
+	&::before {
+		content: none;
+	}
+}
+
 .b-state-explorer--compact {
 	padding: 0;
 	font-size: var(--g-font-size-80);
