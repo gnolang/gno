@@ -285,6 +285,9 @@ func NewRouter(logger *slog.Logger, cfg *AppConfig) (http.Handler, error) {
 
 	// Handle playground API endpoints
 	mux.Handle("/_/api/eval", httphandler.Playground.EvalHandler())
+	if httphandler.TxResult != nil {
+		mux.Handle("/_/api/tx-result", httphandler.TxResult)
+	}
 
 	// Handle status page
 	mux.Handle("/status.json", handlerStatusJSON(logger, rpcclient))

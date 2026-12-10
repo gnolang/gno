@@ -2273,7 +2273,7 @@ main.is-dev-mode .b-toc a {
 		background-color: var(--s-color-bg-warning-weak);
 		color: var(--s-color-text-warning);
 
-		& > :is(h1, h2, h3):first-child {
+		& > :is(h1, h2, h3, h4):first-child {
 			font-size: var(--g-font-size-200);
 			font-weight: var(--g-font-semibold);
 			margin-block-end: var(--g-space-2);
@@ -2289,6 +2289,20 @@ main.is-dev-mode .b-toc a {
 
 		.b-btn {
 			margin-block-start: var(--g-space-4);
+		}
+
+		/* A call's transaction result (ui/tx_result): the same alert, in its
+		   outcome's colours. */
+		&.b-alert-success {
+			border-inline-start-color: var(--s-color-border-success);
+			background-color: var(--s-color-bg-success-weak);
+			color: var(--s-color-text-success);
+		}
+
+		&.b-alert-caution {
+			border-inline-start-color: var(--s-color-border-error);
+			background-color: var(--s-color-bg-caution-weak);
+			color: var(--s-color-text-caution);
 		}
 	}
 }
@@ -2423,10 +2437,12 @@ main.is-dev-mode .b-toc a {
 	flex: 1;
 }
 
-/* The Eval buttons and the evaluator's form, result and history are served
-   hidden until their controller shows them: they need JS. */
+/* The Eval buttons, the evaluator's form, result and history, and the
+   transaction block's states are served hidden until their controller shows
+   them: they need JS. */
 .b-action-function .b-btn[hidden],
-.b-action-eval > [hidden] {
+.b-action-eval > [hidden],
+.b-tx-result [hidden] {
 	display: none;
 }
 
@@ -2475,6 +2491,63 @@ main.is-dev-mode .b-toc a {
 	font-size: var(--g-font-size-80);
 	color: var(--s-color-text-secondary);
 	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* ===== TRANSACTION RESULT =====
+   A call card's transaction (ui/tx_result): while it is on its way, a .b-code
+   box with the alert's padding, holding the evaluator's form; once in a
+   block, the card's alert. Both sit under the section title like the card's
+   other boxes. */
+.b-tx-result {
+	.b-alert {
+		margin-block: 0;
+	}
+
+	.b-pkg-meta {
+		margin: 0;
+	}
+
+	/* The address field shrinks to leave Check room on a narrow card. */
+	.b-input {
+		min-width: 0;
+	}
+
+	/* The hash link takes its alert's colour: the link green is too dark on
+	   a dark alert. */
+	.b-alert-success .b-pkg-meta dd.value a {
+		color: var(--s-color-text-success);
+	}
+
+	.b-alert-caution .b-pkg-meta dd.value a {
+		color: var(--s-color-text-caution);
+	}
+}
+
+.b-tx-result-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--g-space-3);
+	padding: var(--g-space-3) var(--g-space-4);
+	color: var(--s-color-text-secondary);
+
+	/* A state's words take the line and share the button's baseline; on a
+	   narrow card the button goes under them, at the end. */
+	& > p {
+		flex-wrap: wrap;
+		align-items: baseline;
+		row-gap: var(--g-space-2);
+
+		/* Never wider than the line beside the icon, which stays with it. */
+		& > span {
+			flex: 1 1 min(15rem, 100% - 3rem);
+			margin-inline-end: var(--g-space-3);
+		}
+
+		& > .b-btn {
+			margin-inline-start: auto;
+		}
+	}
 }
 
 /* ===== PACKAGES LIST COMPONENT ===== */

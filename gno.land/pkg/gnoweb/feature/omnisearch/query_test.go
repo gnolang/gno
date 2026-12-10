@@ -222,6 +222,20 @@ func TestPathsAndURLsAreNotQualifiers(t *testing.T) {
 	}
 }
 
+// A transaction hash is base64, and one in 4096 starts with "//".
+func TestTxHashStartingWithSlashesIsAQualifier(t *testing.T) {
+	t.Parallel()
+
+	const hash = "//AOFRvq2Xx5kq1aY0nZtJ3lJm8o2d0w7w1fWlqXYk0=" // a SHA-256 in base64
+	q, err := ParseQuery("tx:" + hash)
+	if err != nil {
+		t.Fatalf("ParseQuery: %v", err)
+	}
+	if len(q.Filters) != 1 || q.Filters[0].Key != "tx" || q.Filters[0].Value != hash {
+		t.Fatalf("Filters = %+v, want tx:%s", q.Filters, hash)
+	}
+}
+
 // …while a real qualifier still parses as one.
 func TestBareWordKeysAreStillQualifiers(t *testing.T) {
 	t.Parallel()

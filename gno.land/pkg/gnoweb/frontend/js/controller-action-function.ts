@@ -4,10 +4,35 @@ import {
 	BaseController,
 	debounce,
 	evalArgs,
+	isAddress,
 	paramValue,
 	postEval,
+	postTxResult,
+	type TxResult,
 } from "./controller.js";
 import type { ActionMode } from "./controller-action-header.js";
+
+// A watch asks every 5 seconds for two minutes, then every 30 seconds up
+// to ten: Full Security's steps can take a while to send.
+const TX_POLL_MS = 5000;
+const TX_SLOW_POLL_MS = 30_000;
+const TX_FAST_MS = 120_000;
+const TX_WATCH_MS = 600_000;
+// A start height that does not come in this long counts as unreadable.
+const TX_START_MS = 10_000;
+// A transaction hash as gnokey prints it, after "TX HASH:".
+const TX_HASH = /^[A-Za-z0-9+/]{43}=$/;
+type TxState =
+	| "ask"
+	| "waiting"
+	| "lost"
+	| "unreachable"
+	| "success"
+	| "failure";
+// The states with no result yet, which a new address can still follow.
+const TX_OPEN: TxState[] = ["ask", "waiting", "lost", "unreachable"];
+
+type TxWatch = { caller: string; after: number } | { hash: string };
 
 export class ActionFunctionController extends BaseController {
 	protected sendValue: string | null = null;
@@ -17,6 +42,17 @@ export class ActionFunctionController extends BaseController {
 	declare _params: Record<string, string>;
 	// The live result's last request, aborted when a newer one starts.
 	declare _qevalAbort?: AbortController;
+	// The Key / Address field's value, whose g1 address a watch follows.
+	declare _address?: string;
+	// The chain's height when the reader last copied the command or clicked
+	// Execute, and the last result shown: their transaction lands above both.
+	declare _txStart?: Promise<number | undefined>;
+	declare _txShown?: number;
+	// The state shown, the last watch, which Keep watching runs again, and the
+	// abort of what is running.
+	declare _txState?: TxState;
+	declare _txWatch?: TxWatch;
+	declare _txAbort?: AbortController;
 
 	// Cached params inputs
 	private get _paramInputs(): HTMLInputElement[] {
@@ -43,6 +79,13 @@ export class ActionFunctionController extends BaseController {
 		const evalButton = this.getTarget("eval-button");
 		if (evalButton) evalButton.hidden = false;
 
+		// A copy of the command or an Execute is a transaction on its way.
+		if (this.getTarget("tx-result")) {
+			for (const el of this.getTargets("watch")) {
+				el.addEventListener("click", () => this._onSend());
+			}
+		}
+
 		// Some functions may have no params, or all params already have values
 		this._updateQEvalResult();
 
@@ -64,6 +107,18 @@ export class ActionFunctionController extends BaseController {
 			const customEvent = event as CustomEvent;
 			const address = customEvent.detail.address;
 			this._updateAllFunctionsAddress(address);
+			this._address = address.trim();
+			// A new address while the card has no result: follow its call from
+			// the same start. A hash the reader chose stays followed.
+			const watch = this._txWatch;
+			if (
+				isAddress(this._address) &&
+				!!this._txState &&
+				TX_OPEN.includes(this._txState) &&
+				!(watch && ("hash" in watch || watch.caller === this._address))
+			) {
+				this._watchCall();
+			}
 		});
 	}
 
@@ -256,7 +311,188 @@ export class ActionFunctionController extends BaseController {
 		resultTarget.classList.toggle(errorClass, res.isError);
 	}
 
+	// TRANSACTION WATCH (see ui/tx_result)
+
+	// A copy or an Execute: a new transaction, above the height read now.
+	private _onSend(): void {
+		this._txStart = postTxResult({}, AbortSignal.timeout(TX_START_MS)).then(
+			(res) => res?.height,
+		);
+		this._watchCall();
+	}
+
+	// Follows the reader's call to this function sent since their last copy
+	// or Execute, or asks for the address that names it.
+	private async _watchCall(): Promise<void> {
+		this._txAbort?.abort();
+		this._txWatch = undefined;
+		const caller = this._address ?? "";
+		if (!isAddress(caller)) return this._showTx("ask");
+		// Stop, a hash or a newer copy while the height is read abort it.
+		const abort = new AbortController();
+		this._txAbort = abort;
+		this._showWatching(caller);
+		// Read late, the height can only make the watch miss the call, never
+		// show an earlier one.
+		const height =
+			(await this._txStart) ??
+			(await postTxResult({}, AbortSignal.timeout(TX_START_MS)))?.height;
+		if (abort.signal.aborted) return;
+		if (height === undefined) return this._showTx("unreachable");
+		// Every retry starts from the first height that came in.
+		this._txStart = Promise.resolve(height);
+		this._watch({ caller, after: Math.max(height, this._txShown ?? 0) });
+	}
+
+	// Asks until the transaction is in the indexer, then shows it.
+	private async _watch(watch: TxWatch): Promise<void> {
+		this._txAbort?.abort();
+		const abort = new AbortController();
+		this._txAbort = abort;
+		this._txWatch = watch;
+		const query = {
+			...watch,
+			path: this._pkgPath ?? "",
+			func: this._funcName ?? "",
+		};
+		this._showWatching("hash" in watch ? watch.hash : watch.caller);
+
+		// Whether any request was answered: a watch nobody answered says so,
+		// rather than that nothing was sent.
+		let answered = false;
+		const begin = Date.now();
+		while (Date.now() - begin < TX_WATCH_MS) {
+			const res = await postTxResult(query, abort.signal);
+			if (abort.signal.aborted) return;
+			if (res?.tx) return this._showTxResult(res.tx);
+			if (res?.error) return this._askAgain(res.error);
+			answered ||= res !== null;
+			const fast = Date.now() - begin < TX_FAST_MS;
+			// Two minutes with no answer at all: say so, rather than wait ten.
+			if (!fast && !answered) break;
+			await new Promise((r) =>
+				setTimeout(r, fast ? TX_POLL_MS : TX_SLOW_POLL_MS),
+			);
+			if (abort.signal.aborted) return;
+		}
+		this._showTx(answered ? "lost" : "unreachable");
+	}
+
+	private _showTxResult(tx: TxResult): void {
+		this._txShown = Math.max(tx.height, this._txShown ?? 0);
+		this._fillTx("tx-height", String(tx.height));
+		this._fillTx("tx-gas", tx.gas_used.toLocaleString("en-US"));
+		this._fillTx("tx-fee", tx.fee);
+		this._fillTx("tx-error", tx.error ?? "");
+		this._fillTx("tx-link", tx.hash);
+		for (const link of this.getTargets("tx-link") as HTMLAnchorElement[]) {
+			link.href = `/$search?q=${encodeURIComponent(`tx:${tx.hash}`)}`;
+		}
+		this._showTx(tx.success ? "success" : "failure");
+	}
+
+	// Shows the waiting state for an address or a hash: its ends tell it
+	// apart, and the whole is in the title.
+	private _showWatching(id: string): void {
+		this._fillTx("tx-watched", `${id.slice(0, 10)}…${id.slice(-6)}`);
+		for (const el of this.getTargets("tx-watched")) el.title = id;
+		this._showTx("waiting");
+	}
+
+	private _fillTx(target: string, text: string): void {
+		for (const el of this.getTargets(target)) el.textContent = text;
+	}
+
+	// Shows the elements of one state, or hides the block for none, and
+	// says it to assistive tech.
+	private _showTx(state: TxState | null): void {
+		const block = this.getTarget("tx-result");
+		if (!block) return;
+		const hadFocus = block.contains(document.activeElement);
+		this._txState = state ?? undefined;
+		block.hidden = state === null;
+		for (const el of this.getTargets("tx-state")) {
+			el.hidden = !this.getValue("state", el)
+				.split(" ")
+				.includes(state ?? "");
+		}
+		// The status line says the shown lines: a state's words, an outcome's
+		// title and reason.
+		const status = this.getTarget("tx-status");
+		if (status) {
+			const lines = block.querySelectorAll(
+				":is(p, h4):not([hidden], [hidden] *)",
+			);
+			status.textContent = [...lines]
+				.map((el) => (el.querySelector("span") ?? el).textContent)
+				.join(" ");
+		}
+		// The control the reader was on may have just been hidden: move the
+		// focus to the new state's own (each has one), never to the page.
+		if (!hadFocus) return;
+		const next =
+			state === null
+				? this.getTargets("watch").at(-1)
+				: block.querySelector<HTMLElement>(
+						":is(button, input, a):not([hidden] *)",
+					);
+		next?.focus();
+	}
+
+	// Shows why the server refused the watch, on the field that can fix it,
+	// and says it; the field takes the focus only if the reader is in the
+	// block, never from elsewhere on the page.
+	private _askAgain(reason: string): void {
+		const hadFocus = this.getTarget("tx-result")?.contains(
+			document.activeElement,
+		);
+		// The refused watch is over: a new address starts the next one.
+		this._txWatch = undefined;
+		this._showTx("ask");
+		const input = this.getTarget("tx-input") as HTMLInputElement;
+		input.setCustomValidity(reason);
+		if (hadFocus) input.reportValidity();
+		const status = this.getTarget("tx-status");
+		if (status) status.textContent = reason;
+	}
+
 	// DOM ACTIONS
+
+	// Takes the address or the hash the card asked for (DOM action). An
+	// address goes to the Key / Address field, so the commands and the next
+	// visit use it too, and the watch starts from its address:changed.
+	public follow(event: Event): void {
+		event.preventDefault();
+		const input = this.getTarget("tx-input") as HTMLInputElement;
+		const value = input.value.trim().replace(/^TX HASH:\s*/i, "");
+		input.setCustomValidity("");
+		if (isAddress(value)) {
+			// The card's own choice replaces a hash it followed.
+			this._txWatch = undefined;
+			this.dispatch("address:set", { address: value });
+		} else if (TX_HASH.test(value)) {
+			this._watch({ hash: value });
+		} else {
+			input.setCustomValidity(
+				"Enter a g1 address, or the TX HASH gnokey printed.",
+			);
+			input.reportValidity();
+		}
+	}
+
+	// Runs the last watch again (DOM action): a hash as it was, a call for the
+	// address in Key / Address now.
+	public watchAgain(): void {
+		const watch = this._txWatch;
+		if (watch && "hash" in watch) this._watch(watch);
+		else this._watchCall();
+	}
+
+	// Ends the watch and hides its block (DOM action).
+	public stopWatch(): void {
+		this._txAbort?.abort();
+		this._showTx(null);
+	}
 
 	// Dispatch eval:expression event (DOM action), built from the params
 	// typed in the card. With every param filled (or none), the evaluator

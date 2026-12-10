@@ -1,4 +1,5 @@
 import {
+	ADDRESS_PATTERN,
 	addressSlotText,
 	argSlotText,
 	debounce,
@@ -6,12 +7,15 @@ import {
 	evalArgs,
 	findAllInclusive,
 	findFirstInclusive,
+	isAddress,
 	makeCopyIcon,
 	makeIcon,
 	paramValue,
 	postEval,
+	postTxResult,
 	setPrefCookie,
 	shellQuote,
+	type TxResult,
 	toCamelCase,
 	toKebabCase,
 } from "./utils.js";
@@ -255,6 +259,7 @@ export abstract class BaseController {
 
 // Re-export utilities for convenience
 export {
+	ADDRESS_PATTERN,
 	addressSlotText,
 	argSlotText,
 	debounce,
@@ -262,12 +267,15 @@ export {
 	evalArgs,
 	findAllInclusive,
 	findFirstInclusive,
+	postTxResult,
+	isAddress,
 	makeCopyIcon,
 	makeIcon,
 	paramValue,
 	postEval,
 	setPrefCookie,
 	shellQuote,
+	type TxResult,
 	toCamelCase,
 	toKebabCase,
 };
