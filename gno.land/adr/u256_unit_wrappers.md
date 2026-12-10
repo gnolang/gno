@@ -105,9 +105,30 @@ ledgers never leave it. A bridge burns only its own balance: a holder sends
 value back first (unwraps and transfers, or approves the bridge on a unit
 token so it pulls).
 
-uint256 library: `gno.land/p/gnoswap/uint256/v1` is not in `examples/` on
-master, so this uses `gno.land/p/onbloc/uint256/v0`. Every Div uses fresh,
-non-aliased operands (aliased Div/Mod are known to corrupt results).
+uint256 library: `gno.land/p/gnoswap/uint256/v1`, vendored into `examples/`
+at the same path so imports resolve the same in tests and on gnoland-1.
+
+- Why not `p/onbloc/uint256/v0`: the genesis onbloc uint256 and int256
+  libraries have known bugs (gnolang/gno-fixes #566, #567, #572: wrapping,
+  sign inversion, aliased Div/Mod corrupting results). The GnoSwap
+  maintainers advised the gnoswap package as the more stable one.
+- Provenance: the nine `.gno` files and `README.md` are byte for byte what
+  `vm/qfile` returns for the package on gnoland-1 (deployed at height 77237),
+  and identical to `contract/p/gnoswap/uint256/v1` in gnoswap-labs/gnoswap at
+  bd08145 (last change to the directory: b4c69bc, 2026-09-16). The deployed
+  `gnomod.toml` only adds the chain's `[addpkg]` block; the vendored one is
+  the repo's. Tests and `LICENSE` come from the repo.
+- License: the directory carries its own BSD 3-Clause `LICENSE` (port of
+  holiman/uint256), kept alongside; the rest of the gnoswap repo is AGPL-3.0.
+- Audit: OpenZeppelin's "GnoSwap Extended Audit" (Dec 23, 2025) in the
+  gnoswap repo cites `p/gnoswap/int256`, `gnsmath`, `store` and
+  `version_manager` at commit 10f01f0f, and no uint256 file. Whether uint256
+  was in scope is unknown from the report alone.
+- Aliasing: `Div`, `Mod` and `Mul` build the result in a local and then
+  write the receiver, and `udivrem` copies both operands, so aliased
+  receivers are safe. `Add`, `Sub` and `Mul` wrap modulo 2^256: every
+  addition that could overflow uses `AddOverflow`, and every `Sub` follows
+  an `Lt` check, so no refusal depends on the library.
 
 Paths are under `p/nt`, next to `p/nt/grc20`. The `nt` namespace is
 registered at genesis, so deploying them on gnoland-1 needs its key holder or
@@ -158,17 +179,21 @@ a GovDAO decision; on a fresh chain they go in genesis.
   | call | gas used |
   |---|---|
   | baseline: foo20 (grc20 v0) Transfer to a new holder | 6,405,119 |
-  | Mint 1.5e18 base units | 10,248,984 |
-  | first Wrap into a unit (creates and registers its token) | 15,974,594 |
-  | Wrap | 12,158,994 |
-  | first Convert into a unit (creates and registers its token) | 15,571,604 |
-  | Convert | 9,605,402 |
-  | Unwrap | 12,041,209 |
-  | uint256 Transfer to a new holder | 10,404,836 |
-  | unit token transfer to a new holder | 8,738,130 |
-  | receive (MintWrapped) into an existing unit | 14,585,879 |
-  | send uint256 back to the bridge | 11,078,006 |
-  | Burn (bridge's own balance) | 11,285,692 |
+  | Mint 1.5e18 base units | 9,571,625 |
+  | first Wrap into a unit (creates and registers its token) | 15,334,079 |
+  | Wrap | 11,209,011 |
+  | first Convert into a unit (creates and registers its token) | 15,260,905 |
+  | Convert | 9,787,163 |
+  | Unwrap | 11,400,193 |
+  | uint256 Transfer to a new holder | 9,727,105 |
+  | unit token transfer to a new holder | 8,610,832 |
+  | receive (MintWrapped) into an existing unit | 13,661,207 |
+  | send uint256 back to the bridge | 10,400,777 |
+  | Burn (bridge's own balance) | 10,620,617 |
+
+  Against the same txtar on `p/onbloc/uint256/v0`, every uint256 call is
+  2 to 8 percent cheaper; Convert, which touches no uint256, moved 2
+  percent up, from package loading.
 
   A unit token transfer costs about 1.4x a plain foo20 transfer, since it
   goes through the owner realm's entry point and the Family.

@@ -9,15 +9,16 @@
 // meant to be called only by the realm that stores it; that realm decides who
 // may mint, burn or move. Never hand a *Ledger out of a realm.
 //
-// Arithmetic uses gno.land/p/onbloc/uint256/v0. Div and Mod are never called
-// here, so its aliased Div/Mod bug does not apply.
+// Arithmetic uses gno.land/p/gnoswap/uint256/v1. Add and Sub there wrap
+// modulo 2^256, so every Add that could overflow goes through AddOverflow and
+// every Sub is preceded by an Lt check.
 package u256ledger
 
 import (
 	"errors"
 
+	u256 "gno.land/p/gnoswap/uint256/v1"
 	"gno.land/p/nt/avl/v0"
-	u256 "gno.land/p/onbloc/uint256/v0"
 )
 
 var (

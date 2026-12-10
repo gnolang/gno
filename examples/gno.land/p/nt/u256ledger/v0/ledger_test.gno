@@ -3,9 +3,9 @@ package u256ledger
 import (
 	"testing"
 
+	u256 "gno.land/p/gnoswap/uint256/v1"
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/nt/uassert/v0"
-	u256 "gno.land/p/onbloc/uint256/v0"
 )
 
 var (

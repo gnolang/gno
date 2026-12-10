@@ -66,10 +66,10 @@ import (
 	"errors"
 	"math"
 
+	u256 "gno.land/p/gnoswap/uint256/v1"
 	"gno.land/p/nt/grc20/v0"
 	"gno.land/p/nt/seqid/v0"
 	"gno.land/p/nt/u256ledger/v0"
-	u256 "gno.land/p/onbloc/uint256/v0"
 )
 
 const (
@@ -327,9 +327,10 @@ func (f *Family) MintWrapped(to address, amount *u256.Uint, symbol string) (wrap
 	if amount == nil || amount.IsZero() {
 		return 0, false, ErrInvalidAmount
 	}
-	// Decide before any state changes. Fresh operands: the uint256
-	// library's aliased Div is unsafe.
-	q := new(u256.Uint).Div(amount.Clone(), u.Factor())
+	// Decide before any state changes. The library's Div builds the
+	// quotient in a local before writing z, so aliasing is safe; the
+	// receiver is fresh anyway so amount is never touched.
+	q := new(u256.Uint).Div(amount, u.factor)
 	n, overflow := q.Uint64WithOverflow()
 	switch {
 	case q.IsZero():
