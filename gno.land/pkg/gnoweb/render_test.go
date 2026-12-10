@@ -748,21 +748,120 @@ func TestRenderer_RenderSource_Gno(t *testing.T) {
 	assert.Contains(t, w.String(), "chroma-") // chroma CSS classes
 }
 
-// A caller's deadline earlier than maxSourceHighlightDuration stops chroma,
-// so the overview's budget also ends the signature lexed when it passes.
-func TestRenderSourceBefore_StopsAtTheCallersDeadline(t *testing.T) {
+// Past the page's deadline, a doc comment and everything after it is plain
+// text charged to the page, under one notice, with one log line.
+func TestPageDocRenderer_DeadlineSpendsThePage(t *testing.T) {
 	t.Parallel()
-	p := newDocPage(newTestRenderer(), "", 0)
-	src := []byte("package main\nfunc main() {}\n")
+	var logs bytes.Buffer
+	r := NewHTMLRenderer(slog.New(slog.NewTextHandler(&logs, nil)), NewDefaultRenderConfig(), nil)
+	p := newDocPage(r, "/r/demo/foo", 0)
+	p.deadline = time.Now().Add(-time.Second)
 
 	var buf bytes.Buffer
-	require.NoError(t, p.RenderSourceBefore(&buf, "foo.gno", src, time.Now().Add(-time.Second)))
-	assert.Contains(t, buf.String(), "too slow to highlight")
-	assert.NotContains(t, buf.String(), "chroma-")
+	require.NoError(t, p.RenderDocumentation(&buf, []byte("hello *world*")))
+	require.NoError(t, p.RenderSource(&buf, "sig.gno", []byte("func F()")))
+	require.NoError(t, p.RenderDocumentation(&buf, []byte("hello *world*")))
 
-	buf.Reset()
-	require.NoError(t, p.RenderSourceBefore(&buf, "foo.gno", src, time.Now().Add(time.Hour)))
-	assert.Contains(t, buf.String(), "chroma-", "a later deadline leaves maxSourceHighlightDuration")
+	out := buf.String()
+	assert.Equal(t, 3, strings.Count(out, "gno-render-plaintext"))
+	assert.Equal(t, 1, strings.Count(out, "too slow to render"))
+	assert.NotContains(t, out, "chroma-")
+	assert.NotContains(t, out, "<em>")
+	assert.Equal(t, maxRenderOutputBytes-buf.Len(), p.left)
+	assert.Equal(t, 1, strings.Count(logs.String(), "render deadline passed"))
+	assert.Contains(t, logs.String(), "path=/r/demo/foo")
+}
+
+// chroma stopping on a page with a deadline means the deadline passed while it
+// lexed: the page is spent under its own notice. On a page with none, only that
+// source is plain text, under the source view's notice.
+func TestPageDocRenderer_ChromaStop(t *testing.T) {
+	t.Parallel()
+	stopped := func(*cappedBuffer) error { return errSlowHighlight }
+
+	for name, tc := range map[string]struct {
+		deadline   time.Time
+		wantNotice string
+		wantSpent  bool
+	}{
+		"page deadline": {time.Now().Add(time.Hour), "too slow to render", true},
+		"no deadline":   {time.Time{}, "too slow to highlight", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newDocPage(newTestRenderer(), "", 0)
+			p.deadline = tc.deadline
+
+			var buf bytes.Buffer
+			require.NoError(t, p.render(&buf, []byte("func F()"), stopped))
+			assert.Contains(t, buf.String(), tc.wantNotice)
+			assert.Contains(t, buf.String(), "gno-render-plaintext")
+			assert.Equal(t, tc.wantSpent, p.spent)
+		})
+	}
+}
+
+// chroma lexes a signature until the page's deadline, not for its own
+// maxSourceHighlightDuration: past the deadline it stops at the first token.
+func TestPageDocRenderer_ChromaStopsAtThePageDeadline(t *testing.T) {
+	t.Parallel()
+	p := newDocPage(newTestRenderer(), "", 0)
+	p.deadline = time.Now().Add(-time.Second)
+
+	err := p.highlight(io.Discard, "sig.gno", []byte("func F()"))
+	assert.ErrorIs(t, err, errSlowHighlight)
+}
+
+// A deadline that passes between two calls spends the page from the next one.
+func TestPageDocRenderer_DeadlinePassingMidPageSpendsTheRest(t *testing.T) {
+	t.Parallel()
+	p := newDocPage(newTestRenderer(), "", 0)
+	p.deadline = time.Now().Add(time.Hour)
+
+	var buf bytes.Buffer
+	require.NoError(t, p.RenderSource(&buf, "sig.gno", []byte("func F()")))
+	p.deadline = time.Now().Add(-time.Second)
+	require.NoError(t, p.RenderDocumentation(&buf, []byte("hello *world*")))
+	require.NoError(t, p.RenderSource(&buf, "sig.gno", []byte("func G()")))
+
+	out := buf.String()
+	assert.Contains(t, out, "chroma-", "the call before the deadline renders")
+	assert.NotContains(t, out, "<em>")
+	assert.Equal(t, 2, strings.Count(out, "gno-render-plaintext"))
+	assert.Equal(t, 1, strings.Count(out, "too slow to render"))
+}
+
+// A doc comment too large to render does not silence the notice of a deadline
+// passing after it: each cause of plain text is named once.
+func TestPageDocRenderer_EachFallbackCauseGetsItsNotice(t *testing.T) {
+	t.Parallel()
+	p := newDocPage(newTestRenderer(), "", 0)
+	p.deadline = time.Now().Add(time.Hour)
+
+	var buf bytes.Buffer
+	require.NoError(t, p.RenderDocumentation(&buf, bytes.Repeat([]byte("x"), maxMarkdownRenderBytes+1)))
+	p.deadline = time.Now().Add(-time.Second)
+	require.NoError(t, p.RenderDocumentation(&buf, []byte("hello *world*")))
+	require.NoError(t, p.RenderSource(&buf, "sig.gno", []byte("func G()")))
+
+	out := buf.String()
+	assert.Equal(t, 3, strings.Count(out, "gno-render-plaintext"))
+	assert.Equal(t, 1, strings.Count(out, "too large to render"))
+	assert.Equal(t, 1, strings.Count(out, "too slow to render"))
+}
+
+// Before its deadline the page renders.
+func TestPageDocRenderer_DeadlineAheadRenders(t *testing.T) {
+	t.Parallel()
+	p := newDocPage(newTestRenderer(), "", 0)
+	p.deadline = time.Now().Add(time.Hour)
+
+	var buf bytes.Buffer
+	require.NoError(t, p.RenderDocumentation(&buf, []byte("hello *world*")))
+	require.NoError(t, p.RenderSource(&buf, "foo.gno", []byte("package main\nfunc main() {}\n")))
+	assert.Contains(t, buf.String(), "<em>world</em>")
+	assert.Contains(t, buf.String(), "chroma-")
+	assert.NotContains(t, buf.String(), "gno-render-plaintext")
 }
 
 // renderTimed runs render and requires it to finish within limit.
@@ -878,7 +977,7 @@ func TestRenderer_RenderRealm_FencesPastBudgetArePlain(t *testing.T) {
 
 // A page's doc comments share one budget.
 func TestRenderer_DocPageSharesTheBudget(t *testing.T) {
-	page := newPageDocRenderer(newTestRenderer(), "/p/test", 0)
+	page := newPageDocRenderer(newTestRenderer(), "/p/test", 0, time.Time{})
 	var out bytes.Buffer
 	require.NoError(t, page.RenderDocumentation(&out, []byte(spendingFence)))
 	out.Reset()
