@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -518,12 +519,14 @@ func TestRecentWalksOnPastACappedBand(t *testing.T) {
 				}
 				rows = append(rows, txRow("session", "UnexpectedMessage", h))
 			}
-			c, _ := newTestClient(t, cappedIndexer(t, tip, maxRows, rows))
-
-			txs, err := c.Deploys(context.Background(), "gno.land/r/alice/blog", 20)
-			if len(txs) != 1 || txs[0].Hash != "deploy" {
-				t.Fatalf("txs = %+v, err = %v, want the deploy at %d", txs, err, deploy)
-			}
+			// In a bubble, so a slow run under -race costs no time.
+			synctest.Test(t, func(t *testing.T) {
+				c, _ := inProcess(t, cappedIndexer(t, tip, maxRows, rows), func([2]int, string) time.Duration { return 0 })
+				txs, err := c.Deploys(context.Background(), "gno.land/r/alice/blog", 20)
+				if len(txs) != 1 || txs[0].Hash != "deploy" {
+					t.Fatalf("txs = %+v, err = %v, want the deploy at %d", txs, err, deploy)
+				}
+			})
 		})
 	}
 }
@@ -1169,4 +1172,223 @@ func TestInFlightRequestsAreCapped(t *testing.T) {
 	if got != maxConcurrent {
 		t.Fatalf("in flight = %d, want %d", got, maxConcurrent)
 	}
+}
+
+// inProcess serves a client from handler with no network, so a synctest
+// bubble's clock runs a walk in no real time. Each band answers after cost,
+// given its bounds and the body handler wrote; the tip fetch is free.
+func inProcess(t *testing.T, handler http.HandlerFunc, cost func(band [2]int, body string) time.Duration) (*Client, *[][2]int) {
+	t.Helper()
+	c := New("http://indexer.invalid/graphql/query", "")
+	var bands [][2]int
+	c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		w := httptest.NewRecorder()
+		handler(w, r)
+		if strings.Contains(string(body), "getTransactions") {
+			var req gqlRequest
+			_ = json.Unmarshal(body, &req)
+			b := parseBounds(t, req.Query)
+			bands = append(bands, b)
+			select {
+			case <-time.After(cost(b, w.Body.String())):
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
+		return w.Result(), nil
+	})
+	return c, &bands
+}
+
+// timedIndexer answers every band with no rows, after cost(gt, lt).
+func timedIndexer(t *testing.T, tip int, cost func(gt, lt int) time.Duration) (*Client, *[][2]int) {
+	t.Helper()
+	return inProcess(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "latestBlockHeight") {
+			respond(w, fmt.Sprintf(`{"data":{"latestBlockHeight":%d}}`, tip))
+			return
+		}
+		respond(w, `{"data":{"getTransactions":[]}}`)
+	}, func(b [2]int, _ string) time.Duration { return cost(b[0], b[1]) })
+}
+
+const quietAddr = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+
+// #6510: on gnoland1, an address with no activity in the newest bands
+// reached one that outlived the client's timeout, and the reader saw "timed
+// out" for an answer that is "nothing in the recent blocks". Here the last
+// band is far denser than the ones before it, so the walk cannot see it
+// coming.
+func TestRecentReportsAFailedLaterBandAsPartialEvenWithNoRows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, bands := timedIndexer(t, 2_148_071, func(gt, lt int) time.Duration {
+			if lt-gt > 200_000 {
+				return 10 * time.Second
+			}
+			return 50 * time.Millisecond
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+
+		txs, err := c.RecentByAddress(ctx, quietAddr, 20)
+		if !errors.Is(err, ErrPartial) {
+			t.Fatalf("RecentByAddress: %v, want ErrPartial", err)
+		}
+		if len(txs) != 0 {
+			t.Fatalf("txs = %d, want none", len(txs))
+		}
+		if len(*bands) != maxWindowSteps {
+			t.Fatalf("bands = %d, want the failing one asked too", len(*bands))
+		}
+	})
+}
+
+// A first band that fails searched nothing: that is an error, not a partial.
+func TestRecentFailsWhenTheFirstBandFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := timedIndexer(t, 2_148_071, func(gt, lt int) time.Duration { return time.Hour })
+		_, err := c.RecentByAddress(context.Background(), quietAddr, 20)
+		if err == nil || errors.Is(err, ErrPartial) {
+			t.Fatalf("RecentByAddress: %v, want the band's error", err)
+		}
+	})
+}
+
+// A band predicted to outlive the time left is not asked: the indexer would
+// scan it in full for an answer nobody reads, and the reader would wait for
+// it. A band costs fixed, plus perBlock for each of its blocks, plus first
+// for the first band:
+//   - at gnoland1's measured rate (4.2s for 1,024,000 blocks), the fourth
+//     band is predicted at 8.3s, over the client's 4s timeout;
+//   - at 1.5µs a block, it is predicted at 3.03s: under the client's
+//     timeout, over the 2.78s a 3s deadline has left, so only the deadline
+//     stops it;
+//   - bands of 206ms, 250ms and 600ms, as measured on gnoland1 from a
+//     gnoweb 200ms away, predict it at 6.5s; it took 3.7s to over 4s there;
+//   - a first band slowed by a wait for a slot must not hide the cost of
+//     the others.
+func TestRecentSkipsABandThatCannotFinish(t *testing.T) {
+	const tip = 2_148_071
+	for name, tc := range map[string]struct {
+		fixed, perBlock, first time.Duration
+		budget                 time.Duration // 0: no deadline
+	}{
+		"gnoland1 rate, omnibar":     {0, 4100 * time.Nanosecond, 0, 3 * time.Second},
+		"gnoland1 rate, page":        {0, 4100 * time.Nanosecond, 0, 6 * time.Second},
+		"deadline only":              {0, 1500 * time.Nanosecond, 0, 3 * time.Second},
+		"gnoland1 measured, page":    {200 * time.Millisecond, 3125 * time.Nanosecond, 0, 6 * time.Second},
+		"slow first band, page":      {0, 4100 * time.Nanosecond, time.Second, 6 * time.Second},
+		"slow first band, no budget": {0, 4100 * time.Nanosecond, time.Second, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, bands := timedIndexer(t, tip, func(gt, lt int) time.Duration {
+					d := tc.fixed + time.Duration(lt-gt)*tc.perBlock
+					if lt == tip+1 {
+						d += tc.first
+					}
+					return d
+				})
+				ctx := context.Background()
+				if tc.budget > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tc.budget)
+					defer cancel()
+				}
+
+				txs, err := c.RecentByAddress(ctx, quietAddr, 20)
+				if err != ErrPartial { //nolint:errorlint // bare: no band failed
+					t.Fatalf("err = %v, want bare ErrPartial", err)
+				}
+				if len(txs) != 0 {
+					t.Fatalf("txs = %d, want none", len(txs))
+				}
+				if len(*bands) != 3 {
+					t.Fatalf("bands = %v, want the fourth skipped", *bands)
+				}
+			})
+		})
+	}
+}
+
+// A round trip's fixed cost (latency, TLS) does not grow with the
+// band: a far gnoweb whose every band costs the same must still walk them
+// all. A client with no timeout is bounded by the deadline alone.
+func TestRecentFixedCostDoesNotStopTheWalk(t *testing.T) {
+	for _, tc := range []struct {
+		perBand time.Duration
+		budget  time.Duration // 0: no deadline
+		timeout time.Duration
+	}{
+		{400 * time.Millisecond, 3 * time.Second, defaultTimeout},
+		{600 * time.Millisecond, 6 * time.Second, defaultTimeout},
+		{600 * time.Millisecond, 0, defaultTimeout},
+		{600 * time.Millisecond, 0, 0},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			c, bands := timedIndexer(t, 2_148_071, func(gt, lt int) time.Duration { return tc.perBand })
+			c.http.Timeout = tc.timeout
+			ctx := context.Background()
+			if tc.budget > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.budget)
+				defer cancel()
+			}
+
+			if _, err := c.RecentByAddress(ctx, quietAddr, 20); err != ErrPartial { //nolint:errorlint // bare: no band failed
+				t.Fatalf("%+v: err = %v, want bare ErrPartial", tc, err)
+			}
+			if len(*bands) != maxWindowSteps {
+				t.Fatalf("%+v: bands = %d, want all %d", tc, len(*bands), maxWindowSteps)
+			}
+		})
+	}
+}
+
+// A capped band's time is the cap's cost, not its width's, and a capped band
+// is where the walk must go on: it must not stop the next one. Here a row
+// costs 100µs, so the third band, capped at 10,000 rows, takes 1s, and
+// scaled like a full band would predict the fourth at about 8s.
+func TestRecentSlowCappedBandDoesNotStopTheWalk(t *testing.T) {
+	const tip, every, maxRows, deploy = 300000, 10, 10000, 100005
+	var rows []string
+	for h := tip; h > 0; h -= every {
+		if h < deploy && h+every > deploy {
+			rows = append(rows, txRow("deploy", "MsgAddPackage", deploy))
+		}
+		rows = append(rows, txRow("session", "UnexpectedMessage", h))
+	}
+	cost := func(_ [2]int, body string) time.Duration {
+		return time.Duration(strings.Count(body, `"hash"`)) * 100 * time.Microsecond
+	}
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := inProcess(t, cappedIndexer(t, tip, maxRows, rows), cost)
+		txs, err := c.Deploys(context.Background(), "gno.land/r/alice/blog", 20)
+		if len(txs) != 1 || txs[0].Hash != "deploy" {
+			t.Fatalf("txs = %+v, err = %v, want the deploy at %d", txs, err, deploy)
+		}
+	})
+
+	// The band after a capped one is still predicted at the fixed cost: here
+	// a band costs 100ms, 10µs a row and 2s more when capped, so the bands
+	// take 102ms, 116ms and 2.2s, and with 32ms left the fourth is not started.
+	synctest.Test(t, func(t *testing.T) {
+		c, bands := inProcess(t, cappedIndexer(t, tip, maxRows, rows), func(_ [2]int, body string) time.Duration {
+			n := strings.Count(body, `"hash"`)
+			d := 100*time.Millisecond + time.Duration(n)*10*time.Microsecond
+			if n == maxRows {
+				d += 2 * time.Second
+			}
+			return d
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 2450*time.Millisecond)
+		defer cancel()
+		txs, err := c.Deploys(ctx, "gno.land/r/alice/blog", 20)
+		if err != ErrPartial || len(txs) != 0 || len(*bands) != 3 { //nolint:errorlint // bare: no band failed
+			t.Fatalf("txs = %d, err = %v, bands = %v, want 3 bands and a bare ErrPartial", len(txs), err, *bands)
+		}
+	})
 }

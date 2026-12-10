@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -308,9 +309,11 @@ const (
 	// A quiet package has nothing to find at any width, and a reader waits.
 	maxWindowSteps = 4
 
-	// minWindowBudget: below it, a further window would answer after the
-	// caller gave up.
-	minWindowBudget = 900 * time.Millisecond
+	// scanMargin doubles a band's predicted scan: on gnoland1 one band
+	// scanned in 0.35 s and in 0.88 s in back-to-back runs, and a band
+	// started in vain costs the indexer its whole scan and the reader the
+	// client's timeout, where one skipped costs older rows.
+	scanMargin = 2
 )
 
 // ErrPartial reports that a walk stopped short of genesis with fewer rows
@@ -320,9 +323,12 @@ const (
 var ErrPartial = errors.New("searched the most recent blocks only")
 
 // recent walks DESC over successive height bands until it has `need` rows,
-// reaches genesis, or runs out of steps. Running out of steps, or of the
-// caller's budget, with fewer than `need` rows returns them with ErrPartial:
-// an empty deploy history must not read as "never deployed".
+// reaches genesis, or runs out of steps. Running out of steps, or of time
+// (the request timeout or the caller's deadline), with fewer than `need`
+// rows returns them with ErrPartial:
+// an empty deploy history must not read as "never deployed". So does a band
+// failing after one completed, zero rows included: the bands above it were
+// searched, and an empty account must not read as "timed out" (#6510).
 //
 // Bands, not widening windows: a window restarted from the tip each step, so
 // step n re-scanned everything steps 1..n-1 had already covered and
@@ -358,11 +364,28 @@ func (c *Client) recent(ctx context.Context, where string, need int, match func(
 		}
 		return rows, nil
 	}
+	// base is the fastest round trip so far, what any band costs whatever
+	// its width (latency, TLS); took is the last full band's.
+	var base, took time.Duration
 	for step := 0; step < maxWindowSteps; step, width = step+1, width*windowGrowth {
-		// A band nobody will see costs the indexer what one they read does,
-		// so stop once the caller's budget cannot fit another.
-		if dl, ok := ctx.Deadline(); ok && step > 0 && time.Until(dl) < minWindowBudget {
-			break
+		// A band nobody will see costs the indexer its full scan all the
+		// same, so do not start one predicted to outlive the request's
+		// timeout or the caller's deadline: base, plus the last band's time
+		// above it scaled by the growth in width and by scanMargin. Cost
+		// follows rows, not blocks, so a band denser than the last can
+		// still overrun; it then ends the walk as a partial below. A wait
+		// for a slot counts in took, so under load the walk sheds bands.
+		if step > 0 {
+			left := time.Duration(math.MaxInt64)
+			if c.http.Timeout > 0 {
+				left = c.http.Timeout
+			}
+			if dl, ok := ctx.Deadline(); ok {
+				left = min(left, time.Until(dl))
+			}
+			if base+(took-base)*windowGrowth*scanMargin > left {
+				break
+			}
 		}
 
 		bandLower := max(upper-1-width, 0)
@@ -396,7 +419,12 @@ func (c *Client) recent(ctx context.Context, where string, need int, match func(
 		// Unrecorded: a wide band outliving the client's timeout describes
 		// the band, not the indexer. The tip fetch above, which every
 		// windowed search makes first, is the health signal.
+		start := time.Now()
 		err := c.query(ctx, q, &out, false)
+		took = time.Since(start)
+		if step == 0 || took < base {
+			base = took
+		}
 		switch {
 		case err == nil:
 		case errors.Is(err, ErrTooLarge):
@@ -405,6 +433,9 @@ func (c *Client) recent(ctx context.Context, where string, need int, match func(
 			// not searched, so the next band starts there: rows the match
 			// drops may be all the cap kept. At the page's lowest block, read
 			// again whole, as an older tx-indexer ends a page inside a block.
+			// Its time is the cap's, not the width's, and the walk must go
+			// on: the next band is predicted at base alone.
+			took = base
 			bandLower = upper - 1
 			if n := len(out.Txs); n > 0 {
 				bandLower = max(out.Txs[n-1].Height, 1)
@@ -417,13 +448,14 @@ func (c *Client) recent(ctx context.Context, where string, need int, match func(
 				return partial(found)
 			}
 		default:
-			// A wide band timing out costs the rows the narrower ones
-			// already found; those are still the newest, so keep them.
-			// The cause rides along for the log.
-			if len(found) > 0 {
-				return found, fmt.Errorf("%w: %w", ErrPartial, err)
+			// A first band failing searched nothing: an error, for the
+			// caller to report. A later one, whatever the cause, ends the
+			// walk on what the bands above it found, even nothing: their
+			// rows are still the newest. The cause rides along for the log.
+			if step == 0 {
+				return nil, err
 			}
-			return nil, err
+			return found, fmt.Errorf("%w: %w", ErrPartial, err)
 		}
 
 		keep()

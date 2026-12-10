@@ -3,7 +3,9 @@ package omnisearch
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -454,5 +456,37 @@ func TestQueryIsLabel(t *testing.T) {
 				t.Errorf("QueryIsLabel = %v, want %v", data.QueryIsLabel, want)
 			}
 		})
+	}
+}
+
+// #6510: an account search whose walk found nothing before a band timed out
+// is a partial answer, on the page and in the omnibar alike, and its log
+// line is no resolver failure.
+func TestEmptyPartialAccountSearchIsNotATimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{"", "&json"} {
+		var logs strings.Builder
+		idx := &mockIndexer{err: fmt.Errorf("%w: %w", indexer.ErrPartial, context.DeadlineExceeded)}
+		h := newHandlerWithDir(t, newDiscoveryClient(), newDiscoveryDir(), idx)
+		h.deps.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		u := parseURL(t, "/r/alice/blog$search&q=account:g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"+raw)
+		w := httptest.NewRecorder()
+
+		_, view := h.Handle(context.Background(), w, httptest.NewRequest(http.MethodGet, "/r/alice/blog", nil), u)
+		out := w.Body.String()
+		if view != nil {
+			var body strings.Builder
+			if err := view.Render(&body); err != nil {
+				t.Fatalf("render: %v", err)
+			}
+			out = body.String()
+		}
+		if !strings.Contains(out, "most recent blocks only") || strings.Contains(out, "timed out") {
+			t.Errorf("%q: answer does not read as partial:\n%s", raw, out)
+		}
+		if strings.Contains(logs.String(), "resolver failed") || !strings.Contains(logs.String(), "partial answer") {
+			t.Errorf("%q: log = %s, want a partial answer, not a resolver failure", raw, logs.String())
+		}
 	}
 }
