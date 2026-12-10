@@ -64,6 +64,8 @@ type HelpData struct {
 	SelectedFunc string
 	SelectedArgs map[string]string
 	SelectedSend string
+	// EvalExpr is the expression a shared link asks the evaluator to run.
+	EvalExpr string
 
 	RealmName   string
 	Functions   []HelpFunction
@@ -79,6 +81,11 @@ type HelpData struct {
 	Community bool
 	// Truncated is set when Functions stops short of the package's functions.
 	Truncated bool
+}
+
+// HelpURL is the package's $help URL, with no function selected.
+func (d HelpData) HelpURL() string {
+	return d.Origin + strings.TrimPrefix(d.PkgPath, d.Domain) + "$help"
 }
 
 type HelpTocData struct {
@@ -141,9 +148,8 @@ func registerHelpFuncs(funcs template.FuncMap) {
 	}
 
 	funcs["buildHelpURL"] = func(data HelpData, fn HelpFunction) string {
-		pkgPath := strings.TrimPrefix(data.PkgPath, data.Domain)
 		var url strings.Builder
-		url.WriteString(data.Origin + pkgPath + "$help&func=" + fn.Name)
+		url.WriteString(data.HelpURL() + "&func=" + fn.Name)
 		if len(fn.Params) > 0 {
 			url.WriteString("&")
 			for i, param := range fn.Params {

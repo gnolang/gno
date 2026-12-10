@@ -37,6 +37,30 @@ export class ActionEvalController extends BaseController {
 		for (const el of this.getTargets("js-only")) el.hidden = false;
 		this._setupKeyboardShortcuts();
 		this._listenForEvents();
+		this._setupShare();
+
+		const shared = this.inputEl.value.trim();
+		if (shared) {
+			this.inputEl.scrollIntoView({ block: "center" });
+			this._doEval(shared);
+		}
+	}
+
+	// The Share button's copy controller reads data-copy-text-value on click;
+	// capture sets it first, from the expression in the input.
+	private _setupShare(): void {
+		const share = this.getTarget("share");
+		share?.addEventListener(
+			"click",
+			() => {
+				const expr = encodeURIComponent(this.inputEl.value.trim());
+				share.setAttribute(
+					"data-copy-text-value",
+					`${this.getValue("help-url")}&.expr=${expr}`,
+				);
+			},
+			{ capture: true },
+		);
 	}
 
 	private _listenForEvents(): void {
