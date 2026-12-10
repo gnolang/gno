@@ -37,11 +37,17 @@ type gnoIssue struct {
 	Msg        string
 	Confidence float64 // 1 is 100%
 	Location   string  // file:line, or equivalent
-	// TODO: consider writing fix suggestions
+
+	// Filled by enrich() for the human and json formats; String() ignores them.
+	Rule   string // stable code from codeTable, e.g. "GNO2007"
+	Span   issueSpan
+	Help   []string
+	Fixes  []issueFix
+	DocURL string
 }
 
+// String is the historic text form; its bytes must not change.
 func (i gnoIssue) String() string {
-	// TODO: consider crafting a doc URL based on Code.
 	return fmt.Sprintf("%s: %s (code=%s)", i.Location, i.Msg, i.Code)
 }
 
@@ -125,8 +131,8 @@ func printError(w io.WriteCloser, dir, pkgPath string, err error) {
 	case *gno.PreprocessError:
 		err2 := err.Unwrap()
 		// XXX probably no need for guessing, replace with exact issue.
-		fmt.Fprintln(w, guessIssueFromError(
-			dir, pkgPath, err2, gnoPreprocessError).String())
+		emitIssue(w, guessIssueFromError(
+			dir, pkgPath, err2, gnoPreprocessError))
 	case gno.ImportError:
 		// NOTE: gnovm/pkg/test.LoadImport will return a
 		// ImportNotFoundError with format "<loc>: unknown import path:
@@ -135,7 +141,7 @@ func printError(w io.WriteCloser, dir, pkgPath string, err error) {
 		// path: <path>"; but Go .Check ends up returning a types.Error
 		// instead, as seen in the hack in the next clause.  So
 		// test.LoadImport needs this and guessing isn't needed.
-		fmt.Fprintln(w, gnoIssue{
+		emitIssue(w, gnoIssue{
 			Code:       gnoImportError,
 			Msg:        err.GetMsg(),
 			Confidence: 1,
@@ -151,7 +157,7 @@ func printError(w io.WriteCloser, dir, pkgPath string, err error) {
 			// on why this is necessary, and how to make it less hacky.
 			code = gnoImportError
 		}
-		fmt.Fprintln(w, gnoIssue{
+		emitIssue(w, gnoIssue{
 			Code:       code,
 			Msg:        err.Msg,
 			Confidence: 1,
@@ -161,7 +167,7 @@ func printError(w io.WriteCloser, dir, pkgPath string, err error) {
 		for _, err := range err {
 			loc := err.Pos.String()
 			loc = guessFilePathLocRel(loc, pkgPath, dir)
-			fmt.Fprintln(w, gnoIssue{
+			emitIssue(w, gnoIssue{
 				Code:       gnoParserError,
 				Msg:        err.Msg,
 				Confidence: 1,
@@ -171,7 +177,7 @@ func printError(w io.WriteCloser, dir, pkgPath string, err error) {
 	case scanner.Error:
 		loc := err.Pos.String()
 		loc = guessFilePathLocRel(loc, pkgPath, dir)
-		fmt.Fprintln(w, gnoIssue{
+		emitIssue(w, gnoIssue{
 			Code:       gnoParserError,
 			Msg:        err.Msg,
 			Confidence: 1,
@@ -180,12 +186,12 @@ func printError(w io.WriteCloser, dir, pkgPath string, err error) {
 	default: // error type
 		errors := multierr.Errors(err)
 		if len(errors) == 1 {
-			fmt.Fprintln(w, guessIssueFromError(
+			emitIssue(w, guessIssueFromError(
 				dir,
 				pkgPath,
 				err,
 				gnoUnknownError,
-			).String())
+			))
 			return
 		}
 		for _, err := range errors {
@@ -239,6 +245,11 @@ func guessIssueFromError(dir, pkgPath string, err error, code gnoCode) gnoIssue 
 		errPath = filepath.Clean(errPath)
 		issue.Location = errPath + ":" + errLoc
 		issue.Msg = strings.TrimSpace(errMsg)
+	}
+	// The span's file must be readable; Location keeps its historic bytes.
+	issue.Span = parseSpan(issue.Location)
+	if i := strings.LastIndex(issue.Span.File, ":"); i >= 0 {
+		issue.Span.File = guessFilePathLocRel(issue.Span.File[i+1:], pkgPath, dir)
 	}
 	return issue
 }
