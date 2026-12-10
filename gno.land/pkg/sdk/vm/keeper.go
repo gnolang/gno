@@ -46,11 +46,144 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
+// maxAllocTx caps the allocator of every transaction, and of the store
+// Initialize builds, whose cap BeginTransaction copies into each transaction's.
+//
+// A var, not a const, only so tests can lower it instead of deploying hundreds
+// of MB of code. A test that lowers it must restore it with t.Cleanup and must
+// NOT call t.Parallel(): parallel tests run only after every sequential test
+// has finished, so they never see the lowered value.
+var maxAllocTx int64 = 500_000_000
+
+// Default budget of one query. Queries are not part of consensus, so a node may
+// override it (VMKeeper.QueryMaxGas, QueryMaxAlloc). Keep the former budgets
+// until production query workloads establish lower safe defaults.
 const (
-	maxAllocTx    = 500_000_000
-	maxAllocQuery = 1_500_000_000 // higher limit for queries
-	maxGasQuery   = 3_000_000_000 // same as max block gas
+	DefaultQueryMaxGas   = 3_000_000_000
+	DefaultQueryMaxAlloc = 1_500_000_000
 )
+
+// maxQueryExportBytes bounds the estimated size of the copy gno.ExportValues and
+// gno.ExportObject build for qeval_json, qobject_json, qobject_binary and
+// qpkg_json. That walk runs outside the eval meters and copies the value before
+// amino sees it, so without this bound a single free query can force a
+// multi-gigabyte allocation and OOM the node. See
+// gno.land/adr/acd01fa29_query_export_size_guard.md.
+//
+// It is a memory guard, not the response cap. The estimate charges at least 64
+// bytes per node, many times what amino writes for a small element, so it is
+// kept well above maxQueryOutputBytes: a lower value refuses answers that fit
+// the response cap.
+//
+// A var, not a const, only so tests can lower it and exercise the guard with
+// KB-sized inputs instead of allocating the real 10MB+ per case. Tests that
+// mutate it must restore it with t.Cleanup and must NOT call t.Parallel(), and
+// neither may any other test in this package that depends on the value.
+var maxQueryExportBytes int64 = 10_000_000 // ~10MB estimated export size
+
+// maxQueryOutputBytes caps the response of every vm query endpoint.
+// vmHandler.Query checks it once on the final bytes. The renderers whose output
+// can grow far past their input (qeval, qfuncs, qtype_json and the amino JSON
+// endpoints) also stop at this size while writing, rather than build the whole
+// answer first.
+//
+// A var for the same reason as maxQueryExportBytes, under the same rules.
+var maxQueryOutputBytes int64 = MaxQueryOutputBytes
+
+// MaxQueryOutputBytes is the default vm query response cap.
+const MaxQueryOutputBytes = 1 << 20
+
+// errQueryOutputExceeded is what a write past maxQueryOutputBytes fails with. It
+// wraps gno.ErrExportSizeExceeded, so both limits answer ExportSizeExceededError,
+// and abciExportErr can still name the limit that was hit by testing for it
+// first.
+var errQueryOutputExceeded = fmt.Errorf("%w: response cap", gno.ErrExportSizeExceeded)
+
+// abciExportErr maps the VM's export sentinels onto this module's ABCI error
+// types, so a client gets a stable error code for "response too large" or
+// "response too deeply nested" instead of an untyped internal error. Anything
+// else passes through unchanged.
+func abciExportErr(err error) error {
+	switch {
+	case goerrors.Is(err, errQueryOutputExceeded): // before the sentinel it wraps
+		return ErrExportSizeExceeded(fmt.Sprintf(
+			"response size exceeds %d bytes", maxQueryOutputBytes))
+	case goerrors.Is(err, gno.ErrExportSizeExceeded):
+		return ErrExportSizeExceeded(fmt.Sprintf(
+			"estimated response size exceeds %d bytes", maxQueryExportBytes))
+	case goerrors.Is(err, gno.ErrExportDepthExceeded):
+		return ErrExportDepthExceeded("response nests deeper than the export limit")
+	}
+	return err
+}
+
+// cappedBuffer collects a query response and fails any write that would take it
+// past max bytes with errQueryOutputExceeded. max <= 0 disables the cap.
+type cappedBuffer struct {
+	buf     bytes.Buffer
+	max     int64
+	refused bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if b.refused || (b.max > 0 && int64(b.buf.Len())+int64(len(p)) > b.max) {
+		// Sticky, so an encoder that drops the error cannot finish a
+		// truncated response with a shorter write.
+		b.refused = true
+		return 0, errQueryOutputExceeded
+	}
+	return b.buf.Write(p)
+}
+
+// resultGasPerByte prices each byte of a message's result at a store write's
+// per-byte rate, as chain.Emit prices an event's: the block keeps, encodes and
+// stores the result with the tx.
+var resultGasPerByte = store.DefaultGasConfig().WriteCostPerByte
+
+// chargedBuffer collects a message's result, a MsgCall's printed values or a
+// MsgRun's output, charging resultGasPerByte for each byte before it keeps it,
+// so the tx's gas bounds the result.
+type chargedBuffer struct {
+	buf strings.Builder
+	gm  store.GasMeter
+}
+
+func (b *chargedBuffer) Write(p []byte) (int, error) {
+	b.gm.ConsumeGas(resultGasPerByte*int64(len(p)), "MsgCall result")
+	return b.buf.Write(p)
+}
+
+var resultSep = []byte{'\n'}
+
+// writeResults writes each of rtvs in String() form to w, one per line. A
+// value sharing a child renders it once per path to it, so the text can be
+// exponential in what the values hold: w must bound it. A write error from w
+// stops the render and is returned.
+func writeResults(w io.Writer, rtvs []gno.TypedValue) error {
+	for i, rtv := range rtvs {
+		if i > 0 {
+			if _, err := w.Write(resultSep); err != nil {
+				return err
+			}
+		}
+		if err := rtv.WriteStringTo(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// marshalJSONCapped runs an amino JSON marshal into a cappedBuffer of limit bytes.
+func marshalJSONCapped(limit int64, marshal func(io.Writer, any) error, v any) ([]byte, error) {
+	b := cappedBuffer{max: limit}
+	if err := marshal(&b, v); err != nil {
+		return nil, err
+	}
+	if b.refused { // the encoder dropped the error
+		return nil, errQueryOutputExceeded
+	}
+	return b.buf.Bytes(), nil
+}
 
 // vm.VMKeeperI defines a module interface that supports Gno
 // smart contracts programming (scripting).
@@ -96,6 +229,10 @@ type VMKeeper struct {
 	// Needs to be explicitly set, like in the case of gnodev.
 	Output io.Writer
 
+	// Gas and allocation budget of one query. Set per node, not consensus state.
+	QueryMaxGas   int64
+	QueryMaxAlloc int64
+
 	baseKey store.StoreKey
 	iavlKey store.StoreKey
 	acck    AccountKeeperI
@@ -125,6 +262,8 @@ func NewVMKeeper(
 		bank:           bank,
 		prmk:           prmk,
 		typeCheckCache: gno.TypeCheckCache{},
+		QueryMaxGas:    DefaultQueryMaxGas,
+		QueryMaxAlloc:  DefaultQueryMaxAlloc,
 	}
 
 	return vmk
@@ -171,6 +310,9 @@ func (vm *VMKeeper) Initialize(
 			// test passes to check; stating it keeps the overlay out of every
 			// keeper path.
 			ProdOnly: true,
+			// Stored source the chain has been running; a rule added since
+			// must not stop the node from starting (TypeCheckOptions.AlreadyOnChain).
+			AlreadyOnChain: true,
 		}
 		for _, stdlib := range stdlibs.InitOrder() {
 			mp := vm.gnoStore.GetMemPackage(stdlib)
@@ -532,14 +674,39 @@ func (vm *VMKeeper) checkCLASignature(ctx sdk.Context, params Params, creator cr
 // rejects a non-positive PreprocessGasPerByte, and GetParams defaults the field
 // when reading a legacy params blob that predates it, so the charge is always
 // active.
+//
+// The mod file is charged at the same rate: it is decoded on the same path
+// (twice at AddPackage — TypeCheckMemPackage's ParseCheckGnoMod, then the
+// keeper's own gnomod.ParseMemPackage; once at Run, whose generated gnomod.toml
+// replaces the caller's before RunMemPackage sees it) and was the one
+// caller-controlled body reaching a parser for nothing but the ante handler's
+// 10 gas/byte. gnomod.maxFileSize bounds how many bytes are decoded and
+// tm2/pkg/toml bounds the shape (maxNestingDepth, maxKeyDepth), which together
+// hold the worst admitted body to ~586ns/byte across the two decodes, so 1250 is
+// conservative for it.
 func chargePreprocessGas(ctx sdk.Context, params Params, mpkg *std.MemPackage, descriptor string) {
 	var srcBytes int64
 	for _, f := range mpkg.Files {
-		if strings.HasSuffix(f.Name, ".gno") {
+		// gnomod.toml and gno.mod are the two names gnomod.ParseMemPackage
+		// decodes; a third would have to be charged here too.
+		if strings.HasSuffix(f.Name, ".gno") || f.Name == "gnomod.toml" || f.Name == "gno.mod" {
 			srcBytes += int64(len(f.Body))
 		}
 	}
 	ctx.GasMeter().ConsumeGas(overflow.Mulp(params.PreprocessGasPerByte, srcBytes), descriptor)
+}
+
+// errInvalidMemPackage names a gno.ValidateMemPackage* failure with an ABCI
+// error type.
+//
+// That type is amino-encoded into ABCIResult.Error, which is hashed, so which
+// error a failure maps to is consensus-visible: moving one is a change to what
+// validators agree on, not a cosmetic rename.
+func errInvalidMemPackage(err error) error {
+	if goerrors.Is(err, gno.ErrMemPackageInfo) {
+		return ErrInvalidPackage(err.Error())
+	}
+	return ErrInvalidPkgPath(err.Error())
 }
 
 // stampGnomod writes the chain's own metadata into the package's gnomod.toml
@@ -560,12 +727,18 @@ func chargePreprocessGas(ctx sdk.Context, params Params, mpkg *std.MemPackage, d
 // authors, so anything not overwritten here is attacker-supplied: a hand-written
 // `[addpkg] max_deposit` would otherwise survive and be read at enable as though
 // the message had declared it.
+//
+// The fields this owns are listed ONCE, in keeperOwnedGnomod, which
+// PackageContentHash resets before hashing. Two lists would drift, and the
+// consequence of drift is not cosmetic: a field stamped here but not reset
+// there makes the approver's hash and the keeper's disagree forever, so the
+// package can never be enabled. That already happened once, for Module.
 func stampGnomod(gm *gnomod.File, mpkg *std.MemPackage, pkgPath string, creator crypto.Address, height int64, maxDeposit string) {
-	gm.Module = pkgPath // XXX: if gm.Module != msg.Package.Path { panic() }?
+	keeperOwnedGnomod(gm, pkgPath) // XXX: if gm.Module != msg.Package.Path { panic() }?
 	gm.AddPkg.Creator = creator.String()
 	gm.AddPkg.Height = int(height)
 	gm.AddPkg.MaxDeposit = maxDeposit
-	mpkg.SetFile("gnomod.toml", gm.WriteString())
+	mpkg.SetFile(gnomodFileName, gm.WriteString())
 }
 
 // checkGnomodConstraints applies the keeper-only gnomod.toml rules that the type
@@ -599,6 +772,59 @@ func checkGnomodConstraints(gm *gnomod.File, mpkg *std.MemPackage, pkgPath strin
 	// no (deprecated) gno.mod file.
 	if mpkg.GetFile("gno.mod") != nil {
 		return ErrInvalidPackage("gno.mod file is deprecated and not allowed, run 'gno mod tidy' to upgrade to gnomod.toml")
+	}
+	// A gno version the toolchain cannot compile.
+	//
+	// ParseCheckGnoMod PANICS on an unsupported version, and it is reached from
+	// the type checker -- which the inert submit branch never runs. So a
+	// package declaring gno = "0.8" parks cleanly and detonates inside
+	// EnablePackage, on the APPROVER's transaction and gas, for a mistake the
+	// submitter made. Refusing it here charges it to the submitter on all three
+	// paths instead.
+	//
+	// The accepted set mirrors ParseCheckGnoMod's exactly: empty means "default
+	// to latest", which is why it is not rejected here either.
+	if gm.Gno != "" && gm.Gno != gno.GnoVerLatest {
+		return ErrInvalidPackage(fmt.Sprintf(
+			"unsupported gno version %q in gnomod.toml (this chain compiles %q)",
+			gm.Gno, gno.GnoVerLatest))
+	}
+	return nil
+}
+
+// parseLiveGnomod reads the stored gnomod.toml of the live package at pkgPath.
+//
+// Split out of checkRedeployPermission because EnablePackage has already parsed
+// this blob to decide whether the path may be replaced at all, and decoding the
+// same bytes a second time on a consensus path buys nothing.
+func parseLiveGnomod(live *std.MemPackage, pkgPath string) (*gnomod.File, error) {
+	if live == nil {
+		return nil, ErrInvalidPackage("no stored source for the live package at " + pkgPath)
+	}
+	gm, err := gnomod.ParseMemPackage(live)
+	if err != nil {
+		return nil, ErrInvalidPackage(fmt.Sprintf(
+			"cannot read the live package at %s: %v", pkgPath, err))
+	}
+	return gm, nil
+}
+
+// checkRedeployPermission refuses unless a submission replacing the live PRIVATE
+// package at pkgPath comes from the address that deployed it. creator is the
+// address the submission would record as the new creator: the message signer on
+// AddPackage, and the parked blob's stamped creator on EnablePackage, which is
+// the identity init() runs as.
+//
+// liveGm is the live package's stored gnomod.toml, already parsed. Its
+// addpkg.creator is the owner of record, the same field the parked-blob guard
+// compares against.
+//
+// Both call sites waive this during genesis delivery; the AddPackage one says
+// why.
+func checkRedeployPermission(liveGm *gnomod.File, pkgPath string, creator crypto.Address) error {
+	if liveGm.AddPkg.Creator != creator.String() {
+		return ErrPkgAlreadyExists(fmt.Sprintf(
+			"private package already deployed at %s by %s", pkgPath, liveGm.AddPkg.Creator))
 	}
 	return nil
 }
@@ -658,7 +884,7 @@ func (vm *VMKeeper) AddPackage(ctx sdk.Context, msg MsgAddPackage) (err error) {
 		return std.ErrUnknownAddress(fmt.Sprintf("account %s does not exist, it must receive coins to be created", creator))
 	}
 	if err := gno.ValidateMemPackageAny(msg.Package); err != nil {
-		return ErrInvalidPkgPath(err.Error())
+		return errInvalidMemPackage(err)
 	}
 	// Reject packages with no production .gno files (e.g. only _test.gno
 	// files). The storage split writes no prod blob for them (store.go
@@ -674,8 +900,35 @@ func (vm *VMKeeper) AddPackage(ctx sdk.Context, msg MsgAddPackage) (err error) {
 	}
 
 	pv := gnostore.GetPackage(pkgPath, false)
-	if pv != nil && !pv.Private {
-		return ErrPkgAlreadyExists("package already exists: " + pkgPath)
+	if pv != nil {
+		if !pv.Private {
+			return ErrPkgAlreadyExists("package already exists: " + pkgPath)
+		}
+		// One binding for the ordinary redeploy and the inert park below.
+		//
+		// Waived during genesis delivery, as EnablePackage waives its policy,
+		// approver and pkg_hash gates: InitChain reproduces a record rather
+		// than granting it again, and there is no stranger there to refuse --
+		// genesis content is the chain's own. Live traffic is unaffected.
+		//
+		// Two things break without the waiver. A chain whose history holds a
+		// cross-address private redeploy -- the very transaction this rule now
+		// refuses -- stops replaying, so forking it either aborts at boot under
+		// the default PanicOnFailingTxResultHandler or, under
+		// -skip-failing-genesis-txs, comes up silently diverged from the chain
+		// it forked. And the hardfork migration path breaks for private realms:
+		// `gnogenesis fork addpkg` stamps its tx with --deployer, which matches
+		// the realm's original creator only when the source directory already
+		// carries an [addpkg] creator for LoadPackagesFromDir to pick up.
+		if !auth.IsGenesisReplay(ctx) {
+			liveGm, err := parseLiveGnomod(gnostore.GetMemPackage(pkgPath), pkgPath)
+			if err != nil {
+				return err
+			}
+			if err := checkRedeployPermission(liveGm, pkgPath, creator); err != nil {
+				return err
+			}
+		}
 	}
 	if !gno.IsRealmPath(pkgPath) && !gno.IsPPackagePath(pkgPath) {
 		return ErrInvalidPkgPath("package path must be valid realm or p package path")
@@ -880,8 +1133,8 @@ func (vm *VMKeeper) AddPackage(ctx sdk.Context, msg MsgAddPackage) (err error) {
 		// deliberately does not: skipping the charge costs nothing, while paying
 		// the zero address would burn it.
 		//
-		// SendCoins rather than SendCoinsUnrestricted, because this is a one-way
-		// transfer and not the refundable escrow the storage deposit uses -- a
+		// SendCoins rather than the storage deposit's SendCoinsVestingChecked,
+		// because this is a one-way transfer and not a refundable escrow -- a
 		// token lock should refuse it, not be bypassed. It also does the
 		// session-spend check itself, so one call cannot get the order wrong.
 		//
@@ -952,6 +1205,11 @@ func (vm *VMKeeper) AddPackage(ctx sdk.Context, msg MsgAddPackage) (err error) {
 		// consensus depend on node-local state. No TestGetter is supplied:
 		// with ProdOnly the passes that would consult it never run.
 		ProdOnly: true,
+		// A genesis replay re-delivers deploys the chain already admitted,
+		// gnoland-1's history included; admission rules added since must
+		// not refuse them, or the node cannot InitChain.
+		AlreadyOnChain: auth.IsGenesisReplay(ctx),
+		LegacyCopies:   auth.IsGenesisReplay(ctx),
 	}
 	if ctx.BlockHeight() == 0 {
 		opts.Mode = gno.TCGenesisStrict // genesis time, waive blocking rules for importing draft packages.
@@ -1031,14 +1289,17 @@ func (vm *VMKeeper) AddPackage(ctx sdk.Context, msg MsgAddPackage) (err error) {
 	defer m2.Release()
 	defer doRecover(m2, &err)
 	// Per-tx preprocess allocator: separate counter from m2.Alloc (the
-	// init-phase allocator with GC). collect=nil so Allocate hard-panics
-	// on maxBytes overflow rather than attempting a GC retry — GC walks
-	// blocks/frames/package but not m.Values (the operand stack), and
-	// would undercount in-flight preprocess values like a chained-+
-	// running prefix. Closes the unbounded const-fold allocation surface
-	// where preprocess sub-Machines (NewMachine(pkg, store) at
-	// preprocess.go:3947, 4112, 4175, 4258) would otherwise run with
-	// nil Alloc and skip both maxBytes tracking and per-allocation gas.
+	// init-phase allocator with GC). Installing it closes the unbounded
+	// const-fold allocation surface where preprocess sub-Machines
+	// (evalStaticTypeMachine, evalStaticTypeOfRaw, tryEvalStatic and
+	// evalConst in preprocess.go) would otherwise run with nil Alloc and
+	// skip both maxBytes tracking and per-allocation gas.
+	// collect=nil so Allocate hard-panics on
+	// maxBytes overflow instead of a GC retry: preprocess is bounded static
+	// evaluation (const-fold, evalStaticType) that should fail fast at the
+	// cap. preAlloc is also shared by every preprocess sub-Machine in the
+	// tx, so a collect bound to one machine would walk only that machine's
+	// roots; hence isPreprocessing skips SetGCFn.
 	//
 	// The defer keeps preprocessAlloc installed for the entire handler.
 	// During init phase the outer Machine (m2) uses its own m.Alloc with
@@ -1051,7 +1312,15 @@ func (vm *VMKeeper) AddPackage(ctx sdk.Context, msg MsgAddPackage) (err error) {
 	preAlloc.SetGasMeter(ctx.GasMeter())
 	gnostore.SetPreprocessAllocator(preAlloc)
 	defer gnostore.SetPreprocessAllocator(nil)
-	m2.RunMemPackage(memPkg, true)
+	// A redeploy takes over the realm persisted at the path. Read only on the
+	// branch that has already established a package is live there: reading
+	// unconditionally would charge a first deployment for a key that cannot
+	// be there.
+	var priorRealm *gno.Realm
+	if pv != nil {
+		priorRealm = gnostore.GetPackageRealm(pkgPath)
+	}
+	m2.RunMemPackageOverRealm(memPkg, true, priorRealm)
 
 	err = vm.processStorageDeposit(ctx, creator, maxDeposit, gnostore, params)
 	if err != nil {
@@ -1207,12 +1476,6 @@ func (vm *VMKeeper) Call(ctx sdk.Context, msg MsgCall) (res string, err error) {
 	m.SetActivePackage(mpv)
 	defer doRecover(m, &err)
 	rtvs := m.Eval(xn)
-	for i, rtv := range rtvs {
-		res = res + rtv.String()
-		if i < len(rtvs)-1 {
-			res += "\n"
-		}
-	}
 
 	// Reject a send-envelope that nothing observed. The coins were credited
 	// to pkgAddr above; if no executing code ever read them, the callee has
@@ -1221,10 +1484,11 @@ func (vm *VMKeeper) Call(ctx sdk.Context, msg MsgCall) (res string, err error) {
 	// is cache-wrapped, tm2/pkg/sdk/baseapp.go:901).
 	//
 	// MsgCall only. MsgAddPackage is exempt because its envelope lands in
-	// the new package's own address, recoverable later by the realm itself
-	// — except for a pure `p/` package, whose address nothing can ever
-	// spend from. MsgRun is exempt because pkgAddr == caller makes its
-	// send a self-transfer no-op.
+	// the new package's own address, recoverable later by the realm itself.
+	// The one address that could not recover it is a pure `p/` package's, and
+	// AddPackage refuses a send to one before executing anything, so no such
+	// envelope ever reaches a check here. MsgRun is exempt because
+	// pkgAddr == caller makes its send a self-transfer no-op.
 	if !send.IsZero() && !*msgCtx.OriginSendObserved {
 		return "", ErrUnobservedSend(fmt.Sprintf(
 			"%s sent to %s.%s, which never read the send-envelope",
@@ -1237,6 +1501,10 @@ func (vm *VMKeeper) Call(ctx sdk.Context, msg MsgCall) (res string, err error) {
 	if err != nil {
 		return "", err
 	}
+	out := chargedBuffer{gm: ctx.GasMeter()}
+	_ = writeResults(&out, rtvs) // chargedBuffer never fails a write; it panics out of gas
+	// `\n\n` separates the results of a tx's msgs.
+	out.buf.WriteString("\n\n")
 	// Log the telemetry
 	logTelemetry(
 		m.GasMeter.GasConsumed(),
@@ -1247,9 +1515,7 @@ func (vm *VMKeeper) Call(ctx sdk.Context, msg MsgCall) (res string, err error) {
 		},
 	)
 
-	res += "\n\n" // use `\n\n` as separator to separate results for single tx with multi msgs
-
-	return res, nil
+	return out.buf.String(), nil
 	// TODO pay for gas? TODO see context?
 }
 
@@ -1268,19 +1534,38 @@ func doRecoverQuery(m *gno.Machine, e *error) {
 	doRecoverInternal(m, e, r, repanicOutOfGas)
 }
 
+// budgetStop returns the OutOfGasError or DeadlineExceededError a recovered r
+// is or wraps, such as inside a *gno.PreprocessError. Both stay typed, so the
+// ABCI layer answers out of gas or QueryTimeoutError.
+func budgetStop(r any) (error, bool) {
+	err, ok := r.(error)
+	if !ok {
+		return nil, false
+	}
+	var oog stypes.OutOfGasError
+	if goerrors.As(err, &oog) {
+		return oog, true
+	}
+	var dl stypes.DeadlineExceededError
+	if goerrors.As(err, &dl) {
+		return dl, true
+	}
+	return nil, false
+}
+
 func doRecoverInternal(m *gno.Machine, e *error, r any, repanicOutOfGas bool) {
 	if r == nil {
 		return
 	}
-	if err, ok := r.(error); ok {
-		var oog stypes.OutOfGasError
-		if goerrors.As(err, &oog) {
-			if repanicOutOfGas {
-				panic(oog)
-			}
-			*e = oog
-			return
+	if be, ok := budgetStop(r); ok {
+		// Only a query meter raises a deadline, so it is never re-raised.
+		if _, isOOG := be.(stypes.OutOfGasError); isOOG && repanicOutOfGas {
+			panic(be)
 		}
+		*e = be
+		return
+	}
+	if err, ok := r.(error); ok {
 		var up gno.UnhandledPanicError
 		if goerrors.As(err, &up) {
 			desc := boundedString(up, 0)
@@ -1311,18 +1596,37 @@ func doRecoverQueryNoMachine(e *error) {
 	if r == nil {
 		return
 	}
-	if err, ok := r.(error); ok {
-		var oog stypes.OutOfGasError
-		if goerrors.As(err, &oog) {
-			*e = oog
-			return
-		}
+	if be, ok := budgetStop(r); ok {
+		*e = be
+		return
 	}
 	*e = errors.Wrapf(
 		fmt.Errorf("%v", r),
 		"VM panic: %v\nStacktrace:\n%s\n",
 		r, string(debug.Stack()),
 	)
+}
+
+// doRecoverNoMachine recovers a panic raised on a transaction path with no
+// machine to take a stacktrace from, such as a validation that runs before the
+// machine is built.
+//
+// It repanics on out of gas, as doRecover does, because BaseApp handles that
+// one. It records no Go stack: the tx-path recovers keep the error
+// deterministic, and only the query variant reaches for debug.Stack.
+func doRecoverNoMachine(e *error) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	if err, ok := r.(error); ok {
+		var oog stypes.OutOfGasError
+		if goerrors.As(err, &oog) {
+			panic(oog)
+		}
+	}
+	desc := boundedString(r, 0)
+	*e = errors.Wrapf(fmt.Errorf("%s", desc), "VM panic: %s", desc)
 }
 
 // Run executes arbitrary Gno code in the context of the caller's realm.
@@ -1349,7 +1653,7 @@ func (vm *VMKeeper) Run(ctx sdk.Context, msg MsgRun) (res string, err error) {
 		return "", std.ErrUnknownAddress(fmt.Sprintf("account %s does not exist, it must receive coins to be created", caller))
 	}
 	if err := gno.ValidateMemPackage(memPkg); err != nil {
-		return "", ErrInvalidPkgPath(err.Error())
+		return "", errInvalidMemPackage(err)
 	}
 
 	chargePreprocessGas(ctx, params, memPkg, "RunPreprocess")
@@ -1361,7 +1665,9 @@ func (vm *VMKeeper) Run(ctx sdk.Context, msg MsgRun) (res string, err error) {
 		// memPkg is MPUserProd here (set above) and ValidateMemPackage rejects
 		// test files, so there is nothing for the test passes to check; being
 		// explicit keeps the consensus path free of the test-stdlib overlay.
-		ProdOnly: true,
+		ProdOnly:       true,
+		AlreadyOnChain: auth.IsGenesisReplay(ctx), // see AddPackage
+		LegacyCopies:   auth.IsGenesisReplay(ctx),
 	})
 	if err != nil {
 		return "", ErrTypeCheck(err)
@@ -1375,6 +1681,10 @@ func (vm *VMKeeper) Run(ctx sdk.Context, msg MsgRun) (res string, err error) {
 
 	// Seed per-message accumulator before NewSDKParams captures ctx.
 	ctx = ContextWithParamsAccum(ctx)
+	// History replayed from a past chain carries its source block height, and
+	// a run there signed before MaxSend existed carries none: it runs uncapped,
+	// as it did. A fresh chain's own genesis runs at height 0 and is capped.
+	uncapped := auth.IsGenesisReplay(ctx) && ctx.BlockHeight() > 0 && len(msg.MaxSend) == 0
 	// Parse and run the files, construct *PV.
 	msgCtx := stdlibs.ExecContext{
 		ChainID:         ctx.ChainID(),
@@ -1391,14 +1701,14 @@ func (vm *VMKeeper) Run(ctx sdk.Context, msg MsgRun) (res string, err error) {
 		// ephemeral /e/<addr>/run realm, so IsUserCall() is false. Leaving
 		// the recipient empty is fail-closed: nothing can spend against an
 		// envelope that never moved.
-		Banker:         NewSDKBanker(vm, ctx),
+		Banker:         NewRunSDKBanker(vm, ctx, caller, msg.MaxSend, uncapped),
 		Params:         NewSDKParams(vm.prmk, ctx),
 		EventLogger:    ctx.EventLogger(),
 		SessionAccount: getSessionAccount(ctx, caller),
 	}
 
-	buf := new(bytes.Buffer)
-	output := io.Writer(buf)
+	out := chargedBuffer{gm: ctx.GasMeter()}
+	output := io.Writer(&out)
 
 	// XXX: see reason of private for run msg here: https://github.com/gnolang/gno/pull/4594
 	gm := new(gnomod.File)
@@ -1419,7 +1729,7 @@ func (vm *VMKeeper) Run(ctx sdk.Context, msg MsgRun) (res string, err error) {
 	pv := func() *gno.PackageValue {
 		// Parse and run the files, construct *PV.
 		if vm.Output != nil {
-			output = io.MultiWriter(buf, vm.Output)
+			output = io.MultiWriter(&out, vm.Output)
 		}
 		m := gno.NewMachineWithOptions(
 			gno.MachineOptions{
@@ -1456,7 +1766,7 @@ func (vm *VMKeeper) Run(ctx sdk.Context, msg MsgRun) (res string, err error) {
 	m2.SetActivePackage(pv)
 	defer doRecover(m2, &err)
 	m2.RunMainMaybeCrossing()
-	res = buf.String()
+	res = out.buf.String()
 	// Use parameters before executing the message, as they may change during execution.
 	// Parameter changes take effect only after the message has executed successfully.
 	err = vm.processStorageDeposit(ctx, caller, msg.MaxDeposit, gnostore, params)
@@ -1478,12 +1788,24 @@ func (vm *VMKeeper) Run(ctx sdk.Context, msg MsgRun) (res string, err error) {
 
 var reUserNamespace = regexp.MustCompile(`^[~_a-zA-Z0-9/-]+$`)
 
-func (vm *VMKeeper) QueryPaths(ctx sdk.Context, target string, limit int) ([]string, error) {
+func (vm *VMKeeper) QueryPaths(ctx sdk.Context, target string, limit int) (paths []string, err error) {
+	// Same reasoning as QueryInertPaths, which this is the sibling of: the
+	// iteration below is lazy and metered, vm.QueryMaxGas is a real ceiling, and
+	// exhausting it panics with OutOfGasError. handleQueryCustom's recover would
+	// answer that as a generic internal error, so this reports it as out of gas.
+	//
+	// Reaching it takes roughly vm.QueryMaxGas/IterNextCostFlat steps, which is
+	// millions of packages under one prefix -- far enough away that there is no
+	// test for it here, and near enough that the answer should not be a node
+	// panic. Governance can also move IterNextCostFlat, which changes the
+	// distance without changing this code.
+	defer doRecoverQueryNoMachine(&err)
+
 	if limit < 0 {
 		return nil, errors.New("cannot have negative limit value")
 	}
 
-	ctx = ctx.WithGasMeter(store.NewGasMeter(maxGasQuery))
+	ctx = ctx.WithGasMeter(vm.newQueryGasMeter(ctx))
 	// Determine effective limit to return
 	store := vm.newGnoTransactionStore(ctx) // throwaway (never committed)
 
@@ -1550,7 +1872,8 @@ func collectWithLimit[T any](seq iter.Seq[T], limit int) []T {
 
 // QueryFuncs returns public facing function signatures.
 func (vm *VMKeeper) QueryFuncs(ctx sdk.Context, pkgPath string) (fsigs FunctionSignatures, err error) {
-	ctx = ctx.WithGasMeter(store.NewGasMeter(maxGasQuery))
+	defer doRecoverQueryNoMachine(&err)
+	ctx = ctx.WithGasMeter(vm.newQueryGasMeter(ctx))
 	store := vm.newGnoTransactionStore(ctx) // throwaway (never committed)
 	// Ensure pkgPath is realm.
 	if !gno.IsRealmPath(pkgPath) {
@@ -1564,6 +1887,16 @@ func (vm *VMKeeper) QueryFuncs(ctx sdk.Context, pkgPath string) (fsigs FunctionS
 		err = ErrInvalidPkgPath(fmt.Sprintf(
 			"package not found: %s", pkgPath))
 		return nil, err
+	}
+	// A type string is not bounded by the type's size in memory, so all the
+	// type text of the answer goes through one buffer and stops at its cap.
+	types := cappedBuffer{max: maxQueryOutputBytes}
+	typeString := func(t gno.Type) (string, error) {
+		start := types.buf.Len()
+		if err := gno.WriteTypeTo(&types, gno.BaseOf(t)); err != nil {
+			return "", abciExportErr(err)
+		}
+		return string(types.buf.Bytes()[start:]), nil
 	}
 	// Iterate over public functions.
 	pblock := pv.GetBlock(store)
@@ -1593,7 +1926,10 @@ func (vm *VMKeeper) QueryFuncs(ctx sdk.Context, pkgPath string) (fsigs FunctionS
 			if pname == "" {
 				pname = "_"
 			}
-			ptype := gno.BaseOf(param.Type).String()
+			ptype, err := typeString(param.Type)
+			if err != nil {
+				return nil, err
+			}
 			fsig.Params = append(fsig.Params,
 				NamedType{Name: pname, Type: ptype},
 			)
@@ -1603,7 +1939,10 @@ func (vm *VMKeeper) QueryFuncs(ctx sdk.Context, pkgPath string) (fsigs FunctionS
 			if rname == "" {
 				rname = "_"
 			}
-			rtype := gno.BaseOf(result.Type).String()
+			rtype, err := typeString(result.Type)
+			if err != nil {
+				return nil, err
+			}
 			fsig.Results = append(fsig.Results,
 				NamedType{Name: rname, Type: rtype},
 			)
@@ -1613,15 +1952,26 @@ func (vm *VMKeeper) QueryFuncs(ctx sdk.Context, pkgPath string) (fsigs FunctionS
 	return fsigs, nil
 }
 
+// newQueryGasMeter returns the gas meter of one query, QueryMaxGas of gas. It
+// also stops at the query's wall-clock deadline when ctx carries one (see
+// sdk.QueryDeadline). Every query endpoint builds its meter here. Never use it
+// for a transaction.
+func (vm *VMKeeper) newQueryGasMeter(ctx sdk.Context) store.GasMeter {
+	return store.NewDeadlineGasMeter(vm.QueryMaxGas, sdk.QueryDeadline(ctx))
+}
+
 // QueryEval evaluates a gno expression (readonly, for ABCI queries).
 func (vm *VMKeeper) QueryEval(ctx sdk.Context, pkgPath string, expr string) (res string, err error) {
-	err = vm.withQueryEvalMachine(ctx, pkgPath, expr, func(m *gno.Machine, rtvs []gno.TypedValue) {
-		for i, rtv := range rtvs {
-			res += rtv.String()
-			if i < len(rtvs)-1 {
-				res += "\n"
-			}
+	err = vm.withQueryEvalMachine(ctx, pkgPath, expr, func(m *gno.Machine, rtvs []gno.TypedValue) error {
+		// String() renders a shared subtree again at every reference, so a
+		// value of a few KB can render to gigabytes. The cap is on the bytes
+		// rendered, not on the value.
+		out := cappedBuffer{max: maxQueryOutputBytes}
+		if err := writeResults(&out, rtvs); err != nil {
+			return abciExportErr(err)
 		}
+		res = out.buf.String()
+		return nil
 	})
 	if err != nil {
 		return "", err
@@ -1632,23 +1982,18 @@ func (vm *VMKeeper) QueryEval(ctx sdk.Context, pkgPath string, expr string) (res
 // QueryEvalString evaluates a gno expression (readonly, for ABCI queries).
 // The result is expected to be a single string (not a tuple).
 func (vm *VMKeeper) QueryEvalString(ctx sdk.Context, pkgPath string, expr string) (res string, err error) {
-	var cbErr error
-	err = vm.withQueryEvalMachine(ctx, pkgPath, expr, func(m *gno.Machine, rtvs []gno.TypedValue) {
+	err = vm.withQueryEvalMachine(ctx, pkgPath, expr, func(m *gno.Machine, rtvs []gno.TypedValue) error {
 		if len(rtvs) != 1 {
-			cbErr = errors.New("expected 1 string result, got %d", len(rtvs))
-			return
+			return errors.New("expected 1 string result, got %d", len(rtvs))
 		}
 		if rtvs[0].T.Kind() != gno.StringKind {
-			cbErr = errors.New("expected 1 string result, got %v", rtvs[0].T.Kind())
-			return
+			return errors.New("expected 1 string result, got %v", rtvs[0].T.Kind())
 		}
 		res = rtvs[0].GetString()
+		return nil
 	})
 	if err != nil {
 		return "", err
-	}
-	if cbErr != nil {
-		return "", cbErr
 	}
 	return res, nil
 }
@@ -1658,11 +2003,14 @@ func (vm *VMKeeper) QueryEvalString(ctx sdk.Context, pkgPath string, expr string
 // Callers that need to invoke methods on result values (e.g. call .Error() on
 // an error-implementing return) must use this helper so the machine is still
 // alive when fn runs.
-func (vm *VMKeeper) withQueryEvalMachine(ctx sdk.Context, pkgPath string, expr string, fn func(m *gno.Machine, rtvs []gno.TypedValue)) (err error) {
-	ctx = ctx.WithGasMeter(store.NewGasMeter(maxGasQuery))
-	alloc := gno.NewAllocator(maxAllocQuery)
+func (vm *VMKeeper) withQueryEvalMachine(ctx sdk.Context, pkgPath string, expr string, fn func(m *gno.Machine, rtvs []gno.TypedValue) error) (err error) {
+	// Covers the package load below, which runs on the query meter before the
+	// machine exists: running out of gas there is an error, not a panic.
+	defer doRecoverQueryNoMachine(&err)
+	ctx = ctx.WithGasMeter(vm.newQueryGasMeter(ctx))
+	alloc := gno.NewAllocator(vm.QueryMaxAlloc)
 	gnostore := vm.newGnoTransactionStore(ctx) // throwaway (never committed)
-	preAlloc := gno.NewAllocator(maxAllocQuery)
+	preAlloc := gno.NewAllocator(vm.QueryMaxAlloc)
 	preAlloc.SetGasMeter(ctx.GasMeter())
 	gnostore.SetPreprocessAllocator(preAlloc)
 	defer gnostore.SetPreprocessAllocator(nil)
@@ -1714,12 +2062,12 @@ func (vm *VMKeeper) withQueryEvalMachine(ctx sdk.Context, pkgPath string, expr s
 	// as init(cur realm) / main(cur realm): realms that don't declare a
 	// crossing form are unaffected.
 	m.MaybeInjectCurForEval(xx)
-	fn(m, m.Eval(xx))
-	return nil
+	return fn(m, m.Eval(xx))
 }
 
 func (vm *VMKeeper) QueryFile(ctx sdk.Context, filepath string) (res string, err error) {
-	ctx = ctx.WithGasMeter(store.NewGasMeter(maxGasQuery))
+	defer doRecoverQueryNoMachine(&err)
+	ctx = ctx.WithGasMeter(vm.newQueryGasMeter(ctx))
 	store := vm.newGnoTransactionStore(ctx) // throwaway (never committed)
 	dirpath, filename := std.SplitFilepath(filepath)
 	if filename != "" {
@@ -1734,27 +2082,21 @@ func (vm *VMKeeper) QueryFile(ctx sdk.Context, filepath string) (res string, err
 		if memPkg == nil {
 			return "", errors.Wrapf(&InvalidPackageError{}, "package %q is not available", dirpath)
 		}
-		for i, memfile := range memPkg.Files {
-			if i > 0 {
-				res += "\n"
-			}
-			res += memfile.Name
-		}
-		return res, nil
+		return strings.Join(memPkg.FileNames(), "\n"), nil
 	}
 }
 
-func (vm *VMKeeper) QueryDoc(ctx sdk.Context, pkgPath string) (*doc.JSONDocumentation, error) {
-	ctx = ctx.WithGasMeter(store.NewGasMeter(maxGasQuery))
+func (vm *VMKeeper) QueryDoc(ctx sdk.Context, pkgPath string) (_ *doc.JSONDocumentation, err error) {
+	defer doRecoverQueryNoMachine(&err)
+	ctx = ctx.WithGasMeter(vm.newQueryGasMeter(ctx))
 	store := vm.newGnoTransactionStore(ctx) // throwaway (never committed)
 
 	// GetMemPackageAll for parity with QueryFile, so doc generation sees test
 	// files (e.g. for any future test-derived examples).
 	memPkg := store.GetMemPackageAll(pkgPath)
 	if memPkg == nil {
-		err := ErrInvalidPkgPath(fmt.Sprintf(
+		return nil, ErrInvalidPkgPath(fmt.Sprintf(
 			"package not found: %s", pkgPath))
-		return nil, err
 	}
 	d, err := doc.NewDocumentableFromMemPkg(memPkg, true, "", "")
 	if err != nil {
@@ -1764,14 +2106,14 @@ func (vm *VMKeeper) QueryDoc(ctx sdk.Context, pkgPath string) (*doc.JSONDocument
 }
 
 // QueryStorage returns storage and deposit for a realm.
-func (vm *VMKeeper) QueryStorage(ctx sdk.Context, pkgPath string) (string, error) {
-	ctx = ctx.WithGasMeter(store.NewGasMeter(maxGasQuery))
+func (vm *VMKeeper) QueryStorage(ctx sdk.Context, pkgPath string) (_ string, err error) {
+	defer doRecoverQueryNoMachine(&err)
+	ctx = ctx.WithGasMeter(vm.newQueryGasMeter(ctx))
 	store := vm.newGnoTransactionStore(ctx) // throwaway (never committed)
 	rlm := store.GetPackageRealm(pkgPath)
 	if rlm == nil {
-		err := ErrInvalidPkgPath(fmt.Sprintf(
+		return "", ErrInvalidPkgPath(fmt.Sprintf(
 			"realm not found: %s", pkgPath))
-		return "", err
 	}
 	res := fmt.Sprintf("storage: %d, deposit: %d", rlm.Storage, rlm.Deposit)
 
@@ -1780,8 +2122,10 @@ func (vm *VMKeeper) QueryStorage(ctx sdk.Context, pkgPath string) (string, error
 
 // QueryEvalJSON evaluates a gno expression and returns JSON (Amino-encoded) results.
 func (vm *VMKeeper) QueryEvalJSON(ctx sdk.Context, pkgPath string, expr string) (res string, err error) {
-	err = vm.withQueryEvalMachine(ctx, pkgPath, expr, func(m *gno.Machine, rtvs []gno.TypedValue) {
-		res = stringifyJSONResults(m, rtvs, nil)
+	err = vm.withQueryEvalMachine(ctx, pkgPath, expr, func(m *gno.Machine, rtvs []gno.TypedValue) error {
+		var jsonErr error
+		res, jsonErr = stringifyJSONResults(m, rtvs, nil, maxQueryExportBytes, maxQueryOutputBytes)
+		return abciExportErr(jsonErr)
 	})
 	if err != nil {
 		return "", err
@@ -1791,7 +2135,7 @@ func (vm *VMKeeper) QueryEvalJSON(ctx sdk.Context, pkgPath string, expr string) 
 
 // exportObject retrieves and exports an object by ObjectID string.
 func (vm *VMKeeper) exportObject(ctx sdk.Context, oidStr string) (gno.Value, error) {
-	ctx = ctx.WithGasMeter(store.NewGasMeter(maxGasQuery))
+	ctx = ctx.WithGasMeter(vm.newQueryGasMeter(ctx))
 	gnostore := vm.newGnoTransactionStore(ctx) // throwaway (never committed)
 
 	var oid gno.ObjectID
@@ -1804,7 +2148,24 @@ func (vm *VMKeeper) exportObject(ctx sdk.Context, oidStr string) (gno.Value, err
 		return nil, ErrObjectNotFound(fmt.Sprintf("object not found: %s", oidStr))
 	}
 
-	return gno.ExportObject(obj), nil
+	// Bound the export walk: a persisted object with a large Data field (e.g.
+	// a big byte array) would otherwise be copied and marshaled unmetered.
+	// This is the shared object-export path, so it protects both the JSON
+	// (qobject_json) and binary (qobject_binary) callers.
+	//
+	// Two consequences worth knowing. The *queried* object is expanded inline
+	// (only its children become RefValues), so a single large persisted object
+	// — say an 8MB byte array, charged 10.7MB — is rejected outright, with no
+	// partial or paginated view. And the estimate is JSON-shaped: byte arrays
+	// are charged at the base64 rate (4/3), so qobject_binary, whose output is
+	// raw bytes, is rejected about 25% earlier than its actual response size
+	// warrants. Both are deliberate: one estimate keeps the two endpoints from
+	// drifting apart, and erring small is the safe direction for a growth bound.
+	exported, err := gno.ExportObject(obj, maxQueryExportBytes)
+	if err != nil {
+		return nil, abciExportErr(err)
+	}
+	return exported, nil
 }
 
 // QueryObjectJSON retrieves an object by ObjectID and returns its Amino JSON representation.
@@ -1815,9 +2176,9 @@ func (vm *VMKeeper) QueryObjectJSON(ctx sdk.Context, oidStr string) (res string,
 		return "", err
 	}
 
-	jsonBytes, err := amino.MarshalJSONAny(exported)
+	jsonBytes, err := marshalJSONCapped(maxQueryOutputBytes, amino.MarshalJSONAnyTo, exported)
 	if err != nil {
-		return "", err
+		return "", abciExportErr(err)
 	}
 
 	envelope := struct {
@@ -1839,6 +2200,8 @@ func (vm *VMKeeper) QueryObjectBinary(ctx sdk.Context, oidStr string) (res []byt
 		return nil, err
 	}
 
+	// Binary amino has no streaming encoder, so the export estimate is what
+	// bounds this marshal, and the handler caps the bytes it returns.
 	return amino.MarshalAny(exported)
 }
 
@@ -1847,7 +2210,7 @@ func (vm *VMKeeper) QueryObjectBinary(ctx sdk.Context, oidStr string) (res []byt
 // return variable names alongside their exported Amino JSON values.
 func (vm *VMKeeper) QueryPkg(ctx sdk.Context, pkgPath string) (res string, err error) {
 	defer doRecoverQueryNoMachine(&err)
-	ctx = ctx.WithGasMeter(store.NewGasMeter(maxGasQuery))
+	ctx = ctx.WithGasMeter(vm.newQueryGasMeter(ctx))
 	gnostore := vm.newGnoTransactionStore(ctx) // throwaway (never committed)
 
 	pv := gnostore.GetPackage(pkgPath, false)
@@ -1895,12 +2258,17 @@ func (vm *VMKeeper) QueryPkg(ctx sdk.Context, pkgPath string) (res string, err e
 		varValues = append(varValues, tv)
 	}
 
-	// Export values (replace persisted objects with RefValues, etc.)
-	exported := gno.ExportValues(varValues)
-
-	valuesJSON, err := amino.MarshalJSON(exported)
+	// Export values (replace persisted objects with RefValues, etc.),
+	// bounding the walk so a package var holding a large ephemeral value
+	// cannot force an unmetered multi-GB export copy + JSON marshal.
+	exported, err := gno.ExportValues(varValues, maxQueryExportBytes)
 	if err != nil {
-		return "", fmt.Errorf("failed to marshal values: %w", err)
+		return "", abciExportErr(err)
+	}
+
+	valuesJSON, err := marshalJSONCapped(maxQueryOutputBytes, amino.MarshalJSONTo, exported)
+	if err != nil {
+		return "", abciExportErr(fmt.Errorf("failed to marshal values: %w", err))
 	}
 	namesJSON, err := amino.MarshalJSON(varNames)
 	if err != nil {
@@ -1927,7 +2295,7 @@ func buildPkgJSONEnvelope(namesJSON, valuesJSON []byte) string {
 // "gno.land/r/demo/boards.Board", return the full type definition with field names.
 func (vm *VMKeeper) QueryType(ctx sdk.Context, tidStr string) (res string, err error) {
 	defer doRecoverQueryNoMachine(&err)
-	ctx = ctx.WithGasMeter(store.NewGasMeter(maxGasQuery))
+	ctx = ctx.WithGasMeter(vm.newQueryGasMeter(ctx))
 	gnostore := vm.newGnoTransactionStore(ctx) // throwaway (never committed)
 
 	tid := gno.TypeID(tidStr)
@@ -1939,7 +2307,9 @@ func (vm *VMKeeper) QueryType(ctx sdk.Context, tidStr string) (res string, err e
 	// Use a custom serializer instead of amino.MarshalJSON to avoid fatal
 	// stack overflow from circular type references (e.g. time.Time).
 	var buf bytes.Buffer
-	marshalTypeJSON(&buf, tt, 0)
+	if exErr := marshalTypeJSONBounded(&buf, tt, maxQueryOutputBytes); exErr != nil {
+		return "", abciExportErr(exErr)
+	}
 	return buildTypeJSONEnvelope(tidStr, buf.Bytes()), nil
 }
 
@@ -1967,9 +2337,41 @@ func writeJSONString(buf *bytes.Buffer, s string) {
 
 const maxTypeDepth = 8
 
+// marshalTypeJSONBounded runs marshalTypeJSON with a total-output cap and
+// recovers the errQueryOutputExceeded panic that the cap raises, returning it so
+// QueryType can map it onto the ABCI error type. Any other panic is re-raised
+// for the caller's doRecoverQueryNoMachine to handle unchanged.
+//
+// marshalTypeJSON re-expands each DeclaredType.Base per reference with no seal
+// (unlike realm.go's fillType, which does seal), so a struct DAG whose fields
+// reference the same named types expands into a tree of size fanout^levels.
+// maxTypeDepth caps depth but not that fanout — measured, ~850 B of source
+// emits ~36 MB — and QueryType runs no allocator, so nothing else bounds it.
+// maxBytes caps the buffer instead, refusing the query before the alloc lands.
+func marshalTypeJSONBounded(buf *bytes.Buffer, t gno.Type, maxBytes int64) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if e, ok := r.(error); ok && goerrors.Is(e, gno.ErrExportSizeExceeded) {
+				err = e
+				return
+			}
+			panic(r)
+		}
+	}()
+	marshalTypeJSON(buf, t, 0, maxBytes)
+	return nil
+}
+
 // marshalTypeJSON writes a safe JSON representation of a gno.Type.
-// It limits recursion depth to avoid stack overflow from circular references.
-func marshalTypeJSON(buf *bytes.Buffer, t gno.Type, depth int) {
+// It limits recursion depth to avoid stack overflow from circular references,
+// and panics errQueryOutputExceeded once buf grows past maxBytes
+// (maxBytes <= 0 disables the bound); see marshalTypeJSONBounded for why the
+// depth cap alone is not enough. The check is at entry to every recursive call,
+// so buf overshoots maxBytes by at most one node's fixed prefix before it aborts.
+func marshalTypeJSON(buf *bytes.Buffer, t gno.Type, depth int, maxBytes int64) {
+	if maxBytes > 0 && int64(buf.Len()) > maxBytes {
+		panic(errQueryOutputExceeded)
+	}
 	if t == nil || depth > maxTypeDepth {
 		buf.WriteString("null")
 		return
@@ -1979,15 +2381,15 @@ func marshalTypeJSON(buf *bytes.Buffer, t gno.Type, depth int) {
 		fmt.Fprintf(buf, `{"@type":"/gno.PrimitiveType","value":"%d"}`, int(ct))
 	case *gno.PointerType:
 		buf.WriteString(`{"@type":"/gno.PointerType","Elt":`)
-		marshalTypeJSON(buf, ct.Elt, depth+1)
+		marshalTypeJSON(buf, ct.Elt, depth+1, maxBytes)
 		buf.WriteByte('}')
 	case *gno.ArrayType:
 		fmt.Fprintf(buf, `{"@type":"/gno.ArrayType","Len":"%d","Elt":`, ct.Len)
-		marshalTypeJSON(buf, ct.Elt, depth+1)
+		marshalTypeJSON(buf, ct.Elt, depth+1, maxBytes)
 		buf.WriteByte('}')
 	case *gno.SliceType:
 		buf.WriteString(`{"@type":"/gno.SliceType","Elt":`)
-		marshalTypeJSON(buf, ct.Elt, depth+1)
+		marshalTypeJSON(buf, ct.Elt, depth+1, maxBytes)
 		buf.WriteByte('}')
 	case *gno.StructType:
 		buf.WriteString(`{"@type":"/gno.StructType","Fields":[`)
@@ -1998,15 +2400,15 @@ func marshalTypeJSON(buf *bytes.Buffer, t gno.Type, depth int) {
 			buf.WriteString(`{"Name":`)
 			writeJSONString(buf, string(f.Name))
 			buf.WriteString(`,"Type":`)
-			marshalTypeJSON(buf, f.Type, depth+1)
+			marshalTypeJSON(buf, f.Type, depth+1, maxBytes)
 			buf.WriteByte('}')
 		}
 		buf.WriteString("]}")
 	case *gno.MapType:
 		buf.WriteString(`{"@type":"/gno.MapType","Key":`)
-		marshalTypeJSON(buf, ct.Key, depth+1)
+		marshalTypeJSON(buf, ct.Key, depth+1, maxBytes)
 		buf.WriteString(`,"Value":`)
-		marshalTypeJSON(buf, ct.Value, depth+1)
+		marshalTypeJSON(buf, ct.Value, depth+1, maxBytes)
 		buf.WriteByte('}')
 	case *gno.FuncType:
 		buf.WriteString(`{"@type":"/gno.FuncType"}`)
@@ -2018,13 +2420,13 @@ func marshalTypeJSON(buf *bytes.Buffer, t gno.Type, depth int) {
 		buf.WriteString(`,"Name":`)
 		writeJSONString(buf, string(ct.Name))
 		buf.WriteString(`,"Base":`)
-		marshalTypeJSON(buf, ct.Base, depth+1)
+		marshalTypeJSON(buf, ct.Base, depth+1, maxBytes)
 		buf.WriteByte('}')
 	case *gno.PackageType:
 		buf.WriteString(`{"@type":"/gno.PackageType"}`)
 	case *gno.ChanType:
 		buf.WriteString(`{"@type":"/gno.ChanType","Elt":`)
-		marshalTypeJSON(buf, ct.Elt, depth+1)
+		marshalTypeJSON(buf, ct.Elt, depth+1, maxBytes)
 		buf.WriteByte('}')
 	default:
 		// RefType or unknown — emit type ID if available
@@ -2073,7 +2475,6 @@ func resolveBlock(store gno.Store, v gno.Value) *gno.Block {
 //
 // Returns an aggregated error if any realm processing fails due to insufficient deposit,
 // transfer errors.
-
 func (vm *VMKeeper) processStorageDeposit(ctx sdk.Context, caller crypto.Address, deposit std.Coins, gnostore gno.Store, params Params) error {
 	if ctx.IsCheckTx() {
 		// Defense-in-depth: baseapp already skips handler.Process in
@@ -2084,7 +2485,8 @@ func (vm *VMKeeper) processStorageDeposit(ctx sdk.Context, caller crypto.Address
 	realmDiffs := gnostore.RealmStorageDiffs()
 	// Merge per-realm chain/params byte deltas accumulated on ctx.
 	// See gno.land/pkg/sdk/vm/params_deposit.go.
-	for path, diff := range ParamsRealmDiffs(ctx) {
+	paramsDiffs := ParamsRealmDiffs(ctx)
+	for path, diff := range paramsDiffs {
 		realmDiffs[path] += diff
 	}
 	depositAmt := deposit.AmountOf(ugnot.Denom)
@@ -2103,17 +2505,29 @@ func (vm *VMKeeper) processStorageDeposit(ctx sdk.Context, caller crypto.Address
 	var allErrs error
 	for _, rlmPath := range sortedRealm {
 		diff := realmDiffs[rlmPath]
+		paramsDiff := paramsDiffs[rlmPath]
 		if diff == 0 {
+			// The components cancel: no funds move and rlm.Storage is
+			// unchanged, so there is nothing to look the realm up for.
+			// A dirty params component still needs its baseline
+			// persisted, or a later delete of those bytes floors to
+			// zero in recordParamsDelta and its refund is suppressed.
+			if paramsDiff != 0 {
+				FlushParamsRealmAccum(ctx, vm.prmk, rlmPath)
+			}
 			continue
 		}
 		rlm := gnostore.GetPackageRealm(rlmPath)
 		if rlm == nil {
-			// Should not happen: any executing realm is preprocessed
-			// and materialized before it can call chain/params. Defend
-			// against the rlm.Path nil-deref in lockStorageDeposit.
+			// Reachable: MsgRun's ephemeral gno.land/e/<addr>/run package
+			// executes but is never saved (RunMemPackage(memPkg, false)),
+			// so a run script calling chain/params lands here and aborts
+			// the tx. Erroring is deliberate — lockStorageDeposit would
+			// nil-deref on rlm.Path, and skipping would commit the params
+			// write with no deposit backing it and no baseline.
 			allErrs = goerrors.Join(allErrs, fmt.Errorf(
-				"params storage diff for unknown realm %q (size=%d) — deposit skipped",
-				rlmPath, diff))
+				"storage diff for unknown realm %q (vm=%d, params=%d) — deposit skipped",
+				rlmPath, diff-paramsDiff, paramsDiff))
 			continue
 		}
 		if diff > 0 {
@@ -2157,7 +2571,14 @@ func (vm *VMKeeper) processStorageDeposit(ctx sdk.Context, caller crypto.Address
 			// This ensures price governance changes don't lock or orphan deposits.
 			var depositUnlocked int64
 			if rlm.Storage == uint64(released) {
-				// Freeing all storage, refund entire deposit (avoids rounding loss)
+				// Freeing everything, so the whole deposit goes back. Not
+				// expected to run: a realm's storage includes its own package
+				// objects, and no message frees those. Not MsgRejectPackage
+				// either -- a parked blob is one iavl key, not realm storage,
+				// so it produces no RealmStorageDiffs entry and never reaches
+				// here. Kept because the branch below reaches the same number
+				// anyway -- deposit * storage / storage divides exactly -- so
+				// it costs only a comparison.
 				depositUnlocked = int64(rlm.Deposit)
 			} else {
 				// Partial free: deposit * released / storage
@@ -2214,17 +2635,22 @@ func (vm *VMKeeper) lockStorageDeposit(ctx sdk.Context, caller crypto.Address, r
 	d := std.Coins{std.Coin{Denom: ugnot.Denom, Amount: requiredDeposit}}
 
 	// Count storage deposit against a session's SpendLimit. The transfer
-	// itself uses SendCoinsUnrestricted (deposits must bypass
-	// restricted-denom checks), so we perform the session deduction
-	// explicitly here. Refunds via refundStorageDeposit do NOT reverse
-	// SpendUsed — once budget is consumed, it stays consumed, so that
+	// below skips the restricted-denom and session checks, so we perform the
+	// session deduction explicitly here. Refunds via refundStorageDeposit do
+	// NOT reverse SpendUsed — once budget is consumed, it stays consumed, so that
 	// a compromised session cannot churn state (allocate → free →
 	// allocate) to drain master beyond SpendLimit.
 	if err := auth.CheckAndDeductSessionSpend(ctx, vm.acck, caller, d); err != nil {
 		return fmt.Errorf("unable to lock deposit %s, %w", rlm.Path, err)
 	}
 
-	err := vm.bank.SendCoinsUnrestricted(ctx, caller, storageDepositAddr, d)
+	// Replayed history keeps the outcome its chain gave it, as the redeploy
+	// rule does: a deposit paid from locked coins before this check must replay.
+	send := vm.bank.SendCoinsVestingChecked
+	if auth.IsGenesisReplay(ctx) {
+		send = vm.bank.SendCoinsUnrestricted
+	}
+	err := send(ctx, caller, storageDepositAddr, d)
 	if err != nil {
 		return fmt.Errorf("unable to transfer deposit %s, %w", rlm.Path, err)
 	}

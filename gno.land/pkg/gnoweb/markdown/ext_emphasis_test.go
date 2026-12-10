@@ -8,6 +8,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // newEmphasisGuardedMarkdown builds a goldmark instance with ONLY the default
@@ -41,6 +46,16 @@ func assertEmphasisGuardActive(t *testing.T, m goldmark.Markdown) {
 	require.LessOrEqualf(t, n, MaxEmphasisDelimitersPerBlock, "<em> count = %d (emphasis guard not active on this instance)", n)
 }
 
+// assertStrikethroughGuardActive renders emphasis and strikethrough spans
+// interleaved, each kind far past the cap, and asserts both share one budget:
+// together they stay within cap/2 spans of two runs each.
+func assertStrikethroughGuardActive(t *testing.T, m goldmark.Markdown) {
+	t.Helper()
+	got := renderMarkdownString(t, m, strings.Repeat("*x* ~y~ ", MaxEmphasisDelimitersPerBlock*3))
+	n := strings.Count(got, "<em>") + strings.Count(got, "<del>")
+	require.LessOrEqualf(t, n, MaxEmphasisDelimitersPerBlock/2, "<em> + <del> count = %d (strikethrough not counted against the emphasis cap)", n)
+}
+
 // emphasisGoldenCap keeps the golden fixtures tiny: with 4 delimiter runs per
 // block, two spans sit exactly at the cap and the clip boundary is visible in
 // a one-line input instead of a 1000-span blob.
@@ -50,7 +65,7 @@ func testEmphasisGuardOutput(t *testing.T, nameIn string, input []byte) (string,
 	t.Helper()
 	assertExt(t, nameIn, ".md")
 
-	m := goldmark.New()
+	m := goldmark.New(goldmark.WithExtensions(extension.Strikethrough))
 	NewExtEmphasis(emphasisGoldenCap).Extend(m)
 
 	var html bytes.Buffer
@@ -101,4 +116,48 @@ func TestBoundedEmphasis_LegitMultiBlockNotClipped(t *testing.T) {
 // cap (not proportional to input).
 func TestBoundedEmphasis_OverCapSingleBlockClipped(t *testing.T) {
 	assertEmphasisGuardActive(t, newEmphasisGuardedMarkdown())
+}
+
+func TestBoundedEmphasis_StrikethroughSharesCap(t *testing.T) {
+	m := goldmark.New(goldmark.WithExtensions(extension.Strikethrough))
+	ExtEmphasis.Extend(m)
+	assertStrikethroughGuardActive(t, m)
+}
+
+// tildeDispatchCounter, registered ahead of the strikethrough guard, counts the
+// positions goldmark dispatches to the '~' parsers, and parses nothing.
+type tildeDispatchCounter struct{ dispatches int }
+
+func (c *tildeDispatchCounter) Trigger() []byte { return []byte{'~'} }
+
+func (c *tildeDispatchCounter) Parse(ast.Node, text.Reader, parser.Context) ast.Node {
+	c.dispatches++
+	return nil
+}
+
+// A run of three or more '~' reaches the '~' parsers at most three times, at
+// its first '~', its second and its last, whatever its length: each further
+// dispatch inside the run would scan the rest of it again.
+func TestStrikethroughGuard_RejectedRunDispatchesIndependentOfLength(t *testing.T) {
+	long := strings.Repeat("~", 1000)
+	cases := []struct {
+		in         string
+		dispatches int
+	}{
+		{"a ~~~ b", 3},
+		{"a ~~~~ b", 3},
+		{"a " + long + " b", 3},
+		// The escaped '~' is never dispatched; the rest is one run after a '~'.
+		{"a \\" + long + " b", 2},
+		// Two runs Strikethrough pushes, once each, then one it rejects.
+		{"a ~~b~~ " + long, 5},
+	}
+	for _, tc := range cases {
+		counter := &tildeDispatchCounter{}
+		m := goldmark.New(goldmark.WithExtensions(extension.Strikethrough))
+		ExtEmphasis.Extend(m)
+		m.Parser().AddOptions(parser.WithInlineParsers(util.Prioritized(counter, -1)))
+		renderMarkdownString(t, m, tc.in)
+		assert.Equalf(t, tc.dispatches, counter.dispatches, "dispatches for %d-byte input", len(tc.in))
+	}
 }

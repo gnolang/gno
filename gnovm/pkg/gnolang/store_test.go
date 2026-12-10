@@ -3,6 +3,7 @@ package gnolang
 import (
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/gnolang/gno/tm2/pkg/db/memdb"
@@ -36,6 +37,20 @@ func TestTransactionStore(t *testing.T) {
 	m.SetActivePackage(pv)
 	m.RunMain()
 
+	const runPath = "gno.land/e/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/run"
+	mr := NewMachineWithOptions(MachineOptions{Store: txSt, Output: io.Discard})
+	_, rpv := mr.RunMemPackage(&std.MemPackage{
+		Type: MPUserProd,
+		Name: "main",
+		Path: runPath,
+		Files: []*std.MemFile{
+			{Name: "run.gno", Body: "package main; func main() { if true { println(1) } }"},
+		},
+	}, false)
+	mr.SetActivePackage(rpv)
+	mr.RunMain()
+	assert.NotNil(t, txSt.GetBlockNodeSafe(PackageNodeLocation(runPath)))
+
 	// mem package should only exist in txSt
 	// (check both memPackage and types - one is stored directly in the db,
 	// the other uses txlog)
@@ -56,6 +71,10 @@ func TestTransactionStore(t *testing.T) {
 	res := st.GetMemPackage("gno.vm/t/hello")
 	assert.NotNil(t, res)
 	assert.Equal(t, txSt.GetMemPackage("gno.vm/t/hello"), res)
+	assert.NotNil(t, st.GetBlockNodeSafe(PackageNodeLocation("gno.vm/t/hello")))
+	for loc := range st.cacheNodes.Iterate() {
+		assert.NotEqual(t, runPath, loc.PkgPath, "ephemeral node published: %v", loc)
+	}
 	helloA := st.GetType("gno.vm/t/hello.A")
 	assert.NotNil(t, helloA)
 	// Normalize nil vs empty slice: amino-unmarshal of an empty repeated field
@@ -67,6 +86,14 @@ func TestTransactionStore(t *testing.T) {
 	if stA.(*DeclaredType).Methods == nil {
 		stA.(*DeclaredType).Methods = []TypedValue{}
 	}
+	// Normalize the lazily-memoized pkgID the same way. It is unexported and so
+	// not serialized: the type Write() published had its caches sealed before
+	// publication, while the one read back was amino-decoded and has filled
+	// nothing yet. GetPkgID is a pure function of PkgPath, so warming both
+	// compares the derived value instead of which object happened to be asked
+	// for it first.
+	helloA.(*DeclaredType).GetPkgID()
+	stA.(*DeclaredType).GetPkgID()
 	assert.Equal(t, stA, helloA)
 }
 
@@ -333,6 +360,42 @@ func TestDeleteMemPackageClearsStaleBlobsOnReAdd(t *testing.T) {
 	assert.Nil(t, st.GetMemFile(pkgPath, "foo_test.gno"), "stale test file must not survive re-add")
 }
 
+// A re-add at an existing path (a private redeploy) writes a second index
+// entry for it and leaves the first, so a path can hold several. Iteration
+// must yield it once, at the highest of them, which is the position its
+// current content was stored at. That order is the order a node preprocesses
+// packages in at boot, so yielding it at the original position would place the
+// redeployed content below anything deployed in between, including a
+// dependency it imports.
+func TestIterMemPackageYieldsAReAddedPathAtItsNewestIndex(t *testing.T) {
+	const (
+		pkgPath = "gno.land/r/demo/foo"
+		depPath = "gno.land/p/demo/dep"
+	)
+	d1, d2 := memdb.NewMemDB(), memdb.NewMemDB()
+	d1s := dbadapter.StoreConstructor(d1, storetypes.StoreOptions{})
+	d2s := dbadapter.StoreConstructor(d2, storetypes.StoreOptions{})
+	st := NewStore(nil, d1s, d2s)
+	oneFile := func(path, name string) *std.MemPackage {
+		return &std.MemPackage{
+			Type: MPUserAll, Name: name, Path: path,
+			Files: []*std.MemFile{{Name: name + ".gno", Body: "package " + name + "\n"}},
+		}
+	}
+
+	st.AddMemPackage(oneFile(pkgPath, "foo"), MPUserAll)
+	st.AddMemPackage(oneFile(depPath, "dep"), MPUserAll)
+	st.DeleteMemPackage(pkgPath)
+	st.AddMemPackage(oneFile(pkgPath, "foo"), MPUserAll)
+	require.Equal(t, int64(3), st.NumMemPackages(), "three entries written for two paths")
+
+	var order []string
+	for mpkg := range st.IterMemPackage() {
+		order = append(order, mpkg.Path)
+	}
+	assert.Equal(t, []string{depPath, pkgPath}, order)
+}
+
 func TestFindByPrefix(t *testing.T) {
 	stdlibs := []string{"abricot", "balloon", "call", "dingdong", "gnocchi"}
 	pkgs := []string{
@@ -463,4 +526,19 @@ func TestFindByPrefixDeDupesSplitPackages(t *testing.T) {
 			return true
 		})
 	}
+}
+
+// TestMemPackageReadsPastPkgPathLimit pins that a path longer than any stored
+// package reads as missing, even where its key would exceed the store's key
+// length cap, so a query naming one answers "not found" instead of panicking.
+func TestMemPackageReadsPastPkgPathLimit(t *testing.T) {
+	base := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{}).CacheWrap()
+	iavl := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{}).CacheWrap()
+	st := NewStore(nil, base, iavl)
+
+	path := "gno.land/r/" + strings.Repeat("a", storetypes.MaxKeyLen)
+	assert.Nil(t, st.GetMemPackage(path))
+	assert.Nil(t, st.GetMemPackageAll(path))
+	assert.Nil(t, st.GetMemFile(path, "x.gno"))
+	assert.Nil(t, st.GetInertPackage(path))
 }

@@ -26,13 +26,26 @@ type Part struct {
 
 // ValidateBasic performs basic validation.
 func (part *Part) ValidateBasic() error {
-	if part.Index < 0 {
-		return errors.New("negative Index")
-	}
 	if len(part.Bytes) > BlockPartSizeBytes {
 		return errors.New("too big: %d bytes, max: %d", len(part.Bytes), BlockPartSizeBytes)
 	}
 	if err := part.Proof.ValidateBasic(); err != nil {
+		return errors.Wrap(err, "wrong Proof")
+	}
+	// What the proof shows alone, which a part of any valid proposal passes: its
+	// index, total and bytes. Matching a proposal's root is AddPart's check.
+	if part.Proof.Index != part.Index {
+		return errors.New("index %d differs from proof index %d", part.Index, part.Proof.Index)
+	}
+	if part.Proof.Total > MaxBlockPartsCount {
+		return errors.New("proof total %d is more parts than any part set header admits, %d", part.Proof.Total, MaxBlockPartsCount)
+	}
+	ownRoot, err := part.Proof.ComputeRootHash()
+	if err != nil {
+		return errors.Wrap(err, "wrong Proof")
+	}
+	// Against its own root, Verify checks only that the leaf hash is the bytes'.
+	if err := part.Proof.Verify(ownRoot, part.Bytes); err != nil {
 		return errors.Wrap(err, "wrong Proof")
 	}
 	return nil
@@ -190,6 +203,26 @@ func (ps *PartSet) Total() int {
 		return 0
 	}
 	return ps.total
+}
+
+// ByteSize returns the size of the data the part set carries, which for a part
+// set built from a block is the length-prefixed amino encoding of that block --
+// the exact form peers decode, and so the form any size limit applies to.
+// Returns 0 for a part set built from a header, which holds no parts yet.
+func (ps *PartSet) ByteSize() int {
+	if ps == nil {
+		return 0
+	}
+
+	size := 0
+
+	for _, part := range ps.parts {
+		if part != nil {
+			size += len(part.Bytes)
+		}
+	}
+
+	return size
 }
 
 func (ps *PartSet) AddPart(part *Part) (bool, error) {

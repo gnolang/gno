@@ -1,0 +1,10 @@
+-- input.md --
+> <gno-form>
+> <gno-input name="a" />
+> </gno-form>
+> quoted after
+-- output.html --
+<blockquote>
+<!-- Error: form tag must start its line -->
+<p>quoted after</p>
+</blockquote>

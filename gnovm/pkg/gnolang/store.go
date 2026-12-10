@@ -22,7 +22,6 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/store"
 	"github.com/gnolang/gno/tm2/pkg/store/trace"
 	"github.com/gnolang/gno/tm2/pkg/store/utils"
-	stringz "github.com/gnolang/gno/tm2/pkg/strings"
 	"github.com/pmezard/go-difflib/difflib"
 )
 
@@ -68,6 +67,8 @@ type Store interface {
 	GetBlockNode(Location) BlockNode
 	GetBlockNodeSafe(Location) BlockNode
 	SetBlockNode(BlockNode)
+	// SetBlockNodes publishes a group built together; never loop SetBlockNode.
+	SetBlockNodes([]BlockNode)
 	RealmStorageDiffs() StorageDiffs // returns storage changes per realm within the message
 
 	// UNSTABLE
@@ -75,6 +76,10 @@ type Store interface {
 	SetAllocator(alloc *Allocator)
 	GetPreprocessAllocator() *Allocator
 	SetPreprocessAllocator(alloc *Allocator)
+	// Number of package index entries ever written, one per AddMemPackage.
+	// A re-add at an existing path writes another without removing the one
+	// that path held, so this can sit above the number of packages
+	// IterMemPackage yields.
 	NumMemPackages() int64
 	// Upon restart, all packages will be re-preprocessed; This
 	// loads BlockNodes and Types onto the store for persistence
@@ -94,7 +99,8 @@ type Store interface {
 	// Yields each indexed package's PROD mempackage (test/filetest files
 	// live under the #allbutprod sibling and are not included), in index
 	// order. A package with no production .gno files has no prod blob and
-	// is skipped.
+	// is skipped. Each path is yielded once, at its highest index, which is
+	// where its current content was stored.
 	IterMemPackage() <-chan *std.MemPackage
 	ClearObjectCache() // run before processing a message
 	GarbageCollectObjectCache(gcCycle int64)
@@ -169,13 +175,16 @@ type defaultStore struct {
 
 	// preprocessAlloc, when non-nil, is the per-tx hard-cap allocator
 	// installed by the keeper (AddPackage / Run) before RunMemPackage.
-	// Sub-Machines spun up during Preprocess (evalStaticType, evalConst,
-	// etc. at preprocess.go:3947, 4112, 4175, 4258) pick it up via
+	// Sub-Machines spun up during Preprocess (evalStaticTypeMachine,
+	// evalStaticTypeOfRaw, tryEvalStatic, evalConst) pick it up via
 	// NewMachineWithOptions's nil-Alloc fallback. preAlloc.collect is
-	// nil → Allocate hard-panics on maxBytes overflow rather than
-	// attempting a GC retry (which would undercount because GC doesn't
-	// visit m.Values, the operand stack). gasMeter is shared with the
-	// outer tx Machine so CPU and alloc gas both bill against tx gas.
+	// nil → Allocate hard-panics on maxBytes overflow instead of a GC
+	// retry: preprocess is bounded static evaluation that should fail
+	// fast at the cap. The allocator is also shared by every preprocess sub-Machine
+	// in the tx, so a collect bound to one machine would walk only that
+	// machine's roots; hence isPreprocessing skips SetGCFn.
+	// gasMeter is shared with the outer tx Machine so CPU and alloc gas
+	// both bill against tx gas.
 	// Inherited via BeginTransaction so nested forked stores see it.
 	// Cleared by the keeper's defer at handler exit; not serialized.
 	preprocessAlloc *Allocator
@@ -192,6 +201,10 @@ type defaultStore struct {
 	// transient
 	opslog  io.Writer // for logging store operations.
 	current []string  // for detecting import cycles.
+	// GetPackage's last path and its ObjectID: every function call looks
+	// its package up by path, most often the same one as the call before.
+	lastPkgPath string
+	lastPkgOID  ObjectID
 
 	// gas
 	gctx      *store.GasContext // for storage I/O gas (nil = no charging)
@@ -297,7 +310,24 @@ type transactionStore struct {
 }
 
 func (t transactionStore) Write() {
-	t.cacheNodes.(txlog.MapCommitter[Location, BlockNode]).Commit()
+	committer := t.cacheNodes.(txlog.MapCommitter[Location, BlockNode])
+	// Seal before Commit publishes the nodes: after that, concurrent queries
+	// can reach them and race on their unfilled lazy caches.
+	s := newSealer()
+	ephemeral := map[string]bool{}
+	for loc, bn := range committer.Dirty() {
+		e, ok := ephemeral[loc.PkgPath]
+		if !ok {
+			e = IsEphemeralPath(loc.PkgPath)
+			ephemeral[loc.PkgPath] = e
+		}
+		if e {
+			committer.Delete(loc)
+			continue
+		}
+		s.sealBlockNode(bn)
+	}
+	committer.Commit()
 }
 
 func (transactionStore) SetNativeResolver(ns NativeResolver) {
@@ -374,7 +404,18 @@ func (ds *defaultStore) GetPackage(pkgPath string, isImport bool) *PackageValue 
 		}()
 	}
 
-	oid := ObjectIDFromPkgPath(pkgPath)
+	// Builtins live in .uverse: checking it first keeps calls to them from
+	// evicting the memoized path.
+	var oid ObjectID
+	switch {
+	case pkgPath == uversePkgPath:
+		oid = ObjectIDFromPkgID(uversePkgID)
+	case pkgPath == ds.lastPkgPath && !ds.lastPkgOID.IsZero():
+		oid = ds.lastPkgOID
+	default:
+		oid = ObjectIDFromPkgPath(pkgPath)
+		ds.lastPkgPath, ds.lastPkgOID = pkgPath, oid
+	}
 	// Synthetic packages are never persisted: check only the cache — a
 	// backend read would be a guaranteed miss charged as a full I/O
 	// read, and the pkgGetter cannot resolve them either.
@@ -869,11 +910,10 @@ func (ds *defaultStore) SetType(tt Type) {
 		defer func() { bm.StopStore(bm.StoreSetType, old, size) }()
 	}
 	tid := tt.TypeID()
-	// Idempotent: if this TypeID is already known in-cache, do nothing.
-	// The cache is populated either by a previous SetType (which also
-	// persisted to backend) or by loading from backend on GetType — either
-	// way the backend already has the canonical entry.
-	if _, exists := ds.cacheTypes[tid]; exists {
+	// Idempotent only for the same in-memory type instance. A redeployed type
+	// may have the same TypeID but a different layout, which must replace the
+	// backend entry.
+	if cached, exists := ds.cacheTypes[tid]; exists && cached == tt {
 		return
 	}
 	// save type to backend.
@@ -932,14 +972,47 @@ func (ds *defaultStore) GetBlockNodeSafe(loc Location) BlockNode {
 						loc, bn.GetLocation()))
 				}
 			}
-			ds.cacheNodes.Set(loc, bn)
+			ds.SetBlockNode(bn)
 			return bn
 		}
 	}
 	return nil
 }
 
+// SetBlockNode publishes one block node. For a group built together, such as one
+// file's worth, call SetBlockNodes instead: looping here seals each node under
+// its own sealer and re-walks the package's type graph once per node.
 func (ds *defaultStore) SetBlockNode(bn BlockNode) {
+	ds.SetBlockNodes([]BlockNode{bn})
+}
+
+// SetBlockNodes publishes a group of block nodes that were built together, such
+// as one file's worth. Sealing them under a single sealer matters: sealBlockNode
+// follows each node's parent chain up to the file and package nodes, so sealing
+// one node at a time re-walks the package's whole type graph once per node.
+func (ds *defaultStore) SetBlockNodes(bns []BlockNode) {
+	if ds.publishesDirectly() {
+		s := newSealer()
+		for _, bn := range bns {
+			s.sealBlockNode(bn)
+		}
+	}
+	for _, bn := range bns {
+		ds.setBlockNode(bn)
+	}
+}
+
+// publishesDirectly reports whether a Set on this store lands straight in the
+// process-wide map (genesis load, and the mem-package re-run on node start)
+// rather than in a transaction fork's private overlay. Direct publication has
+// to seal first, because from the Set onwards every concurrent query can reach
+// the node. A fork's writes stay private until Write(), which seals them there.
+func (ds *defaultStore) publishesDirectly() bool {
+	_, forked := ds.cacheNodes.(txlog.MapCommitter[Location, BlockNode])
+	return !forked
+}
+
+func (ds *defaultStore) setBlockNode(bn BlockNode) {
 	loc := bn.GetLocation()
 	if loc.IsZero() {
 		panic("unexpected zero location in blocknode")
@@ -986,6 +1059,31 @@ func (ds *defaultStore) incGetPackageIndexCounter() uint64 {
 		ds.baseStore.Set(ds.gctx, ctrkey, []byte(nextbz))
 		return uint64(ctr) + 1
 	}
+}
+
+// indexedPackagePaths returns the indexed paths in index order, each once, at
+// its highest index. Indices run 1..ctr inclusive.
+//
+// A path holds one index entry per AddMemPackage, so a re-add at an existing
+// path (a private redeploy) leaves it several, and only the highest is where
+// its current content was stored.
+func (ds *defaultStore) indexedPackagePaths(ctr uint64) []string {
+	var ordered []string
+	seen := make(map[string]bool, ctr)
+	for i := ctr; i >= 1; i-- {
+		bz := ds.baseStore.Get(ds.gctx, []byte(backendPackageIndexKey(i)))
+		if bz == nil {
+			panic(fmt.Sprintf("missing package index %d", i))
+		}
+		path := string(bz)
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		ordered = append(ordered, path)
+	}
+	slices.Reverse(ordered)
+	return ordered
 }
 
 // mptype is passed in as a redundant parameter as convenience to assert that
@@ -1120,6 +1218,11 @@ func (ds *defaultStore) GetMemPackage(path string) *std.MemPackage {
 }
 
 func (ds *defaultStore) getMemPackage(path string, isRetry bool) *std.MemPackage {
+	// No package is stored under a longer path, and a key built from one may
+	// exceed the store's key length cap, which panics rather than misses.
+	if len(path) > std.PkgPathLimit {
+		return nil
+	}
 	var size int
 	if bm.Enabled {
 		old := bm.StartStore(bm.StoreGetMemPackage)
@@ -1158,6 +1261,9 @@ func (ds *defaultStore) getMemPackage(path string, isRetry bool) *std.MemPackage
 // getMemPackageAllButProd reads and decodes the "#allbutprod" sibling blob (the
 // test/filetest files) for path, or nil if there is none. Charges decode gas.
 func (ds *defaultStore) getMemPackageAllButProd(path string) *std.MemPackage {
+	if len(path) > std.PkgPathLimit { // see getMemPackage
+		return nil
+	}
 	bz := ds.iavlStore.Get(ds.gctx, []byte(backendPackageAllButProdKey(path)))
 	if bz == nil {
 		return nil
@@ -1227,6 +1333,9 @@ func (ds *defaultStore) AddInertPackage(mpkg *std.MemPackage) {
 // GetInertPackage retrieves the MemPackage from the inert key space.
 // Returns nil if no inert package exists at path.
 func (ds *defaultStore) GetInertPackage(path string) *std.MemPackage {
+	if len(path) > std.PkgPathLimit { // see getMemPackage
+		return nil
+	}
 	pathkey := []byte(backendInertPackagePathKey(path))
 	bz := ds.iavlStore.Get(ds.gctx, pathkey)
 	if bz == nil {
@@ -1320,7 +1429,8 @@ func (ds *defaultStore) FindPathsByPrefix(prefix string) iter.Seq[string] {
 }
 
 // IterMemPackage yields each indexed package's PROD mempackage in index
-// order, skipping prod-less packages. See the Store interface doc.
+// order, skipping prod-less packages, one yield per path. See the Store
+// interface doc.
 func (ds *defaultStore) IterMemPackage() <-chan *std.MemPackage {
 	ctrkey := []byte(backendPackageIndexCtrKey())
 	ctrbz := ds.baseStore.Get(ds.gctx, ctrkey)
@@ -1333,14 +1443,8 @@ func (ds *defaultStore) IterMemPackage() <-chan *std.MemPackage {
 		}
 		ch := make(chan *std.MemPackage)
 		go func() {
-			for i := uint64(1); i <= uint64(ctr); i++ {
-				idxkey := []byte(backendPackageIndexKey(i))
-				path := ds.baseStore.Get(ds.gctx, idxkey)
-				if path == nil {
-					panic(fmt.Sprintf(
-						"missing package index %d", i))
-				}
-				mpkg := ds.GetMemPackage(string(path))
+			for _, path := range ds.indexedPackagePaths(uint64(ctr)) {
+				mpkg := ds.GetMemPackage(path)
 				if mpkg == nil {
 					// Prod-less package (e.g. xxx_test-only): no prod
 					// blob to yield. On-chain this is unreachable — the
@@ -1492,14 +1596,12 @@ func (ds *defaultStore) Print() {
 	fmt.Println(colors.Yellow("//----------------------------------------"))
 	fmt.Println(colors.Green("defaultStore:cacheTypes..."))
 	for tid, typ := range ds.cacheTypes {
-		fmt.Printf("- %v: %v\n", tid,
-			stringz.TrimN(fmt.Sprintf("%v", typ), 50))
+		fmt.Printf("- %v: %.50s\n", tid, fmt.Sprintf("%v", typ))
 	}
 	fmt.Println(colors.Yellow("//----------------------------------------"))
 	fmt.Println(colors.Green("defaultStore:cacheNodes..."))
 	ds.cacheNodes.Iterate()(func(loc Location, bn BlockNode) bool {
-		fmt.Printf("- %v: %v\n", loc,
-			stringz.TrimN(fmt.Sprintf("%v", bn), 50))
+		fmt.Printf("- %v: %.50s\n", loc, fmt.Sprintf("%v", bn))
 		return true
 	})
 	fmt.Println(colors.Red("//----------------------------------------"))

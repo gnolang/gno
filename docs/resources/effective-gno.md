@@ -108,10 +108,11 @@ behavior. Packages should be designed to be flexible and not impose restrictions
 that could lead to user frustration or the need to fork the code.
 
 ```go
-import "chain/runtime"
-
-func Foobar() {
-	caller := runtime.PreviousRealm().Address()
+func Foobar(_ int, rlm realm) {
+	if !rlm.IsCurrent() {
+		panic("realm handle is not the live caller")
+	}
+	caller := rlm.Previous().Address()
 	if caller != "g1xxxxx" {
 		panic("permission denied")
 	}
@@ -152,10 +153,7 @@ A common use case could be to set the "admin" as the caller uploading the
 package.
 
 ```go
-import (
-	"chain/runtime"
-	"time"
-)
+import "time"
 
 var (
 	created time.Time
@@ -163,12 +161,12 @@ var (
 	list	= []string{"foo", "bar", time.Now().Format("15:04:05")}
 )
 
-func init() {
+func init(cur realm) {
 	created = time.Now()
-	// runtime.OriginCaller in the context of realm initialisation is,
-	// of course, the publisher of the realm :)
-	// This can be better than hardcoding an admin address as a constant.
-	admin = runtime.OriginCaller()
+	// During initialization the previous realm is the publisher of the realm
+	// (the EOA that deployed it), so capturing it here is better than
+	// hardcoding an admin address as a constant.
+	admin = cur.Previous().Address()
 	// list is already initialized, so it will already contain "foo", "bar" and
 	// the current time as existing items.
 	list = append(list, admin.String())
@@ -293,7 +291,7 @@ main purpose in Gno is for discoverability. This shift towards user-centric
 documentation reflects the broader shift in Gno towards making code more
 accessible and understandable for all users, not just developers.
 
-Here's an example from [grc20](https://staging.gno.land/p/demo/tokens/grc20$source&file=types.gno)
+Here's an example from [grc20](https://gno.land/p/nt/grc20/v0$source&file=types.gno)
 to illustrate the concept:
 
 ```go
@@ -469,10 +467,8 @@ realm's functionality and ensure that only authorized callers can execute
 certain operations.
 
 ```go
-import "chain/runtime"
-
-func PublicMethod(nb int) {
-	caller := runtime.PreviousRealm().Address()
+func PublicMethod(cur realm, nb int) {
+	caller := cur.Previous().Address()
 	privateMethod(caller, nb)
 }
 
@@ -480,7 +476,7 @@ func privateMethod(caller address, nb int) { /* ... */ }
 ```
 
 In this example, `PublicMethod` is a public function that can be called by other
-realms. It retrieves the caller's address using `runtime.PreviousRealm().Address()`, and
+realms. It retrieves the caller's address using `cur.Previous().Address()`, and
 then passes it to `privateMethod`, which is a private function that performs the
 actual logic. This way, `privateMethod` can only be called from within the
 realm, and it can use the caller's address for authentication or authorization
@@ -506,19 +502,16 @@ the Gno standard library:
 ```go
 package events
 
-import (
-	"chain"
-	"chain/runtime"
-)
+import "chain"
 
 var owner address
 
-func init() {
-	owner = runtime.PreviousRealm().Address()
+func init(cur realm) {
+	owner = cur.Previous().Address()
 }
 
-func ChangeOwner(_ realm, newOwner address) {
-	caller := runtime.PreviousRealm().Address()
+func ChangeOwner(cur realm, newOwner address) {
+	caller := cur.Previous().Address()
 
 	if caller != owner {
 		panic("access denied")
@@ -567,40 +560,41 @@ whitelisted or not.
 
 Let's deep dive into the different access control mechanisms we can use:
 
-One strategy is to look at the caller with `runtime.PreviousRealm()`, which could be the
-EOA (Externally Owned Account), or the preceding realm in the call stack.
+One strategy is to look at the immediate caller with `cur.Previous()` inside a
+crossing function (`func F(cur realm, ...)`). The previous realm could be the EOA
+(Externally Owned Account), or the preceding realm in the call stack.
 
-Another approach is to look specifically at the EOA. For this, you should call
-`runtime.OriginCaller()`, which returns the public address of the account that
-signed the transaction.
-
-TODO: explain when to use `runtime.OriginCaller`.
+Another approach is to look specifically at the EOA with
+`unsafe.OriginCaller()` from `chain/runtime/unsafe`, which returns the public
+address of the account that signed the transaction. This is Gno's `tx.origin`,
+and it carries the same phishing risk as Solidity's well-known `tx.origin`: an
+intermediate realm the user was tricked into calling still shows up as that
+original signer. Prefer `cur.Previous()` for caller authentication; reach for
+`unsafe.OriginCaller()` only when you specifically need the signer's identity
+rather than the immediate caller's.
 
 Internally, this call will look at the frame stack, which is basically the stack
 of callers, including all the functions, anonymous functions, other realms, and
-take the initial caller. This allows you to identify the original caller and
-implement access control based on their address.
+take the initial caller.
 
 Here's an example:
 
 ```go
-import "chain/runtime"
-
 var admin address = "g1xxxxx"
 
-func AdminOnlyFunction(_ realm) {
-	caller := runtime.PreviousRealm().Address()
+func AdminOnlyFunction(cur realm) {
+	caller := cur.Previous().Address()
 	if caller != admin {
 		panic("permission denied")
 	}
 	// ...
 }
 
-// func UpdateAdminAddress(_ realm, newAddr address) { /* ... */ }
+// func UpdateAdminAddress(cur realm, newAddr address) { /* ... */ }
 ```
 
 In this example, `AdminOnlyFunction` is a function that can only be called by
-the admin. It retrieves the caller's address using `runtime.PreviousRealm().Address()`,
+the admin. It retrieves the caller's address using `cur.Previous().Address()`,
 this can be either another realm contract, or the calling user if there is no
 other intermediary realm. and then checks if the caller is the admin. If not, it
 panics and stops the execution.
@@ -613,10 +607,8 @@ the behavior of the default grc20 implementation.
 Here's an example:
 
 ```go
-import "chain/runtime"
-
-func TransferTokens(_ realm, to address, amount int64) {
-	caller := runtime.PreviousRealm().Address()
+func TransferTokens(cur realm, to address, amount int64) {
+	caller := cur.Previous().Address()
 	if caller != admin {
 		panic("permission denied")
 	}
@@ -625,160 +617,140 @@ func TransferTokens(_ realm, to address, amount int64) {
 ```
 
 In this example, `TransferTokens` is a function that can only be called by the
-admin. It retrieves the caller's address using `runtime.PreviousRealm().Address()`, and
+admin. It retrieves the caller's address using `cur.Previous().Address()`, and
 then checks if the caller is the admin. If not, the function panics and execution is stopped.
 
 By using these access control mechanisms, you can ensure that your contract's
 functionality is accessible only to the intended users, providing a secure and
 reliable way to manage access to your contract.
 
-### Choose storage types by access pattern
+### Prefer avl.Tree over map for scalable storage
 
-Gno persists ordinary variables, but not every Go-shaped data structure is a
-good storage shape for a realm. A slice or map is often fine for small,
-bounded state. It becomes ineffective when the collection grows over time,
-changes frequently, or needs range queries, pagination, membership tests, or
-stable iteration.
+An `avl.Tree` works like a `map` for storing key-value pairs. `maps` store all
+entries in one object (accessing any value loads everything), while AVL trees
+store each node separately (accessing a value loads only the search path).
+This makes `avl.Tree` significantly more efficient in both gas usage and
+runtime performance for large or growing datasets.
 
-The reason is storage locality. A `map` or `slice` is stored as one logical
-object graph. Updating or reading one element can force the VM to load or write
-more state than the operation conceptually needs. Tree-backed packages store
-items as separate nodes, so touching one key mostly touches the search path,
-leaf page, or changed node.
+That same "all entries in one object" is also what a **write** costs. Changing one
+entry of a map marks the whole object dirty, so the transaction is charged for
+re-persisting all of it: a map update is O(n) in the entries the map holds. An
+`avl.Tree` marks only the nodes on the search path, so its update is O(log n).
+The two costs run in opposite directions, and that is what decides between them:
 
-Use this rule of thumb:
+| one update, cold | n = 100 | n = 1,000 | n = 10,000 | bytes/entry |
+|---|--:|--:|--:|--:|
+| `map[string]string` | 118,685 | 1,034,165 | 10,195,084 | 153 |
+| `avl.Tree` | 267,504 | 364,210 | 463,823 | 2,029 |
 
-| Need | Prefer | Avoid |
-|------|--------|-------|
-| Small fixed config | struct fields, constants, small maps | over-engineered trees |
-| Growing key/value state | a tree-backed index | package-level `map[...]...` |
-| Membership set | a set helper or tree-backed index | linear scan over `[]address` |
-| Ordered/range iteration | a sorted tree-backed index | map iteration or sorted slices |
-| User-facing pagination | pager helpers over a tree-backed index | rendering the whole collection |
-| Append-only queue | a queue helper or purpose-built index | `append` plus front deletion |
-| Unique list semantics | unique-list or set helpers | manual dedupe over slices |
+The map really is O(n): it fits `17k + 1017n` to within 0.06% across those
+three decades. On bytes it is the cheaper structure at every size, 153 against
+2,029 per entry. On the update it is cheaper only while it stays small, and the
+crossover is measured rather than extrapolated: the suite carries n = 220, 280
+and 300, and the map passes `avl.Tree` between 280 (map 301,609, AVL 315,224)
+and 300. So **under roughly 250 entries a map wins on both counts**, however
+often it is written; above that the gap only widens, and at n = 10,000 a map
+update costs 22x what the tree charges, on every call that touches one record.
 
-This is not a ban on slices and maps. They are still effective for:
-
-- tiny bounded lists, such as two admins or three enum-like options;
-- transient values built inside one function call;
-- render-time formatting after you have already paged or filtered the stored
-  state;
-- simple structs where every field is usually read or written together.
-
-It is a warning against making them the default persistent index for things
-that will grow with users, posts, votes, orders, balances, messages, claims,
-positions, or game objects.
-
-#### Choose the simplest storage shape that matches the access pattern
-
-Pick the storage type that matches the operations your realm promises to
-support. Keep storage private, expose typed methods, and page or range over
-large collections.
-
-Use this short decision model:
-
-- fields or small maps for tiny bounded configuration;
-- maps for small direct lookups where iteration order is irrelevant;
-- tree-backed indexes for growing key/value state, ordering, range queries, or
-  pagination;
-- list or queue helpers for append-only feeds and queues;
-- explicit secondary indexes for every query path users depend on.
-
-For detailed examples and package tradeoffs, see
-[Gno Data Structures](./gno-data-structures.md). For non-official community
-helpers, see [Community Packages](./community-packages.md).
-
-#### Prefer tree-backed indexes over maps for scalable key/value storage
-
-Tree-backed indexes work like a `map` for storing key-value pairs. Maps store
-all entries in one object graph, while tree implementations store nodes or leaf
-pages separately. This usually makes a tree-backed index more efficient in gas
-usage and runtime performance for large or growing datasets.
+Gas figures are from the [`gnobench` storage
+suite](https://github.com/moul/gno-contracts/blob/main/gnobench/reports/storage.md)
+(gas from workload `tx_write`, bytes from `insert_rand`, both group `kv`, mode
+cold, string values; the gas figure is the marginal cost over a transaction
+that never touches the container), run 2026-10-26 against `gnolang/gno`
+`4f6104831`; raw rows are in
+[`gnobench/results/storage/`](https://github.com/moul/gno-contracts/tree/main/gnobench/results/storage).
 
 **Key differences**:
 
-- **Tree-backed indexes**: O(log n) lookup, lazy loading, iterate in **sorted
-  key order**.
-- **Maps**: O(1) lookup, type safety, iterate in **unspecified order**.
+- **AVL Trees**: O(log n) lookup, O(log n) update, lazy loading, iterate in
+  **sorted key order**.
+- **Maps**: O(1) lookup, O(n) update, type safety, iterate in **insertion
+  order**.
 
-**Use a tree-backed index when you need**:
+Note on iteration order: unlike Go, where ranging over a map is deliberately
+randomised, a Gno map iterates deterministically in insertion order, and a key
+that is deleted and re-added moves to the end. A `MapValue` holds a `MapList`,
+a linked list appended to at the tail (`gnovm/pkg/gnolang/values.go`), and
+`OpRangeIterMap` walks it from `List.Head`
+(`gnovm/pkg/gnolang/op_exec.go`); the order is preserved across persistence by
+`MapList.MarshalAmino`. So ranging over a map is not a consensus hazard. What
+you give up is *key* order, not determinism.
+
+**Use `avl.Tree` when you need**:
 
 - Lazy loading (efficient for large datasets - only loads the search path)
 - Efficient range queries (find all keys between "bob" and "charlie")
 - Data that grows over time (user registries, leaderboards)
+- Data above a few hundred entries that is updated in place, where the map's
+  O(n) write dominates
 - Sorted iteration by key value
-- Offset-based pagination over a stable order
 
 **Use `map` when you need**:
 
 - O(1) fast lookups
-- Small bounded datasets (for example, configuration values)
-- Type safety (tree values are usually `any` and require type assertions)
-
-Do not make map iteration order part of a public API or `Render` output.
-Gno's current map iteration is deterministic, but map order is still the wrong
-contract for leaderboards, member lists, tables, feeds, and pagination. If
-users can observe or link to an order, store explicit sortable keys and iterate
-through a tree-backed index or an explicit ordered list.
+- Small bounded datasets, roughly **under 250 entries** (e.g.: configuration
+  values). Below the crossover a map is cheaper on gas and on storage deposit
+  alike
+- Deterministic insertion-order iteration
+- Type safety (AVL values are `any` and require type assertions)
 
 ```go
-// Small, bounded lookup: a map can be fine.
-usersByName[name] = user
+// Map example
+users := make(map[string]User)
+users["bob"] = User{}
+users["alice"] = User{}
+for name := range users { // insertion order: bob, then alice
+	// ...
+}
+user := users["alice"] // O(1) direct access
 
-// Growing, ordered lookup: use a tree-backed index.
-usersByName.Set(name, user)
-usersByCreatedAt.Set(createdAtKey, userID)
-```
+// AVL example
+var users avl.Tree
+users.Set("bob", &User{})
+users.Set("alice", &User{})
+users.Set("charlie", &User{})
 
-For a detailed explanation of how tree nodes are stored in Gno's object store,
-see the [AVL package README](../../examples/gno.land/p/nt/avl/v0/README.md).
-For a higher-fanout alternative with the same core interface, see
-[`bptree.BPTree`](../../examples/gno.land/p/nt/bptree/v0/doc.gno).
+// Iterate all users (sorted alphabetically)
+users.Iterate("", "", func(name string, value any) bool {
+	// Order: alice, bob, charlie (sorted by key)
+	user := value.(*User) // Type assertion required - values are any
+	return false // return true to stop iteration
+})
 
-#### Avoid slice-as-database patterns
+// Range query: get users from "bob" (inclusive) to "charlie" (exclusive)
+// This is O(log n + k) where k = results in range
+users.Iterate("bob", "charlie", func(name string, value any) bool {
+	// Only visits: bob (end is exclusive)
+	user := value.(*User) 
+	return false
+})
 
-The most common ineffective realm pattern is a package-level slice that grows
-forever:
+// Get a specific user (O(log n))
+// Get returns nil if the key does not exist
+value := users.Get("alice")
+if value == nil {
+	return nil
+}
+return value.(*User)
 
-```go
-var posts []Post
-
-func AddPost(cur realm, text string) {
-	posts = append(posts, Post{
-		Author: cur.Previous().Address(),
-		Text:   text,
-	})
+// Check if a key exists without retrieving the value
+if users.Has("alice") {
+	// key exists
 }
 
-func Render(_ string) string {
-	out := ""
-	for _, post := range posts {
-		out += post.Text + "\n"
-	}
-	return out
+// Multi-index example - search the same data in different ways
+var (
+	usersById   avl.Tree // Find user by ID
+	usersByName avl.Tree // Find user by name
+)
+
+func AddUser(id, name string) {
+	usersById.Set(id, name)     // Can search by ID
+	usersByName.Set(name, id)   // Can search by name
 }
 ```
 
-This is easy to write, but it couples every operation to the whole collection.
-Deleting from the front shifts elements. Looking up by author is a linear scan.
-Rendering all posts grows with total history rather than with the page the user
-asked for.
-
-Prefer storing by stable key and rendering one page at a time. Use an existing
-list helper for append-only feeds, or combine a sequential ID helper with a
-tree-backed index:
-
-```go
-id := ids.Next().String()
-posts.Set(id, post)
-var postsByAuthor avl.Tree // author + "/" + id -> id
-```
-
-The storage model should match the operations you expect the realm to support.
-If users can query by owner, maintain an owner index. If they can page by time,
-use sortable keys. If they only ever need the latest item, do not store a full
-history unless the history is part of the product.
+For a detailed explanation of how AVL trees are stored in Gno's object store, see the [avl package README](../../examples/gno.land/p/nt/avl/v0/README.md).
 
 ### Construct "safe" objects
 
@@ -792,15 +764,18 @@ pointer can be "stored" by other realms without issue, because it protects its
 usage completely.
 
 ```go
-import "chain/runtime"
-
 type MySafeStruct struct {
 	counter int
 	admin address
 }
 
-func NewSafeStruct() *MySafeStruct {
-	caller := runtime.PreviousRealm().Address()
+// A /p/ package cannot declare realm-first-arg crossing functions, so the
+// caller's realm is threaded as a non-first argument, the way p/nt/ownable does.
+func NewSafeStruct(_ int, rlm realm) *MySafeStruct {
+	if !rlm.IsCurrent() {
+		panic("realm handle is not the live caller")
+	}
+	caller := rlm.Previous().Address()
 	return &MySafeStruct{
 		counter: 0,
 		admin: caller,
@@ -808,8 +783,11 @@ func NewSafeStruct() *MySafeStruct {
 }
 
 func (s *MySafeStruct) Counter() int { return s.counter }
-func (s *MySafeStruct) Inc(_ realm) {
-	caller := runtime.PreviousRealm().Address()
+func (s *MySafeStruct) Inc(_ int, rlm realm) {
+	if !rlm.IsCurrent() {
+		panic("realm handle is not the live caller")
+	}
+	caller := rlm.Previous().Address()
 	if caller != s.admin {
 		panic("permission denied")
 	}
@@ -822,9 +800,9 @@ Then, you can register this object in one or more other realms so that they can 
 ```go
 import "gno.land/r/otherrealm"
 
-func init() {
-	mySafeObj := NewSafeStruct()
-	otherrealm.Register(mySafeObject)
+func init(cur realm) {
+	mySafeObj := NewSafeStruct(0, cur)
+	otherrealm.Register(mySafeObj)
 }
 
 // then, other realm can call the public functions but won't be the "owner" of
@@ -862,18 +840,18 @@ A realm that wants to charge for a function typically attaches a payment check
 like this:
 
 ```go
-func BuyThing(_ realm, ...) {
-    if !runtime.PreviousRealm().IsUser() {   // BAD
+func BuyThing(cur realm, ...) {
+    if !cur.Previous().IsUser() {   // BAD
         panic("must be called by a user")
     }
-    if banker.OriginSend().AmountOf("ugnot") != price {
+    if unsafe.OriginSend().AmountOf("ugnot") != price {
         panic("wrong payment amount")
     }
     // ... do the thing ...
 }
 ```
 
-This is **subtly unsafe**. `banker.OriginSend()` returns the coins attached to
+This is **subtly unsafe**. `unsafe.OriginSend()` returns the coins attached to
 the *original transaction*, not the coins actually received by this realm. If
 anything runs between the tx origin and this realm's function, those coins may
 have been consumed by the intermediary. Two attacker shapes bypass the check:
@@ -897,18 +875,18 @@ have been consumed by the intermediary. Two attacker shapes bypass the check:
 The fix is to use `IsUserCall()` instead of `IsUser()`:
 
 ```go
-func BuyThing(_ realm, ...) {
-    if !runtime.PreviousRealm().IsUserCall() {  // GOOD
+func BuyThing(cur realm, ...) {
+    if !cur.Previous().IsUserCall() {  // GOOD
         panic("must be called directly by an EOA (maketx call)")
     }
-    if banker.OriginSend().AmountOf("ugnot") != price {
+    if unsafe.OriginSend().AmountOf("ugnot") != price {
         panic("wrong payment amount")
     }
     // ... do the thing ...
 }
 ```
 
-`IsUserCall()` returns true only when `PreviousRealm().PkgPath() == ""`, i.e.
+`IsUserCall()` returns true only when `cur.Previous().PkgPath() == ""`, i.e.
 the caller is a pure EOA. In that case the `-send` coins are guaranteed to
 have landed at this realm's address, so `OriginSend()` and receipt agree.
 
@@ -926,8 +904,8 @@ Alternatives considered:
   blocks all `maketx run` usage. Use it when you want to forbid MsgRun entirely
   (e.g. governance-only functions).
 
-- **`banker.NewBanker(banker.BankerTypeOriginSend)`** — creating this banker
-  requires `PreviousRealm().PkgPath() == ""`, so it implicitly asserts EOA. But
+- **`banker.NewBanker(banker.BankerTypeOriginSend, cur)`** — creating this banker
+  requires `cur.Previous().PkgPath() == ""`, so it implicitly asserts EOA. But
   it's a side-effectful assertion; if you don't need the banker itself,
   `IsUserCall()` is clearer.
 
@@ -955,30 +933,35 @@ Coins, or flexibility and control with GRC20 tokens. And if you want the
 best of both worlds, you can wrap a Coins into a GRC20 compatible token.
 
 ```go
-import (
-	"chain/runtime"
-
-	"gno.land/p/demo/tokens/grc20"
-)
+import "gno.land/p/nt/grc20/v0"
 
 var (
 	Token         *grc20.Token
 	privateLedger *grc20.PrivateLedger
-	UserTeller    grc20.Teller
+	// Keep the teller unexported: it is a spend capability. It is built from
+	// the ledger, which never leaves this realm, and it only works here.
+	userTeller grc20.Teller
 )
 
 func init(cur realm) {
-	Token, privateLedger = grc20.NewToken("Foo Token", "FOO", 4, "token", cur)
-	UserTeller = Token.CallerTeller()
+	Token, privateLedger = grc20.NewToken("Foo Token", "FOO", 4, 0, cur)
+	userTeller = privateLedger.CallerTeller()
 }
 
-func MyBalance(_ realm) int64 {
-	caller := runtime.PreviousRealm().Address()
-	return UserTeller.BalanceOf(caller)
+// Transfer moves the caller's own tokens (userTeller debits cur.Previous()).
+func Transfer(cur realm, to address, amount int64) {
+	if err := userTeller.Transfer(0, cur, to, amount); err != nil {
+		panic(err)
+	}
+}
+
+func MyBalance(cur realm) int64 {
+	caller := cur.Previous().Address()
+	return Token.BalanceOf(caller)
 }
 ```
 
-See also: https://staging.gno.land/r/demo/defi/foo20
+See also: [`gno.land/r/demo/defi/foo20`](../../examples/gno.land/r/demo/defi/foo20)
 
 #### Wrapping Coins
 

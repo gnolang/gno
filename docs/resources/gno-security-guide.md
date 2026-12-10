@@ -188,7 +188,7 @@ Empirically verified across 60+ probe filetests:
 
 ## 4. The Encapsulation Pattern (GRC20 Reference)
 
-`gno.land/p/demo/tokens/grc20` is the canonical example of *safe*
+`gno.land/p/nt/grc20/v0` is the canonical example of *safe*
 `/p/`-declared data. It violates (A) — `Token`, `PrivateLedger`, and
 `fnTeller` are all `/p/`-declared — but compensates with airtight
 encapsulation:
@@ -198,6 +198,7 @@ encapsulation:
 | All sensitive fields are unexported | `Token.ledger`, `PrivateLedger.balances`, `PrivateLedger.allowances`, `fnTeller.accountFn` all lowercase. Foreign packages cannot access them. |
 | No exported method leaks an interior pointer | No `Token` method returns `*PrivateLedger`, `*avl.Tree`, or `*avl.Node`. |
 | Authority transitions gated by `rlm.IsCurrent()` | Every `Teller` method checks `rlm.IsCurrent()` before resolving `rlm.Previous().Address()`. |
+| A frame-relative teller never leaves its realm | `CallerTeller` hangs off `*PrivateLedger`, which `NewToken` gives only to the creating realm, so a foreign realm cannot mint one. Every write also checks that the invoking realm is the token's own `origRealm` (host compared after stripping any `realm.Sub` subpath), so a teller that is legally built and then *exported as a value* is inert elsewhere. Keying on the actor instead would miss two cases: a realm charged by a realm it calls, and `TransferFrom`, whose actor is the spender while the debited owner is a parameter. |
 | Forgery defended by nominal type assertion | `IsCanonicalTeller(t)` checks `_, ok := t.(*fnTeller)`. Embedding wrappers (`type Evil struct { Teller }`) fail this check despite method promotion. |
 | `*PrivateLedger`'s unauthenticated mutators isolated by package privacy | `Mint`/`Burn`/etc. have no `rlm` check. They're safe only because no realm exports the `*PrivateLedger` pointer. |
 
@@ -231,8 +232,25 @@ has any method with a body that writes its receiver, calling that
 method on the returned pointer succeeds — borrow rule #2 borrows `m.Realm`
 back to `/r/V`, and the write commits.
 
+Slicing the result does not narrow this. `users[low:high]` keeps a
+capacity of `cap(users) - low`, so after `return users[:1]` the caller
+can reslice with `s[:cap(s)]` and call those methods on the elements
+you left out. Nor do the elements have to be pointers: if `users` is
+a `[]User`, `Users()[0].SetName("x")` takes the address of the element
+inside your backing array, and the method writes it in place.
+
 **Rule**: getters return either values (copies), unexported method
 results, or read-only views. Never a pointer to internal mutable state.
+The copy must not reach your state through any of its fields.
+`make` + `copy` gives a `[]User` its own backing array, and copying
+each pointee does the same for a `[]*User`, but both copies are
+shallow: a `Profile *Profile` or `Tags []string` field still points
+into your state, and any method that writes through it commits there
+(`Users()[0].Profile.SetBio("x")`). Return a snapshot that copies
+those fields too, or leaves them out. A three-index slice
+(`users[:n:n]`) stops the caller reslicing past `n`, but the elements
+it returns still share your backing array and stay mutable through
+their methods.
 
 #### 5.1a `/p/`-type with unexported fields but exported mutation methods
 
@@ -318,17 +336,6 @@ while holding your own `m.Realm`. Either:
   types so attackers can't supply a matching `/p/`-callback, OR
 - Do not invoke caller callbacks at all; design synchronous APIs.
 
-**Safe by contrast — threading `cur` through your own concrete `/p/`
-functions.** The danger above is a *caller-supplied* `func` or
-`interface` value, not the `realm` token itself. Passing your own `cur`
-down into concrete functions you import from a `/p/` package is safe: a
-realm token grants authority only while `cur.IsCurrent()` holds, and a
-concrete callee cannot be swapped for attacker code the way an interface
-or callback parameter can. This is the interrealm pattern
-[daokit's interrealm-v2 port](https://github.com/samouraiworld/gnodaokit/pull/64)
-relies on — do not avoid passing `realm` to `/p/` altogether; only avoid
-handing your authority to values the *caller* controls.
-
 ### 5.4 Trusting an interface value without canonical-type check
 
 ```go
@@ -360,7 +367,7 @@ not as an enforced boundary.
 
 ### 5.5 `IsUser()` for payment guards
 
-When accepting native coin payment via `banker.OriginSend()`, the
+When accepting native coin payment via `unsafe.OriginSend()`, the
 caller guard must be `cur.Previous().IsUserCall()`, **not**
 `IsUser()`. `IsUser()` accepts `MsgRun` ephemeral realms, which can
 consume the origin-send envelope before calling your function,
@@ -383,15 +390,18 @@ the address inside:
 
 ```go
 func DoThing(cur realm) {
-    if !cur.IsCurrent() {
-        panic("spoofed realm")
-    }
     addr := cur.Previous().Address()
     log[addr] = ...
 }
 ```
 
 This is class **2 (designation-forgery)** from `gno-security.md`.
+
+The VM enters a crossing function or method only with a `cur` that is current,
+so `cur.IsCurrent()` there is always true and proves nothing (see
+[`gnovm/tests/files/zrealm_cur_method_backstop.gno`](../../gnovm/tests/files/zrealm_cur_method_backstop.gno)).
+The check is required on any *other* realm value a function receives, such as
+a secondary `rlm realm` parameter.
 
 ### 5.7 Stored `realm`-typed values
 
@@ -408,22 +418,21 @@ the `Address()` or `PkgPath()` (plain strings), not the realm value.
 
 `chain/runtime/unsafe.PreviousRealm()` is the pre-`cur realm` API for
 obtaining the previous realm. Using it in a crossing function that already
-receives `cur realm` is always wrong: it bypasses the `IsCurrent()` frame
-verification that makes `cur.Previous()` safe, and silently ignores the
-`cur` capability token the runtime minted for exactly this purpose.
+receives `cur realm` is always wrong: it silently ignores the `cur` capability
+token the runtime minted for exactly this purpose, the per-frame guarantee
+that makes `cur.Previous()` safe.
 
 ```go
-// WRONG: cur is accepted but never used; no IsCurrent() guard
+// WRONG: cur is accepted but never used; identity comes from a stack walk
 import "chain/runtime/unsafe"
 
 func Set(cur realm, key, value string) {
-    caller := unsafe.PreviousRealm().Address()  // skips frame check
+    caller := unsafe.PreviousRealm().Address()  // ignores the cur token
     ...
 }
 
 // RIGHT
 func Set(cur realm, key, value string) {
-    if !cur.IsCurrent() { panic("spoofed realm") }
     caller := cur.Previous().Address()
     ...
 }
@@ -431,37 +440,37 @@ func Set(cur realm, key, value string) {
 
 Any import of `chain/runtime/unsafe` in a realm that also declares
 crossing functions (`func F(cur realm, ...)`) is a red flag. The
-`unsafe` package is appropriate only in non-crossing helpers or
-in realms that have not yet been migrated to the `cur realm` API.
+`unsafe` package is appropriate only in non-crossing helpers that
+make no authorization decision with it, or in realms that have not
+yet been migrated to the `cur realm` API.
 
-**Rule**: in crossing functions, always derive caller identity from
-`cur.Previous()` under a `cur.IsCurrent()` guard. Delete the
+**Rule**: in crossing functions and methods, derive caller identity
+from `cur.Previous()`, with no `cur.IsCurrent()` guard. Delete the
 `chain/runtime/unsafe` import.
 
 ### 5.9 `OriginCaller()` as authorization identity
 
-`OriginCaller()` names the transaction origin, not necessarily the
+`unsafe.OriginCaller()` names the transaction origin, not necessarily the
 immediate realm that crossed into your function. If a realm uses it as
 an admin or ownership check, an intermediate realm can become a confused
 deputy path unless the API is intentionally EOA-only and documents that
 constraint.
 
 ```go
+import "chain/runtime/unsafe"
+
 func SetPaused(cur realm, next bool) {
-    if OriginCaller() != owner {
+    if unsafe.OriginCaller() != owner {
         panic("owner only")
     }
     paused = next
 }
 ```
 
-Prefer authenticating the live crossing frame:
+Prefer authenticating the realm that crossed into this frame:
 
 ```go
 func SetPaused(cur realm, next bool) {
-    if !cur.IsCurrent() {
-        panic("invalid realm")
-    }
     if cur.Previous().Address() != owner {
         panic("owner only")
     }
@@ -474,15 +483,15 @@ protecting:
 
 | Context | Prefer | Why |
 |---------|--------|-----|
-| Realm API authorization | `cur.Previous()` after `cur.IsCurrent()` | Authorizes the immediate caller that crossed into this realm. |
+| Realm API authorization | `cur.Previous()` | Authorizes the realm that crossed into this frame. |
 | Payment-gated user action | `cur.Previous().IsUserCall()` plus the payment check | Rejects realm-mediated calls when the product requires a direct user call. |
-| Explicit EOA-origin policy | `OriginCaller()` | Only when the API intentionally follows the transaction signer through intermediate realms. Document this. |
+| Explicit EOA-origin policy | `unsafe.OriginCaller()` | Only when the API intentionally follows the transaction signer through intermediate realms. Document this. |
 | Remembering a caller for later | `cur.Previous().Address()` or `.PkgPath()` | Realm values are frame-local and must not be persisted. |
 | Caller-supplied address parameter | Avoid for auth; derive inside the function | A parameter is only data supplied by the caller. |
 
-**Rule**: use `cur.Previous()` under `cur.IsCurrent()` for ordinary realm API
-authorization. Use direct-user and origin-caller checks only when that is the
-actual product policy, and make the tradeoff explicit.
+**Rule**: use `cur.Previous()` for ordinary realm API authorization. Use
+direct-user and origin-caller checks only when that is the actual product
+policy, and make the tradeoff explicit.
 
 ### 5.10 Raw public text in `Render`
 
@@ -569,26 +578,36 @@ invoke it later — borrow rule #2 will still borrow to your realm. Don't
 return bound method values of `/p/`-types unless you know the
 method body is safe under attacker invocation.
 
-### 7.2 Conversion-time panic is not Gno-recoverable
+### 7.2 Conversion-time panic is recoverable inside a call
 
-`doOpConvert` Case 1 (foreign-readonly source conversion refused)
-panics with raw Go `panic(...)`, which is **not** caught by Gno
-`defer { recover() }`. The write-time readonly check at
-`machine.go:2555` uses `m.Panic(typedString(...))` and **is**
-catchable. This is an implementation inconsistency, not a bug — but
-attacker code cannot rely on `recover()` to differentiate failure
-modes. (Likely worth normalizing to `m.PanicString` for consistency;
-tracked.)
+A refused conversion, Case 1 (foreign-readonly source) or Case 2
+(foreign `/r/`-declared target), explicit `T(x)` or implicit, panics
+with `m.PanicString`, like the write-time readonly check. A
+`defer { recover() }` in the converting realm catches it, and the
+refused conversion has written nothing. Only a refusal in a
+package-level `var` initializer, with no call on the stack, is one
+nothing recovers, and the transaction aborts.
 
 ### 7.3 Storage-construction-time check (Phase 2)
 
 Allocating a foreign `/r/`-declared type with a composite literal,
 `new()`, or `make()` panics:
 `cannot allocate <type> in realm <m.Realm>`. Attackers cannot
-fabricate impostor `*v.User` instances and pass them to victim
+populate impostor `*v.User` instances and pass them to victim
 APIs that expect a user pointer. Construction must go through
 constructors declared in the type's home realm (which trigger
-borrow rule #1 declaring-borrow on call).
+borrow rule #1 declaring-borrow on call). Converting to such a type,
+directly or through one pointer level like `(*v.User)(&Fake{...})`,
+panics with `illegal conversion to external realm type` (nil
+pointers excepted, as are types whose underlying type is a
+primitive, func, or chan type).
+
+**Implication**: holding a realm-typed value, or a pointer to one, is
+not authority. Another realm can still write `var u v.User` (zero
+value, stamped with `v`'s PkgID) and pass `&u` to a victim API. A check
+like `if u == nil { deny }` authorizes that caller. Authenticate the
+caller through `cur.Previous()`. A pointer that matches one in state
+you own proves only where it came from, not who is calling.
 
 ---
 
@@ -602,7 +621,10 @@ Before deploying a realm:
 
 - [ ] Every exported function/method I expose does one of:
   - Pure read (returns primitives or values, no internal pointers).
-  - Takes `cur realm` and authenticates via `cur.IsCurrent()`.
+  - Takes `cur realm` and derives the caller from `cur.Previous()`;
+    any secondary `rlm realm` parameter is checked with
+    `rlm.IsCurrent()` first. The first `cur` needs no check, because
+    the VM enters the function only with a `cur` that is current.
   - Documented intentionally permissive (faucet, public mint).
 
 - [ ] No exported var or function returns a pointer aliasing
@@ -621,10 +643,13 @@ Before deploying a realm:
   whose type has `Iterate(cb func(*T))` / `Apply(fn func(*T))` /
   similar concretely-typed callback methods.
 
+- [ ] No function treats a non-nil pointer to one of my types as
+  proof of authorization (see §7.3).
+
 - [ ] Payment-guarded entry points use `cur.Previous().IsUserCall()`,
   not `IsUser()`.
 
-- [ ] Authorization checks do not use `OriginCaller()` unless the
+- [ ] Authorization checks do not use `unsafe.OriginCaller()` unless the
   function is intentionally EOA-origin-only and documents why immediate
   caller identity is not required.
 
@@ -670,19 +695,14 @@ func Value() int {
     return gCounter.value
 }
 
-// Authenticated mutator. cur realm + IsCurrent() check.
+// Public mutator. The crossing entrypoint's cur is minted per frame
+// by the runtime, so no IsCurrent() check is needed on it.
 func Increment(cur realm) {
-    if !cur.IsCurrent() {
-        panic("spoofed realm")
-    }
     gCounter.value++
 }
 
 // Authenticated owner-gated mutator.
 func SetOwner(cur realm, newOwner address) {
-    if !cur.IsCurrent() {
-        panic("spoofed realm")
-    }
     if gCounter.owner != "" && cur.Previous().Address() != gCounter.owner {
         panic("not the owner")
     }
@@ -712,7 +732,13 @@ Attackers cannot:
 - Write `gCounter.value` directly (unexported field).
 - Get `gCounter` and Apply-launder it (no Apply method, no exported
   pointer).
-- Forge a `cur realm` (the `IsCurrent()` check fails).
+- Forge a `cur realm`. The VM enters `Increment` and `SetOwner` only
+  with a `cur` that is current, so an `IsCurrent()` check inside them
+  would be true by construction (5.6). The forge is refused before the
+  callee runs: a non-crossing `Increment(cur)` from another realm
+  panics with `cannot cur-call to external realm function`, and on the
+  only other route, `Increment(cross(cur))`, `cross` rejects a stale or
+  forwarded token.
 - Spoof `cur.Previous().Address()` (it's the live crossing frame).
 
 ---
@@ -729,6 +755,6 @@ Attackers cannot:
 - [`misc/audit-pattern-harness`](../../misc/audit-pattern-harness/README.md) —
   audit pattern harness fixtures, expected records, and run instructions that
   keep recurring audit lessons executable.
-- `examples/gno.land/p/test/seal/filetests/z_seal_*_filetest.gno` —
+- `examples/quarantined/gno.land/p/test/seal/filetests/z_seal_*_filetest.gno`:
   the four bypass tests demonstrating why seal is documentation, not
   defense.

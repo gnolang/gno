@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -187,6 +189,163 @@ func TestNewApp(t *testing.T) {
 	assert.True(t, resp.IsOK(), "resp is not OK: %v", resp)
 }
 
+// TestQueryLimitsWiring checks that application.query_max_gas and
+// application.query_max_alloc reach the VM keeper through both layers: NewApp
+// copies them from AppConfig into AppOptions, and NewAppWithOptions sets them.
+// Each case changes the outcome a query has under the defaults, so dropping the
+// wiring at either layer turns it red.
+func TestQueryLimitsWiring(t *testing.T) {
+	t.Parallel()
+
+	const pkgPath = "gno.land/r/demo"
+	initApp := func(t *testing.T, app abci.Application) *sdk.BaseApp {
+		t.Helper()
+		bapp := app.(*sdk.BaseApp)
+		t.Cleanup(func() { require.NoError(t, bapp.Close()) })
+		addr := crypto.AddressFromPreimage([]byte("test1"))
+		appState := DefaultGenState()
+		appState.Balances = []Balance{{Address: addr, Amount: []std.Coin{{Amount: 1e15, Denom: "ugnot"}}}}
+		appState.Txs = []TxWithMetadata{{Tx: std.Tx{
+			Msgs: []std.Msg{vm.NewMsgAddPackage(addr, pkgPath, []*std.MemFile{
+				{Name: "demo.gno", Body: `package demo
+
+func Sum(n int) int {
+	s := 0
+	for i := 0; i < n; i++ {
+		s += i
+	}
+	return s
+}
+
+func Big() int { return len(make([]byte, 4<<20)) }
+`},
+				{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(pkgPath)},
+			})},
+			Fee:        std.Fee{GasWanted: 1e8, GasFee: std.Coin{Amount: 1e6, Denom: "ugnot"}},
+			Signatures: []std.Signature{{}},
+		}}}
+		resp := bapp.InitChain(abci.RequestInitChain{
+			Time:            time.Now(),
+			ChainID:         "dev",
+			ConsensusParams: &abci.ConsensusParams{Block: defaultBlockParams()},
+			AppState:        appState,
+		})
+		require.True(t, resp.IsOK(), "InitChain response: %v", resp)
+		bapp.Commit()
+		return bapp
+	}
+	withOptions := func(set func(*AppOptions)) func(t *testing.T) *sdk.BaseApp {
+		return func(t *testing.T) *sdk.BaseApp {
+			t.Helper()
+			opts := TestAppOptions(memdb.NewMemDB())
+			set(opts)
+			app, err := NewAppWithOptions(opts)
+			require.NoError(t, err)
+			return initApp(t, app)
+		}
+	}
+	withConfig := func(set func(*config.AppConfig)) func(t *testing.T) *sdk.BaseApp {
+		return func(t *testing.T) *sdk.BaseApp {
+			t.Helper()
+			appCfg := config.DefaultAppConfig()
+			set(appCfg)
+			app, err := NewApp(t.TempDir(), NewTestGenesisAppConfig(), appCfg,
+				events.NewEventSwitch(), log.NewNoopLogger(), 0)
+			require.NoError(t, err)
+			return initApp(t, app)
+		}
+	}
+
+	// Each query maps to the log fragment of its refusal, "" for success.
+	defaults := map[string]string{"Sum(1)": "", "Sum(1000000)": "", "Big()": ""}
+	// The derived timeout of a low gas budget is short, so these cases keep a
+	// long one: a slow machine must still stop on gas, not on the clock.
+	lowGas := map[string]string{"Sum(1)": "", "Sum(1000000)": "OutOfGasError"}
+	lowAlloc := map[string]string{"Sum(1)": "", "Big()": "allocation limit exceeded"}
+	for _, tc := range []struct {
+		name    string
+		newApp  func(t *testing.T) *sdk.BaseApp
+		queries map[string]string
+	}{
+		{"options defaults", withOptions(func(*AppOptions) {}), defaults},
+		{"config defaults", withConfig(func(*config.AppConfig) {}), defaults},
+		{"options query_max_gas", withOptions(func(o *AppOptions) { o.QueryMaxGas, o.QueryTimeout = 20_000_000, time.Minute }), lowGas},
+		{"options query_max_alloc", withOptions(func(o *AppOptions) { o.QueryMaxAlloc = 1 << 20 }), lowAlloc},
+		{"config query_max_gas", withConfig(func(c *config.AppConfig) { c.QueryMaxGas, c.QueryTimeout = 20_000_000, time.Minute }), lowGas},
+		{"config query_max_alloc", withConfig(func(c *config.AppConfig) { c.QueryMaxAlloc = 1 << 20 }), lowAlloc},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			bapp := tc.newApp(t)
+			for expr, want := range tc.queries {
+				res := bapp.Query(abci.RequestQuery{Path: "vm/qeval", Data: []byte(pkgPath + "." + expr)})
+				if want == "" {
+					require.True(t, res.IsOK(), "%s: %s", expr, res.Log)
+					continue
+				}
+				require.False(t, res.IsOK(), expr)
+				require.Contains(t, res.Log, want, expr)
+			}
+		})
+	}
+}
+
+// TestQueryTimeoutWiring checks that application.query_timeout reaches BaseApp
+// through both layers, NewApp copying it into AppOptions and NewAppWithOptions
+// setting it, and that left at 0 it follows the query gas budget instead.
+func TestQueryTimeoutWiring(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		opts func(*AppOptions)
+		cfg  func(*config.AppConfig)
+		want time.Duration
+	}{
+		{"defaults", func(*AppOptions) {}, func(*config.AppConfig) {}, 2 * time.Duration(vm.DefaultQueryMaxGas)},
+		{
+			"follows query_max_gas",
+			func(o *AppOptions) { o.QueryMaxGas = 20_000_000 },
+			func(c *config.AppConfig) { c.QueryMaxGas = 20_000_000 },
+			40 * time.Millisecond,
+		},
+		{
+			"override wins",
+			func(o *AppOptions) { o.QueryMaxGas, o.QueryTimeout = 20_000_000, time.Minute },
+			func(c *config.AppConfig) { c.QueryMaxGas, c.QueryTimeout = 20_000_000, time.Minute },
+			time.Minute,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := TestAppOptions(memdb.NewMemDB())
+			tc.opts(opts)
+			app, err := NewAppWithOptions(opts)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, app.(*sdk.BaseApp).QueryTimeout(), "AppOptions")
+
+			appCfg := config.DefaultAppConfig()
+			tc.cfg(appCfg)
+			app, err = NewApp(t.TempDir(), NewTestGenesisAppConfig(), appCfg,
+				events.NewEventSwitch(), log.NewNoopLogger(), 0)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, app.(*sdk.BaseApp).QueryTimeout(), "AppConfig")
+		})
+	}
+}
+
+func TestQueryTimeoutDerivation(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, 6*time.Second, queryTimeout(0, 3_000_000_000))
+	assert.Equal(t, 2*time.Millisecond, queryTimeout(0, 1_000_000))
+	assert.Equal(t, time.Second, queryTimeout(time.Second, 1_000_000))
+	// Doubling must not wrap around to a negative duration.
+	assert.Equal(t, time.Duration(math.MaxInt64), queryTimeout(0, math.MaxInt64))
+	assert.Equal(t, time.Duration(math.MaxInt64-1), queryTimeout(0, math.MaxInt64/2))
+}
+
 // TestInitChainer_GenesisValidatorPubKeyType verifies that the initial
 // validator set seeded from genesis is gated by the consensus-params pubkey
 // allow-list, mirroring the EndBlocker gate for runtime valset updates. A
@@ -237,6 +396,60 @@ func TestInitChainer_GenesisValidatorPubKeyType(t *testing.T) {
 		)
 		assert.PanicsWithError(t, wantErr, func() {
 			app.InitChain(newInitReq(secpKey))
+		})
+	})
+}
+
+// A gas price quoted in anything but ugnot makes std.GasPrice.IsGTE fail on
+// every fee comparison, so the ante handler would reject every transaction the
+// chain ever sees. auth.Params.Validate cannot catch it -- tm2 hosts whichever
+// chain is built on it and only checks that the denom is well formed -- so
+// gno.land asserts its own denom at InitChain, while the chain still fails to
+// boot rather than coming up unusable.
+func TestInitChainer_GenesisGasPriceDenom(t *testing.T) {
+	t.Parallel()
+
+	ed25519Type := amino.GetTypeURL(ed25519.PubKeyEd25519{})
+
+	newInitReq := func(gp std.GasPrice) abci.RequestInitChain {
+		state := DefaultGenState()
+		state.Auth.Params.InitialGasPrice = gp
+		pubKey := ed25519.GenPrivKey().PubKey()
+		return abci.RequestInitChain{
+			ChainID: "dev",
+			ConsensusParams: &abci.ConsensusParams{
+				Block:     defaultBlockParams(),
+				Validator: &abci.ValidatorParams{PubKeyTypeURLs: []string{ed25519Type}},
+			},
+			Validators: []abci.ValidatorUpdate{
+				{Address: pubKey.Address(), PubKey: pubKey, Power: 1},
+			},
+			AppState: state,
+		}
+	}
+
+	t.Run("ugnot accepted", func(t *testing.T) {
+		t.Parallel()
+
+		app, err := NewApp(t.TempDir(), NewTestGenesisAppConfig(), config.DefaultAppConfig(), events.NewEventSwitch(), log.NewNoopLogger(), 0)
+		require.NoError(t, err)
+
+		resp := app.InitChain(newInitReq(std.GasPrice{
+			Gas: 1000, Price: std.Coin{Denom: "ugnot", Amount: 1},
+		}))
+		assert.True(t, resp.IsOK(), "resp is not OK: %v", resp)
+	})
+
+	t.Run("foreign denom aborts boot", func(t *testing.T) {
+		t.Parallel()
+
+		app, err := NewApp(t.TempDir(), NewTestGenesisAppConfig(), config.DefaultAppConfig(), events.NewEventSwitch(), log.NewNoopLogger(), 0)
+		require.NoError(t, err)
+
+		assert.PanicsWithError(t, `genesis auth initial_gasprice must be denominated in ugnot, got "atom"`, func() {
+			app.InitChain(newInitReq(std.GasPrice{
+				Gas: 1000, Price: std.Coin{Denom: "atom", Amount: 1},
+			}))
 		})
 	})
 }
@@ -414,7 +627,7 @@ func TestInitChainer_SkipValoperCoverageAssertion(t *testing.T) {
 // panic, not via the ResponseInitChain.Error field that tm2's
 // consensus/replay.go:339-342 silently discards. Without this guarantee
 // a hardfork chain can boot in a state where genesis validators have no
-// v3 operator-keyed management plane — the safety net would fire but
+// v0 operator-keyed management plane — the safety net would fire but
 // not actually stop the boot.
 func TestInitChainer_PanicsOnValoperCoverageFailure(t *testing.T) {
 	t.Parallel()
@@ -431,11 +644,11 @@ func TestInitChainer_PanicsOnValoperCoverageFailure(t *testing.T) {
 
 	// vmk.Call is what assertGenesisValopersConsistent invokes; returning
 	// an error from it is the realistic shape of an assertion failure
-	// (uncovered genesis validator → v3 panics → vmk.Call returns the
+	// (uncovered genesis validator → v0 panics → vmk.Call returns the
 	// wrapped error).
 	mock := &mockVMKeeper{
 		callFn: func(_ sdk.Context, _ vm.MsgCall) (string, error) {
-			return "", fmt.Errorf("synthetic v3 assertion: uncovered validator")
+			return "", fmt.Errorf("synthetic v0 assertion: uncovered validator")
 		},
 	}
 
@@ -455,7 +668,7 @@ func TestInitChainer_PanicsOnValoperCoverageFailure(t *testing.T) {
 	}
 
 	assert.PanicsWithError(t,
-		"genesis valoper coverage assertion failed: synthetic v3 assertion: uncovered validator",
+		"genesis valoper coverage assertion failed: synthetic v0 assertion: uncovered validator",
 		func() { cfg.InitChainer(testCtx, req) },
 		"InitChainer must panic on valoper coverage failure so tm2's handshake aborts; ResponseInitChain.Error is discarded by consensus/replay.go",
 	)
@@ -481,20 +694,6 @@ func generateValidatorUpdates(t *testing.T, count int) []abci.ValidatorUpdate {
 	}
 
 	return validators
-}
-
-// generateDummyKeys generates a slice of dummy private keys
-func generateDummyKeys(t *testing.T, count int) []crypto.PrivKey {
-	t.Helper()
-
-	keys := make([]crypto.PrivKey, 0, count)
-
-	for range count {
-		key := getDummyKey(t)
-		keys = append(keys, key)
-	}
-
-	return keys
 }
 
 func createAndSignTx(
@@ -1143,7 +1342,7 @@ func TestEndBlocker(t *testing.T) {
 		// Defense-in-depth: a non-empty proposed where every entry has
 		// Power=0 is still a "remove all" — len > 0 but live count is
 		// zero. Floor must catch this regardless of outer-list length.
-		// (Reachable via v3 if a proposal's deltas remove every
+		// (Reachable via v0 if a proposal's deltas remove every
 		// validator and produce an empty published set; the floor is
 		// the consensus-safety backstop.)
 		current := generateValidatorUpdates(t, 2)
@@ -1510,7 +1709,7 @@ func newGasPriceTestApp(t *testing.T, storedGasPrice ...std.GasPrice) abci.Appli
 	prmk.Register(auth.ModuleName, acck)
 	prmk.Register(bank.ModuleName, bankk)
 	prmk.Register(vm.ModuleName, vmk)
-	prmk.Register("node", nodeParamsKeeper{})
+	prmk.Register("node", nodeParamsKeeper{prmk: prmk})
 	// Set InitChainer
 	icc := cfg.InitChainerConfig
 	icc.baseApp = baseApp
@@ -1904,6 +2103,108 @@ func GetHeight(cur realm) int64 { return height }
 		assert.Contains(t, string(resp.Data), "(42 int64)")
 	})
 
+	// A historical deploy must replay even when today's deploy gate would
+	// refuse its source. gnoland-1's history holds packages with builtin-named
+	// parameters (`p/onbloc/diff/v0` is in genesis itself), admitted before the
+	// reserved-name rule existed; a fork replays them through InitChain under
+	// the NEW binary, so without TypeCheckOptions.AlreadyOnChain the node
+	// panics at InitChain on its own history.
+	t.Run("historical deploy with a reserved name replays", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			db      = memdb.NewMemDB()
+			key     = getDummyKey(t)
+			chainID = "new-chain"
+
+			path = "gno.land/r/demo/reservedname"
+			body = `package reservedname
+
+// Stripped before go/types runs; the rewrite must not refuse it either.
+func init(_ realm) {}
+
+func L(cur realm, len int) int { return len }
+`
+		)
+
+		app, err := NewAppWithOptions(TestAppOptions(db))
+		require.NoError(t, err)
+
+		msg := vm.MsgAddPackage{
+			Creator: key.PubKey().Address(),
+			Package: &std.MemPackage{
+				Name: "reservedname",
+				Path: path,
+				Files: []*std.MemFile{
+					{Name: "file.gno", Body: body},
+					{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(path)},
+				},
+			},
+		}
+		tx := createAndSignTx(t, []std.Msg{msg}, "old-chain", key)
+
+		app.InitChain(abci.RequestInitChain{
+			ChainID:       chainID,
+			Time:          time.Now(),
+			InitialHeight: 100,
+			ConsensusParams: &abci.ConsensusParams{
+				Block:     defaultBlockParams(),
+				Validator: &abci.ValidatorParams{PubKeyTypeURLs: []string{}},
+			},
+			AppState: GnoGenesisState{
+				Txs: []TxWithMetadata{{
+					Tx: tx,
+					Metadata: &GnoTxMetadata{
+						Timestamp:   time.Now().Unix(),
+						BlockHeight: 42,
+						ChainID:     "old-chain",
+					},
+				}},
+				Balances: []Balance{{
+					Address: key.PubKey().Address(),
+					Amount:  std.NewCoins(std.NewCoin("ugnot", 20_000_000)),
+				}},
+				Auth:          auth.DefaultGenesisState(),
+				Bank:          bank.DefaultGenesisState(),
+				VM:            vm.DefaultGenesisState(),
+				PastChainIDs:  []string{"old-chain"},
+				InitialHeight: 100,
+			},
+		})
+
+		callTx := createAndSignTx(t, []std.Msg{vm.MsgCall{
+			Caller:  key.PubKey().Address(),
+			PkgPath: path,
+			Func:    "L",
+			Args:    []string{"5"},
+		}}, chainID, key)
+		marshalledTx, err := amino.Marshal(callTx)
+		require.NoError(t, err)
+
+		resp := app.DeliverTx(abci.RequestDeliverTx{Tx: marshalledTx})
+		require.True(t, resp.IsOK(), "DeliverTx failed: %s", resp.Log)
+		assert.Contains(t, string(resp.Data), "(5 int)")
+
+		// The same source submitted live is still refused: the exemption is
+		// for replay only.
+		live := createAndSignTx(t, []std.Msg{vm.MsgAddPackage{
+			Creator: key.PubKey().Address(),
+			Package: &std.MemPackage{
+				Name: "reservedname2",
+				Path: path + "2",
+				Files: []*std.MemFile{
+					{Name: "file.gno", Body: strings.ReplaceAll(body, "reservedname", "reservedname2")},
+					{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(path + "2")},
+				},
+			},
+		}}, chainID, key)
+		marshalledLive, err := amino.Marshal(live)
+		require.NoError(t, err)
+		resp = app.DeliverTx(abci.RequestDeliverTx{Tx: marshalledLive})
+		require.False(t, resp.IsOK(), "a live deploy with a reserved name was admitted")
+		assert.Contains(t, resp.Log, "builtin identifiers cannot be shadowed: len")
+	})
+
 	// A historical MsgRun must replay even when run_submitters excludes its signer.
 	//
 	// This is the carve-out in checkCodePolicy, and it is load-bearing for every
@@ -2000,6 +2301,82 @@ func GetHeight(cur realm) int64 { return height }
 		require.False(t, resp.IsOK(),
 			"a live MsgRun must still be refused; only replay is exempt")
 		assert.Contains(t, resp.Log, "run_submitters")
+	})
+
+	// A run signed before MaxSend existed carries none, and replay must still
+	// move what it moved on the source chain.
+	t.Run("historical MsgRun without MaxSend replays its send", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			db    = memdb.NewMemDB()
+			key   = getDummyKey(t)
+			payee = crypto.AddressFromPreimage([]byte("replay-payee"))
+		)
+
+		app, err := NewAppWithOptions(TestAppOptions(db))
+		require.NoError(t, err)
+
+		runPath := "gno.land/e/" + key.PubKey().Address().String() + "/run"
+		runMsg := vm.MsgRun{
+			Caller: key.PubKey().Address(),
+			Package: &std.MemPackage{
+				Name: "main",
+				Path: runPath,
+				Files: []*std.MemFile{
+					{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(runPath)},
+					{Name: "main.gno", Body: `package main
+
+import (
+	"chain"
+	"chain/banker"
+)
+
+func main(cur realm) {
+	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+	b.SendCoins(cur.Address(), "` + payee.String() + `", chain.Coins{{"ugnot", 5}})
+}
+`},
+				},
+			},
+		}
+		tx := createAndSignTx(t, []std.Msg{runMsg}, "old-chain", key)
+
+		require.NotPanics(t, func() {
+			app.InitChain(abci.RequestInitChain{
+				ChainID:       "new-chain",
+				Time:          time.Now(),
+				InitialHeight: 100,
+				ConsensusParams: &abci.ConsensusParams{
+					Block:     defaultBlockParams(),
+					Validator: &abci.ValidatorParams{PubKeyTypeURLs: []string{}},
+				},
+				AppState: GnoGenesisState{
+					Txs: []TxWithMetadata{{
+						Tx: tx,
+						Metadata: &GnoTxMetadata{
+							Timestamp:   time.Now().Unix(),
+							BlockHeight: 42,
+							ChainID:     "old-chain",
+						},
+					}},
+					Balances: []Balance{{
+						Address: key.PubKey().Address(),
+						Amount:  std.NewCoins(std.NewCoin("ugnot", 20_000_000)),
+					}},
+					Auth:          auth.DefaultGenesisState(),
+					Bank:          bank.DefaultGenesisState(),
+					VM:            vm.DefaultGenesisState(),
+					PastChainIDs:  []string{"old-chain"},
+					InitialHeight: 100,
+				},
+			})
+		})
+		app.Commit()
+
+		qres := app.Query(abci.RequestQuery{Path: fmt.Sprintf("bank/balances/%s", payee)})
+		require.True(t, qres.IsOK(), "bank query response: %v", qres)
+		assert.Contains(t, string(qres.Data), `"5ugnot"`)
 	})
 
 	// The same carve-out has to cover a FRESH chain's own genesis txs, not just
@@ -2421,7 +2798,7 @@ var Deployed = true
 func TestNodeParamsKeeperWillSetParam(t *testing.T) {
 	t.Parallel()
 
-	npk := nodeParamsKeeper{}
+	npk := nodeParamsKeeper{prmk: newValsetMock(&valsetState{})}
 
 	t.Run("valid halt_height (no block context)", func(t *testing.T) {
 		t.Parallel()
@@ -2553,6 +2930,20 @@ func TestNodeParamsKeeperWillSetParam(t *testing.T) {
 		t.Parallel()
 		assert.Panics(t, func() {
 			npk.WillSetParam(sdk.Context{}, "valset:proposed", []string{pub + ":-1"})
+		})
+	})
+
+	t.Run("valset:proposed small-order pubkey panics, removal passes", func(t *testing.T) {
+		t.Parallel()
+		var identity ed25519.PubKeyEd25519
+		identity[0] = 1
+		small := identity.String()
+		assert.Panics(t, func() {
+			npk.WillSetParam(sdk.Context{}, "valset:proposed", []string{good, small + ":10"})
+		})
+		inSet := nodeParamsKeeper{prmk: newValsetMock(&valsetState{current: []string{good, small + ":10"}})}
+		assert.NotPanics(t, func() {
+			inSet.WillSetParam(sdk.Context{}, "valset:proposed", []string{good, small + ":0"})
 		})
 	})
 
@@ -2892,78 +3283,6 @@ func TestValidateSignerInfo(t *testing.T) {
 				assert.Contains(t, err.Error(), tc.errSubstr)
 			} else {
 				require.NoError(t, err)
-			}
-		})
-	}
-}
-
-func TestMeetsMinVersion(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		binary string
-		minVer string
-		want   bool
-	}{
-		// Empty minVersion always passes
-		{"chain/gnoland1.0", "", true},
-		{"develop", "", true},
-
-		// Same version passes
-		{"chain/gnoland1.0", "chain/gnoland1.0", true},
-		{"chain/gnoland1.1", "chain/gnoland1.1", true},
-
-		// Newer binary passes
-		{"chain/gnoland1.1", "chain/gnoland1.0", true},
-		{"chain/gnoland2.0", "chain/gnoland1.0", true},
-		{"chain/gnoland1.2", "chain/gnoland1.1", true},
-
-		// Older binary fails
-		{"chain/gnoland1.0", "chain/gnoland1.1", false},
-		{"chain/gnoland1.0", "chain/gnoland2.0", false},
-
-		// Non-gnoland format: requires exact match
-		{"develop", "chain/gnoland1.1", false},
-		{"v1.0.0", "v1.0.0", true},
-		{"v1.0.0", "v1.1.0", false},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.binary+">="+tc.minVer, func(t *testing.T) {
-			t.Parallel()
-			got := meetsMinVersion(tc.binary, tc.minVer)
-			assert.Equal(t, tc.want, got,
-				"meetsMinVersion(%q, %q)", tc.binary, tc.minVer)
-		})
-	}
-}
-
-func TestParseGnolandVersion(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		input string
-		major int
-		minor int
-		ok    bool
-	}{
-		{"chain/gnoland1.0", 1, 0, true},
-		{"chain/gnoland1.1", 1, 1, true},
-		{"chain/gnoland2.3", 2, 3, true},
-		{"develop", 0, 0, false},
-		{"v1.0.0", 0, 0, false},
-		{"chain/gnoland", 0, 0, false},
-		{"chain/gnolandX.Y", 0, 0, false},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.input, func(t *testing.T) {
-			t.Parallel()
-			major, minor, ok := parseGnolandVersion(tc.input)
-			assert.Equal(t, tc.ok, ok)
-			if tc.ok {
-				assert.Equal(t, tc.major, major)
-				assert.Equal(t, tc.minor, minor)
 			}
 		})
 	}
@@ -3721,10 +4040,16 @@ func TestInitChainer_VestingAccount(t *testing.T) {
 			require.True(t, qres.IsOK(), "account query response: %v", qres)
 
 			if tt.isVesting {
-				// The account should be a vesting account type.
-				assert.Contains(t, string(qres.Data), "Vesting")
+				// An ordinary account carrying a schedule, so what identifies it
+				// is the field rather than a type name.
+				assert.Contains(t, string(qres.Data), `"vesting"`)
+				assert.Contains(t, string(qres.Data), vestingAmount.String())
 				// The account number must be present.
 				assert.Contains(t, string(qres.Data), "account_number")
+			} else {
+				// An account with no schedule must not carry the key at all: that
+				// is what keeps the field out of every existing account's bytes.
+				assert.NotContains(t, string(qres.Data), `"vesting"`)
 			}
 
 			// Verify the coins are set correctly.
@@ -3952,9 +4277,12 @@ func TestApplyBalanceWithARepeatedAddress(t *testing.T) {
 	cfg.applyBalance(ctx, Balance{Address: vester, Amount: amount, Vesting: &std.VestingSchedule{
 		OriginalVesting: amount, StartTime: 100, EndTime: 1_000_000,
 	}})
-	require.IsType(t, &std.ContinuousVestingAccount{}, acck.GetAccount(ctx, vester))
-	cfg.applyBalance(ctx, Balance{Address: vester, Amount: std.Coins{{Denom: ugnot.Denom, Amount: 500}}})
 	require.IsType(t, &GnoAccount{}, acck.GetAccount(ctx, vester),
+		"a vesting balance is an ordinary account carrying a schedule")
+	require.False(t, acck.GetAccount(ctx, vester).GetVesting().IsZero(),
+		"the schedule must have been set")
+	cfg.applyBalance(ctx, Balance{Address: vester, Amount: std.Coins{{Denom: ugnot.Denom, Amount: 500}}})
+	require.True(t, acck.GetAccount(ctx, vester).GetVesting().IsZero(),
 		"a plain entry must clear an earlier vesting schedule")
 	require.NoError(t, bankk.SubtractCoins(ctx, vester, std.Coins{{Denom: ugnot.Denom, Amount: 1}}),
 		"and the funds must be spendable")
@@ -3964,6 +4292,40 @@ func TestApplyBalanceWithARepeatedAddress(t *testing.T) {
 	require.Equal(t, int64(250+499), bankk.TotalSupply(ctx, ugnot.Denom))
 	msg, broken := bank.AllInvariants(bankk.ViewKeeper)(ctx)
 	require.False(t, broken, "invariants must be clean after a repeated entry:\n%s", msg)
+}
+
+// TestApplyBalanceChoosesInitCoinsOrSetCoins pins the branch applyBalance takes
+// on cfg.acck.GetAccount, using mocks so the choice is asserted directly rather
+// than inferred from the resulting balance: a first sighting must go through
+// InitCoins, and a repeat must go through SetCoins, and neither may call the
+// other.
+func TestApplyBalanceChoosesInitCoinsOrSetCoins(t *testing.T) {
+	t.Parallel()
+
+	db := memdb.NewMemDB()
+	ms := store.NewCommitMultiStore(db)
+	baseKey := store.NewStoreKey("baseKey")
+	mainKey := store.NewStoreKey("mainKey")
+	ms.MountStoreWithDB(baseKey, dbadapter.StoreConstructor, db)
+	ms.MountStoreWithDB(mainKey, storebptree.FastStoreConstructor, db)
+	require.NoError(t, ms.LoadLatestVersion())
+	ctx := sdk.NewContext(sdk.RunTxModeDeliver, ms.MultiCacheWrap(),
+		&bft.Header{ChainID: "test-chain-id"}, log.NewNoopLogger())
+
+	acck := &mockAuthKeeper{}
+	bankk := &mockBankKeeper{}
+	cfg := InitChainerConfig{acck: acck, bankk: bankk}
+
+	addr := crypto.AddressFromPreimage([]byte("applyBalance-branch"))
+	amount := std.Coins{{Denom: ugnot.Denom, Amount: 100}}
+
+	cfg.applyBalance(ctx, Balance{Address: addr, Amount: amount})
+	require.Equal(t, 1, bankk.initCoinsCalls, "a first sighting must take the InitCoins branch")
+	require.Equal(t, 0, bankk.setCoinsCalls, "and must not also call SetCoins")
+
+	cfg.applyBalance(ctx, Balance{Address: addr, Amount: amount})
+	require.Equal(t, 1, bankk.setCoinsCalls, "a repeat must take the SetCoins branch")
+	require.Equal(t, 1, bankk.initCoinsCalls, "and must not call InitCoins again")
 }
 
 // TestGenesisSignerMintIsAccounted covers the one place genesis creates coins
@@ -4051,7 +4413,6 @@ func TestTxCarriesCode(t *testing.T) {
 		// work done for free. Its omission here was a live hole, reproduced end
 		// to end against a running app.
 		{"enable_package alone", []std.Msg{vm.MsgEnablePackage{Approver: addr}}, true},
-		{"disable_package alone", []std.Msg{vm.MsgDisablePackage{Approver: addr}}, true},
 		{"enable_package behind a call", []std.Msg{vm.MsgCall{Caller: addr}, vm.MsgEnablePackage{Approver: addr}}, true},
 	}
 	for _, tt := range tests {
@@ -4086,12 +4447,14 @@ func TestTxCodeMsgSigners(t *testing.T) {
 		{
 			"add_package alone",
 			[]std.Msg{vm.MsgAddPackage{Creator: alice}},
-			[]crypto.Address{alice}, nil,
+			[]crypto.Address{alice},
+			nil,
 		},
 		{
 			"run alone",
 			[]std.Msg{vm.MsgRun{Caller: alice}},
-			nil, []crypto.Address{alice},
+			nil,
+			[]crypto.Address{alice},
 		},
 		{
 			// Both in one tx is the case that separates the two rules: under
@@ -4102,7 +4465,8 @@ func TestTxCodeMsgSigners(t *testing.T) {
 				vm.MsgAddPackage{Creator: alice},
 				vm.MsgRun{Caller: bob},
 			},
-			[]crypto.Address{alice}, []crypto.Address{bob},
+			[]crypto.Address{alice},
+			[]crypto.Address{bob},
 		},
 		{
 			// MsgCall names a package but carries no source, so it must not be
@@ -4119,7 +4483,8 @@ func TestTxCodeMsgSigners(t *testing.T) {
 				bank.MsgSend{FromAddress: bob, ToAddress: alice},
 				vm.MsgRun{Caller: alice},
 			},
-			nil, []crypto.Address{alice},
+			nil,
+			[]crypto.Address{alice},
 		},
 	}
 	for _, tt := range tests {
@@ -4243,4 +4608,321 @@ func TestSimulateVerifiesSignaturesOnCodeBearingTx(t *testing.T) {
 				"an ordinary message must not be refused for its signature")
 		}
 	})
+}
+
+// A vesting account must also be whitelistable against the token lock. The two
+// are meant to be combined -- see docs/CONSTITUTION.md, "Whitelisted funds
+// remain subject to the vesting schedule" -- and the combination used to abort
+// genesis, because applyBalance built a bare std.BaseAccount subtype while
+// applyUnrestrictedAddrs asserts every genesis account to *GnoAccount.
+func TestInitChainer_VestingAccountCanBeWhitelisted(t *testing.T) {
+	t.Parallel()
+
+	db := memdb.NewMemDB()
+	mainKey := store.NewStoreKey("mainKey")
+	ms := store.NewCommitMultiStore(db)
+	ms.MountStoreWithDB(mainKey, storebptree.FastStoreConstructor, db)
+	require.NoError(t, ms.LoadLatestVersion())
+	ctx := sdk.NewContext(sdk.RunTxModeDeliver, ms.MultiCacheWrap(), &bft.Header{ChainID: "test"}, log.NewNoopLogger())
+
+	prmk := params.NewParamsKeeper(mainKey)
+	acck := auth.NewAccountKeeper(mainKey, prmk.ForModule(auth.ModuleName), ProtoGnoAccount, std.ProtoBaseSessionAccount)
+	bankk := bank.NewBankKeeper(acck, prmk.ForModule(bank.ModuleName), mainKey, []string{ugnot.Denom})
+	prmk.Register(auth.ModuleName, acck)
+	prmk.Register(bank.ModuleName, bankk)
+	cfg := InitChainerConfig{acck: acck, bankk: bankk}
+
+	addr := crypto.AddressFromPreimage([]byte("vested-investor"))
+	amount := std.Coins{{Denom: ugnot.Denom, Amount: 1000}}
+	cfg.applyBalance(ctx, Balance{Address: addr, Amount: amount, Vesting: &std.VestingSchedule{
+		OriginalVesting: amount, StartTime: 100, EndTime: 200,
+	}})
+
+	// The panic this guards against happened here.
+	require.NotPanics(t, func() {
+		cfg.applyUnrestrictedAddrs(ctx, []crypto.Address{addr})
+	}, "a vesting account must be whitelistable")
+
+	acc := acck.GetAccount(ctx, addr)
+	unrestricter, ok := acc.(std.AccountUnrestricter)
+	require.True(t, ok, "a vesting account must carry the token-lock attributes")
+	assert.True(t, unrestricter.IsTokenLockWhitelisted(), "the whitelist bit must have been set")
+
+	// Both rules still apply: whitelisted against the token lock, and still
+	// locked by the schedule. Whitelisting must not have cleared it.
+	assert.False(t, acc.GetVesting().IsZero(), "whitelisting must not clear the schedule")
+	locked := acc.LockedCoins(time.Unix(150, 0))
+	assert.Equal(t, int64(500), locked.AmountOf(ugnot.Denom),
+		"halfway through, half must still be locked")
+}
+
+// applyBalance is the runtime path that builds accounts, and it holds the only
+// guards on a genesis schedule. Balance.Verify checks the same two things, but it
+// runs only under `gnogenesis verify`, which an operator can skip; these must
+// abort the boot on their own.
+func TestInitChainer_RejectsABadVestingSchedule(t *testing.T) {
+	t.Parallel()
+
+	amount := std.Coins{{Denom: ugnot.Denom, Amount: 1000}}
+
+	tests := []struct {
+		name    string
+		vesting *std.VestingSchedule
+		want    string
+	}{
+		{
+			name: "vesting more than the balance",
+			vesting: &std.VestingSchedule{
+				OriginalVesting: std.Coins{{Denom: ugnot.Denom, Amount: 5000}},
+				StartTime:       100,
+				EndTime:         200,
+			},
+			want: "exceeds the balance",
+		},
+		{
+			name: "vesting a denom the balance does not hold",
+			vesting: &std.VestingSchedule{
+				OriginalVesting: std.Coins{{Denom: "atom", Amount: 1}},
+				StartTime:       100,
+				EndTime:         200,
+			},
+			want: "exceeds the balance",
+		},
+		{
+			name: "linear vesting that starts after it ends",
+			vesting: &std.VestingSchedule{
+				OriginalVesting: amount,
+				StartTime:       300,
+				EndTime:         100,
+			},
+			want: "invalid vesting schedule",
+		},
+		{
+			name: "an end time of zero",
+			vesting: &std.VestingSchedule{
+				OriginalVesting: amount,
+				Type:            std.VestingDelayed,
+			},
+			want: "invalid vesting schedule",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db := memdb.NewMemDB()
+			mainKey := store.NewStoreKey("mainKey")
+			ms := store.NewCommitMultiStore(db)
+			ms.MountStoreWithDB(mainKey, storebptree.FastStoreConstructor, db)
+			require.NoError(t, ms.LoadLatestVersion())
+			ctx := sdk.NewContext(sdk.RunTxModeDeliver, ms.MultiCacheWrap(), &bft.Header{ChainID: "test"}, log.NewNoopLogger())
+
+			prmk := params.NewParamsKeeper(mainKey)
+			acck := auth.NewAccountKeeper(mainKey, prmk.ForModule(auth.ModuleName), ProtoGnoAccount, std.ProtoBaseSessionAccount)
+			bankk := bank.NewBankKeeper(acck, prmk.ForModule(bank.ModuleName), mainKey, []string{ugnot.Denom})
+			prmk.Register(auth.ModuleName, acck)
+			prmk.Register(bank.ModuleName, bankk)
+			cfg := InitChainerConfig{acck: acck, bankk: bankk}
+
+			addr := crypto.AddressFromPreimage([]byte("bad-vester"))
+			bal := Balance{Address: addr, Amount: amount, Vesting: tt.vesting}
+
+			defer func() {
+				r := recover()
+				require.NotNil(t, r, "a bad schedule must abort genesis")
+				assert.Contains(t, fmt.Sprint(r), tt.want)
+				// Nothing may be left behind by a boot that aborted.
+				assert.Nil(t, acck.GetAccount(ctx, addr),
+					"the account must not have been written")
+			}()
+			cfg.applyBalance(ctx, bal)
+		})
+	}
+}
+
+// The whole path an operator actually takes: a balance sheet with a vesting
+// entry, loaded from file, applied at genesis, and then enforced by the bank.
+// Each half is covered on its own; this is the seam between them, where a
+// schedule that parses but never reaches the account would otherwise go
+// unnoticed.
+func TestInitChainer_VestingFromABalanceSheetIsEnforced(t *testing.T) {
+	t.Parallel()
+
+	const addr = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+
+	sheet := filepath.Join(t.TempDir(), "balances.txt")
+	require.NoError(t, os.WriteFile(sheet,
+		[]byte(addr+"=1000ugnot;vesting=1000ugnot,100,200\n"), 0o600))
+
+	loaded, err := LoadGenesisBalancesFile(sheet)
+	require.NoError(t, err)
+
+	db := memdb.NewMemDB()
+	mainKey := store.NewStoreKey("mainKey")
+	ms := store.NewCommitMultiStore(db)
+	ms.MountStoreWithDB(mainKey, storebptree.FastStoreConstructor, db)
+	require.NoError(t, ms.LoadLatestVersion())
+	ctx := sdk.NewContext(sdk.RunTxModeDeliver, ms.MultiCacheWrap(), &bft.Header{ChainID: "test"}, log.NewNoopLogger())
+
+	prmk := params.NewParamsKeeper(mainKey)
+	acck := auth.NewAccountKeeper(mainKey, prmk.ForModule(auth.ModuleName), ProtoGnoAccount, std.ProtoBaseSessionAccount)
+	bankk := bank.NewBankKeeper(acck, prmk.ForModule(bank.ModuleName), mainKey, []string{ugnot.Denom})
+	prmk.Register(auth.ModuleName, acck)
+	prmk.Register(bank.ModuleName, bankk)
+	cfg := InitChainerConfig{acck: acck, bankk: bankk}
+
+	for _, bal := range loaded.List() {
+		cfg.applyBalance(ctx, bal)
+	}
+
+	vester := crypto.MustAddressFromString(addr)
+	to := crypto.AddressFromPreimage([]byte("sheet-vesting-to"))
+
+	atTime := func(unix int64) sdk.Context {
+		return ctx.WithBlockHeader(&bft.Header{ChainID: ctx.ChainID(), Time: time.Unix(unix, 0)})
+	}
+
+	// Before it starts: the schedule made it all the way from the file.
+	before := atTime(50)
+	require.Error(t, bankk.SendCoins(before, vester, to, std.Coins{{Denom: ugnot.Denom, Amount: 1}}),
+		"a schedule read from the sheet must be enforced")
+	require.Equal(t, int64(1000), bankk.GetCoin(before, vester, ugnot.Denom))
+
+	// Halfway: exactly half is spendable, so this pins the schedule's numbers and
+	// not merely that something is locked.
+	half := atTime(150)
+	require.Error(t, bankk.SendCoins(half, vester, to, std.Coins{{Denom: ugnot.Denom, Amount: 501}}))
+	require.NoError(t, bankk.SendCoins(half, vester, to, std.Coins{{Denom: ugnot.Denom, Amount: 500}}))
+
+	// After it ends: the rest is free.
+	after := atTime(250)
+	require.NoError(t, bankk.SendCoins(after, vester, to, std.Coins{{Denom: ugnot.Denom, Amount: 500}}))
+	require.Zero(t, bankk.GetCoin(after, vester, ugnot.Denom))
+}
+
+// TestNodeParamsKeeperRequiresFlushPoint pins that a delivered write of a halt
+// param asks block sync for a flush point after the block, so that the
+// scheduled halt is on disk from the block that wrote it, and that nothing
+// else does: other node params, CheckTx and Simulate, or an invalid value.
+func TestNodeParamsKeeperRequiresFlushPoint(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		mode   sdk.RunTxMode
+		key    string
+		value  any
+		want   bool
+		panics bool
+	}{
+		{"halt height delivered", sdk.RunTxModeDeliver, "p:halt_height", int64(100), true, false},
+		{"halt min version delivered", sdk.RunTxModeDeliver, "p:halt_min_version", "v1.2.3", true, false},
+		{"halt height in CheckTx", sdk.RunTxModeCheck, "p:halt_height", int64(100), false, false},
+		{"halt height simulated", sdk.RunTxModeSimulate, "p:halt_height", int64(100), false, false},
+		{"another node param", sdk.RunTxModeDeliver, "valset:dirty", true, false, false},
+		{"invalid halt height", sdk.RunTxModeDeliver, "p:halt_height", "100", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			required := false
+			npk := nodeParamsKeeper{requireFlushPoint: func() { required = true }}
+			set := func() { npk.WillSetParam(sdk.Context{}.WithMode(tc.mode), tc.key, tc.value) }
+			if tc.panics {
+				assert.Panics(t, set)
+			} else {
+				assert.NotPanics(t, set)
+			}
+			assert.Equal(t, tc.want, required)
+		})
+	}
+}
+
+// TestAppDefersCommits pins gno.land's wiring of deferred commits: its app
+// holds its commits when block sync asks, its blocks run with them held, a
+// realm's deployment included, and a delivered block that writes the halt
+// height asks for a flush point after it, whose write puts the halt height on
+// the disk.
+func TestAppDefersCommits(t *testing.T) {
+	t.Parallel()
+
+	app, err := NewAppWithOptions(TestAppOptions(memdb.NewMemDB()))
+	require.NoError(t, err)
+	baseApp := app.(*sdk.BaseApp)
+
+	privKey := getDummyKey(t)
+	addr := privKey.PubKey().Address()
+	gen := gnoGenesisState(t)
+	gen.Balances = []Balance{{Address: addr, Amount: std.Coins{{Denom: "ugnot", Amount: 10_000_000_000}}}}
+	res := baseApp.InitChain(abci.RequestInitChain{
+		AppState:        gen,
+		ChainID:         "test-chain",
+		ConsensusParams: &abci.ConsensusParams{Block: &abci.BlockParams{MaxGas: 3_000_000_000}},
+	})
+	require.True(t, res.IsOK(), "%v", res.Error)
+	baseApp.Commit()
+
+	require.True(t, baseApp.DeferCommits(true), "gno.land's app does not defer its commits")
+	block := func(height int64, seq uint64, msg std.Msg) {
+		t.Helper()
+		baseApp.BeginBlock(abci.RequestBeginBlock{Header: &bft.Header{ChainID: "test-chain", Height: height}})
+		txBytes, err := amino.Marshal(createAndSignTxWithAccSeq(t, []std.Msg{msg}, "test-chain", privKey, 0, seq))
+		require.NoError(t, err)
+		res := baseApp.DeliverTx(abci.RequestDeliverTx{Tx: txBytes})
+		require.True(t, res.IsOK(), "block %d: %s", height, res.Log)
+		baseApp.EndBlock(abci.RequestEndBlock{Height: height})
+		baseApp.Commit()
+	}
+
+	// A realm writing the halt height as r/sys/params does, which only a realm
+	// at that path may.
+	const path = "gno.land/r/sys/params"
+	block(2, 0, vm.NewMsgAddPackage(addr, path, []*std.MemFile{
+		{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(path)},
+		{Name: "halt.gno", Body: `package params
+
+import prms "sys/params"
+
+func SetHaltHeight(cur realm, height int64) { prms.SetSysParamInt64("node", "p", "halt_height", height) }
+`},
+	}))
+	require.False(t, baseApp.NeedsFlushPoint(), "a block writing no halt param asked for a flush point")
+
+	block(3, 1, vm.NewMsgCall(addr, nil, path, "SetHaltHeight", []string{"100"}))
+	require.True(t, baseApp.NeedsFlushPoint(), "a block writing the halt height asked for no flush point")
+	haltHeight := func() string {
+		return string(baseApp.Query(abci.RequestQuery{Path: "params/" + nodeParamHaltHeight}).Data)
+	}
+	require.Empty(t, haltHeight(), "the halt height answered from a held commit")
+
+	require.NoError(t, baseApp.WriteCommits())
+	require.False(t, baseApp.NeedsFlushPoint())
+	require.Equal(t, `"100"`, haltHeight())
+	require.False(t, baseApp.DeferCommits(false))
+}
+
+// TestAppDefersCommitsAfterRestart pins that a restarted gno.land app starts
+// and stops deferring with no block in between, as block sync does when the
+// node restarts at the tip: what the app writes while it loads is written
+// before its commits are held, not held as part of the window.
+func TestAppDefersCommitsAfterRestart(t *testing.T) {
+	t.Parallel()
+
+	db := memdb.NewMemDB()
+	app, err := NewAppWithOptions(TestAppOptions(db))
+	require.NoError(t, err)
+	res := app.(*sdk.BaseApp).InitChain(abci.RequestInitChain{
+		AppState:        gnoGenesisState(t),
+		ChainID:         "test-chain",
+		ConsensusParams: &abci.ConsensusParams{Block: &abci.BlockParams{MaxGas: 3_000_000_000}},
+	})
+	require.True(t, res.IsOK(), "%v", res.Error)
+	app.(*sdk.BaseApp).Commit()
+
+	restarted, err := NewAppWithOptions(TestAppOptions(db))
+	require.NoError(t, err)
+	deferrer := restarted.(abci.DeferredCommitter)
+	require.True(t, deferrer.DeferCommits(true))
+	require.NotPanics(t, func() { deferrer.DeferCommits(false) })
 }
