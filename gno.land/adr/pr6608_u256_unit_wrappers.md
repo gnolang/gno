@@ -164,6 +164,10 @@ a GovDAO decision; on a fresh chain they go in genesis.
 
 ## Costs
 
+- A unit's int64 supply is shared by all its holders, so the finest units fill
+  up first: aETH holds 9.2 ETH in total, fETH about 9,223 ETH. Nothing is lost
+  (a receive falls back to uint256), but pools and apps should use a coarser
+  canonical unit such as nETH (9 decimals, 9.2e9 ETH).
 - Liquidity splits across units unless the ecosystem settles on one canonical
   unit per token for pools (uETH for ETH, BTC or mBTC for BTC).
 - Dust below the smallest unit stays in uint256: movable and bridgeable
@@ -197,6 +201,18 @@ a GovDAO decision; on a fresh chain they go in genesis.
 
   A unit token transfer costs about 1.4x a plain foo20 transfer, since it
   goes through the owner realm's entry point and the Family.
+
+## Example realm
+
+`gno.land/r/docs/u256units` is the model to copy: a realm that owns one
+18-decimal demo denom with no value (DEMO) and embeds a Family exactly as a
+bridge would. Its faucet mints 1.5 DEMO once per address, capped at 10,000
+claims; Wrap, Unwrap, Convert, TransferUnit and the uint256 Transfer act for
+`cur.Previous()` only, and unit tokens are created and registered in grc20reg
+on first use. Its page shows the unit table (DEMO, mDEMO, uDEMO, the
+counterparts of ETH, mETH, uETH, down to aDEMO for wei), the totals, the
+invariant and a txlink for each action; `:balance/<address>` shows one
+holder.
 
 ## How the gno-realms transfer app could use it (sketch)
 
