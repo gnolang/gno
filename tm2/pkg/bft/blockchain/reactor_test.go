@@ -266,11 +266,9 @@ func TestFastSyncBlocksLargerThanSendBudgetShare(t *testing.T) {
 	)
 	_, syncer := startBigBlockSync(t, "blockchain_reactor_send_budget_test", maxBlockHeight, txSize, nil)
 
-	// The pool applies a block once it holds the next one, so the last
-	// block stays unapplied.
-	assert.Eventually(t, func() bool {
-		return syncer.store.Height() >= maxBlockHeight-1
-	}, 30*time.Second, 50*time.Millisecond, "sync stalled")
+	// Fast sync hands over to consensus once the pool is caught up, which
+	// can leave the store two blocks short of the peer.
+	assert.Eventually(t, syncer.pool.IsCaughtUp, 30*time.Second, 50*time.Millisecond, "sync stalled")
 }
 
 // TestBadBlockStopsOnlyItsSenders has peers that stay connected send blocks of
