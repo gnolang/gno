@@ -91,7 +91,7 @@
       <span class="name">{{ $n.Name }}</span>{{ if eq $n.Kind "closure" }}<span class="b-tag">closure</span>{{ end }}
       <span class="sep">:</span>
       <span class="type">{{ $n.Type }}</span>
-      {{ if $n.Value }}<span class="sep">=</span><span class="val" data-kind="{{ $n.Kind }}" data-type="{{ $n.Type }}" data-value="{{ $n.Value }}">{{ $n.Value }}</span>{{ end }}
+      {{ if $n.Value }}<span class="sep">=</span><span class="val" data-kind="{{ $n.Kind }}" data-type="{{ or $n.Base $n.Type }}" data-value="{{ $n.Value }}">{{ $n.Value }}</span>{{ end }}
       {{ with $n.Source }}<a class="b-link--muted srclink" href="{{ sourceHref $pkg .File .StartLine }}" title="Open in Source tab">{{ .File }}:{{ .StartLine }}</a>{{ end }}
       {{ if $n.ObjectID }}<button type="button" class="oid" data-controller="copy" data-action="click->copy#copy" data-copy-text-value="{{ $n.ObjectID }}" title="Object ID — click to copy">{{ $n.ObjectID }}</button>{{ end }}
     </div>

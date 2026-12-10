@@ -110,6 +110,7 @@ type StateTOCEntry struct {
 	Anchor     string
 	Kind       string
 	Type       string
+	Base       string // see StateNode.Base
 	PrettyHref template.URL
 	TreeHref   template.URL
 	// OnPage marks entries that resolve to an in-page row id; off-page

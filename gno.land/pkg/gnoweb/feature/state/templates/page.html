@@ -224,7 +224,7 @@
 
 {{ define "state/copy-icon" }}<svg class="c-icon" aria-hidden="true"><use href="#ico-copy" data-copy-target="icon"></use><use href="#ico-check" class="u-hidden u-color-valid" data-copy-target="icon"></use></svg>{{ end }}
 
-{{ define "state/kind-icon" }}<svg class="c-icon" aria-hidden="true"><use href="#ico-{{ kindIconID .Kind .Type }}"></use></svg>{{ end }}
+{{ define "state/kind-icon" }}<svg class="c-icon" aria-hidden="true"><use href="#ico-{{ kindIconID .Kind (or .Base .Type) }}"></use></svg>{{ end }}
 
 {{ define "state/kind-glyph" }}<span class="kind-glyph" aria-hidden="true">{{ template "state/kind-icon" . }}</span>{{ end }}
 
@@ -340,7 +340,7 @@
         <section class="value-section">
           <h3 class="title">Value</h3>
           <div class="b-code">
-            <code class="value" data-type="{{ $n.Type }}" data-value="{{ $n.Value }}">{{ $n.Value }}</code>
+            <code class="value" data-type="{{ or $n.Base $n.Type }}" data-value="{{ $n.Value }}">{{ $n.Value }}</code>
             <button type="button" class="value-copy" data-controller="copy" data-action="click->copy#copy" data-copy-text-value="{{ $n.Value }}" title="Copy value" aria-label="Copy value">
               {{ template "state/copy-icon" }}
             </button>
@@ -489,7 +489,7 @@
       {{ else }}
         {{ if $n.Value }}
           <span class="value-cell">
-            <code class="value field-value" data-type="{{ $n.Type }}" data-value="{{ $n.Value }}">{{ $n.Value }}</code>
+            <code class="value field-value" data-type="{{ or $n.Base $n.Type }}" data-value="{{ $n.Value }}">{{ $n.Value }}</code>
             <button type="button" class="value-copy" data-controller="copy" data-action="click->copy#copy" data-copy-text-value="{{ $n.Value }}" title="Copy value" aria-label="Copy value">
               {{ template "state/copy-icon" }}
             </button>
