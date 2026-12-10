@@ -194,6 +194,9 @@ type HTTPHandler struct {
 	pkgFiles packageFileCache
 	// counterparts caches the project listings behind the breadcrumb switch.
 	counterparts counterpartCache
+	// overviewRenderBudget, when not zero, replaces defaultOverviewRenderBudget.
+	// Only tests set it.
+	overviewRenderBudget time.Duration
 }
 
 // NewHTTPHandler creates a new HTTPHandler.
@@ -1217,7 +1220,7 @@ func (h *HTTPHandler) GetHelpView(ctx context.Context, gnourl *weburl.GnoURL) (i
 		return GetClientErrorStatusView(gnourl, err, 0)
 	}
 
-	docs := newPageDocRenderer(h.Renderer, gnourl.Path, 0)
+	docs := newPageDocRenderer(h.Renderer, gnourl.Path, 0, time.Time{})
 	// renderDoc renders a markdown documentation string to a Component, with
 	// the bytes it charged to the page. Returns nil for empty input; renderer
 	// errors degrade to escaped text.
@@ -2058,6 +2061,11 @@ func (p playgroundPackages) PackageFiles(ctx context.Context, pkgPath string) ([
 // cards, below a listing's own wait: they are not what the page is for.
 const subpackageCardsWait = 500 * time.Millisecond
 
+// defaultOverviewRenderBudget bounds the time an overview spends rendering its
+// symbols' signatures and doc comments, after the README, all of them together:
+// go/doc copies a promoted method's doc onto every embedding type.
+const defaultOverviewRenderBudget = time.Second
+
 // GetOverviewView renders the package overview landing page at /r/<pkg>$source.
 // It fans out ListFiles, Doc, README and ListPaths in parallel, then builds
 // a pure OverviewData that the template renders.
@@ -2139,7 +2147,7 @@ func (h *HTTPHandler) GetOverviewView(ctx context.Context, gnourl *weburl.GnoURL
 		Sources:     sources,
 		Readme:      readme,
 		Domain:      h.Static.Domain,
-		DocRenderer: newPageDocRenderer(h.Renderer, pkgPath, readmeLen),
+		DocRenderer: newPageDocRenderer(h.Renderer, pkgPath, readmeLen, time.Now().Add(cmp.Or(h.overviewRenderBudget, defaultOverviewRenderBudget))),
 		DepsURL:     h.ChainMap.DepsURL(pkgPath),
 		Subpackages: subpackages,
 	}

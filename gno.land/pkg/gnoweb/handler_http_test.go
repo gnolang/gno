@@ -1617,6 +1617,9 @@ func TestHTTPHandler_DocPagesShareOneRenderBudget(t *testing.T) {
 	t.Parallel()
 
 	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{Funcs: docFuncs(3, bigDoc)})
+	// On a slow machine the overview's time limit would end the doc comments
+	// before the byte budget under test does.
+	h.SetOverviewRenderBudget(time.Hour)
 
 	for _, page := range []string{"$help", "$source"} {
 		rec := httptest.NewRecorder()
@@ -1624,6 +1627,76 @@ func TestHTTPHandler_DocPagesShareOneRenderBudget(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, page)
 		assert.Equal(t, 1, bytes.Count(rec.Body.Bytes(), []byte(`class="gno-render-plaintext"`)), page)
 	}
+}
+
+// Past its deadline, the overview serves every signature and doc comment left
+// as plain text, under one notice.
+func TestHTTPHandler_OverviewPastItsDeadlineServesPlainText(t *testing.T) {
+	t.Parallel()
+
+	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{
+		Funcs:  docFuncs(2, "F is *called*."),
+		Types:  []*doc.JSONType{{Name: "T", Type: "int", Doc: "T is *typed*."}},
+		Values: []*doc.JSONValueDecl{{Signature: "var X int", Doc: "X is *set*.", Values: []*doc.JSONValue{{Name: "X"}}}},
+	})
+	h.SetOverviewRenderBudget(-time.Second)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/r/demo/foo$source", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	body := rec.Body.String()
+	for _, src := range []string{"func F0()", "F is *called*.", "type T int", "T is *typed*.", "var X int", "X is *set*."} {
+		assert.Contains(t, body, `<pre class="gno-render-plaintext">`+src+`</pre>`)
+	}
+	assert.Equal(t, 1, strings.Count(body, "Content too slow to render"))
+}
+
+// countingRenderer counts the doc comments and signatures it renders.
+type countingRenderer struct {
+	gnoweb.Renderer
+	calls *int
+}
+
+func (r countingRenderer) RenderSource(w io.Writer, name string, src []byte) error {
+	*r.calls++
+	return r.Renderer.RenderSource(w, name, src)
+}
+
+func (r countingRenderer) RenderDocumentation(w io.Writer, src []byte) error {
+	*r.calls++
+	return r.Renderer.RenderDocumentation(w, src)
+}
+
+// The overview's deadline also bounds a renderer other than gnoweb's own:
+// past it, the overview writes its symbols escaped, without calling it.
+func TestHTTPHandler_OverviewDeadlineBoundsAnyRenderer(t *testing.T) {
+	t.Parallel()
+
+	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{Funcs: docFuncs(2, "F is *called*.")})
+	calls := 0
+	h.Renderer = countingRenderer{h.Renderer, &calls}
+	h.SetOverviewRenderBudget(-time.Second)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/r/demo/foo$source", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Zero(t, calls)
+	assert.Contains(t, rec.Body.String(), "F is *called*.")
+}
+
+// A handler whose overview budget is zero, as one built as a struct literal,
+// gives the overview the default budget rather than a deadline already past.
+func TestHTTPHandler_OverviewZeroBudgetTakesTheDefault(t *testing.T) {
+	t.Parallel()
+
+	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{Funcs: docFuncs(1, "F is *called*.")})
+	h.SetOverviewRenderBudget(0)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/r/demo/foo$source", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "<em>called</em>")
 }
 
 // On $help the package doc shows above three doc comments that spend the
