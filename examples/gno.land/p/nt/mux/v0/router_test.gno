@@ -102,6 +102,40 @@ func TestRouter_Render(t *testing.T) {
 				})
 			},
 		},
+		{
+			label:          "wildcard route matches an empty wildcard segment",
+			path:           "hello/",
+			expectedOutput: "Matched wildcard",
+			setupHandler: func(t *testing.T, r *Router) {
+				r.HandleFunc("hello/*", func(rw *ResponseWriter, req *Request) {
+					uassert.Empty(t, req.GetVar("*"))
+					rw.Write("Matched wildcard")
+				})
+			},
+		},
+		{
+			label:          "wildcard route skips a path that ends where its wildcard starts",
+			path:           "hello",
+			expectedOutput: "Hello, world!",
+			setupHandler: func(t *testing.T, r *Router) {
+				r.HandleFunc("hello/*", func(rw *ResponseWriter, req *Request) {
+					uassert.False(t, true, "unexpected handler called")
+				})
+				r.HandleFunc("hello", func(rw *ResponseWriter, req *Request) {
+					rw.Write("Hello, world!")
+				})
+			},
+		},
+		{
+			label:          "wildcard route skips a path shorter than its prefix",
+			path:           "hello",
+			expectedOutput: "404",
+			setupHandler: func(t *testing.T, r *Router) {
+				r.HandleFunc("hello/{name}/*", func(rw *ResponseWriter, req *Request) {
+					uassert.False(t, true, "unexpected handler called")
+				})
+			},
+		},
 		// TODO: {"hello", "Hello, world!"},
 		// TODO: hello/, /hello, hello//Alice, hello/Alice/, hello/Alice/Bob, etc
 	}
@@ -111,7 +145,11 @@ func TestRouter_Render(t *testing.T) {
 			tt.setupHandler(t, router)
 			output := router.Render(tt.path)
 			if output != tt.expectedOutput {
-				t.Errorf("Expected output %q, but got %q", tt.expectedOutput, output)
+				t.Errorf("Render: expected output %q, but got %q", tt.expectedOutput, output)
+			}
+			output = router.RenderRlm(0, nil, tt.path)
+			if output != tt.expectedOutput {
+				t.Errorf("RenderRlm: expected output %q, but got %q", tt.expectedOutput, output)
 			}
 		})
 	}

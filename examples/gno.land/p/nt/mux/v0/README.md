@@ -95,7 +95,7 @@ type NotFoundHandler func(*ResponseWriter, *Request)
 
 - `users` - static, matches exactly `users`.
 - `users/{id}` - named parameter, extracted with `req.GetVar("id")`.
-- `files/*` - wildcard, captures all remaining segments. Extract with `req.GetVar("*")`.
+- `files/*` - wildcard, captures all remaining segments (empty for `files/`). Extract with `req.GetVar("*")`. A bare `files` does not match; register it as its own route.
 
 Routes are matched in registration order; the first match wins. If no route matches, `NotFoundHandler` runs (default writes `"404"`).
 
