@@ -52,6 +52,16 @@ func TestCodecParity_ABCI(t *testing.T) {
 			},
 			Validator: &abci.ValidatorParams{PubKeyTypeURLs: []string{"/tm.PubKeyEd25519"}},
 		}},
+		{"ConsensusParams/commit-outside-body", &abci.ConsensusParams{
+			Block: &abci.BlockParams{
+				MaxTxBytes:        1024 * 1024,
+				MaxDataBytes:      2 * 1024 * 1024,
+				MaxGas:            -1,
+				TimeIotaMS:        1000,
+				CommitOutsideBody: true,
+			},
+			Validator: &abci.ValidatorParams{PubKeyTypeURLs: []string{"/tm.PubKeyEd25519"}},
+		}},
 		{"StringError", func() *abci.StringError { e := abci.StringError("boom"); return &e }()},
 	}
 

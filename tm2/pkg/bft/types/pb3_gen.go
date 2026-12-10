@@ -10,6 +10,7 @@ import (
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
+	"github.com/gnolang/gno/tm2/pkg/bitarray"
 )
 
 var _ fmt.Stringer
@@ -24,6 +25,7 @@ func init() {
 	amino.RegisterGenproto2Type(reflect.TypeOf((*Header)(nil)).Elem())
 	amino.RegisterGenproto2Type(reflect.TypeOf((*Data)(nil)).Elem())
 	amino.RegisterGenproto2Type(reflect.TypeOf((*Commit)(nil)).Elem())
+	amino.RegisterGenproto2Type(reflect.TypeOf((*CommitRef)(nil)).Elem())
 	amino.RegisterGenproto2Type(reflect.TypeOf((*BlockID)(nil)).Elem())
 	amino.RegisterGenproto2Type(reflect.TypeOf((*CommitSig)(nil)).Elem())
 	amino.RegisterGenproto2Type(reflect.TypeOf((*Vote)(nil)).Elem())
@@ -284,6 +286,18 @@ func (goo *Proposal) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int)
 
 func (goo Block) MarshalBinary2(cdc *amino.Codec, buf []byte, offset int) (int, error) {
 	var err error
+	if goo.LastCommitRef != nil {
+		{
+			before := offset
+			offset, err = (*goo.LastCommitRef).MarshalBinary2(cdc, buf, offset)
+			if err != nil {
+				return offset, err
+			}
+			dataLen := before - offset
+			offset = amino.PrependUvarint(buf, offset, uint64(dataLen))
+			offset = amino.PrependFieldNumberAndTyp3(buf, offset, 4, amino.Typ3ByteLength)
+		}
+	}
 	if goo.LastCommit != nil {
 		{
 			before := offset
@@ -356,6 +370,15 @@ func (goo Block) SizeBinary2(cdc *amino.Codec) (int, error) {
 			s += 1 + amino.UvarintSize(uint64(cs)) + cs
 		}
 	}
+	if goo.LastCommitRef != nil {
+		{
+			cs, err := (*goo.LastCommitRef).SizeBinary2(cdc)
+			if err != nil {
+				return 0, err
+			}
+			s += 1 + amino.UvarintSize(uint64(cs)) + cs
+		}
+	}
 	return s, nil
 }
 
@@ -413,6 +436,22 @@ func (goo *Block) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int) er
 					return err
 				}
 				goo.LastCommit = &pv
+			}
+		case 4:
+			if typ3 != amino.Typ3ByteLength {
+				return fmt.Errorf("field 4: expected typ3 %v, got %v", amino.Typ3ByteLength, typ3)
+			}
+			{
+				var pv CommitRef
+				fbz, n, err := amino.DecodeByteSlice(bz)
+				if err != nil {
+					return err
+				}
+				bz = bz[n:]
+				if err := pv.UnmarshalBinary2(cdc, fbz, anyDepth); err != nil {
+					return err
+				}
+				goo.LastCommitRef = &pv
 			}
 		default:
 			return fmt.Errorf("unknown field number %d for Block", fnum)
@@ -1141,6 +1180,100 @@ func (goo *Commit) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int) e
 			}
 		default:
 			return fmt.Errorf("unknown field number %d for Commit", fnum)
+		}
+	}
+	return nil
+}
+
+func (goo CommitRef) MarshalBinary2(cdc *amino.Codec, buf []byte, offset int) (int, error) {
+	var err error
+	if goo.Signers != nil {
+		{
+			before := offset
+			offset, err = (*goo.Signers).MarshalBinary2(cdc, buf, offset)
+			if err != nil {
+				return offset, err
+			}
+			dataLen := before - offset
+			offset = amino.PrependUvarint(buf, offset, uint64(dataLen))
+			offset = amino.PrependFieldNumberAndTyp3(buf, offset, 2, amino.Typ3ByteLength)
+		}
+	}
+	if goo.Round != 0 {
+		{
+			before := offset
+			offset = amino.PrependVarint(buf, offset, int64(goo.Round))
+			valueLen := before - offset
+			if valueLen > 1 || (valueLen == 1 && buf[offset] != 0x00) {
+				offset = amino.PrependFieldNumberAndTyp3(buf, offset, 1, amino.Typ3Varint)
+			} else {
+				offset = before
+			}
+		}
+	}
+	return offset, err
+}
+
+func (goo CommitRef) SizeBinary2(cdc *amino.Codec) (int, error) {
+	var s int
+	if goo.Round != 0 {
+		s += 1 + amino.VarintSize(int64(goo.Round))
+	}
+	if goo.Signers != nil {
+		{
+			cs, err := (*goo.Signers).SizeBinary2(cdc)
+			if err != nil {
+				return 0, err
+			}
+			s += 1 + amino.UvarintSize(uint64(cs)) + cs
+		}
+	}
+	return s, nil
+}
+
+func (goo *CommitRef) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int) error {
+	*goo = CommitRef{}
+	var lastFieldNum uint32
+	for len(bz) > 0 {
+		fnum, typ3, n, err := amino.DecodeFieldNumberAndTyp3(bz)
+		_ = typ3
+		if err != nil {
+			return err
+		}
+		if fnum <= lastFieldNum {
+			return fmt.Errorf("encountered fieldNum: %v, but we have already seen fnum: %v", fnum, lastFieldNum)
+		}
+		lastFieldNum = fnum
+		bz = bz[n:]
+		switch fnum {
+		case 1:
+			if typ3 != amino.Typ3Varint {
+				return fmt.Errorf("field 1: expected typ3 %v, got %v", amino.Typ3Varint, typ3)
+			}
+			v, n, err := amino.DecodeVarint(bz)
+			if err != nil {
+				return err
+			}
+			bz = bz[n:]
+			goo.Round = int(v)
+		case 2:
+			if typ3 != amino.Typ3ByteLength {
+				return fmt.Errorf("field 2: expected typ3 %v, got %v", amino.Typ3ByteLength, typ3)
+			}
+			{
+				var pv bitarray.BitArray
+				fbz, n, err := amino.DecodeByteSlice(bz)
+				if err != nil {
+					return err
+				}
+				bz = bz[n:]
+				if err := pv.UnmarshalBinary2(cdc, fbz, anyDepth); err != nil {
+					return err
+				}
+				goo.Signers = &pv
+			}
+		default:
+			return fmt.Errorf("unknown field number %d for CommitRef", fnum)
 		}
 	}
 	return nil

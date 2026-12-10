@@ -9,6 +9,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/amino/aminotest"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
+	"github.com/gnolang/gno/tm2/pkg/bitarray"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
 	"github.com/gnolang/gno/tm2/pkg/crypto/merkle"
@@ -169,6 +170,26 @@ func parityCasesBFT(t *testing.T) []struct {
 		// ProposerAddress.
 		{"Block/with-nil-precommit", block},
 
+		// The two forms of a block with a LastCommitRef: as its parts carry
+		// it, and with the commit the ref names attached (a block response).
+		// The first block of a chain has a ref without signers, which has to
+		// decode as a ref, not as none.
+		{"CommitRef/signers", &CommitRef{Round: 2, Signers: refSigners()}},
+		{"CommitRef/empty", &CommitRef{}},
+		{"Block/commit-ref", &Block{
+			Header:        Header{Height: 101, ProposerAddress: proposerAddr},
+			LastCommitRef: &CommitRef{Round: 2, Signers: refSigners()},
+		}},
+		{"Block/commit-ref-first-block", &Block{
+			Header:        Header{Height: 1, ProposerAddress: proposerAddr},
+			LastCommitRef: &CommitRef{},
+		}},
+		{"Block/commit-ref-with-commit", &Block{
+			Header:        Header{Height: 101, ProposerAddress: proposerAddr},
+			LastCommit:    &Commit{BlockID: sigA.BlockID, Precommits: []*CommitSig{sigA, nil, sigB}},
+			LastCommitRef: &CommitRef{Round: 2, Signers: refSigners()},
+		}},
+
 		// BlockID variants.
 		{"BlockID/empty", &BlockID{}},
 		{"BlockID/full", &sigA.BlockID},
@@ -291,4 +312,13 @@ func parityCasesBFT(t *testing.T) []struct {
 			},
 		}},
 	}
+}
+
+// refSigners returns the signers of a commit of three validators whose second
+// did not sign.
+func refSigners() *bitarray.BitArray {
+	signers := bitarray.NewBitArray(3)
+	signers.SetIndex(0, true)
+	signers.SetIndex(2, true)
+	return signers
 }

@@ -27,6 +27,8 @@ var Package = amino.RegisterPackage(amino.NewPackage(
 		&HasVoteMessage{},
 		&VoteSetMaj23Message{},
 		&VoteSetBitsMessage{},
+		&LastCommitRequestMessage{},
+		&LastCommitSigMessage{},
 
 		// WAL message types
 		newRoundStepInfo{},

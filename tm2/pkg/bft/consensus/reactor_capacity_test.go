@@ -44,16 +44,7 @@ func largestMessages(t *testing.T) map[byte][]ConsensusMessage {
 	// The deepest proof of the largest part set a header admits, at the last
 	// index that deep since it encodes longest, over the part's own bytes.
 	partBytes := bytes.Repeat([]byte{0xff}, types.BlockPartSizeBytes)
-	_, proofs := merkle.SimpleProofsFromByteSlices(make([][]byte, types.MaxBlockPartsCount))
-	proof := proofs[0]
-	for _, p := range proofs {
-		if len(p.Aunts) >= len(proof.Aunts) {
-			proof = p
-		}
-	}
-	for i := range proof.Aunts {
-		proof.Aunts[i] = hash
-	}
+	proof := deepestProof(types.MaxBlockPartsCount, hash)
 	// A one-leaf tree's root is its leaf's hash.
 	proof.LeafHash = merkle.SimpleHashFromByteSlices([][]byte{partBytes})
 
@@ -107,8 +98,28 @@ func largestMessages(t *testing.T) map[byte][]ConsensusMessage {
 				Part: &types.Part{
 					Index: proof.Index,
 					Bytes: partBytes,
-					Proof: *proof,
+					Proof: proof,
 				},
+			},
+			&LastCommitRequestMessage{
+				Height:         math.MaxInt64,
+				LastCommitHash: hash,
+				Want:           fullBitArray(types.MaxVotesCount),
+			},
+			&LastCommitSigMessage{
+				Height:         math.MaxInt64,
+				LastCommitHash: hash,
+				Sig: &types.CommitSig{
+					Type:             types.PrecommitType,
+					Height:           math.MaxInt64,
+					Round:            math.MaxInt,
+					BlockID:          blockID,
+					Timestamp:        timestamp,
+					ValidatorAddress: address,
+					ValidatorIndex:   math.MaxInt,
+					Signature:        signature,
+				},
+				Proof: deepestProof(types.MaxVotesCount, hash),
 			},
 		},
 		VoteChannel: {
@@ -133,6 +144,23 @@ func largestMessages(t *testing.T) map[byte][]ConsensusMessage {
 			},
 		},
 	}
+}
+
+// deepestProof returns the proof of a tree of total leaves that encodes
+// longest: the last index at the greatest depth, with every hash set to hash.
+func deepestProof(total int, hash []byte) merkle.SimpleProof {
+	_, proofs := merkle.SimpleProofsFromByteSlices(make([][]byte, total))
+	proof := proofs[0]
+	for _, p := range proofs {
+		if len(p.Aunts) >= len(proof.Aunts) {
+			proof = p
+		}
+	}
+	for i := range proof.Aunts {
+		proof.Aunts[i] = hash
+	}
+	proof.LeafHash = hash
+	return *proof
 }
 
 // TestChannelCapacityFitsLargestMessage sends the largest valid message of
