@@ -58,6 +58,14 @@ func (ah authHandler) handleMsgCreateSession(ctx sdk.Context, msg MsgCreateSessi
 		}
 	}
 
+	// Creating a session binds its key: this is adoption, under the same
+	// rules as a first-time signer (enabled, not halted, hybrid unless
+	// standalone keys are allowed). The ante handler does not check them
+	// again when the session signs, so pausing adoption strands no session.
+	if err := CheckMLDSA65Adoption(msg.SessionKey, ah.acck.GetParams(ctx)); err != nil {
+		return abciResult(err)
+	}
+
 	sessionAddr := msg.SessionKey.Address()
 
 	// Check collision with existing regular account.
