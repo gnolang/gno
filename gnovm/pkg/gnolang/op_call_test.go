@@ -142,3 +142,123 @@ func TestDoOpEnterCrossingRealmMismatchChargesNoGas(t *testing.T) {
 	require.Equal(t, int64(0), m.Cycles)
 	require.False(t, fr1.DidCrossing)
 }
+
+// TestClosureCaptureCountMismatch pins the upgrade boundary when a persisted
+// FuncValue carries an older, shorter capture vector ([y]) while the restarted
+// *FuncLitExpr expects [y, x]. Both direct (doOpCall) and deferred
+// (doOpReturnCallDefers) calls must fail loudly instead of right-aligning [y]
+// into x's slot and leaving y uninitialized.
+func TestClosureCaptureCountMismatch(t *testing.T) {
+	const src = `package testpkg
+var saved func(bool) int
+func init() {
+	y, x := 11, 22
+	saved = func(useRange bool) int {
+		if !useRange {
+			return y
+		}
+		res := 0
+		for range func() []int { res = x; return nil }() {}
+		return res
+	}
+}
+func callDirect(useRange bool) int { return saved(useRange) }
+func callDeferred(useRange bool)   { defer saved(useRange) }
+`
+	setup := func(t *testing.T) (*Machine, *FuncValue) {
+		t.Helper()
+		m := NewMachine("testpkg", nil)
+		t.Cleanup(m.Release)
+		m.RunFiles(m.MustParseFile("testpkg.gno", src))
+
+		fv := m.Eval(m.MustParseExpr("saved"))[0].V.(*FuncValue)
+		fle := fv.GetSource(m.Store).(*FuncLitExpr)
+		require.Len(t, fle.HeapCaptures, 2)
+		require.Equal(t, Name("y"), fle.HeapCaptures[0].Name)
+		require.Equal(t, Name("x"), fle.HeapCaptures[1].Name)
+		require.Len(t, fv.Captures, 2)
+		return m, fv
+	}
+
+	t.Run("fresh_closure_succeeds", func(t *testing.T) {
+		m, _ := setup(t)
+		require.Equal(t, int64(11), m.Eval(m.MustParseExpr("callDirect(false)"))[0].GetInt())
+		require.Equal(t, int64(22), m.Eval(m.MustParseExpr("callDirect(true)"))[0].GetInt())
+	})
+
+	for _, expr := range []string{"callDirect(false)", "callDirect(true)", "callDeferred(false)", "callDeferred(true)"} {
+		t.Run("old_vector_"+expr, func(t *testing.T) {
+			m, fv := setup(t)
+			fv.Captures = fv.Captures[:1]
+			require.PanicsWithValue(t,
+				"closure capture count mismatch: have 1, want 2",
+				func() { m.Eval(m.MustParseExpr(expr)) },
+			)
+		})
+	}
+}
+
+// TestClosureSameCountCaptureOrderUpgradeBoundary pins the equal-length
+// persisted-closure migration boundary for plain range operands and switch
+// tags. Pre-fix master persisted [y, x] while the fixed preprocessor builds
+// [x, y]. Because both have length 2, the runtime length guard cannot catch an
+// unmigrated vector: it passes both direct and deferred calls and swaps x/y
+// even when the conditional branch is skipped, requiring pre-activation
+// old/new HeapCaptures comparison or capture-vector migration.
+func TestClosureSameCountCaptureOrderUpgradeBoundary(t *testing.T) {
+	for _, tc := range []struct{ name, stmt string }{
+		{"range", "for range func() []int { _ = x; return nil }() {}"},
+		{"switch_tag", "switch func() int { _ = x; return 0 }() {}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := `package testpkg
+var saved func(bool) int
+var last int
+func init() {
+	y, x := 11, 22
+	saved = func(takeBranch bool) int {
+		if takeBranch { ` + tc.stmt + ` }
+		last = y*10 + x
+		return last
+	}
+}
+func callDirect(takeBranch bool) int { return saved(takeBranch) }
+func callDeferred(takeBranch bool)   { last = -1; defer saved(takeBranch) }
+`
+			m := NewMachine("testpkg", nil)
+			t.Cleanup(m.Release)
+			m.RunFiles(m.MustParseFile("testpkg.gno", src))
+
+			fv := m.Eval(m.MustParseExpr("saved"))[0].V.(*FuncValue)
+			fle := fv.GetSource(m.Store).(*FuncLitExpr)
+			require.Len(t, fle.HeapCaptures, 2)
+			require.Equal(t, Name("x"), fle.HeapCaptures[0].Name)
+			require.Equal(t, Name("y"), fle.HeapCaptures[1].Name)
+
+			// Fresh closure computes y*10 + x = 132 on both branches (direct and deferred).
+			for _, arg := range []string{"false", "true"} {
+				require.Equal(t, int64(132), m.Eval(m.MustParseExpr("callDirect(" + arg + ")"))[0].GetInt())
+				m.Eval(m.MustParseExpr("callDeferred(" + arg + ")"))
+				require.Equal(t, int64(132), m.Eval(m.MustParseExpr("last"))[0].GetInt())
+			}
+
+			// Unmigrated pre-upgrade [y, x] vector passes both guards and swaps x/y (231)
+			// on direct and deferred calls across both branches.
+			fv.Captures[0], fv.Captures[1] = fv.Captures[1], fv.Captures[0]
+			for _, arg := range []string{"false", "true"} {
+				require.Equal(t, int64(231), m.Eval(m.MustParseExpr("callDirect(" + arg + ")"))[0].GetInt())
+				m.Eval(m.MustParseExpr("callDeferred(" + arg + ")"))
+				require.Equal(t, int64(231), m.Eval(m.MustParseExpr("last"))[0].GetInt())
+			}
+
+			// Permuting the persisted vector to [x, y] restores 132 on both branches
+			// for direct and deferred calls.
+			fv.Captures[0], fv.Captures[1] = fv.Captures[1], fv.Captures[0]
+			for _, arg := range []string{"false", "true"} {
+				require.Equal(t, int64(132), m.Eval(m.MustParseExpr("callDirect(" + arg + ")"))[0].GetInt())
+				m.Eval(m.MustParseExpr("callDeferred(" + arg + ")"))
+				require.Equal(t, int64(132), m.Eval(m.MustParseExpr("last"))[0].GetInt())
+			}
+		})
+	}
+}
