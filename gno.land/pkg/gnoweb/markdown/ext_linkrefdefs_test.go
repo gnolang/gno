@@ -125,32 +125,34 @@ func (p windowQuoteParser) Open(parent ast.Node, reader text.Reader, pc parser.C
 // most 2*linkRefDefWindow lines, and goldmark's own call reads at most one
 // line. The definitions sit in a quote, which records each window.
 func TestLinkRefDefsLinear(t *testing.T) {
-	var most, window int
-	// Swapped in place, each keeps goldmark's priority: linkRefDefWindows and
-	// linkRefDefRestore run around the transform's.
-	transforms := parser.DefaultParagraphTransformers()
-	blocks := parser.DefaultBlockParsers()
-	swapped := 0
-	for i, v := range transforms {
-		if v.Value == parser.LinkReferenceParagraphTransformer {
-			transforms[i].Value = refDefLines{&most}
-			swapped++
+	counting := func(t *testing.T, most, window *int) goldmark.Markdown {
+		t.Helper()
+		// Swapped in place, each keeps goldmark's priority: linkRefDefWindows and
+		// linkRefDefRestore run around the transform's.
+		transforms := parser.DefaultParagraphTransformers()
+		blocks := parser.DefaultBlockParsers()
+		swapped := 0
+		for i, v := range transforms {
+			if v.Value == parser.LinkReferenceParagraphTransformer {
+				transforms[i].Value = refDefLines{most}
+				swapped++
+			}
 		}
-	}
-	for i, v := range blocks {
-		if v.Value == parser.NewBlockquoteParser() {
-			blocks[i].Value = windowQuoteParser{parser.NewBlockquoteParser(), &window}
-			swapped++
+		for i, v := range blocks {
+			if v.Value == parser.NewBlockquoteParser() {
+				blocks[i].Value = windowQuoteParser{parser.NewBlockquoteParser(), window}
+				swapped++
+			}
 		}
+		require.Equal(t, 2, swapped)
+		return goldmark.New(
+			goldmark.WithParser(parser.NewParser(
+				parser.WithBlockParsers(blocks...),
+				parser.WithParagraphTransformers(transforms...),
+			)),
+			goldmark.WithExtensions(ExtLinkRefDefs),
+		)
 	}
-	require.Equal(t, 2, swapped)
-	m := goldmark.New(
-		goldmark.WithParser(parser.NewParser(
-			parser.WithBlockParsers(blocks...),
-			parser.WithParagraphTransformers(transforms...),
-		)),
-		goldmark.WithExtensions(ExtLinkRefDefs),
-	)
 	for name, gen := range map[string]func(n int) string{
 		"definitions": func(n int) string { return strings.Repeat("[a]: /x\n", n) },
 		// A definition can start after the title closing the one before it,
@@ -163,7 +165,9 @@ func TestLinkRefDefsLinear(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			most, window = 0, 0
+			// Per subtest: a render a timeout left running keeps counting.
+			var most, window int
+			m := counting(t, &most, &window)
 			quoted := "> " + strings.ReplaceAll(gen(20000), "\n", "\n> ")
 			_, err := convertWithin(t, m, quoted, time.Minute)
 			require.NoError(t, err)

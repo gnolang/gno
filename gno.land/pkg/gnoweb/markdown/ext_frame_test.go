@@ -231,11 +231,12 @@ func TestFrameGridScanLinear(t *testing.T) {
 		"inside":      "<gno-frame>\n<gno-columns>\n<gno-frame>\n" + body + "</gno-frame>\n<gno-columns-sep>\n" + body + "</gno-columns>\n</gno-frame>\n",
 		"unclosed":    "<gno-frame>\n<gno-columns>\n" + body,
 	}
-	steps := 0
-	m := newGnoMarkdown()
-	m.Parser().AddOptions(parser.WithBlockParsers(util.Prioritized(steppedLines{&steps}, 0)))
 	for name, page := range pages {
 		t.Run(name, func(t *testing.T) {
+			// Per subtest: a parse a timeout left running keeps counting.
+			steps := 0
+			m := newGnoMarkdown()
+			m.Parser().AddOptions(parser.WithBlockParsers(util.Prioritized(steppedLines{&steps}, 0)))
 			count := func(repeats int) int {
 				src := []byte(strings.Repeat(page, repeats))
 				steps = 0
