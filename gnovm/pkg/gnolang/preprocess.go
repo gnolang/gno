@@ -5521,6 +5521,23 @@ func findUndefinedT(store Store, last BlockNode, x Expr, stack []Name, defining 
 	return findUndefinedAny(store, last, x, stack, defining, isalias, direct, true, nil)
 }
 
+// isUverseNameFrom reports whether n, seen from last, names a builtin: a
+// protected one always, a newer one unless n is already defined in an
+// enclosing block or declared by the package, whose scope has no order.
+func isUverseNameFrom(store Store, last BlockNode, n Name) bool {
+	if _, ok := UverseNode().GetLocalIndex(n); !ok {
+		return false
+	}
+	if isProtectedUverseName(n) {
+		return true
+	}
+	if last.GetSlot(store, n, true) != nil {
+		return false
+	}
+	_, declared := packageOf(last).GetLocalIndex(n)
+	return !declared
+}
+
 func findUndefinedAny(store Store, last BlockNode, x Expr, stack []Name, defining map[Name]struct{}, isalias bool, direct bool, astype bool, elide Type) (un Name, directR bool) {
 	if debugFind {
 		fmt.Printf("findUndefinedAny(%v, %v, %v, isalias=%v, direct=%v, astype=%v, elide=%v\n", x, stack, defining, isalias, direct, astype, elide)
@@ -5530,7 +5547,7 @@ func findUndefinedAny(store Store, last BlockNode, x Expr, stack []Name, definin
 	}
 	switch cx := x.(type) {
 	case *NameExpr:
-		if _, ok := UverseNode().GetLocalIndex(cx.Name); ok {
+		if isUverseNameFrom(store, last, cx.Name) {
 			return
 		}
 		/*
@@ -5881,7 +5898,9 @@ func predefineRecursively2(store Store, last BlockNode, d Decl, stack []Name, de
 	// all names in the original multi-value decl would be added to `defining`,
 	// causing false cycle detection for valid DAG dependencies.
 	for _, dn := range d.GetDeclNames() {
-		if isUverseName(dn) {
+		// The uverse declares its own builtins (DefineNative); nothing else
+		// may redeclare a protected one.
+		if pkg.PkgPath != uversePkgPath && isProtectedUverseName(dn) {
 			panic(fmt.Sprintf(
 				"builtin identifiers cannot be shadowed: %s", dn))
 		}
@@ -6119,8 +6138,9 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl, stack [
 					}
 				}
 				// set t for proper type.
-				if idx, ok := UverseNode().GetLocalIndex(tx.Name); ok {
+				if isUverseNameFrom(store, last, tx.Name) {
 					// uverse name
+					idx, _ := UverseNode().GetLocalIndex(tx.Name)
 					path := NewValuePathUverse(idx, tx.Name)
 					tv := Uverse().GetValueAt(nil, path)
 					t = tv.GetType()
@@ -6390,6 +6410,11 @@ func fillNameExprPath(last BlockNode, nx *NameExpr, isDefineLHS bool) {
 					continue
 				} else {
 					path = last.GetPathForName(nil, nx.Name)
+					if path.Type == VPUverse && !isProtectedUverseName(nx.Name) {
+						// A new builtin, used before the block shadows it.
+						nx.Path = path
+						return
+					}
 					if path.Type != VPBlock {
 						panic("expected block value path type; check this is not shadowing a builtin type")
 					}
@@ -6401,7 +6426,7 @@ func fillNameExprPath(last BlockNode, nx *NameExpr, isDefineLHS bool) {
 			nx.Path = path
 			return
 		}
-	} else if isUverseName(nx.Name) {
+	} else if isProtectedUverseName(nx.Name) {
 		panic(fmt.Sprintf(
 			"builtin identifiers cannot be shadowed: %s", nx.Name))
 	}

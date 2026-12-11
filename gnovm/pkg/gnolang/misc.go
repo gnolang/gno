@@ -138,7 +138,9 @@ func toTypeValue(t Type) TypeValue {
 // Three tiers of names a Gno program may not bind:
 //   - reservedNames: Go keywords; the parser never yields them as identifiers.
 //   - uverse names (isUverseName): builtins and predeclared types; usable,
-//     never re-declarable ("cannot be shadowed").
+//     never re-declarable ("cannot be shadowed"). The deploy gate refuses
+//     them all; preprocess only the protectedUverseNames, so that a stored
+//     package survives a builtin added under a name it declares.
 //   - contextualKeywords: reserved only as a binding name, usable anywhere
 //     else (like C#'s `var`); `cur` may only be a crossing first parameter.
 
@@ -193,6 +195,29 @@ func isContextualKeyword(n Name) bool {
 func isUverseName(n Name) bool {
 	uverseNames := UverseNode().GetBlockNames()
 	return slices.Contains(uverseNames, n)
+}
+
+// protectedUverseNames are the builtin identifiers preprocess lets no
+// declaration shadow (#1779): every builtin that existed when the rule was
+// relaxed. One added since can be shadowed, so that adding it breaks no
+// stored package that already declares or imports its name; new deployments
+// are still refused, by declNameRefused. Never add to this list.
+var protectedUverseNames = map[Name]struct{}{
+	"iota": {}, "nil": {}, "true": {}, "false": {},
+	"bool": {}, "byte": {}, "rune": {}, "string": {}, "error": {}, "any": {},
+	"int": {}, "int8": {}, "int16": {}, "int32": {}, "int64": {},
+	"uint": {}, "uint8": {}, "uint16": {}, "uint32": {}, "uint64": {},
+	"float32": {}, "float64": {},
+	"append": {}, "cap": {}, "copy": {}, "delete": {}, "len": {}, "make": {}, "new": {},
+	"print": {}, "println": {}, "panic": {}, "recover": {},
+	"address": {}, "realm": {}, "cross": {}, "attach": {}, "istypednil": {}, "revive": {},
+}
+
+// isProtectedUverseName reports whether n is a builtin no declaration may
+// shadow; see protectedUverseNames.
+func isProtectedUverseName(n Name) bool {
+	_, ok := protectedUverseNames[n]
+	return ok
 }
 
 //----------------------------------------
