@@ -56,7 +56,7 @@ func TestInitializeMissingStdlib(t *testing.T) {
 	mcw.MultiWrite()
 
 	vmk.gnoStore = nil // restart
-	want := fmt.Sprintf("stdlib %q missing from state: this binary needs a new genesis or a chain upgrade", missing)
+	want := fmt.Sprintf("stdlib %q missing from state: run the binary that wrote this state, or start from a new genesis", missing)
 	require.PanicsWithError(t, want, func() {
 		vmk.Initialize(log.NewNoopLogger(), ms.MultiCacheWrap())
 	})
