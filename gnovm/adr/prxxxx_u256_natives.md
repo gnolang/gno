@@ -30,7 +30,8 @@ Gas rows are flat (fixed-size operands), priced at the slowest benchmarked shape
 
 ## Measurements
 
-Per-op gas, filetest loop 200 vs 100 minus the empty loop, same tree, before/after:
+Per-op gas, filetest loop 200 vs 100 minus the empty loop, same tree, before/after
+(reproduce: `gnovm/cmd/calibrate/u256gas/u256gas.sh <repo root>`):
 
 | op | Gno library | native | ratio |
 |---|---:|---:|---:|
@@ -47,7 +48,8 @@ Of each native op's ~9–16k gas, under 1.4k is the native work; the rest is the
 Gno call, the array conversions and the result allocation.
 
 Whole swaps: gnoswap's 57 router scenarios (248 pool swaps), gas per swap,
-same scenarios and call counts on both sides:
+same scenarios and call counts on both sides (gnoswap `bd08145`, `gno test -v
+./gno.land/r/gnoswap/scenario/router` with a frame probe counting gas per `Swap`):
 
 | steps per swap | swaps | before | after | ratio | library share after | gas per library call after |
 |---|---:|---:|---:|---:|---:|---:|
