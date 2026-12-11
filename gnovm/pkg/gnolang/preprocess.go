@@ -1486,7 +1486,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 					// Before the RHS is rewritten to uint(), so the
 					// diagnostic names the source expression.
 					if lic && ric {
-						if msg, over := typedIntConstOverflow(n); over {
+						if msg, over := typedConstOverflow(n); over {
 							panic(msg)
 						}
 					}
@@ -1533,9 +1533,10 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 								checkOrConvertType(store, last, n, &n.Right, lt)
 							}
 						}
-						// Typed integer overflow is a compile error. A
-						// representable result still folds on the machine.
-						if msg, over := typedIntConstOverflow(n); over {
+						// Typed integer and float overflow is a compile
+						// error. A representable result still folds on
+						// the machine.
+						if msg, over := typedConstOverflow(n); over {
 							panic(msg)
 						}
 						// Then, evaluate the expression.
@@ -2478,7 +2479,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 
 				// Replace with *ConstExpr if const X.
 				if isConst(n.X) {
-					if msg, over := typedIntConstOverflow(n); over {
+					if msg, over := typedConstOverflow(n); over {
 						panic(msg)
 					}
 					cx := evalConst(store, last, n)
