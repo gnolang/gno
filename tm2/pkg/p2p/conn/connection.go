@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
@@ -470,6 +471,17 @@ func (c *MConnection) _recover() {
 	}
 }
 
+// IsConnClosed reports whether err represents a closed connection.
+// Callers should log these errors below Error level, as the switch
+// already logs peer removal.
+func IsConnClosed(err error) bool {
+	return goerrors.Is(err, io.EOF) ||
+		goerrors.Is(err, net.ErrClosed) ||
+		goerrors.Is(err, syscall.ECONNRESET) ||
+		goerrors.Is(err, syscall.ECONNABORTED) ||
+		goerrors.Is(err, syscall.EPIPE)
+}
+
 func (c *MConnection) stopForError(r error) {
 	c.Stop()
 	if atomic.CompareAndSwapUint32(&c.errored, 0, 1) {
@@ -622,7 +634,11 @@ FOR_LOOP:
 			break FOR_LOOP
 		}
 		if err != nil {
-			c.Logger.Error("Connection failed @ sendRoutine", "conn", c, "err", err)
+			if IsConnClosed(err) {
+				c.Logger.Debug("Connection is closed @ sendRoutine", "conn", c, "err", err)
+			} else {
+				c.Logger.Error("Connection failed @ sendRoutine", "conn", c, "err", err)
+			}
 			c.stopForError(err)
 			break FOR_LOOP
 		}
@@ -733,8 +749,8 @@ FOR_LOOP:
 			}
 
 			if c.IsRunning() {
-				if goerrors.Is(err, io.EOF) {
-					c.Logger.Info("Connection is closed @ recvRoutine (likely by the other side)", "conn", c)
+				if IsConnClosed(err) {
+					c.Logger.Debug("Connection is closed @ recvRoutine (likely by the other side)", "conn", c, "err", err)
 				} else {
 					c.Logger.Error("Connection failed @ recvRoutine (reading byte)", "conn", c, "err", err)
 				}
