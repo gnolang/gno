@@ -3,6 +3,9 @@ package gnolang
 import (
 	"bytes"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gnolang/gno/tm2/pkg/db/memdb"
@@ -109,10 +112,80 @@ func main() {}
 	})
 }
 
-// TestProtectedUverseNames pins that every protected name is a builtin, so
-// the list cannot silently drift from the uverse.
-func TestProtectedUverseNames(t *testing.T) {
-	for n := range protectedUverseNames {
-		require.True(t, isUverseName(n), "%s is not a builtin", n)
+// TestShadowNewBuiltinUseBeforeDecl pins that a package's own declaration of
+// a new builtin's name wins over the builtin wherever it is used in the
+// package, including before the declaration, as package scope has no order.
+func TestShadowNewBuiltinUseBeforeDecl(t *testing.T) {
+	const structT = "struct{( string),( string)}"
+	for _, tc := range []struct{ name, decls, main, want string }{
+		{
+			"var",
+			"var limit = newbuiltin\nvar newbuiltin = 10",
+			"println(limit)",
+			"10\n",
+		},
+		{
+			"const",
+			"const c = newbuiltin * 2\nconst newbuiltin = 5",
+			"println(c)",
+			"10\n",
+		},
+		{
+			"type",
+			"type T newbuiltin\ntype newbuiltin struct{ A, B string }",
+			"var v T; println(v)",
+			"(" + structT + " gno.land/p/test/shadow.T)\n",
+		},
+		{
+			"struct field",
+			"type S struct{ F newbuiltin }\ntype newbuiltin struct{ A, B string }",
+			"var v S; println(v.F)",
+			"(" + structT + " gno.land/p/test/shadow.newbuiltin)\n",
+		},
+		{
+			"array type",
+			"type A [2]newbuiltin\ntype newbuiltin struct{ A, B string }",
+			"var a A; println(a[0])",
+			"(" + structT + " gno.land/p/test/shadow.newbuiltin)\n",
+		},
+		{
+			"method",
+			"func (n newbuiltin) M() string { return n.A }\ntype newbuiltin struct{ A, B string }",
+			`println(newbuiltin{A: "a"}.M())`,
+			"a\n",
+		},
+		{
+			// A local scope starts at its declaration, so x is the builtin.
+			"local use then define",
+			"",
+			"var x newbuiltin = 2; newbuiltin := 3; println(x, newbuiltin)",
+			"2 3\n",
+		},
+		{
+			"local use of package declaration then define",
+			"var newbuiltin = 10",
+			"x := newbuiltin; newbuiltin := 3; println(x, newbuiltin)",
+			"10 3\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := "package shadow\n\n" + tc.decls + "\n\nfunc main() { " + tc.main + " }\n"
+			require.Equal(t, tc.want, runShadowTest(t, body))
+		})
 	}
+}
+
+// TestProtectedUverseNames pins the protected names as exactly the builtins
+// that existed when the rule was relaxed, so that neither a removal from the
+// list nor a new builtin missing from the test goes unnoticed. Names starting
+// with a dot are internal: no source can spell them.
+func TestProtectedUverseNames(t *testing.T) {
+	var got []Name
+	for _, n := range UverseNode().GetBlockNames() {
+		if n != newBuiltin && !strings.HasPrefix(string(n), ".") {
+			got = append(got, n)
+		}
+	}
+	want := slices.Collect(maps.Keys(protectedUverseNames))
+	require.ElementsMatch(t, want, got)
 }

@@ -6,11 +6,16 @@ Proposed.
 
 ## Context
 
-Since #1793 (issue #1779), no declaration may shadow a builtin identifier: a
-package-level declaration, an import name, a local definition or a parameter
-named `len`, `int` or `realm` stops preprocessing with
-`builtin identifiers cannot be shadowed`. The reason was readability and
-security: a reader assumes they know what a builtin name means.
+Since #1793 (issue #1779), preprocessing refuses to shadow a builtin
+identifier: a package-level declaration, an import name or a `var`/`:=`
+definition named `len`, `int` or `realm` stops it with
+`builtin identifiers cannot be shadowed`. Parameters, results, receivers and
+range variables were never checked there (#6181). The reason was readability
+and security: a reader assumes they know what a builtin name means.
+
+Since #6208 the deploy gate (`checkDeclNames`) refuses every builtin name at
+every binding site, for `addpkg`, `run` and `enable`. It does not run when a
+node loads a package already on chain; preprocessing does.
 
 The issue named the cost: every new builtin is a breaking change. Code that
 already declares or imports the new name stops compiling, and on a running
@@ -25,16 +30,24 @@ boot. The core team agreed to lift the restriction for new builtins only.
 ## Decision
 
 The builtins that exist today are listed in `protectedUverseNames`, and only
-they cannot be shadowed. A builtin added later can be: a package-level
-declaration, import name, local definition or parameter with its name takes
-precedence in its scope, as Go's predeclared identifiers do.
+they cannot be shadowed in preprocessing. A builtin added later can be: a
+package-level declaration, import name, local definition or parameter with its
+name takes precedence in its scope, as Go's predeclared identifiers do.
 
+- This is for packages already stored. The deploy gate still refuses every
+  builtin name, new ones included, so a new deployment cannot shadow a new
+  builtin; test files, filetests, `vm/qeval` and `gno run`, which the gate
+  does not check, can.
 - The list is frozen: nothing is ever added to it. A new builtin is
   shadowable by default, so adding one never needs to remember an opt-in.
-- Names are resolved through the block chain before the uverse, so a
-  shadowing declaration already wins in its scope; only the two checks that
-  refuse the declaration change (`predefineRecursively2` for declarations and
-  imports, and local definitions in the name-path pass).
+- The two checks that refuse the declaration change (`predefineRecursively2`
+  for declarations and imports, and local definitions in the name-path pass).
+- Name paths are resolved through the block chain before the uverse, but
+  dependency ordering was not: `findUndefinedAny` and the type predefinition
+  took any uverse name as defined, so a use placed before the package's own
+  declaration bound to the builtin. Both now ask `isUverseNameFrom`, which
+  lets a package-level declaration win wherever the use is, and a local one
+  from its declaration on, as in Go. Protected names take the old path.
 - The uverse itself is exempt: it defines its native builtins by running
   their declarations through the same preprocessing (`DefineNative`), so
   `predefineRecursively2` skips the check for declarations into the uverse.
@@ -71,6 +84,10 @@ On master the behavior is unchanged: every builtin is in the list.
 `TestShadowNewBuiltin` registers a builtin outside the protected list and
 checks that an import alias, a package-level declaration, a local definition
 and a parameter can use its name, that it still works where not shadowed, and
-that `len` stays protected. `TestProtectedUverseNames` pins that every
-protected name is a builtin. The existing `iota_identifier*` filetests pin the
-protected cases.
+that `len` stays protected. `TestShadowNewBuiltinUseBeforeDecl` checks that a
+package-level declaration wins over the builtin when the use comes first (var,
+const, type, struct field, array type, method), and that a local definition
+shadows only from its declaration on. `TestProtectedUverseNames` pins the
+protected names as exactly the uverse names a source can spell, minus the
+test's builtin. The existing `iota_identifier*` filetests pin the protected
+cases.
