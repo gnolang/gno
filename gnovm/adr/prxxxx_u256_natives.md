@@ -1,0 +1,92 @@
+# ADR: native 256-bit kernels for the uint256 library (`math/u256`)
+
+## Context
+
+`p/gnoswap/uint256/v1` (from #6608) does 256-bit math in Gno on `[4]uint64`.
+Its multiply and divide paths are interpreted loop by loop, so one `MulDiv` costs
+~545k gas and a 1-step gnoswap swap spends ~76% of its gas in the library.
+#6387 proposes built-in `int256`/`uint256` types instead; that is a language
+change, while every other Gno value stays `int64`-sized.
+
+## Decision
+
+Add a stdlib package `math/u256` with four natives on `[4]uint64`
+(least-significant limb first) and route the library's expensive operations
+through them. Add, Sub, compare and shifts stay in Gno: the native call costs
+more than the four-limb loop.
+
+| native | returns | zero divisor |
+|---|---|---|
+| `Mul(x, y)` | low 256 bits, overflow | — |
+| `DivMod(x, y)` | q, r | zeros |
+| `MulMod(x, y, m)` | `x*y mod m` over 512 bits | zero |
+| `MulDiv(x, y, d)` | `floor(x*y/d)`, inexact, overflow | overflow=true |
+
+Natives never panic (stdlib convention); the library keeps its own zero checks
+and panic messages, so its API and behaviour are unchanged.
+Gas rows are flat (fixed-size operands), priced at the slowest benchmarked shape.
+
+## Measurements
+
+Per-op gas, filetest loop 200 vs 100 minus the empty loop, same tree, before/after:
+
+| op | Gno library | native | ratio |
+|---|---:|---:|---:|
+| Mul | 112,779 | 8,766 | 13× |
+| MulOverflow | 120,304 | 9,112 | 13× |
+| Div / Mod | ~417,000 | 14,837 | 28× |
+| MulMod | 559,644 | 15,746 | 36× |
+| MulDiv | 545,438 | 12,845 | 42× |
+| MulDivRoundingUp | 1,146,841 | 15,442 | 74× |
+| Add / Sub / Lt (unchanged) | ~24,000 | ~24,000 | 1× |
+
+Native Go time on an Apple M5: Mul ~300 ns, DivMod/MulMod/MulDiv 550–680 ns.
+Of each native op's ~9–16k gas, under 1.4k is the native work; the rest is the
+Gno call, the array conversions and the result allocation.
+
+Whole swaps: gnoswap's 57 router scenarios (248 pool swaps), gas per swap,
+same scenarios and call counts on both sides:
+
+| steps per swap | swaps | before | after | ratio | library share after | gas per library call after |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 172 | 16.8M | 9.7M | 1.7× | 58% | 19k |
+| 2 | 52 | 19.1M | 11.3M | 1.7× | 56% | 17k |
+| 3–10 | 5 | 34.8M | 15.9M | 2.2× | 64% | 17k |
+| 11–50 | 2 | 188M | 62.5M | 3.0× | 74% | 14k |
+| 300+ | 17 | 7.78B | 3.42B | 2.3× | 74% | 10k |
+
+What remains is ~300 cheap library calls per swap (Add, Sub, Rsh, Zero, Clone),
+each ~10–24k gas of Gno call and allocation cost. A native would not lower that:
+a native call already costs ~9k on its own.
+
+## Why the result holds
+
+- Same machine, same tree, same filetest loops for both columns; only the two
+  library files differ. Loop counts and operands are identical.
+- The gas rows are drafts (M5 median ×2; the reference Xeon ran 1.7–2.5× slower
+  on op benches). Even at 5× the row value the native ops stay >10× cheaper,
+  because the native work is <10% of each op's gas.
+- `u256_test.go` checks 20k random inputs against `math/big`; the library's
+  existing tests pass unchanged.
+
+## Alternatives considered
+
+1. **Built-in `uint256` (#6387).** About 1.2k gas per MulDiv, operators, no
+   object storage; a 1-step swap was estimated at ~4.3M, ~2.3× below this
+   PoC's 9.7M. Costs a language change, VM ops, gas constants and a new value
+   kind. Natives remove the heavy ops' cost (13–74×) without any of that; the
+   remaining gap is per-call overhead, which only a built-in type or cheaper
+   Gno calls remove. Revisit if that 2.3× matters in practice or 256-bit math
+   spreads past AMMs and bridges.
+2. **Two primitives** (512-bit product, 512/256 divmod) composed in Gno. Fewer
+   gas rows, but one more native crossing per MulDiv/MulMod, which dominates.
+3. **Limb-level Knuth division in Go** instead of `math/big`. Likely 2–3× less
+   native time; not worth it while native work is <10% of op gas.
+
+## Consequences
+
+- New stdlib import path `math/u256`; four new gas-table rows to re-measure on
+  the reference machine before mainnet use.
+- The library's Gno `udivrem` stays (string conversion uses it); `umul` and the
+  Barrett `reduce4`/`Reciprocal` path are now unused by the library's own ops but
+  kept to stay diff-aligned with upstream gnoswap.

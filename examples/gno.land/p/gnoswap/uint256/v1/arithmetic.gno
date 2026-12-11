@@ -6,6 +6,7 @@ package uint256
 
 import (
 	"math/bits"
+	"math/u256"
 )
 
 // Add sets z to the sum x+y and returns z.
@@ -98,27 +99,9 @@ func (z *Uint) Neg(x *Uint) *Uint {
 // Returns:
 //   - result: z containing the low 256 bits of x*y
 func (z *Uint) Mul(x, y *Uint) *Uint {
-	var (
-		res              Uint
-		carry            uint64
-		res1, res2, res3 uint64
-	)
-
-	carry, res[0] = bits.Mul64(x[0], y[0])
-	carry, res1 = umulHop(carry, x[1], y[0])
-	carry, res2 = umulHop(carry, x[2], y[0])
-	res3 = x[3]*y[0] + carry
-
-	carry, res[1] = umulHop(res1, x[0], y[1])
-	carry, res2 = umulStep(res2, x[1], y[1], carry)
-	res3 = res3 + x[2]*y[1] + carry
-
-	carry, res[2] = umulHop(res2, x[0], y[2])
-	res3 = res3 + x[1]*y[2] + carry
-
-	res[3] = res3 + x[0]*y[3]
-
-	return z.Set(&res)
+	r, _ := u256.Mul([4]uint64(*x), [4]uint64(*y))
+	*z = Uint(r)
+	return z
 }
 
 // MulOverflow sets z to the product x*y and returns z and true if overflow occurred.
@@ -131,9 +114,9 @@ func (z *Uint) Mul(x, y *Uint) *Uint {
 //   - result: z containing the low 256 bits of x*y
 //   - overflow: true when the full product needs more than 256 bits
 func (z *Uint) MulOverflow(x, y *Uint) (*Uint, bool) {
-	p := umul(x, y)
-	copy(z[:], p[:4])
-	return z, (p[4] | p[5] | p[6] | p[7]) != 0
+	r, overflow := u256.Mul([4]uint64(*x), [4]uint64(*y))
+	*z = Uint(r)
+	return z, overflow
 }
 
 // Div sets z to the quotient x/y and returns z.
@@ -149,23 +132,9 @@ func (z *Uint) Div(x, y *Uint) *Uint {
 	if y.IsZero() {
 		panic("division by zero")
 	}
-	if y.Gt(x) {
-		return z.Clear()
-	}
-	if x.Eq(y) {
-		return z.SetOne()
-	}
-	// Shortcut some cases
-	if x.IsUint64() {
-		return z.SetUint64(x.Uint64() / y.Uint64())
-	}
-
-	// At this point, we know
-	// x/y ; x > y > 0
-
-	var quot Uint
-	udivrem(quot[:], x[:], y)
-	return z.Set(&quot)
+	q, _ := u256.DivMod([4]uint64(*x), [4]uint64(*y))
+	*z = Uint(q)
+	return z
 }
 
 // Mod sets z to the modulus x%y and returns z.
@@ -181,31 +150,8 @@ func (z *Uint) Mod(x, y *Uint) *Uint {
 	if y.IsZero() {
 		panic("modulo by zero")
 	}
-	if x.IsZero() {
-		return z.Clear()
-	}
-	switch x.Cmp(y) {
-	case -1:
-		// x < y
-		copy(z[:], x[:])
-		return z
-	case 0:
-		// x == y
-		return z.Clear() // They are equal
-	}
-
-	// At this point:
-	// x != 0
-	// y != 0
-	// x > y
-
-	// Shortcut trivial case
-	if x.IsUint64() {
-		return z.SetUint64(x.Uint64() % y.Uint64())
-	}
-
-	var quot Uint
-	*z = udivrem(quot[:], x[:], y)
+	_, r := u256.DivMod([4]uint64(*x), [4]uint64(*y))
+	*z = Uint(r)
 	return z
 }
 
@@ -223,33 +169,8 @@ func (z *Uint) MulMod(x, y, m *Uint) *Uint {
 	if m.IsZero() {
 		panic("modulo by zero")
 	}
-	if x.IsZero() || y.IsZero() {
-		return z.Clear()
-	}
-	p := umul(x, y)
-
-	if m[3] != 0 {
-		mu := Reciprocal(m)
-		r := reduce4(p, m, mu)
-		return z.Set(&r)
-	}
-
-	var (
-		pl Uint
-		ph Uint
-	)
-
-	pl[0], pl[1], pl[2], pl[3] = p[0], p[1], p[2], p[3]
-	ph[0], ph[1], ph[2], ph[3] = p[4], p[5], p[6], p[7]
-
-	// If the multiplication is within 256 bits use Mod().
-	if ph.IsZero() {
-		return z.Mod(&pl, m)
-	}
-
-	var quot [8]uint64
-	rem := udivrem(quot[:], p[:], m)
-	return z.Set(&rem)
+	*z = Uint(u256.MulMod([4]uint64(*x), [4]uint64(*y), [4]uint64(*m)))
+	return z
 }
 
 // DivMod sets z to the quotient x/y and m to the modulus x%y, returning the pair (z, m).
@@ -267,30 +188,8 @@ func (z *Uint) DivMod(x, y, m *Uint) (*Uint, *Uint) {
 	if y.IsZero() {
 		panic("division by zero")
 	}
-
-	switch x.Cmp(y) {
-	case -1:
-		// x < y
-		return z.Clear(), m.Set(x)
-	case 0:
-		// x == y
-		return z.SetOne(), m.Clear()
-	}
-
-	// At this point:
-	// x != 0
-	// y != 0
-	// x > y
-
-	// Shortcut trivial case
-	if x.IsUint64() {
-		x0, y0 := x.Uint64(), y.Uint64()
-		return z.SetUint64(x0 / y0), m.SetUint64(x0 % y0)
-	}
-
-	var quot Uint
-	*m = udivrem(quot[:], x[:], y)
-	*z = quot
+	q, r := u256.DivMod([4]uint64(*x), [4]uint64(*y))
+	*z, *m = Uint(q), Uint(r)
 	return z, m
 }
 

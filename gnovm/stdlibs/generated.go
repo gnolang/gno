@@ -21,6 +21,7 @@ import (
 	libs_crypto_modexp "github.com/gnolang/gno/gnovm/stdlibs/crypto/modexp"
 	libs_crypto_sha256 "github.com/gnolang/gno/gnovm/stdlibs/crypto/sha256"
 	libs_math "github.com/gnolang/gno/gnovm/stdlibs/math"
+	libs_math_u256 "github.com/gnolang/gno/gnovm/stdlibs/math/u256"
 	libs_sys_params "github.com/gnolang/gno/gnovm/stdlibs/sys/params"
 	libs_time "github.com/gnolang/gno/gnovm/stdlibs/time"
 )
@@ -1999,6 +2000,190 @@ var nativeFuncs = [...]NativeFunc{
 		},
 	},
 	{
+		"math/u256",
+		"Mul",
+		[]gno.FieldTypeExpr{
+			{NameExpr: *gno.Nx("p0"), Type: gno.X("[4]uint64")},
+			{NameExpr: *gno.Nx("p1"), Type: gno.X("[4]uint64")},
+		},
+		[]gno.FieldTypeExpr{
+			{NameExpr: *gno.Nx("r0"), Type: gno.X("[4]uint64")},
+			{NameExpr: *gno.Nx("r1"), Type: gno.X("bool")},
+		},
+		false,
+		0,
+		func(m *gno.Machine) {
+			b := m.LastBlock()
+			var (
+				p0  [4]uint64
+				rp0 = reflect.ValueOf(&p0).Elem()
+				p1  [4]uint64
+				rp1 = reflect.ValueOf(&p1).Elem()
+			)
+
+			tv0 := b.GetPointerTo(nil, gno.NewValuePathBlock(1, 0, "")).TV
+			tv0.DeepFill(m.Store)
+			gno.Gno2GoValue(tv0, rp0)
+			tv1 := b.GetPointerTo(nil, gno.NewValuePathBlock(1, 1, "")).TV
+			tv1.DeepFill(m.Store)
+			gno.Gno2GoValue(tv1, rp1)
+
+			r0, r1 := libs_math_u256.Mul(p0, p1)
+
+			m.PushValue(gno.Go2GnoValue(
+				m.Alloc,
+				m.Store,
+				reflect.ValueOf(&r0).Elem(),
+			))
+			m.PushValue(gno.Go2GnoValue(
+				m.Alloc,
+				m.Store,
+				reflect.ValueOf(&r1).Elem(),
+			))
+		},
+	},
+	{
+		"math/u256",
+		"DivMod",
+		[]gno.FieldTypeExpr{
+			{NameExpr: *gno.Nx("p0"), Type: gno.X("[4]uint64")},
+			{NameExpr: *gno.Nx("p1"), Type: gno.X("[4]uint64")},
+		},
+		[]gno.FieldTypeExpr{
+			{NameExpr: *gno.Nx("r0"), Type: gno.X("[4]uint64")},
+			{NameExpr: *gno.Nx("r1"), Type: gno.X("[4]uint64")},
+		},
+		false,
+		0,
+		func(m *gno.Machine) {
+			b := m.LastBlock()
+			var (
+				p0  [4]uint64
+				rp0 = reflect.ValueOf(&p0).Elem()
+				p1  [4]uint64
+				rp1 = reflect.ValueOf(&p1).Elem()
+			)
+
+			tv0 := b.GetPointerTo(nil, gno.NewValuePathBlock(1, 0, "")).TV
+			tv0.DeepFill(m.Store)
+			gno.Gno2GoValue(tv0, rp0)
+			tv1 := b.GetPointerTo(nil, gno.NewValuePathBlock(1, 1, "")).TV
+			tv1.DeepFill(m.Store)
+			gno.Gno2GoValue(tv1, rp1)
+
+			r0, r1 := libs_math_u256.DivMod(p0, p1)
+
+			m.PushValue(gno.Go2GnoValue(
+				m.Alloc,
+				m.Store,
+				reflect.ValueOf(&r0).Elem(),
+			))
+			m.PushValue(gno.Go2GnoValue(
+				m.Alloc,
+				m.Store,
+				reflect.ValueOf(&r1).Elem(),
+			))
+		},
+	},
+	{
+		"math/u256",
+		"MulMod",
+		[]gno.FieldTypeExpr{
+			{NameExpr: *gno.Nx("p0"), Type: gno.X("[4]uint64")},
+			{NameExpr: *gno.Nx("p1"), Type: gno.X("[4]uint64")},
+			{NameExpr: *gno.Nx("p2"), Type: gno.X("[4]uint64")},
+		},
+		[]gno.FieldTypeExpr{
+			{NameExpr: *gno.Nx("r0"), Type: gno.X("[4]uint64")},
+		},
+		false,
+		0,
+		func(m *gno.Machine) {
+			b := m.LastBlock()
+			var (
+				p0  [4]uint64
+				rp0 = reflect.ValueOf(&p0).Elem()
+				p1  [4]uint64
+				rp1 = reflect.ValueOf(&p1).Elem()
+				p2  [4]uint64
+				rp2 = reflect.ValueOf(&p2).Elem()
+			)
+
+			tv0 := b.GetPointerTo(nil, gno.NewValuePathBlock(1, 0, "")).TV
+			tv0.DeepFill(m.Store)
+			gno.Gno2GoValue(tv0, rp0)
+			tv1 := b.GetPointerTo(nil, gno.NewValuePathBlock(1, 1, "")).TV
+			tv1.DeepFill(m.Store)
+			gno.Gno2GoValue(tv1, rp1)
+			tv2 := b.GetPointerTo(nil, gno.NewValuePathBlock(1, 2, "")).TV
+			tv2.DeepFill(m.Store)
+			gno.Gno2GoValue(tv2, rp2)
+
+			r0 := libs_math_u256.MulMod(p0, p1, p2)
+
+			m.PushValue(gno.Go2GnoValue(
+				m.Alloc,
+				m.Store,
+				reflect.ValueOf(&r0).Elem(),
+			))
+		},
+	},
+	{
+		"math/u256",
+		"MulDiv",
+		[]gno.FieldTypeExpr{
+			{NameExpr: *gno.Nx("p0"), Type: gno.X("[4]uint64")},
+			{NameExpr: *gno.Nx("p1"), Type: gno.X("[4]uint64")},
+			{NameExpr: *gno.Nx("p2"), Type: gno.X("[4]uint64")},
+		},
+		[]gno.FieldTypeExpr{
+			{NameExpr: *gno.Nx("r0"), Type: gno.X("[4]uint64")},
+			{NameExpr: *gno.Nx("r1"), Type: gno.X("bool")},
+			{NameExpr: *gno.Nx("r2"), Type: gno.X("bool")},
+		},
+		false,
+		0,
+		func(m *gno.Machine) {
+			b := m.LastBlock()
+			var (
+				p0  [4]uint64
+				rp0 = reflect.ValueOf(&p0).Elem()
+				p1  [4]uint64
+				rp1 = reflect.ValueOf(&p1).Elem()
+				p2  [4]uint64
+				rp2 = reflect.ValueOf(&p2).Elem()
+			)
+
+			tv0 := b.GetPointerTo(nil, gno.NewValuePathBlock(1, 0, "")).TV
+			tv0.DeepFill(m.Store)
+			gno.Gno2GoValue(tv0, rp0)
+			tv1 := b.GetPointerTo(nil, gno.NewValuePathBlock(1, 1, "")).TV
+			tv1.DeepFill(m.Store)
+			gno.Gno2GoValue(tv1, rp1)
+			tv2 := b.GetPointerTo(nil, gno.NewValuePathBlock(1, 2, "")).TV
+			tv2.DeepFill(m.Store)
+			gno.Gno2GoValue(tv2, rp2)
+
+			r0, r1, r2 := libs_math_u256.MulDiv(p0, p1, p2)
+
+			m.PushValue(gno.Go2GnoValue(
+				m.Alloc,
+				m.Store,
+				reflect.ValueOf(&r0).Elem(),
+			))
+			m.PushValue(gno.Go2GnoValue(
+				m.Alloc,
+				m.Store,
+				reflect.ValueOf(&r1).Elem(),
+			))
+			m.PushValue(gno.Go2GnoValue(
+				m.Alloc,
+				m.Store,
+				reflect.ValueOf(&r2).Elem(),
+			))
+		},
+	},
+	{
 		"sys/params",
 		"setSysParamString",
 		[]gno.FieldTypeExpr{
@@ -2727,6 +2912,7 @@ var initOrder = [...]string{
 	"hash/adler32",
 	"html",
 	"math/rand",
+	"math/u256",
 	"path",
 	"net/url",
 	"regexp/syntax",

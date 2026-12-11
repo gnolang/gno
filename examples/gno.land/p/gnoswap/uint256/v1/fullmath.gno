@@ -19,6 +19,8 @@
 // If you need error-returning versions, wrap these functions with appropriate error handling.
 package uint256
 
+import "math/u256"
+
 // MulDiv computes floor((a * b) / denominator) with a full 512-bit intermediate product.
 //
 // Parameters:
@@ -31,43 +33,8 @@ package uint256
 //
 // Panics if denominator is zero or the quotient is at least 2^256.
 func MulDiv(a, b, denominator *Uint) *Uint {
-	if denominator.IsZero() {
-		panic("denominator must be greater than 0")
-	}
-
-	// 512-bit product (8 limbs of 64 bits)
-	p := umul(a, b)
-
-	if (p[4] | p[5] | p[6] | p[7]) == 0 {
-		var lo Uint
-		lo[0], lo[1], lo[2], lo[3] = p[0], p[1], p[2], p[3]
-		return new(Uint).Div(&lo, denominator)
-	}
-
-	// optional early overflow check:
-	// If hi >= denominator then floor((hi*2^256 + lo) / denominator) >= 2^256, which is overflow.
-	{
-		var hi Uint
-		hi[0], hi[1], hi[2], hi[3] = p[4], p[5], p[6], p[7]
-		if denominator.Lte(&hi) {
-			panic("overflow: denominator(" + denominator.ToString() + ") must be greater than hi(" + hi.ToString() + ")")
-		}
-	}
-
-	// perform 512 / 256 division
-	// udivrem stores quotient into `quot` (len(u) - len(d) + 1 words)
-	// we pass 8 words to be safe.
-	var quot [8]uint64
-	udivrem(quot[:], p[:], denominator) // ignore remainder
-
-	if (quot[4] | quot[5] | quot[6] | quot[7]) != 0 {
-		panic("uint256: MulDiv overflow (high quotient words non-zero)")
-	}
-
-	// return lower 256 bits of quotient
-	var z Uint
-	copy(z[:], quot[:4])
-	return &z
+	q, _ := mulDiv(a, b, denominator)
+	return q
 }
 
 // MulDivRoundingUp computes ceil((a * b) / denominator) with a full 512-bit intermediate product.
@@ -83,22 +50,29 @@ func MulDiv(a, b, denominator *Uint) *Uint {
 //
 // Panics if denominator is zero or rounding the result exceeds 256 bits.
 func MulDivRoundingUp(a, b, denominator *Uint) *Uint {
-	result := MulDiv(a, b, denominator)
-
-	// Check if there's a remainder
-	mulModResult := new(Uint).MulMod(a, b, denominator)
-
-	// If there's no remainder, return the result as-is
-	if mulModResult.IsZero() {
-		return result
+	q, inexact := mulDiv(a, b, denominator)
+	if !inexact {
+		return q
 	}
-
-	// Add 1 to round up, but check for overflow
-	if result.Eq(MaxUint256()) {
-		panic("overflow: result(" + result.ToString() + ") + 1 would exceed MAX_UINT256")
+	for i := range q {
+		if q[i]++; q[i] != 0 {
+			return q
+		}
 	}
+	panic("overflow: MAX_UINT256 + 1 would exceed MAX_UINT256")
+}
 
-	return result.Add(result, &Uint{1, 0, 0, 0})
+// mulDiv returns floor(a*b/denominator) and whether a remainder was left.
+func mulDiv(a, b, denominator *Uint) (*Uint, bool) {
+	q, inexact, overflow := u256.MulDiv([4]uint64(*a), [4]uint64(*b), [4]uint64(*denominator))
+	if overflow { // also reported for a zero denominator
+		if denominator.IsZero() {
+			panic("denominator must be greater than 0")
+		}
+		panic("uint256: MulDiv overflow (quotient exceeds 256 bits)")
+	}
+	z := Uint(q)
+	return &z, inexact
 }
 
 // DivRoundingUp computes ceil(x / y) for unsigned 256-bit operands.
