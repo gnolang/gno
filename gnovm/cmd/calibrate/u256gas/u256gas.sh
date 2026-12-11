@@ -4,7 +4,9 @@
 # lib runs p/gnoswap/uint256/v1 (any tree with it); builtin needs #6387's uint256 type.
 set -euo pipefail
 D=$(cd "$(dirname "$0")" && pwd); W=$(cd "$1" && pwd); SET=${2:-lib}
-P=$W/examples/gno.land/p/demo/u256gasbench; T=$(mktemp -d)
+P=$W/examples/gno.land/p/demo/u256gasbench
+[ -e "$P" ] && { echo "$P exists; not overwriting it" >&2; exit 1; }
+T=$(mktemp -d)
 trap 'rm -rf "$P" "$T"' EXIT
 mkdir -p "$P"; cp "$D/$SET"/z_*_filetest.gno "$P/"
 printf 'module = "gno.land/p/demo/u256gasbench"\ngno = "0.9"\n' > "$P/gnomod.toml"

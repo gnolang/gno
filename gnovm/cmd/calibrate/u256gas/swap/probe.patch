@@ -1,0 +1,111 @@
+diff --git a/gnovm/pkg/gnolang/machine.go b/gnovm/pkg/gnolang/machine.go
+index 71d9a7246..0e1e79ce7 100644
+--- a/gnovm/pkg/gnolang/machine.go
++++ b/gnovm/pkg/gnolang/machine.go
+@@ -2616,6 +2616,7 @@ func (m *Machine) numTraceCalls() int {
+ // ensure the counts are consistent, otherwise we mask
+ // bugs with frame pops.
+ func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, isDefer bool) {
++	probeEnter(m, fv)
+ 	withCross := cx.IsWithCross()
+ 	numValues := 0
+ 	if isDefer {
+@@ -2813,6 +2814,7 @@ func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, is
+ }
+ 
+ func (m *Machine) PopFrame() Frame {
++	probeExit(m, len(m.Frames)-1)
+ 	numFrames := len(m.Frames)
+ 	f := m.Frames[numFrames-1]
+ 	if debug {
+diff --git a/gnovm/pkg/gnolang/zz_probe.go b/gnovm/pkg/gnolang/zz_probe.go
+new file mode 100644
+index 000000000..7a56533c1
+--- /dev/null
++++ b/gnovm/pkg/gnolang/zz_probe.go
+@@ -0,0 +1,85 @@
++package gnolang
++
++import (
++	"fmt"
++	"os"
++	"sort"
++	"strings"
++)
++
++// Scratch probe: counts calls into the 256-bit libraries per pool swap.
++var (
++	probeLib    = map[string]bool{"gno.land/p/gnoswap/uint256/v1": true, "gno.land/p/gnoswap/int256/v1": true}
++	probeCounts = map[string]int{}
++	probeLibGas int64
++	probeSteps  int
++	probeStack  []probeEntry
++)
++
++type probeEntry struct {
++	depth  int
++	gas    int64
++	swap   bool
++	counts map[string]int
++	libGas int64
++	steps  int
++}
++
++func probeGas(m *Machine) int64 {
++	if m.GasMeter == nil {
++		return 0
++	}
++	return int64(m.GasMeter.GasConsumed())
++}
++
++func probeEnter(m *Machine, fv *FuncValue) {
++	caller := ""
++	for i := len(m.Frames) - 1; i >= 0; i-- {
++		if m.Frames[i].Func != nil {
++			caller = string(m.Frames[i].Func.PkgPath)
++			break
++		}
++	}
++	callee := string(fv.PkgPath)
++	depth := len(m.Frames)
++	if probeLib[callee] && !probeLib[caller] {
++		short := callee[strings.LastIndex(callee[:len(callee)-3], "/")+1 : len(callee)-3]
++		probeCounts[short+"."+string(fv.Name)]++
++		probeStack = append(probeStack, probeEntry{depth: depth, gas: probeGas(m)})
++	}
++	if callee == "gno.land/r/gnoswap/pool/v1" && fv.Name == "computeSwapStep" {
++		probeSteps++
++	}
++	if callee == "gno.land/r/gnoswap/pool/v1" && fv.Name == "Swap" {
++		c := map[string]int{}
++		for k, v := range probeCounts {
++			c[k] = v
++		}
++		probeStack = append(probeStack, probeEntry{depth: depth, gas: probeGas(m), swap: true, counts: c, libGas: probeLibGas, steps: probeSteps})
++	}
++}
++
++func probeExit(m *Machine, idx int) {
++	for len(probeStack) > 0 && probeStack[len(probeStack)-1].depth >= idx {
++		e := probeStack[len(probeStack)-1]
++		probeStack = probeStack[:len(probeStack)-1]
++		if e.depth != idx {
++			continue
++		}
++		d := probeGas(m) - e.gas
++		if !e.swap {
++			probeLibGas += d
++			continue
++		}
++		total, keys := 0, []string{}
++		for k, v := range probeCounts {
++			if n := v - e.counts[k]; n > 0 {
++				total += n
++				keys = append(keys, fmt.Sprintf("%s=%d", k, n))
++			}
++		}
++		sort.Strings(keys)
++		fmt.Fprintf(os.Stderr, "PROBE swap gas=%d libgas=%d libcalls=%d steps=%d %s\n",
++			d, probeLibGas-e.libGas, total, probeSteps-e.steps, strings.Join(keys, " "))
++	}
++}
