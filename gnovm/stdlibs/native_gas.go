@@ -95,8 +95,9 @@ type nativeGasEntry struct {
 // future natives that genuinely scale on both dimensions.
 //
 // 76 entries — exhaustive coverage of gnovm/stdlibs/generated.go.
-// The four math/u256 rows are drafts: M5 median ×2 (the Xeon ran 1.7–2.5×
-// slower than an M5 on op benches); re-measure on the reference Xeon.
+// The four math/u256 rows are estimates: an M5 run ×3.4, the Xeon/M5 ratio on
+// math/big op benches (gnovm/cmd/calibrate/u256_native_bench_m5_arm64.txt).
+// NOTE: recalibrate them on the reference Xeon 8168 (consensus hardware).
 // The trailing 10 IBC-crypto entries (crypto/bn254, crypto/cometbls,
 // crypto/keccak256, crypto/merkle, crypto/modexp) are draft fits measured
 // on Intel Xeon Silver 4114; the chain/markdown rows and the rest are on
@@ -254,10 +255,10 @@ var calibratedNativeGas = []nativeGasEntry{
 		Slope: 2200, SlopeIdx: 1, SlopeKind: SizeModExpWork,
 		Slope2: 3500, Slope2Idx: 2, Slope2Kind: SizeLenBytes,
 	}, // draft, upper bound over 26 ModExpGrid points (x2.3 to reference, +19% margin); thinnest at expLen=3/modLen=256
-	{Pkg: "math/u256", Fn: "Mul", Base: 610, SlopeIdx: -1, SlopeKind: SizeFlat},     // draft, M5 median 304ns
-	{Pkg: "math/u256", Fn: "DivMod", Base: 1340, SlopeIdx: -1, SlopeKind: SizeFlat}, // draft, M5 median 668ns (slowest shape)
-	{Pkg: "math/u256", Fn: "MulMod", Base: 1350, SlopeIdx: -1, SlopeKind: SizeFlat}, // draft, M5 median 674ns (slowest shape)
-	{Pkg: "math/u256", Fn: "MulDiv", Base: 1200, SlopeIdx: -1, SlopeKind: SizeFlat}, // draft, M5 median 599ns (slowest shape)
+	{Pkg: "math/u256", Fn: "Mul", Base: 730, SlopeIdx: -1, SlopeKind: SizeFlat},     // estimate, M5 215ns x3.4
+	{Pkg: "math/u256", Fn: "DivMod", Base: 1550, SlopeIdx: -1, SlopeKind: SizeFlat}, // estimate, M5 456ns x3.4 (slowest shape)
+	{Pkg: "math/u256", Fn: "MulMod", Base: 1580, SlopeIdx: -1, SlopeKind: SizeFlat}, // estimate, M5 463ns x3.4 (slowest shape)
+	{Pkg: "math/u256", Fn: "MulDiv", Base: 1400, SlopeIdx: -1, SlopeKind: SizeFlat}, // estimate, M5 410ns x3.4 (slowest shape)
 }
 
 // validateRow cross-checks a row against the native's actual signature before

@@ -35,29 +35,30 @@ Per-op gas, filetest loop 200 vs 100 minus the empty loop, same tree, before/aft
 
 | op | Gno library | native | ratio |
 |---|---:|---:|---:|
-| Mul | 112,779 | 8,766 | 13× |
-| MulOverflow | 120,304 | 9,112 | 13× |
-| Div / Mod | ~417,000 | 14,837 | 28× |
-| MulMod | 559,644 | 15,746 | 36× |
-| MulDiv | 545,438 | 12,845 | 42× |
-| MulDivRoundingUp | 1,146,841 | 15,442 | 74× |
+| Mul | 112,779 | 8,886 | 13× |
+| MulOverflow | 120,304 | 9,232 | 13× |
+| Div / Mod | ~417,000 | 15,047 | 28× |
+| MulMod | 559,644 | 15,976 | 35× |
+| MulDiv | 545,438 | 13,045 | 42× |
+| MulDivRoundingUp | 1,146,841 | 15,642 | 73× |
 | Add / Sub / Lt (unchanged) | ~24,000 | ~24,000 | 1× |
 
-Native Go time on an Apple M5: Mul ~300 ns, DivMod/MulMod/MulDiv 550–680 ns.
-Of each native op's ~9–16k gas, under 1.4k is the native work; the rest is the
+Native Go time on an Apple M5: Mul ~215 ns, DivMod/MulMod/MulDiv 410–460 ns.
+Of each native op's ~9–16k gas, under 1.6k is the native work; the rest is the
 Gno call, the array conversions and the result allocation.
 
 Whole swaps: gnoswap's 57 router scenarios (248 pool swaps), gas per swap,
 same scenarios and call counts on both sides (gnoswap `bd08145`, `gno test -v
-./gno.land/r/gnoswap/scenario/router` with a frame probe counting gas per `Swap`):
+./gno.land/r/gnoswap/scenario/router` with a frame probe counting gas per `Swap`;
+reproduce: `gnovm/cmd/calibrate/u256gas/swap/swap.sh`):
 
 | steps per swap | swaps | before | after | ratio | library share after | gas per library call after |
 |---|---:|---:|---:|---:|---:|---:|
-| 1 | 172 | 16.8M | 9.7M | 1.7× | 58% | 19k |
+| 1 | 172 | 16.8M | 9.7M | 1.7× | 59% | 19k |
 | 2 | 52 | 19.1M | 11.3M | 1.7× | 56% | 17k |
 | 3–10 | 5 | 34.8M | 15.9M | 2.2× | 64% | 17k |
-| 11–50 | 2 | 188M | 62.5M | 3.0× | 74% | 14k |
-| 300+ | 17 | 7.78B | 3.42B | 2.3× | 74% | 10k |
+| 11–50 | 2 | 188M | 62.6M | 3.0× | 74% | 14k |
+| 300+ | 17 | 7.78B | 3.43B | 2.3× | 74% | 10k |
 
 What remains is ~300 cheap library calls per swap (Add, Sub, Rsh, Zero, Clone),
 each ~10–24k gas of Gno call and allocation cost. A native would not lower that:
@@ -67,9 +68,12 @@ a native call already costs ~9k on its own.
 
 - Same machine, same tree, same filetest loops for both columns; only the two
   library files differ. Loop counts and operands are identical.
-- The gas rows are drafts (M5 median ×2; the reference Xeon ran 1.7–2.5× slower
-  on op benches). Even at 5× the row value the native ops stay >10× cheaper,
-  because the native work is <10% of each op's gas.
+- The gas rows are estimates: an M5 run ×3.4, the high end of the Xeon-to-M5
+  ratio on math/big op benches (2.86–3.37; cheap ops give 1.6–2.0, so the ratio
+  depends on the kind of work). Record:
+  `gnovm/cmd/calibrate/u256_native_bench_m5_arm64.txt`. They need recalibrating
+  on the reference Xeon 8168. Even at 5× the row value the native ops stay
+  >9× cheaper: native work is <11% of each op's gas.
 - `u256_test.go` checks 20k random inputs against `math/big`; the library's
   existing tests pass unchanged.
 
@@ -77,8 +81,8 @@ a native call already costs ~9k on its own.
 
 1. **Built-in `uint256` (#6387).** About 1.2k gas per MulDiv, operators, no
    object storage; a 1-step swap was estimated at ~4.3M, ~2.3× below this
-   PoC's 9.7M. Costs a language change, VM ops, gas constants and a new value
-   kind. Natives remove the heavy ops' cost (13–74×) without any of that; the
+   change's 9.7M. Costs a language change, VM ops, gas constants and a new value
+   kind. Natives remove the heavy ops' cost (13–73×) without any of that; the
    remaining gap is per-call overhead, which only a built-in type or cheaper
    Gno calls remove. Revisit if that 2.3× matters in practice or 256-bit math
    spreads past AMMs and bridges.
@@ -89,8 +93,8 @@ a native call already costs ~9k on its own.
 
 ## Consequences
 
-- New stdlib import path `math/u256`; four new gas-table rows to re-measure on
-  the reference machine before mainnet use.
+- New stdlib import path `math/u256`; four gas-table rows, re-measured with the
+  rest of the table when it is regenerated on the reference Xeon.
 - The library's Gno `udivrem` stays (string conversion uses it); `umul` and the
   Barrett `reduce4`/`Reciprocal` path are now unused by the library's own ops but
   kept to stay diff-aligned with upstream gnoswap.

@@ -1,0 +1,143 @@
+# Recorded run behind the math/u256 rows in gnovm/stdlibs/native_gas.go. Apple M5, darwin/arm64, go1.26.5,
+# 5 rounds alternating the two commands below (-benchtime=2s -count=1 each), load average 3.1-4.0.
+# Anchor ops (cd gnovm): go test -run='^$' -bench='^BenchmarkOp(Add_Int|Eql_Int|Sub_Int|Shl|IfCond_FalseBranch|Index1_MapHit_100|Add_BigInt_64|Xor_BigInt_256|Quo_BigInt_64|Rem_BigInt_256|Add_String_1000|Rem_BigInt_1024|Quo_BigInt_4096x64|ArrayLit_Uint8_100|Call_10Params_10Captures)$' ./pkg/gnolang/
+# u256 natives:            go test -run='^$' -bench='Native_U256' ./cmd/calibrate/
+# Factor = op_bench_do_dedicated.txt (Xeon 8168) / median here. It depends on the kind of work, not one number:
+# 1.60-1.98 on cheap ops (<90 ns), 2.86-3.37 on math/big ops, 4.0-4.5 on allocation-heavy ops.
+# Rows: median of the slowest shape x 3.4 (top of the math/big ops): Mul 215, DivMod 456, MulMod 463, MulDiv 410 ns.
+# Estimates only: recalibrate on the reference Xeon 8168.
+goos: darwin
+goarch: arm64
+pkg: github.com/gnolang/gno/gnovm/pkg/gnolang
+cpu: Apple M5
+BenchmarkOpAdd_Int-10                     	31007918	        75.36 ns/op	         0 alloc-gas/op	        45.96 ns/op(pure)
+BenchmarkOpAdd_String_1000-10             	10202998	       224.8 ns/op	       458.0 alloc-gas/op	       159.3 ns/op(pure)
+BenchmarkOpAdd_BigInt_64-10               	20583690	       115.2 ns/op	         0 alloc-gas/op	        85.32 ns/op(pure)
+BenchmarkOpSub_Int-10                     	34153875	        75.29 ns/op	         0 alloc-gas/op	        42.47 ns/op(pure)
+BenchmarkOpQuo_BigInt_64-10               	17979777	       128.7 ns/op	         0 alloc-gas/op	        94.79 ns/op(pure)
+BenchmarkOpQuo_BigInt_4096x64-10          	 7390028	       332.1 ns/op	         0 alloc-gas/op	       290.3 ns/op(pure)
+BenchmarkOpRem_BigInt_256-10              	12357271	       194.0 ns/op	         0 alloc-gas/op	       158.2 ns/op(pure)
+BenchmarkOpRem_BigInt_1024-10             	 8222778	       300.3 ns/op	         0 alloc-gas/op	       261.9 ns/op(pure)
+BenchmarkOpShl-10                         	32508156	        75.41 ns/op	         0 alloc-gas/op	        44.67 ns/op(pure)
+BenchmarkOpEql_Int-10                     	32291864	        72.38 ns/op	         0 alloc-gas/op	        40.97 ns/op(pure)
+BenchmarkOpIndex1_MapHit_100-10           	25093052	        95.94 ns/op	         0.0001594 alloc-gas/op	        63.12 ns/op(pure)
+BenchmarkOpXor_BigInt_256-10              	21694669	       113.5 ns/op	         0 alloc-gas/op	        79.31 ns/op(pure)
+BenchmarkOpArrayLit_Uint8_100-10          	 4169361	       532.5 ns/op	       100.0 alloc-gas/op	       259.8 ns/op(pure)
+BenchmarkOpCall_10Params_10Captures-10    	 5806266	       416.4 ns/op	       313.0 alloc-gas/op	       309.5 ns/op(pure)
+BenchmarkOpIfCond_FalseBranch-10          	33667809	        74.16 ns/op	         0 alloc-gas/op	        45.14 ns/op(pure)
+goos: darwin
+goarch: arm64
+pkg: github.com/gnolang/gno/gnovm/pkg/gnolang
+cpu: Apple M5
+BenchmarkOpAdd_Int-10                     	29356182	        82.75 ns/op	         0 alloc-gas/op	        49.87 ns/op(pure)
+BenchmarkOpAdd_String_1000-10             	10735224	       223.9 ns/op	       458.0 alloc-gas/op	       158.9 ns/op(pure)
+BenchmarkOpAdd_BigInt_64-10               	19762153	       117.3 ns/op	         0 alloc-gas/op	        83.11 ns/op(pure)
+BenchmarkOpSub_Int-10                     	33165184	        75.42 ns/op	         0 alloc-gas/op	        41.81 ns/op(pure)
+BenchmarkOpQuo_BigInt_64-10               	15222135	       143.7 ns/op	         0 alloc-gas/op	       104.2 ns/op(pure)
+BenchmarkOpQuo_BigInt_4096x64-10          	 7363358	       327.6 ns/op	         0 alloc-gas/op	       284.4 ns/op(pure)
+BenchmarkOpRem_BigInt_256-10              	12085498	       200.5 ns/op	         0 alloc-gas/op	       164.1 ns/op(pure)
+BenchmarkOpRem_BigInt_1024-10             	 8186757	       301.8 ns/op	         0 alloc-gas/op	       262.5 ns/op(pure)
+BenchmarkOpShl-10                         	29359952	        79.46 ns/op	         0 alloc-gas/op	        49.04 ns/op(pure)
+BenchmarkOpEql_Int-10                     	31197715	        75.34 ns/op	         0 alloc-gas/op	        46.27 ns/op(pure)
+BenchmarkOpIndex1_MapHit_100-10           	24355344	        97.27 ns/op	         0.0001642 alloc-gas/op	        64.98 ns/op(pure)
+BenchmarkOpXor_BigInt_256-10              	22745787	       115.1 ns/op	         0 alloc-gas/op	        80.26 ns/op(pure)
+BenchmarkOpArrayLit_Uint8_100-10          	 4039246	       562.5 ns/op	       100.0 alloc-gas/op	       275.7 ns/op(pure)
+BenchmarkOpCall_10Params_10Captures-10    	 5731417	       419.3 ns/op	       313.0 alloc-gas/op	       310.3 ns/op(pure)
+BenchmarkOpIfCond_FalseBranch-10          	32876562	        73.36 ns/op	         0 alloc-gas/op	        44.63 ns/op(pure)
+goos: darwin
+goarch: arm64
+pkg: github.com/gnolang/gno/gnovm/pkg/gnolang
+cpu: Apple M5
+BenchmarkOpAdd_Int-10                     	32241127	        82.25 ns/op	         0 alloc-gas/op	        49.87 ns/op(pure)
+BenchmarkOpAdd_String_1000-10             	 9064034	       227.7 ns/op	       458.0 alloc-gas/op	       161.4 ns/op(pure)
+BenchmarkOpAdd_BigInt_64-10               	20035549	       137.8 ns/op	         0 alloc-gas/op	       105.2 ns/op(pure)
+BenchmarkOpSub_Int-10                     	32105787	        75.56 ns/op	         0 alloc-gas/op	        47.25 ns/op(pure)
+BenchmarkOpQuo_BigInt_64-10               	16478324	       147.0 ns/op	         0 alloc-gas/op	       107.6 ns/op(pure)
+BenchmarkOpQuo_BigInt_4096x64-10          	 6754000	       344.1 ns/op	         0 alloc-gas/op	       302.4 ns/op(pure)
+BenchmarkOpRem_BigInt_256-10              	10269486	       211.3 ns/op	         0 alloc-gas/op	       176.2 ns/op(pure)
+BenchmarkOpRem_BigInt_1024-10             	 7849479	       298.2 ns/op	         0 alloc-gas/op	       263.0 ns/op(pure)
+BenchmarkOpShl-10                         	30802797	        82.49 ns/op	         0 alloc-gas/op	        51.43 ns/op(pure)
+BenchmarkOpEql_Int-10                     	32438148	        73.26 ns/op	         0 alloc-gas/op	        43.62 ns/op(pure)
+BenchmarkOpIndex1_MapHit_100-10           	24359484	       102.2 ns/op	         0.0001642 alloc-gas/op	        71.96 ns/op(pure)
+BenchmarkOpXor_BigInt_256-10              	21495384	       115.7 ns/op	         0 alloc-gas/op	        84.47 ns/op(pure)
+BenchmarkOpArrayLit_Uint8_100-10          	 4134337	       583.3 ns/op	       100.0 alloc-gas/op	       287.5 ns/op(pure)
+BenchmarkOpCall_10Params_10Captures-10    	 5542200	       422.0 ns/op	       313.0 alloc-gas/op	       313.8 ns/op(pure)
+BenchmarkOpIfCond_FalseBranch-10          	34015352	        70.42 ns/op	         0 alloc-gas/op	        40.50 ns/op(pure)
+goos: darwin
+goarch: arm64
+pkg: github.com/gnolang/gno/gnovm/pkg/gnolang
+cpu: Apple M5
+BenchmarkOpAdd_Int-10                     	31928622	        77.93 ns/op	         0 alloc-gas/op	        46.47 ns/op(pure)
+BenchmarkOpAdd_String_1000-10             	 9066897	       244.1 ns/op	       458.0 alloc-gas/op	       173.6 ns/op(pure)
+BenchmarkOpAdd_BigInt_64-10               	20172672	       118.1 ns/op	         0 alloc-gas/op	        82.60 ns/op(pure)
+BenchmarkOpSub_Int-10                     	30875380	        73.05 ns/op	         0 alloc-gas/op	        40.42 ns/op(pure)
+BenchmarkOpQuo_BigInt_64-10               	17891042	       134.1 ns/op	         0 alloc-gas/op	        96.07 ns/op(pure)
+BenchmarkOpQuo_BigInt_4096x64-10          	 7000256	       330.9 ns/op	         0 alloc-gas/op	       288.2 ns/op(pure)
+BenchmarkOpRem_BigInt_256-10              	11926929	       207.2 ns/op	         0 alloc-gas/op	       170.3 ns/op(pure)
+BenchmarkOpRem_BigInt_1024-10             	 8607176	       301.4 ns/op	         0 alloc-gas/op	       262.9 ns/op(pure)
+BenchmarkOpShl-10                         	28684758	        81.71 ns/op	         0 alloc-gas/op	        51.49 ns/op(pure)
+BenchmarkOpEql_Int-10                     	32001439	        76.54 ns/op	         0 alloc-gas/op	        46.70 ns/op(pure)
+BenchmarkOpIndex1_MapHit_100-10           	25364146	        95.45 ns/op	         0.0001577 alloc-gas/op	        62.62 ns/op(pure)
+BenchmarkOpXor_BigInt_256-10              	21955142	       112.5 ns/op	         0 alloc-gas/op	        79.20 ns/op(pure)
+BenchmarkOpArrayLit_Uint8_100-10          	 4023256	       556.0 ns/op	       100.0 alloc-gas/op	       272.2 ns/op(pure)
+BenchmarkOpCall_10Params_10Captures-10    	 5745710	       422.2 ns/op	       313.0 alloc-gas/op	       312.9 ns/op(pure)
+BenchmarkOpIfCond_FalseBranch-10          	32942276	        71.56 ns/op	         0 alloc-gas/op	        41.63 ns/op(pure)
+goos: darwin
+goarch: arm64
+pkg: github.com/gnolang/gno/gnovm/pkg/gnolang
+cpu: Apple M5
+BenchmarkOpAdd_Int-10                     	31151535	        80.09 ns/op	         0 alloc-gas/op	        48.54 ns/op(pure)
+BenchmarkOpAdd_String_1000-10             	 9368054	       235.5 ns/op	       458.0 alloc-gas/op	       167.6 ns/op(pure)
+BenchmarkOpAdd_BigInt_64-10               	19436961	       119.3 ns/op	         0 alloc-gas/op	        83.29 ns/op(pure)
+BenchmarkOpSub_Int-10                     	32862775	        72.33 ns/op	         0 alloc-gas/op	        39.20 ns/op(pure)
+BenchmarkOpQuo_BigInt_64-10               	17941046	       143.1 ns/op	         0 alloc-gas/op	       104.8 ns/op(pure)
+BenchmarkOpQuo_BigInt_4096x64-10          	 6320846	       331.5 ns/op	         0 alloc-gas/op	       288.7 ns/op(pure)
+BenchmarkOpRem_BigInt_256-10              	11396914	       201.2 ns/op	         0 alloc-gas/op	       164.8 ns/op(pure)
+BenchmarkOpRem_BigInt_1024-10             	 8154416	       292.0 ns/op	         0 alloc-gas/op	       254.8 ns/op(pure)
+BenchmarkOpShl-10                         	31509536	        81.51 ns/op	         0 alloc-gas/op	        49.79 ns/op(pure)
+BenchmarkOpEql_Int-10                     	28560986	        77.24 ns/op	         0 alloc-gas/op	        47.97 ns/op(pure)
+BenchmarkOpIndex1_MapHit_100-10           	24438610	        98.04 ns/op	         0.0001637 alloc-gas/op	        66.06 ns/op(pure)
+BenchmarkOpXor_BigInt_256-10              	23044432	       107.3 ns/op	         0 alloc-gas/op	        74.59 ns/op(pure)
+BenchmarkOpArrayLit_Uint8_100-10          	 4415004	       581.4 ns/op	       100.0 alloc-gas/op	       285.2 ns/op(pure)
+BenchmarkOpCall_10Params_10Captures-10    	 5534342	       431.8 ns/op	       313.0 alloc-gas/op	       320.8 ns/op(pure)
+BenchmarkOpIfCond_FalseBranch-10          	31585111	        73.22 ns/op	         0 alloc-gas/op	        43.40 ns/op(pure)
+pkg: github.com/gnolang/gno/gnovm/cmd/calibrate
+BenchmarkNative_U256_Mul_Full-10        	10122370	       211.8 ns/op
+BenchmarkNative_U256_DivMod_Full-10     	 5325356	       440.6 ns/op
+BenchmarkNative_U256_DivMod_Small-10    	 6299800	       389.7 ns/op
+BenchmarkNative_U256_MulMod_Full-10     	 5167620	       507.0 ns/op
+BenchmarkNative_U256_MulMod_Small-10    	 6351408	       360.9 ns/op
+BenchmarkNative_U256_MulDiv_Full-10     	 5697358	       401.0 ns/op
+BenchmarkNative_U256_MulDiv_Small-10    	 6702796	       365.2 ns/op
+pkg: github.com/gnolang/gno/gnovm/cmd/calibrate
+BenchmarkNative_U256_Mul_Full-10        	11836644	       227.0 ns/op
+BenchmarkNative_U256_DivMod_Full-10     	 5207440	       455.6 ns/op
+BenchmarkNative_U256_DivMod_Small-10    	 6144496	       398.6 ns/op
+BenchmarkNative_U256_MulMod_Full-10     	 4747520	       483.3 ns/op
+BenchmarkNative_U256_MulMod_Small-10    	 6084834	       389.3 ns/op
+BenchmarkNative_U256_MulDiv_Full-10     	 5763096	       416.1 ns/op
+BenchmarkNative_U256_MulDiv_Small-10    	 6220965	       371.5 ns/op
+pkg: github.com/gnolang/gno/gnovm/cmd/calibrate
+BenchmarkNative_U256_Mul_Full-10        	11470791	       215.0 ns/op
+BenchmarkNative_U256_DivMod_Full-10     	 4665864	       460.3 ns/op
+BenchmarkNative_U256_DivMod_Small-10    	 5951355	       389.7 ns/op
+BenchmarkNative_U256_MulMod_Full-10     	 5344467	       459.5 ns/op
+BenchmarkNative_U256_MulMod_Small-10    	 6654759	       393.9 ns/op
+BenchmarkNative_U256_MulDiv_Full-10     	 5945736	       404.9 ns/op
+BenchmarkNative_U256_MulDiv_Small-10    	 6559446	       366.3 ns/op
+pkg: github.com/gnolang/gno/gnovm/cmd/calibrate
+BenchmarkNative_U256_Mul_Full-10        	11992621	       227.5 ns/op
+BenchmarkNative_U256_DivMod_Full-10     	 5117340	       442.3 ns/op
+BenchmarkNative_U256_DivMod_Small-10    	 6094336	       388.3 ns/op
+BenchmarkNative_U256_MulMod_Full-10     	 5256976	       462.6 ns/op
+BenchmarkNative_U256_MulMod_Small-10    	 5864622	       389.3 ns/op
+BenchmarkNative_U256_MulDiv_Full-10     	 5955598	       409.6 ns/op
+BenchmarkNative_U256_MulDiv_Small-10    	 6398248	       365.2 ns/op
+pkg: github.com/gnolang/gno/gnovm/cmd/calibrate
+BenchmarkNative_U256_Mul_Full-10        	11556900	       209.4 ns/op
+BenchmarkNative_U256_DivMod_Full-10     	 5046111	       484.6 ns/op
+BenchmarkNative_U256_DivMod_Small-10    	 5777354	       394.9 ns/op
+BenchmarkNative_U256_MulMod_Full-10     	 5225707	       458.2 ns/op
+BenchmarkNative_U256_MulMod_Small-10    	 6743238	       387.4 ns/op
+BenchmarkNative_U256_MulDiv_Full-10     	 4995933	       415.4 ns/op
+BenchmarkNative_U256_MulDiv_Small-10    	 6553624	       375.0 ns/op
