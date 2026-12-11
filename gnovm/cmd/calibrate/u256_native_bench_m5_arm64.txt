@@ -4,7 +4,9 @@
 # u256 natives:            go test -run='^$' -bench='Native_U256' ./cmd/calibrate/
 # Factor = op_bench_do_dedicated.txt (Xeon 8168) / median here. It depends on the kind of work, not one number:
 # 1.60-1.98 on cheap ops (<90 ns), 2.86-3.37 on math/big ops, 4.0-4.5 on allocation-heavy ops.
-# Rows: median of the slowest shape x 3.4 (top of the math/big ops): Mul 215, DivMod 456, MulMod 463, MulDiv 410 ns.
+# Rows: median of the slowest shape x 3.4 (top of the math/big ops): Mul 215, DivMod 456, MulMod 463, MulDiv 472 ns.
+# MulDiv_Wide (512-bit product over a 3-limb divisor) was added later and run under load: 25 alternating
+# rounds gave Wide/Full = 1.145 at the minimum and 1.147 at p10, so MulDiv = 410 x 1.15 = 472 ns.
 # Estimates only: recalibrate on the reference Xeon 8168.
 goos: darwin
 goarch: arm64

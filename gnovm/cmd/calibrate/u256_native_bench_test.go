@@ -8,12 +8,15 @@ import (
 
 // math/u256 natives. Operands are fixed-size, so each row is flat; the
 // shapes below cover the slow paths (full-width operands, a one-limb
-// divisor under a 512-bit product) and the row takes the slowest.
+// divisor under a 512-bit product, a 512-bit product over a 3-limb divisor)
+// and the row takes the slowest.
 
 var (
 	u256Full  = [4]uint64{0xfedcba9876543210, 0x0123456789abcdef, 0xdeadbeefcafebabe, 0x7fffffffffffffff}
 	u256Half  = [4]uint64{0x0123456789abcdef, 0xfedcba9876543210, 0, 0}
 	u256Small = [4]uint64{0x00000000fffffffb, 0, 0, 0}
+	u256Max   = [4]uint64{^uint64(0), ^uint64(0), ^uint64(0), ^uint64(0)}
+	u256Mid3  = [4]uint64{^uint64(0), ^uint64(0), 0x8000000000000001, 0}
 )
 
 func benchU256(b *testing.B, fn gno.Name, nReturns int, args ...[4]uint64) {
@@ -47,4 +50,7 @@ func BenchmarkNative_U256_MulDiv_Full(b *testing.B) {
 }
 func BenchmarkNative_U256_MulDiv_Small(b *testing.B) {
 	benchU256(b, "MulDiv", 3, u256Full, u256Full, u256Small)
+}
+func BenchmarkNative_U256_MulDiv_Wide(b *testing.B) {
+	benchU256(b, "MulDiv", 3, u256Max, u256Max, u256Mid3)
 }

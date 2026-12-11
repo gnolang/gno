@@ -258,7 +258,7 @@ var calibratedNativeGas = []nativeGasEntry{
 	{Pkg: "math/u256", Fn: "Mul", Base: 730, SlopeIdx: -1, SlopeKind: SizeFlat},     // estimate, M5 215ns x3.4
 	{Pkg: "math/u256", Fn: "DivMod", Base: 1550, SlopeIdx: -1, SlopeKind: SizeFlat}, // estimate, M5 456ns x3.4 (slowest shape)
 	{Pkg: "math/u256", Fn: "MulMod", Base: 1580, SlopeIdx: -1, SlopeKind: SizeFlat}, // estimate, M5 463ns x3.4 (slowest shape)
-	{Pkg: "math/u256", Fn: "MulDiv", Base: 1400, SlopeIdx: -1, SlopeKind: SizeFlat}, // estimate, M5 410ns x3.4 (slowest shape)
+	{Pkg: "math/u256", Fn: "MulDiv", Base: 1600, SlopeIdx: -1, SlopeKind: SizeFlat}, // estimate, M5 472ns x3.4 (slowest shape: MulDiv_Wide)
 }
 
 // validateRow cross-checks a row against the native's actual signature before

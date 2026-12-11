@@ -39,12 +39,12 @@ Per-op gas, filetest loop 200 vs 100 minus the empty loop, same tree, before/aft
 | MulOverflow | 120,304 | 9,232 | 13× |
 | Div / Mod | ~417,000 | 15,047 | 28× |
 | MulMod | 559,644 | 15,976 | 35× |
-| MulDiv | 545,438 | 13,045 | 42× |
-| MulDivRoundingUp | 1,146,841 | 15,642 | 73× |
+| MulDiv | 545,438 | 13,245 | 41× |
+| MulDivRoundingUp | 1,146,841 | 15,842 | 72× |
 | Add / Sub / Lt (unchanged) | ~24,000 | ~24,000 | 1× |
 
-Native Go time on an Apple M5: Mul ~215 ns, DivMod/MulMod/MulDiv 410–460 ns.
-Of each native op's ~9–16k gas, under 1.6k is the native work; the rest is the
+Native Go time on an Apple M5, slowest shape: Mul ~215 ns, DivMod/MulMod/MulDiv 455–475 ns.
+Of each native op's ~9–16k gas, at most 1.6k is the native work; the rest is the
 Gno call, the array conversions and the result allocation.
 
 Whole swaps: gnoswap's 57 router scenarios (248 pool swaps), gas per swap,
@@ -73,7 +73,7 @@ a native call already costs ~9k on its own.
   depends on the kind of work). Record:
   `gnovm/cmd/calibrate/u256_native_bench_m5_arm64.txt`. They need recalibrating
   on the reference Xeon 8168. Even at 5× the row value the native ops stay
-  >9× cheaper: native work is <11% of each op's gas.
+  >9× cheaper: native work is ≤12% of each op's gas.
 - `u256_test.go` checks 20k random inputs against `math/big`; the library's
   existing tests pass unchanged.
 
@@ -89,7 +89,7 @@ a native call already costs ~9k on its own.
 2. **Two primitives** (512-bit product, 512/256 divmod) composed in Gno. Fewer
    gas rows, but one more native crossing per MulDiv/MulMod, which dominates.
 3. **Limb-level Knuth division in Go** instead of `math/big`. Likely 2–3× less
-   native time; not worth it while native work is <10% of op gas.
+   native time; not worth it while native work is ≤12% of op gas.
 
 ## Consequences
 
