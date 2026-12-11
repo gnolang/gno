@@ -2,6 +2,7 @@ package gnolang
 
 import (
 	"fmt"
+	"math/bits"
 	"slices"
 	"sort"
 	"strconv"
@@ -224,45 +225,30 @@ func (pt PrimitiveType) Specificity() int {
 	}
 }
 
+// Indexed by the bit position of each PrimitiveType constant.
+var primitiveKinds = [...]Kind{
+	1: BoolKind, BoolKind, StringKind, StringKind,
+	IntKind, Int8Kind, Int16Kind, Int32Kind, Int32Kind, Int64Kind,
+	UintKind, Uint8Kind, Uint8Kind, Uint16Kind, Uint32Kind, Uint64Kind,
+	Float32Kind, Float64Kind, BigintKind, BigdecKind,
+}
+
 func (pt PrimitiveType) Kind() Kind {
-	switch pt {
-	case InvalidType:
-		panic("invalid type has no kind")
-	case BoolType, UntypedBoolType:
-		return BoolKind
-	case StringType, UntypedStringType:
-		return StringKind
-	case IntType:
-		return IntKind
-	case Int8Type:
-		return Int8Kind
-	case Int16Type:
-		return Int16Kind
-	case Int32Type, UntypedRuneType:
-		return Int32Kind
-	case Int64Type:
-		return Int64Kind
-	case UintType:
-		return UintKind
-	case Uint8Type, DataByteType:
-		return Uint8Kind
-	case Uint16Type:
-		return Uint16Kind
-	case Uint32Type:
-		return Uint32Kind
-	case Uint64Type:
-		return Uint64Kind
-	case Float32Type:
-		return Float32Kind
-	case Float64Type:
-		return Float64Kind
-	case UntypedBigintType:
-		return BigintKind
-	case UntypedBigdecType:
-		return BigdecKind
-	default:
-		panic(fmt.Sprintf("unexpected primitive type %v", pt))
+	const validBits = 2*UntypedBigdecType - 2
+	if pt&validBits == 0 || bits.OnesCount64(uint64(pt)) != 1 {
+		invalidPrimitiveKind(pt)
 	}
+	return primitiveKinds[bits.TrailingZeros64(uint64(pt))]
+}
+
+// Keep the panic formatting out of the inline budget for Kind.
+//
+//go:noinline
+func invalidPrimitiveKind(pt PrimitiveType) {
+	if pt == InvalidType {
+		panic("invalid type has no kind")
+	}
+	panic(fmt.Sprintf("unexpected primitive type %v", pt))
 }
 
 func (pt PrimitiveType) TypeID() TypeID {
