@@ -28,9 +28,22 @@ deployed.
 
 Pause blocks coins, GRC20, and call authorizations. Signer changes and
 unpause still run. Removing a signer drops that signer's outstanding
-approvals. A proposal that has reached the threshold cannot be
-cancelled until someone revokes a vote. Revoking under the threshold
-restarts the timelock.
+approvals and rejections. Only the proposer can cancel an unarmed
+proposal. Any other signer rejects it instead. A proposal is cancelled
+once `len(signers) - threshold + 1` current signers have rejected,
+which is the smallest set that can no longer reach the threshold. One
+signer is never enough to cancel someone else's proposal, including a
+proposal to remove that signer. Revoking under the threshold restarts
+the timelock.
+
+Once a proposal is armed, signers who did not approve cannot stop it.
+The timelock is time to notice. An approver can revoke, which disarms
+the proposal and starts the timelock over if it is approved again.
+Raising the safe's delay holds spends that are already pending:
+execution waits for the longer of the delay stored on the proposal and
+the safe's delay at execution. Lowering the delay does not make a
+pending proposal executable any sooner. If that longer delay runs past
+`expiresAt`, the proposal expires.
 
 Signers are authenticated by `cur.Previous().Address()`. An EOA can
 call via `maketx call` or `maketx run` (batching e.g. propose +
@@ -39,13 +52,15 @@ own package address is on the list, while a relaying realm cannot act
 on `OriginCaller`'s behalf. `Deposit` inspects `OriginSend`, so it
 requires a direct `maketx call` (`cur.Previous().IsUserCall()`).
 
-Limits: 32 signers, 64 pending proposals, 128 retained proposals
-(older finished ones are dropped; an unconsumed call authorization
-is kept), 1024 safes on this factory, delay up to 30 days, expiry
-at most 366 days out and always later than `now + delay`. A native
-denom has to match the chain's denom grammar. One signer can fill
-the pending list; any other signer can cancel those proposals while
-they are below the threshold.
+Limits: 32 signers, 64 pending proposals, at most 32 of those from one
+signer, 128 retained proposals (older finished ones are dropped). An
+executed call authorization stays until 14 days after execution and
+can then be dropped. 1024 safes on this factory, and at most 64 from
+one creator. Delay up to 30 days. Expiry at most 366 days out and
+always later than `now + delay`. A native denom has to match the
+chain's denom grammar. Signers and payees are stored in the lowercase
+bech32 form the chain uses for the caller, so an uppercase copy of an
+address is the same signer, not a second slot.
 
 ## Local node
 
@@ -185,19 +200,27 @@ gnokey query vm/qeval \
 ## Call authorization
 
 `ProposeCall` records `targetPkg` and a payload. `Execute` does not
-enter that realm. The target, in its own transaction, calls:
+enter that realm. The target, in its own transaction, calls `Consume`
+with the safe id, the proposal id, the safe address it trusts, and the
+minimum threshold it accepts:
 
 ```sh
 gnokey maketx call \
   -pkgpath "gno.land/r/nt/multisig/v0" \
   -func "Consume" \
   -args 1 -args 1 \
+  -args "<trusted safe address>" \
+  -args 2 \
   ...
 ```
 
-`Consume` checks that the caller realm's path is `targetPkg`, returns
-the payload, and refuses a second call. The target then does its own
-work. That is the whole callback: the safe never runs the target's code.
+**Hard-code that address and threshold in the target.** `Consume`
+rejects the call unless the safe's address is the one passed in and
+its threshold is at least that minimum. A 1-of-1 safe an attacker
+created does not satisfy a target that names the treasury. `Consume`
+also checks that the caller realm's path is `targetPkg`, returns the
+payload once, and refuses a pull after 14 days. The safe never runs
+the target's code.
 
 ## Pages
 

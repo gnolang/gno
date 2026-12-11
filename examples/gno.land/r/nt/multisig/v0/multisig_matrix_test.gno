@@ -351,7 +351,7 @@ func TestRenderAndWrappers(cur realm, t *testing.T) {
 		t.Errorf("call target code span corrupted:\n%s", callPage)
 	}
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/demo/worker"))
-	if Consume(cross(cur), id, call) != "secret" {
+	if Consume(cross(cur), id, call, SafeAddress(id), 1) != "secret" {
 		t.Error("consume")
 	}
 	if !strings.Contains(Render(sid+"/"+strconv.FormatInt(call, 10)), "already consumed") {

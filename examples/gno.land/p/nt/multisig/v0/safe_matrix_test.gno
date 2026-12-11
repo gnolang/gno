@@ -73,45 +73,55 @@ func signerN(i int) address {
 func TestNewBoundaries(cur realm, t *testing.T) {
 	pkg, addr := host()
 	ok := alice.String() + "," + bob.String()
+	uassert.False(t, validRealmPath("gno.land/p/nt/multisig/v0"))
+	uassert.False(t, validRealmPath("gno.land/r/"))
+	uassert.False(t, validRealmPath("gno.land/r/nt/multisig/v0#s"))
+	uassert.True(t, validRealmPath(pkg))
+	// A forged realm value is not the current frame, so it cannot
+	// name the factory and receive the factory's sub-address.
+	forged := testing.MakeRealm(addr, pkg, testing.OriginRealm())
+	_, err := New(0, forged, alice, "treasury", ok, 1, 0)
+	uassert.ErrorContains(t, err, ErrStaleRealm.Error())
+
 	cases := []struct {
-		hostPkg  string
-		hostAddr address
-		creator  address
-		name     string
-		signers  string
-		th       int
-		delay    int64
-		want     error
+		creator address
+		name    string
+		signers string
+		th      int
+		delay   int64
+		want    error
 	}{
-		{pkg, addr, alice, "treasury", ok, 1, 0, nil},
-		{pkg, addr, alice, "treasury", ok, 2, MaxDelay, nil},
-		{"gno.land/p/nt/multisig/v0", addr, alice, "treasury", ok, 1, 0, ErrHost},
-		{"gno.land/r/", addr, alice, "treasury", ok, 1, 0, ErrHost},
-		{"gno.land/r/nt/multisig/v0#s", addr, alice, "treasury", ok, 1, 0, ErrHost},
-		{pkg, alice, alice, "treasury", ok, 1, 0, ErrHost},
-		{pkg, addr, "", "treasury", ok, 1, 0, ErrInvalidAddress},
-		{pkg, addr, alice, "", ok, 1, 0, ErrName},
-		{pkg, addr, alice, "   ", ok, 1, 0, ErrName},
-		{pkg, addr, alice, strings.Repeat("n", MaxNameLen+1), ok, 1, 0, ErrName},
-		{pkg, addr, alice, "bad\nname", ok, 1, 0, ErrName},
-		{pkg, addr, alice, "treasury", "", 1, 0, ErrInvalidAddress},
-		{pkg, addr, alice, "treasury", "not-an-address", 1, 0, ErrInvalidAddress},
-		{pkg, addr, alice, "treasury", alice.String() + "," + alice.String(), 1, 0, ErrDuplicateSigner},
-		{pkg, addr, alice, "treasury", " " + alice.String() + " , " + bob.String(), 1, 0, nil},
-		{pkg, addr, alice, "treasury", ok, 0, 0, ErrThreshold},
-		{pkg, addr, alice, "treasury", ok, 3, 0, ErrThreshold},
-		{pkg, addr, alice, "treasury", ok, 1, -1, ErrDelay},
-		{pkg, addr, alice, "treasury", ok, 1, MaxDelay + 1, ErrDelay},
-		{pkg, addr, alice, "treasury", addr.String(), 1, 0, ErrSelf},
-		{pkg, addr, alice, "treasury", signerCSV(MaxSigners), 1, 0, nil},
-		{pkg, addr, alice, "treasury", signerCSV(MaxSigners + 1), 1, 0, ErrSignerCount},
+		{alice, "treasury", ok, 1, 0, nil},
+		{alice, "treasury", ok, 2, MaxDelay, nil},
+		{"", "treasury", ok, 1, 0, ErrInvalidAddress},
+		{alice, "", ok, 1, 0, ErrName},
+		{alice, "   ", ok, 1, 0, ErrName},
+		{alice, strings.Repeat("n", MaxNameLen+1), ok, 1, 0, ErrName},
+		{alice, "bad\nname", ok, 1, 0, ErrName},
+		{alice, "treasury", "", 1, 0, ErrInvalidAddress},
+		{alice, "treasury", "not-an-address", 1, 0, ErrInvalidAddress},
+		{alice, "treasury", alice.String() + "," + alice.String(), 1, 0, ErrDuplicateSigner},
+		{alice, "treasury", alice.String() + "," + strings.ToUpper(alice.String()), 1, 0, ErrDuplicateSigner},
+		{alice, "treasury", " " + alice.String() + " , " + bob.String(), 1, 0, nil},
+		{alice, "treasury", ok, 0, 0, ErrThreshold},
+		{alice, "treasury", ok, 3, 0, ErrThreshold},
+		{alice, "treasury", ok, 1, -1, ErrDelay},
+		{alice, "treasury", ok, 1, MaxDelay + 1, ErrDelay},
+		{alice, "treasury", addr.String(), 1, 0, ErrSelf},
+		{alice, "treasury", signerCSV(MaxSigners), 1, 0, nil},
+		{alice, "treasury", signerCSV(MaxSigners + 1), 1, 0, ErrSignerCount},
 	}
 	for _, tc := range cases {
-		s, err := New(tc.hostPkg, tc.hostAddr, tc.creator, tc.name, tc.signers, tc.th, tc.delay)
-		wantErr(t, err, tc.want)
-		if tc.want == nil && s == nil {
-			t.Errorf("New returned nil")
-		}
+		withHost(cross(cur), pkg, func(cur realm) {
+			s, err := New(0, cur, tc.creator, tc.name, tc.signers, tc.th, tc.delay)
+			wantErr(t, err, tc.want)
+			if tc.want == nil && s == nil {
+				t.Errorf("New returned nil")
+			}
+			if err == nil {
+				uassert.Equal(t, pkg, s.HostPkg())
+			}
+		})
 	}
 	uassert.Equal(t, "unknown", Kind(0).String())
 	uassert.Equal(t, "unknown", Status(9).String())
@@ -130,13 +140,16 @@ func TestNewBoundaries(cur realm, t *testing.T) {
 }
 
 func TestBindBoundaries(cur realm, t *testing.T) {
-	pkg, addr := host()
+	pkg, _ := host()
 	var none *Safe
 	_, err := none.Bind(1)
 	uassert.ErrorContains(t, err, ErrUnbound.Error())
 
 	signers := alice.String() + "," + bob.String()
-	s, err := New(pkg, addr, alice, "treasury", signers, 1, 0)
+	var s *Safe
+	withHost(cross(cur), pkg, func(cur realm) {
+		s, err = New(0, cur, alice, "treasury", signers, 1, 0)
+	})
 	urequire.NoError(t, err)
 	_, err = s.Bind(0)
 	uassert.ErrorContains(t, err, ErrHost.Error())
@@ -148,12 +161,18 @@ func TestBindBoundaries(cur realm, t *testing.T) {
 	uassert.ErrorContains(t, err, ErrBound.Error())
 
 	sub := chain.DerivePkgSubAddr(pkg, "s/7")
-	clash, err := New(pkg, addr, alice, "clash", sub.String(), 1, 0)
+	var clash *Safe
+	withHost(cross(cur), pkg, func(cur realm) {
+		clash, err = New(0, cur, alice, "clash", sub.String(), 1, 0)
+	})
 	urequire.NoError(t, err)
 	_, err = clash.Bind(7)
 	uassert.ErrorContains(t, err, ErrSelf.Error())
 
-	raw, err := New(pkg, addr, alice, "raw", signers, 1, 0)
+	var raw *Safe
+	withHost(cross(cur), pkg, func(cur realm) {
+		raw, err = New(0, cur, alice, "raw", signers, 1, 0)
+	})
 	urequire.NoError(t, err)
 	as(alice, cur, func(cur realm) {
 		_, err = raw.ProposeCoin(0, cur, dest, "ugnot", 1, t0+100, "", t0)
@@ -162,25 +181,28 @@ func TestBindBoundaries(cur realm, t *testing.T) {
 		uassert.ErrorContains(t, err, ErrUnbound.Error())
 		_, err = raw.Execute(0, cur, 1, t0)
 		uassert.ErrorContains(t, err, ErrUnbound.Error())
-		_, err = raw.Consume(0, cur, 1)
+		_, err = raw.Consume(0, cur, 1, raw.Address(), 1, t0)
 		uassert.ErrorContains(t, err, ErrUnbound.Error())
 	})
 	err = none.Approve(0, cur, 1, t0)
 	uassert.ErrorContains(t, err, ErrUnbound.Error())
-	_, err = none.Consume(0, cur, 1)
+	_, err = none.Consume(0, cur, 1, address(""), 1, t0)
 	uassert.ErrorContains(t, err, ErrUnbound.Error())
 	_, err = none.View(1)
 	uassert.ErrorContains(t, err, ErrUnbound.Error())
 
 	longPkg := "gno.land/r/" + strings.Repeat("a", MaxTargetLen-len("gno.land/r/")-2)
-	longSafe, err := New(longPkg, chain.PackageAddress(longPkg), alice, "long", alice.String(), 1, 0)
+	var longSafe *Safe
+	withHost(cross(cur), longPkg, func(cur realm) {
+		longSafe, err = New(0, cur, alice, "long", alice.String(), 1, 0)
+	})
 	urequire.NoError(t, err)
 	_, err = longSafe.Bind(1)
 	uassert.ErrorContains(t, err, ErrHost.Error())
 }
 
 func TestProposalKindsAndErrors(cur realm, t *testing.T) {
-	s := newSafe(2, 0)
+	s := newSafe(cross(cur), 2, 0)
 	worker := "gno.land/r/demo/worker"
 	hostPkg, _ := host()
 	as(dave, cur, func(cur realm) {
@@ -375,7 +397,7 @@ func TestProposalKindsAndErrors(cur realm, t *testing.T) {
 }
 
 func TestStateMachine(cur realm, t *testing.T) {
-	s := newSafe(2, 100)
+	s := newSafe(cross(cur), 2, 100)
 	var id int64
 	as(alice, cur, func(cur realm) {
 		var err error
@@ -448,6 +470,9 @@ func TestStateMachine(cur realm, t *testing.T) {
 		urequire.NoError(t, s.Approve(0, cur, cancelID, t0+300))
 		uassert.ErrorContains(t, s.Cancel(0, cur, cancelID, t0+300), ErrArmed.Error())
 		urequire.NoError(t, s.Revoke(0, cur, cancelID, t0+301))
+		uassert.ErrorContains(t, s.Cancel(0, cur, cancelID, t0+301), ErrNotProposer.Error())
+	})
+	as(alice, cur, func(cur realm) {
 		urequire.NoError(t, s.Cancel(0, cur, cancelID, t0+301))
 		uassert.ErrorContains(t, s.Cancel(0, cur, cancelID, t0+302), ErrNotPending.Error())
 	})
@@ -461,7 +486,7 @@ func TestStateMachine(cur realm, t *testing.T) {
 }
 
 func TestSignerMembership(cur realm, t *testing.T) {
-	s := newSafe(2, 0)
+	s := newSafe(cross(cur), 2, 0)
 	var spend, remove, add int64
 	as(alice, cur, func(cur realm) {
 		var err error
@@ -542,7 +567,7 @@ func TestSignerMembership(cur realm, t *testing.T) {
 	urequire.NoError(t, err)
 	uassert.Equal(t, StatusPending.String(), view.Status.String())
 
-	lone := newConfigured(1, 0, alice.String())
+	lone := newConfigured(cross(cur), 1, 0, alice.String())
 	as(alice, cur, func(cur realm) {
 		_, err := lone.ProposeRemoveSigner(0, cur, alice, t0+100, "", t0)
 		uassert.ErrorContains(t, err, ErrLastSigner.Error())
@@ -550,7 +575,7 @@ func TestSignerMembership(cur realm, t *testing.T) {
 }
 
 func TestThresholdAndDelayInteract(cur realm, t *testing.T) {
-	s := newSafe(3, 50)
+	s := newSafe(cross(cur), 3, 50)
 	var spend, lower, raise, delayID int64
 	as(alice, cur, func(cur realm) {
 		var err error
@@ -622,7 +647,7 @@ func TestThresholdAndDelayInteract(cur realm, t *testing.T) {
 }
 
 func TestPauseUnpause(cur realm, t *testing.T) {
-	s := newSafe(1, 0)
+	s := newSafe(cross(cur), 1, 0)
 	worker := "gno.land/r/demo/worker"
 	var pauseID, coinID, callID, unpauseID int64
 	as(alice, cur, func(cur realm) {
@@ -665,33 +690,33 @@ func TestPauseUnpause(cur realm, t *testing.T) {
 		eff, err := s.Execute(0, cur, callID, t0)
 		urequire.NoError(t, err)
 		uassert.Equal(t, "go", eff.Payload)
-		_, err = s.Consume(0, cur, callID)
+		_, err = s.Consume(0, cur, callID, s.Address(), 1, t0)
 		uassert.ErrorContains(t, err, ErrUnauthorized.Error())
 	})
 	asCode(worker, cur, func(cur realm) {
-		payload, err := s.Consume(0, cur, callID)
+		payload, err := s.Consume(0, cur, callID, s.Address(), 1, t0)
 		urequire.NoError(t, err)
 		uassert.Equal(t, "go", payload)
-		_, err = s.Consume(0, cur, callID)
+		_, err = s.Consume(0, cur, callID, s.Address(), 1, t0)
 		uassert.ErrorContains(t, err, ErrConsumed.Error())
 	})
 	stale := testing.MakeRealm(dave, "gno.land/r/demo/stale", testing.OriginRealm())
-	_, err = s.Consume(0, stale, callID)
+	_, err = s.Consume(0, stale, callID, s.Address(), 1, t0)
 	uassert.ErrorContains(t, err, ErrStaleRealm.Error())
-	_, err = s.Consume(0, cur, coinID)
+	_, err = s.Consume(0, cur, coinID, s.Address(), 1, t0)
 	// cur here is the test frame, whose previous is not the worker.
 	uassert.ErrorContains(t, err, ErrNotConsumable.Error())
 }
 
 func TestConsumeAndCheckExecute(cur realm, t *testing.T) {
-	s := newSafe(1, 0)
+	s := newSafe(cross(cur), 1, 0)
 	worker := "gno.land/r/demo/worker"
 	var id int64
 	as(alice, cur, func(cur realm) {
 		var err error
 		id, err = s.ProposeCoin(0, cur, dest, "ugnot", 3, t0+1000, "", t0)
 		urequire.NoError(t, err)
-		_, err = s.Consume(0, cur, id)
+		_, err = s.Consume(0, cur, id, s.Address(), 1, t0)
 		uassert.ErrorContains(t, err, ErrNotConsumable.Error())
 		urequire.NoError(t, s.Approve(0, cur, id, t0))
 		eff, err := s.CheckExecute(0, cur, id, t0)
@@ -719,10 +744,10 @@ func TestConsumeAndCheckExecute(cur realm, t *testing.T) {
 		urequire.NoError(t, err)
 	})
 	asCode("gno.land/r/demo/other", cur, func(cur realm) {
-		_, err := s.Consume(0, cur, callID)
+		_, err := s.Consume(0, cur, callID, s.Address(), 1, t0)
 		uassert.ErrorContains(t, err, ErrUnauthorized.Error())
 	})
-	paused := newSafe(1, 0)
+	paused := newSafe(cross(cur), 1, 0)
 	as(alice, cur, func(cur realm) {
 		pid, err := paused.ProposeCall(0, cur, worker, "p", t0+1000, "", t0)
 		urequire.NoError(t, err)
@@ -734,13 +759,13 @@ func TestConsumeAndCheckExecute(cur realm, t *testing.T) {
 		urequire.NoError(t, paused.Approve(0, cur, pauseID, t0))
 		_, err = paused.Execute(0, cur, pauseID, t0)
 		urequire.NoError(t, err)
-		_, err = paused.Consume(0, cur, pid)
+		_, err = paused.Consume(0, cur, pid, paused.Address(), 1, t0)
 		uassert.ErrorContains(t, err, ErrPaused.Error())
 	})
 }
 
 func TestWatchLists(cur realm, t *testing.T) {
-	s := newSafe(1, 0)
+	s := newSafe(cross(cur), 1, 0)
 	as(dave, cur, func(cur realm) {
 		uassert.ErrorContains(t, s.WatchDenom(0, cur, "ugnot"), ErrNotSigner.Error())
 		uassert.ErrorContains(t, s.WatchToken(0, cur, "gno.land/r/demo/tok.T"), ErrNotSigner.Error())
@@ -770,20 +795,37 @@ func TestWatchLists(cur realm, t *testing.T) {
 }
 
 func TestPendingAndHistoryCaps(cur realm, t *testing.T) {
-	s := newSafe(1, 0)
+	s := newSafe(cross(cur), 1, 0)
 	as(alice, cur, func(cur realm) {
-		for i := 0; i < MaxPending; i++ {
+		for i := 0; i < MaxPendingPerSigner; i++ {
 			_, err := s.ProposeCoin(0, cur, dest, "ugnot", 1, t0+100, "", t0)
 			urequire.NoError(t, err)
 		}
 		_, err := s.ProposeCoin(0, cur, dest, "ugnot", 1, t0+100, "", t0)
-		uassert.ErrorContains(t, err, ErrTooManyPending.Error())
+		uassert.ErrorContains(t, err, ErrTooManyBySigner.Error())
 		_, err = s.ProposeCoin(0, cur, dest, "ugnot", 1, t0+200, "", t0+100)
 		urequire.NoError(t, err)
 	})
 	uassert.Equal(t, 1, s.PendingCount())
 
-	hist := newSafe(1, 0)
+	wide := newConfigured(cross(cur), 1, 0, signerCSV(MaxPending/MaxPendingPerSigner+1))
+	fillers := MaxPending / MaxPendingPerSigner
+	for i := 0; i < fillers; i++ {
+		who := signerN(i)
+		as(who, cur, func(cur realm) {
+			for j := 0; j < MaxPendingPerSigner; j++ {
+				_, err := wide.ProposeCoin(0, cur, dest, "ugnot", 1, t0+100, "", t0)
+				urequire.NoError(t, err)
+			}
+		})
+	}
+	uassert.Equal(t, MaxPending, wide.PendingCount())
+	as(signerN(fillers), cur, func(cur realm) {
+		_, err := wide.ProposeCoin(0, cur, dest, "ugnot", 1, t0+100, "", t0)
+		uassert.ErrorContains(t, err, ErrTooManyPending.Error())
+	})
+
+	hist := newSafe(cross(cur), 1, 0)
 	as(alice, cur, func(cur realm) {
 		for i := 0; i < MaxRetained; i++ {
 			id, err := hist.ProposeCoin(0, cur, dest, "ugnot", 1, t0+10_000, "", t0)
@@ -803,7 +845,7 @@ func TestPendingAndHistoryCaps(cur realm, t *testing.T) {
 	uassert.Equal(t, MaxRetained, hist.ProposalCount())
 	uassert.Equal(t, int64(MaxRetained), hist.Nonce())
 
-	pinned := newSafe(1, 0)
+	pinned := newSafe(cross(cur), 1, 0)
 	worker := "gno.land/r/demo/worker"
 	as(alice, cur, func(cur realm) {
 		for i := 0; i < MaxRetained; i++ {
@@ -817,7 +859,7 @@ func TestPendingAndHistoryCaps(cur realm, t *testing.T) {
 		uassert.ErrorContains(t, err, ErrHistory.Error())
 	})
 	asCode(worker, cur, func(cur realm) {
-		payload, err := pinned.Consume(0, cur, 1)
+		payload, err := pinned.Consume(0, cur, 1, pinned.Address(), 1, t0)
 		urequire.NoError(t, err)
 		uassert.Equal(t, "p", payload)
 	})
@@ -834,7 +876,7 @@ func TestPendingAndHistoryCaps(cur realm, t *testing.T) {
 
 func TestFullSignerSet(cur realm, t *testing.T) {
 	csv := signerCSV(MaxSigners)
-	s := newConfigured(MaxSigners, 0, csv)
+	s := newConfigured(cross(cur), MaxSigners, 0, csv)
 	uassert.Equal(t, MaxSigners, s.SignerCount())
 	uassert.Equal(t, signerN(0).String(), s.SignerAt(0).String())
 	uassert.Equal(t, "", s.SignerAt(-1).String())
@@ -861,7 +903,7 @@ func TestFullSignerSet(cur realm, t *testing.T) {
 		urequire.NoError(t, err)
 	})
 
-	one := newConfigured(1, 0, csv)
+	one := newConfigured(cross(cur), 1, 0, csv)
 	as(signerN(3), cur, func(cur realm) {
 		pid, err := one.ProposeCoin(0, cur, dest, "ugnot", 1, t0+100, "", t0)
 		urequire.NoError(t, err)
@@ -873,7 +915,7 @@ func TestFullSignerSet(cur realm, t *testing.T) {
 }
 
 func TestDelayZeroAndMax(cur realm, t *testing.T) {
-	zero := newSafe(1, 0)
+	zero := newSafe(cross(cur), 1, 0)
 	as(alice, cur, func(cur realm) {
 		id, err := zero.ProposeCoin(0, cur, dest, "ugnot", 1, t0+1, "", t0)
 		urequire.NoError(t, err)
@@ -883,7 +925,7 @@ func TestDelayZeroAndMax(cur realm, t *testing.T) {
 		_, err = zero.Execute(0, cur, id, t0)
 		urequire.NoError(t, err)
 	})
-	slow := newConfigured(1, MaxDelay, alice.String())
+	slow := newConfigured(cross(cur), 1, MaxDelay, alice.String())
 	as(alice, cur, func(cur realm) {
 		_, err := slow.ProposeCoin(0, cur, dest, "ugnot", 1, t0+MaxDelay, "", t0)
 		uassert.ErrorContains(t, err, ErrExpiry.Error())
@@ -898,7 +940,7 @@ func TestDelayZeroAndMax(cur realm, t *testing.T) {
 }
 
 func TestClockOverflow(cur realm, t *testing.T) {
-	s := newSafe(1, 100)
+	s := newSafe(cross(cur), 1, 100)
 	as(alice, cur, func(cur realm) {
 		now := int64(math.MaxInt64 - 5)
 		_, err := s.ProposeCoin(0, cur, dest, "ugnot", 1, now+1, "", now)
@@ -907,7 +949,7 @@ func TestClockOverflow(cur realm, t *testing.T) {
 		uassert.ErrorContains(t, err, ErrExpiry.Error())
 	})
 
-	late := newConfigured(1, MaxDelay, alice.String())
+	late := newConfigured(cross(cur), 1, MaxDelay, alice.String())
 	born := int64(math.MaxInt64 - MaxLifetime)
 	as(alice, cur, func(cur realm) {
 		id, err := late.ProposeCoin(0, cur, dest, "ugnot", 1, math.MaxInt64, "", born)
@@ -919,7 +961,7 @@ func TestClockOverflow(cur realm, t *testing.T) {
 }
 
 func TestRecentOrder(cur realm, t *testing.T) {
-	s := newSafe(1, 0)
+	s := newSafe(cross(cur), 1, 0)
 	as(alice, cur, func(cur realm) {
 		pid, err := s.ProposePause(0, cur, t0+100, "0", t0)
 		urequire.NoError(t, err)
@@ -949,7 +991,7 @@ func TestRealmSignerAndRelayingRealmRejected(cur realm, t *testing.T) {
 	const daoPkg = "gno.land/r/demo/dao"
 	const relayPkg = "gno.land/r/demo/relay"
 	daoAddr := chain.PackageAddress(daoPkg)
-	s := newConfigured(1, 0, alice.String()+","+daoAddr.String())
+	s := newConfigured(cross(cur), 1, 0, alice.String()+","+daoAddr.String())
 
 	var id int64
 	as(alice, cur, func(cur realm) {
@@ -984,7 +1026,7 @@ func TestRealmSignerAndRelayingRealmRejected(cur realm, t *testing.T) {
 }
 
 func TestRemovalDisarmsAndRestartsTimelock(cur realm, t *testing.T) {
-	s := newSafe(2, 100)
+	s := newSafe(cross(cur), 2, 100)
 	var spend, rm int64
 	as(alice, cur, func(cur realm) {
 		var err error
@@ -1024,7 +1066,7 @@ func TestRemovalDisarmsAndRestartsTimelock(cur realm, t *testing.T) {
 }
 
 func TestPropertySequence(cur realm, t *testing.T) {
-	s := newSafe(2, 10)
+	s := newSafe(cross(cur), 2, 10)
 	worker := "gno.land/r/demo/worker"
 	seed := uint64(0xC0FFEE)
 	executed := 0
@@ -1151,7 +1193,7 @@ func TestPropertySequence(cur realm, t *testing.T) {
 }
 
 func TestRemainingBranches(cur realm, t *testing.T) {
-	s := newSafe(2, 0)
+	s := newSafe(cross(cur), 2, 0)
 	uassert.Equal(t, int64(1), s.ID())
 	uassert.Equal(t, "gno.land/r/nt/multisig/v0", s.HostPkg())
 	_, err := s.ApprovalCount(0)
@@ -1169,7 +1211,7 @@ func TestRemainingBranches(cur realm, t *testing.T) {
 		uassert.ErrorContains(t, s.Revoke(0, cur, 99, t0), ErrUnknownProposal.Error())
 		_, err = s.Execute(0, cur, 99, t0)
 		uassert.ErrorContains(t, err, ErrUnknownProposal.Error())
-		_, err = s.Consume(0, cur, 99)
+		_, err = s.Consume(0, cur, 99, s.Address(), 1, t0)
 		uassert.ErrorContains(t, err, ErrUnknownProposal.Error())
 		_, err = s.ProposeGRC20(0, cur, dest, "", 1, t0+100, "", t0)
 		uassert.ErrorContains(t, err, ErrToken.Error())
@@ -1200,7 +1242,7 @@ func TestRemainingBranches(cur realm, t *testing.T) {
 		uassert.False(t, ready)
 	})
 
-	live := newSafe(1, 0)
+	live := newSafe(cross(cur), 1, 0)
 	as(alice, cur, func(cur realm) {
 		coin, err := live.ProposeCoin(0, cur, dest, "ugnot", 1, t0+10_000, "", t0)
 		urequire.NoError(t, err)
@@ -1263,7 +1305,7 @@ func TestRemainingBranches(cur realm, t *testing.T) {
 		uassert.ErrorContains(t, err, ErrAlreadyPaused.Error())
 	})
 
-	wide := newSafe(2, 0)
+	wide := newSafe(cross(cur), 2, 0)
 	as(alice, cur, func(cur realm) {
 		drop, err := wide.ProposeRemoveSigner(0, cur, carol, t0+10_000, "", t0)
 		urequire.NoError(t, err)
@@ -1281,7 +1323,7 @@ func TestRemainingBranches(cur realm, t *testing.T) {
 		uassert.ErrorContains(t, err, ErrThreshold.Error())
 	})
 
-	epoch := newSafe(1, 0)
+	epoch := newSafe(cross(cur), 1, 0)
 	as(alice, cur, func(cur realm) {
 		id, err := epoch.ProposeCoin(0, cur, dest, "ugnot", 1, 100, "", 0)
 		urequire.NoError(t, err)
@@ -1306,7 +1348,7 @@ func TestRemainingBranches(cur realm, t *testing.T) {
 		uassert.False(t, ok)
 	})
 
-	hist := newSafe(1, 0)
+	hist := newSafe(cross(cur), 1, 0)
 	as(alice, cur, func(cur realm) {
 		gone, err := hist.ProposeCoin(0, cur, dest, "ugnot", 1, t0+10_000, "", t0)
 		urequire.NoError(t, err)
@@ -1339,9 +1381,9 @@ func livePending(s *Safe) []int64 {
 	return ids
 }
 
-func newConfigured(threshold int, delay int64, csv string) *Safe {
-	pkg, addr := host()
-	s, err := New(pkg, addr, alice, "treasury", csv, threshold, delay)
+func newConfigured(cur realm, threshold int, delay int64, csv string) *Safe {
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/nt/multisig/v0"))
+	s, err := New(0, cur, alice, "treasury", csv, threshold, delay)
 	if err != nil {
 		panic(err)
 	}

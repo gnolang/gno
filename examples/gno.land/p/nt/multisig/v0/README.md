@@ -17,5 +17,17 @@ address of `cur.Sub("s/<id>")` on the factory. Native coins and GRC20
 are sent to that address. Spending them is a proposal.
 
 Call proposals do not invoke the target. After execution the target
-realm calls `Consume` and receives the payload once. Dynamic
-`std.Call` is not available.
+realm calls `Consume` and receives the payload once. `Consume` requires
+the safe address and the minimum threshold the target trusts, so a
+target that passes constants cannot be satisfied by a different safe.
+Dynamic `std.Call` is not available.
+
+`New` takes the caller's current realm and derives the host from it.
+Another realm cannot build a `Safe` whose address is this factory's
+sub-address. Signer and payee addresses are stored in canonical
+lowercase bech32. Only the proposer can cancel an unarmed proposal;
+other signers reject it, and it is cancelled once enough of them have
+rejected that it can no longer pass. Execution waits for the longer of
+the proposal's delay and the safe's current delay. An executed call
+that is not consumed within 14 days can be dropped from the retained
+list.

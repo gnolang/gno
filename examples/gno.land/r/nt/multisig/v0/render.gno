@@ -135,6 +135,9 @@ func renderProposal(safeID, propID int64) string {
 	writeAction(b, view)
 	n, _ := s.ApprovalCount(propID)
 	b.WriteString("## Approvals (" + strconv.Itoa(n) + " / " + strconv.Itoa(s.Threshold()) + ")\n\n")
+	if rn, rerr := s.RejectionCount(propID); rerr == nil && rn > 0 {
+		b.WriteString("Rejections: " + strconv.Itoa(rn) + "\n\n")
+	}
 	if len(view.Approvals) == 0 {
 		b.WriteString("None.\n\n")
 	}
@@ -148,7 +151,7 @@ func renderProposal(safeID, propID int64) string {
 	b.WriteString("\n")
 	sid := strconv.FormatInt(safeID, 10)
 	pid := strconv.FormatInt(propID, 10)
-	b.WriteString(help("Approve", sid, pid) + " · " + help("Revoke", sid, pid) + " · " + help("Execute", sid, pid) + " · " + help("Cancel", sid, pid) + "\n")
+	b.WriteString(help("Approve", sid, pid) + " · " + help("Revoke", sid, pid) + " · " + help("Reject", sid, pid) + " · " + help("Execute", sid, pid) + " · " + help("Cancel", sid, pid) + "\n")
 	return b.String()
 }
 

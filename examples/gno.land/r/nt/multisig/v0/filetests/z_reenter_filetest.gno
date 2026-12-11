@@ -44,11 +44,11 @@ func main(cur realm) {
 	ctx.Time = time.Unix(t0, 0)
 	ctx.CurrentRealm = testing.NewCodeRealm(me)
 	testing.SetContext(ctx)
-	payload := multisig.Consume(cross(cur), id, prop)
+	payload := multisig.Consume(cross(cur), id, prop, multisig.SafeAddress(id), 1)
 	if payload != "payload-1" {
 		panic("payload")
 	}
-	expectPanic("already consumed", func() { multisig.Consume(cross(cur), id, prop) })
+	expectPanic("already consumed", func() { multisig.Consume(cross(cur), id, prop, multisig.SafeAddress(id), 1) })
 
 	expectPanic("not a signer", func() { Attack(cross(cur), id, prop) })
 	if attacks != 1 {

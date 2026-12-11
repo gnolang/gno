@@ -21,7 +21,8 @@ import (
 // maxSafes bounds the factory. Create is permissionless, and every
 // safe is reachable from this list, so an open-ended list is a
 // storage sink. 1024 is a v0 ceiling, not a product decision about
-// how many treasuries the chain should have.
+// how many treasuries the chain should have. MaxSafesPerCreator
+// stops one address from taking the whole ceiling.
 const maxSafes = 1024
 
 var (
@@ -42,7 +43,10 @@ func Create(cur realm, name, signers string, threshold int, delay int64) int64 {
 		panic(msig.ErrTooManySafes.Error())
 	}
 	caller := cur.Previous().Address()
-	s, err := msig.New(cur.PkgPath(), cur.Address(), caller, name, signers, threshold, delay)
+	if safesByCreator(caller) >= msig.MaxSafesPerCreator {
+		panic(msig.ErrTooManyByCreator.Error())
+	}
+	s, err := msig.New(0, cur, caller, name, signers, threshold, delay)
 	must(err)
 	id := int64(len(safes) + 1)
 	_, err = s.Bind(id)
@@ -163,9 +167,15 @@ func Revoke(cur realm, safeID, propID int64) {
 	must(mustSafe(safeID).Revoke(0, cur, propID, nowUnix()))
 }
 
-// Cancel drops a proposal that has not yet reached the threshold.
+// Cancel withdraws an unarmed proposal. Only the proposer may call it.
 func Cancel(cur realm, safeID, propID int64) {
 	must(mustSafe(safeID).Cancel(0, cur, propID, nowUnix()))
+}
+
+// Reject votes against an unarmed proposal. The proposal is cancelled
+// once enough current signers have rejected that it can no longer pass.
+func Reject(cur realm, safeID, propID int64) {
+	must(mustSafe(safeID).Reject(0, cur, propID, nowUnix()))
 }
 
 // Execute performs a proposal that has enough approvals and whose
@@ -203,9 +213,12 @@ func canAfford(s *msig.Safe, eff msig.Effect) error {
 }
 
 // Consume returns the payload of an executed call proposal, once.
-// Only a direct call from targetPkg succeeds.
-func Consume(cur realm, safeID, propID int64) string {
-	payload, err := mustSafe(safeID).Consume(0, cur, propID)
+// Only a direct call from targetPkg succeeds. expectAddr must be this
+// safe's address and minThreshold must be no higher than its threshold.
+// Pass the treasury you trust; do not forward a caller-supplied safe id
+// with that caller's address.
+func Consume(cur realm, safeID, propID int64, expectAddr address, minThreshold int) string {
+	payload, err := mustSafe(safeID).Consume(0, cur, propID, expectAddr, minThreshold, nowUnix())
 	must(err)
 	return payload
 }
@@ -276,6 +289,16 @@ func applyGRC20(cur realm, s *msig.Safe, eff msig.Effect) {
 	if err := teller.Transfer(0, sub, eff.To, eff.Amount); err != nil {
 		panic(err.Error())
 	}
+}
+
+func safesByCreator(creator address) int {
+	n := 0
+	for _, s := range safes {
+		if s != nil && s.Creator() == creator {
+			n++
+		}
+	}
+	return n
 }
 
 func mustSafe(id int64) *msig.Safe {

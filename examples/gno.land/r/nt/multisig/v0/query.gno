@@ -51,6 +51,13 @@ func ProposalStatus(safeID, propID int64) string {
 	return msig.DisplayStatus(view.Status, view.ExpiresAt, nowUnix()).String()
 }
 
+// RejectionCount counts rejections that still belong to current signers.
+func RejectionCount(safeID, propID int64) int {
+	n, err := mustSafe(safeID).RejectionCount(propID)
+	must(err)
+	return n
+}
+
 // ApprovalCount counts votes that still belong to current signers.
 func ApprovalCount(safeID, propID int64) int {
 	n, err := mustSafe(safeID).ApprovalCount(propID)

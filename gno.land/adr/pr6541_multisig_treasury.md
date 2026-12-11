@@ -95,7 +95,11 @@ string.
 
 There is no arbitrary cross-realm call. Execute of a call proposal
 stores a payload. The target pulls it once with `Consume`, which
-requires `cur.Previous().PkgPath()` to equal the proposal's target.
+requires `cur.Previous().PkgPath()` to equal the proposal's target and
+requires the caller to pass the safe address and minimum threshold it
+trusts. A different safe, including an attacker's 1-of-1, does not
+match. The authorization can be pulled for 14 days after execution and
+can then be dropped from the retained list.
 The safe never enters the target and the package accepts no callback
 parameters (`CheckExecute` validates readiness and returns the
 `Effect`; the factory verifies balance, commits via `Execute`, then
@@ -106,13 +110,21 @@ marked executed.
 
 The timelock starts when the current signers first reach the threshold
 (`armed` becomes true and `armedAt` records the arming timestamp;
-execution requires `now >= armedAt + delay`). Revoking or removing a
-signer below the threshold clears `armed` and `armedAt`, so the delay
-starts over. `delay` on the safe applies to proposals created
-afterwards; a pending proposal keeps the delay it was born with.
-`expiresAt` must fall after `now+delay` and within 366 days. A proposal
-that has reached the threshold cannot be cancelled; signers revoke
-their own votes first. Any current signer may cancel one that has not.
+execution requires `now >= armedAt + effectiveDelay`). Revoking or
+removing a signer below the threshold clears `armed` and `armedAt`, so
+the delay starts over. `effectiveDelay` is the longer of the delay
+stored on the proposal and the safe's delay at execution. Raising the
+delay holds spends that are already pending. Lowering it does not make
+them executable sooner. If the longer delay runs past `expiresAt`, the
+proposal expires. `expiresAt` must fall after `now+delay` at propose
+time and within 366 days. A proposal that has reached the threshold
+cannot be cancelled; an approver revokes their own vote first. Only
+the proposer can cancel an unarmed proposal. Other signers reject it,
+and it is cancelled once `len(signers) - threshold + 1` of them have
+rejected. That is the smallest set that can no longer reach the
+threshold, so one signer cannot veto a proposal to remove them. After
+a proposal is armed, signers who did not approve cannot stop it. The
+timelock is time to notice, not a second vote.
 Removing a signer deletes that address's approvals from other pending
 proposals (while preserving the removed signer's approval on the
 executed self-removal proposal itself for the audit trail), including
@@ -128,12 +140,18 @@ one denom. They do not call `GetCoins`, because a third party can
 stick extra denoms on the address and set the gas cost.
 
 Caps, chosen so one safe cannot be walked without a bound: 32 signers,
-64 pending proposals, 128 retained proposals (older finished ones are
-dropped; an executed call that has not been consumed is kept), 1024
-safes in the factory, 8 watched denoms, 8 watched tokens, 30-day max
-delay, 366-day max lifetime, 280-byte memo, 512-byte payload. A denom
-has to match the chain's denom grammar before it is stored or passed
-to `GetCoin`.
+64 pending proposals, at most 32 of those proposed by one signer, 128
+retained proposals (older finished ones are dropped; an executed call
+stays until 14 days after execution or until it is consumed), 1024
+safes in the factory, at most 64 created by one address, 8 watched
+denoms, 8 watched tokens, 30-day max delay, 366-day max lifetime,
+280-byte memo, 512-byte payload. A denom has to match the chain's denom
+grammar before it is stored or passed to `GetCoin`. Signer and payee
+addresses are stored as lowercase bech32, the form
+`cur.Previous().Address()` returns, so a case variant cannot open a
+slot that can never sign. `New` derives the host realm from the `cur`
+it is given. A caller cannot name another realm and receive that
+realm's sub-address.
 
 ## Alternatives
 
@@ -229,11 +247,13 @@ v0 limit, not a bypass.
 `Execute` of a call stores the payload and returns. It does not enter
 the target, so a callback cannot reenter on the safe's `cur` or on a
 banker minted from it. `Consume` requires `Previous().PkgPath()` to
-equal the proposal's target, refuses a second pull, and refuses to run
-while the safe is paused. The target package has to be a realm path,
-and it cannot be the factory or a `host#...` subpath. The last rule
-matters if a later version ever calls out: a target of the factory
-would otherwise be an authorization to act as the factory.
+equal the proposal's target, the passed address to equal the safe, and
+the passed minimum threshold to be no higher than the safe's threshold.
+It refuses a second pull, a pull after 14 days, and a pull while the
+safe is paused. The target package has to be a realm path, and it
+cannot be the factory or a `host#...` subpath. The last rule matters if
+a later version ever calls out: a target of the factory would otherwise
+be an authorization to act as the factory.
 
 ### Pause
 
@@ -270,23 +290,27 @@ Retained proposals used to grow without a bound. Loading a safe walks
 that list, and so does stripping a removed signer's approvals. The cap
 is 128. Past that, the oldest terminal proposal is dropped.
 `ProposalForgotten` is emitted. An executed call that has not been
-consumed is not terminal: the target can still pull it. If every
-retained record is one of those, `Propose` returns `ErrHistory` until
-one is consumed. Pending proposals are capped at 64 before the history
+consumed is not terminal until 14 days after execution: the target can
+still pull it. After that it can be dropped, and `Consume` returns
+`ErrExpired`. If every retained record is a live unconsumed call,
+`Propose` returns `ErrHistory` until one is consumed or expires. Pending proposals are capped at 64 before the history
 check, so a full pending set is `ErrTooManyPending`, not `ErrHistory`.
 Ids stay monotonic and are not reused. After a drop, `View` of that id
 is `ErrUnknownProposal`. Chain events are the record that outlives the
 cap.
 
 `Create` is permissionless. An unbounded factory list is a storage
-sink every `Render` of the home page walks. The ceiling is 1024 safes.
-A deposit that the creator can withdraw does not price this, so the
-ceiling is the control. Filling it blocks later creates. That is an
-accepted v0 limit.
+sink every `Render` of the home page walks. The ceiling is 1024 safes,
+and one address may create at most 64 of them. Filling a personal cap
+does not stop anyone else. Filling the global ceiling still blocks
+later creates. That global ceiling remains a v0 storage bound.
 
-One signer can occupy all 64 pending slots until they expire (at most
-366 days). Any other current signer can cancel a proposal that has not
-reached the threshold. A 1-of-1 safe can only fill its own queue.
+One signer may have at most 32 pending proposals, half of the queue.
+The rest stays available to the other signers. Proposals they do not
+want are cleared by rejection once `len(signers) - threshold + 1`
+signers have rejected, or by the proposer cancelling their own. A
+1-of-1 safe can only fill its own queue, and only up to that per-signer
+cap.
 Watched lists are capped at 8. Signer sets are capped at 32. Loops
 that walk proposals, signers, or watches are bounded by those caps.
 
@@ -306,8 +330,16 @@ that walk proposals, signers, or watches are bounded by those caps.
 | Low | `New` accepted an invalid creator address or whitespace-only name, and `Bind` did not enforce the 256-byte `DerivePkgSubAddr` cap | Fixed. `ErrInvalidAddress`, `ErrName`, and `ErrHost` enforced; `parseSigners` checks `MaxSigners` before the O(n²) dedupe loop. |
 | Low | `armedAt == 0` sentinel prevented arming at unix time 0 and negative `now` was accepted | Fixed. Explicit `armed bool` field; `now < 0` rejected with `ErrExpiry`. |
 | Info | Second balance, teller, and address-match checks in `applyCoin` / `applyGRC20` sit behind `canAfford` and `Bind` | Kept. Defense-in-depth; they panic rather than mark the proposal executed. |
-| Info | Any current signer can cancel a proposal that is under the threshold | Accepted. An armed proposal cannot be cancelled; signers revoke their own votes first. |
 | Info | A realm signer can be talked into approving by code it passed `cur` to | Accepted. Same class as a leaked key. `Execute` does not call out. |
+| High | One signer could cancel any unarmed proposal, including their own removal | Fixed. Only the proposer cancels. Other signers reject, and the proposal is cancelled at `N-M+1` rejections. |
+| Medium | An all-uppercase bech32 duplicate passed `IsValid` and opened a signer slot that can never authenticate | Fixed. Signers and payees are stored in lowercase bech32 and compared in that form. |
+| Medium | One address could fill the global 1024-safe cap | Fixed. A creator may open at most 64 safes. The global cap remains. |
+| Medium | `Consume` accepted an authorization from any safe whose target was the caller | Fixed. `Consume` requires the trusted safe address and a minimum threshold. |
+| Low | `New` trusted a caller-supplied host path and address | Fixed. `New` derives the host from the current realm it is given. |
+| Low | An armed proposal cannot be stopped by signers who did not approve | Documented. A freeze for that minority would be a one-signer veto of a proposal that already reached the threshold. An approver revokes to disarm. |
+| Low | Raising the delay did not apply to proposals already pending | Fixed. Execution waits for the longer of the stored delay and the safe's current delay. |
+| Low | An executed call that was never consumed was retained forever | Fixed. It can be dropped 14 days after execution, and `Consume` refuses it after that. |
+| Low | `Execute` walked every proposal against every approval and signer | Fixed for spends. The walk runs only after a signer-set or threshold change, and it looks signers up in one map. `TestGasAtCaps` records the gas at the caps (324727434 on 2026-12-11, including setup). |
 
 ## Testing note
 

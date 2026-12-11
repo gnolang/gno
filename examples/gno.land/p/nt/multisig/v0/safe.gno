@@ -30,17 +30,28 @@ type Safe struct {
 }
 
 // New validates a safe but does not bind its sub-realm address.
-// signersCSV is a comma-separated list of bech32 addresses. MsgCall
-// cannot pass a slice, so the factory accepts the same encoding.
-func New(hostPkg string, hostAddr, creator address, name, signersCSV string, threshold int, delay int64) (*Safe, error) {
+// The host is rlm, which must be the current realm: a caller cannot
+// name some other realm and have Address match that realm's
+// sub-address. The leading int matches the other methods so this
+// stays a plain function of a pure package. signersCSV is a
+// comma-separated list of bech32 addresses. MsgCall cannot pass a
+// slice, so the factory accepts the same encoding.
+func New(_ int, rlm realm, creator address, name, signersCSV string, threshold int, delay int64) (*Safe, error) {
+	if !rlm.IsCurrent() {
+		return nil, ErrStaleRealm
+	}
+	hostPkg := rlm.PkgPath()
+	hostAddr := rlm.Address()
 	if !validRealmPath(hostPkg) {
 		return nil, ErrHost
 	}
 	if !hostAddr.IsValid() || hostAddr != chain.PackageAddress(hostPkg) {
 		return nil, ErrHost
 	}
-	if !creator.IsValid() {
-		return nil, ErrInvalidAddress
+	var err error
+	creator, err = canonicalAddress(creator)
+	if err != nil {
+		return nil, err
 	}
 	if !validText(name, 1, MaxNameLen) || strings.TrimSpace(name) == "" {
 		return nil, ErrName
@@ -388,6 +399,9 @@ func (s *Safe) Approve(_ int, rlm realm, id, now int64) error {
 	if hasAddr(p.approvals, caller) {
 		return ErrDuplicateApproval
 	}
+	if hasAddr(p.rejections, caller) {
+		return ErrRejected
+	}
 	p.approvals = append(p.approvals, caller)
 	s.refreshArm(p, now)
 	chain.Emit(
@@ -419,24 +433,31 @@ func (s *Safe) Revoke(_ int, rlm realm, id, now int64) error {
 	if err := checkPending(p); err != nil {
 		return err
 	}
-	if !hasAddr(p.approvals, caller) {
+	kind := "ProposalApprovalRevoked"
+	if hasAddr(p.approvals, caller) {
+		p.approvals = dropAddr(p.approvals, caller)
+		s.refreshArm(p, now)
+	} else if hasAddr(p.rejections, caller) {
+		p.rejections = dropAddr(p.rejections, caller)
+		kind = "ProposalRejectionRevoked"
+	} else {
 		return ErrNotApproved
 	}
-	p.approvals = dropAddr(p.approvals, caller)
-	s.refreshArm(p, now)
 	chain.Emit(
-		"ProposalApprovalRevoked",
+		kind,
 		"safe", s.idStr(),
 		"proposal", strconv.FormatInt(id, 10),
 		"signer", caller.String(),
 		"approvals", strconv.Itoa(s.countApprovals(p)),
+		"rejections", strconv.Itoa(s.countRejections(p)),
 	)
 	return nil
 }
 
-// Cancel drops an unarmed proposal. Any current signer may cancel
-// one that has not reached the threshold. An armed proposal stays
-// until signers revoke below the threshold, or it expires.
+// Cancel withdraws an unarmed proposal. Only its proposer may do
+// this. Any other signer uses Reject. An armed proposal stays until
+// an approver revokes below the threshold, or it expires. Signers
+// who did not approve cannot stop it during the timelock.
 func (s *Safe) Cancel(_ int, rlm realm, id, now int64) error {
 	caller, err := s.auth(0, rlm)
 	if err != nil {
@@ -456,14 +477,76 @@ func (s *Safe) Cancel(_ int, rlm realm, id, now int64) error {
 	if p.armed || s.countApprovals(p) >= s.threshold {
 		return ErrArmed
 	}
+	if caller != p.proposer {
+		return ErrNotProposer
+	}
+	s.markCancelled(p, caller)
+	return nil
+}
+
+// Reject votes against an unarmed proposal. Once len(signers)-threshold+1
+// current signers have rejected, the proposal can no longer pass and
+// is cancelled. One signer is never enough to block a removal: a
+// removal is only valid when the threshold leaves at least one signer,
+// which makes that blocking count at least 2.
+func (s *Safe) Reject(_ int, rlm realm, id, now int64) error {
+	caller, err := s.auth(0, rlm)
+	if err != nil {
+		return err
+	}
+	if now < 0 {
+		return ErrExpiry
+	}
+	s.sweep(now)
+	p, err := s.prop(id)
+	if err != nil {
+		return err
+	}
+	if err := checkPending(p); err != nil {
+		return err
+	}
+	if p.armed || s.countApprovals(p) >= s.threshold {
+		return ErrArmed
+	}
+	if hasAddr(p.approvals, caller) {
+		return ErrApproved
+	}
+	if hasAddr(p.rejections, caller) {
+		return ErrDuplicateRejection
+	}
+	p.rejections = append(p.rejections, caller)
+	if s.countRejections(p) >= s.blocksNeeded() {
+		s.markCancelled(p, caller)
+		return nil
+	}
+	chain.Emit(
+		"ProposalRejected",
+		"safe", s.idStr(),
+		"proposal", strconv.FormatInt(id, 10),
+		"signer", caller.String(),
+		"rejections", strconv.Itoa(s.countRejections(p)),
+	)
+	return nil
+}
+
+func (s *Safe) markCancelled(p *proposal, by address) {
 	p.status = StatusCancelled
 	chain.Emit(
 		"ProposalCancelled",
 		"safe", s.idStr(),
-		"proposal", strconv.FormatInt(id, 10),
-		"canceller", caller.String(),
+		"proposal", strconv.FormatInt(p.id, 10),
+		"canceller", by.String(),
 	)
-	return nil
+}
+
+// blocksNeeded is the smallest set of rejections that makes the
+// proposal unable to reach the threshold. It is N-M+1.
+func (s *Safe) blocksNeeded() int {
+	n := len(s.signers) - s.threshold + 1
+	if n < 1 {
+		return 1
+	}
+	return n
 }
 
 // CheckExecute validates caller authority and proposal readiness without
@@ -511,12 +594,25 @@ func (s *Safe) Execute(_ int, rlm realm, id, now int64) (Effect, error) {
 		return Effect{}, err
 	}
 	eff := s.effect(p)
+	var consumeBy int64
+	if p.kind == KindCall {
+		var ok bool
+		consumeBy, ok = add64(now, ConsumeWindow)
+		if !ok {
+			return Effect{}, ErrExpiry
+		}
+	}
 	// Mark executed before applyGovernance so KindRemoveSigner's
 	// stripApproval leaves this proposal's historical approvals intact.
 	p.status = StatusExecuted
+	p.consumeBy = consumeBy
 	s.nonce++
 	s.applyGovernance(p)
-	s.refreshAll(now)
+	// Arming of other proposals changes only when the signer set or
+	// the threshold changes. Spends skip that walk.
+	if p.kind == KindAddSigner || p.kind == KindRemoveSigner || p.kind == KindThreshold {
+		s.refreshAll(now)
+	}
 	chain.Emit(
 		"ProposalExecuted",
 		"safe", s.idStr(),
@@ -529,13 +625,20 @@ func (s *Safe) Execute(_ int, rlm realm, id, now int64) (Effect, error) {
 }
 
 // Consume lets targetPkg pull a call payload once. rlm.Previous()
-// must be that package. The safe does not call the target.
-func (s *Safe) Consume(_ int, rlm realm, id int64) (string, error) {
+// must be that package. expectAddr is the safe address the target
+// trusts, and minThreshold is the weakest policy it accepts. Both
+// are checked here so a target that fills them in with constants
+// cannot be satisfied by an attacker's safe. The safe does not
+// call the target.
+func (s *Safe) Consume(_ int, rlm realm, id int64, expectAddr address, minThreshold int, now int64) (string, error) {
 	if s == nil || s.subpath == "" {
 		return "", ErrUnbound
 	}
 	if !rlm.IsCurrent() {
 		return "", ErrStaleRealm
+	}
+	if now < 0 {
+		return "", ErrExpiry
 	}
 	if s.paused {
 		return "", ErrPaused
@@ -552,6 +655,16 @@ func (s *Safe) Consume(_ int, rlm realm, id int64) (string, error) {
 	}
 	if rlm.Previous().PkgPath() != p.targetPkg {
 		return "", ErrUnauthorized
+	}
+	expect, err := canonicalAddress(expectAddr)
+	if err != nil || expect != s.addr {
+		return "", ErrUnauthorized
+	}
+	if minThreshold < 1 || minThreshold > s.threshold {
+		return "", ErrThreshold
+	}
+	if p.consumeBy == 0 || now >= p.consumeBy {
+		return "", ErrExpired
 	}
 	p.consumed = true
 	chain.Emit(
@@ -575,14 +688,21 @@ func (s *Safe) propose(_ int, rlm realm, d draft, now int64) (int64, error) {
 		return 0, ErrExpiry
 	}
 	s.sweep(now)
+	if s.pendingBy(caller) >= MaxPendingPerSigner {
+		return 0, ErrTooManyBySigner
+	}
 	if s.PendingCount() >= MaxPending {
 		return 0, ErrTooManyPending
 	}
-	if err := s.validateDraft(d, now); err != nil {
+	d, err = s.prepareDraft(d)
+	if err != nil {
+		return 0, err
+	}
+	if err = s.validateDraft(d, now); err != nil {
 		return 0, err
 	}
 	if len(s.props) >= MaxRetained {
-		if !s.evictOne() {
+		if !s.evictOne(now) {
 			return 0, ErrHistory
 		}
 	}
@@ -685,11 +805,32 @@ func (s *Safe) checkReady(p *proposal, now int64) error {
 	if !p.armed {
 		return ErrTimelock
 	}
-	ready, ok := add64(p.armedAt, p.delay)
+	// The longer of the delay captured at propose time and the safe's
+	// delay now. Raising the delay holds spends that are already in
+	// flight. Lowering it does not make them executable sooner.
+	ready, ok := add64(p.armedAt, s.effectiveDelay(p.delay))
 	if !ok || now < ready {
 		return ErrTimelock
 	}
 	return s.validateGovernance(p)
+}
+
+func (s *Safe) effectiveDelay(snapshot int64) int64 {
+	if s.delay > snapshot {
+		return s.delay
+	}
+	return snapshot
+}
+
+// EffectiveDelay is the timelock Execute applies to proposal id:
+// the longer of the delay stored on the proposal and the safe's
+// current delay.
+func (s *Safe) EffectiveDelay(id int64) (int64, error) {
+	p, err := s.prop(id)
+	if err != nil {
+		return 0, err
+	}
+	return s.effectiveDelay(p.delay), nil
 }
 
 func (s *Safe) validateGovernance(p *proposal) error {
@@ -755,10 +896,11 @@ func (s *Safe) effect(p *proposal) Effect {
 }
 
 func (s *Safe) validPay(to address, amount int64) error {
-	if !to.IsValid() {
-		return ErrInvalidAddress
+	canon, err := canonicalAddress(to)
+	if err != nil {
+		return err
 	}
-	if to == s.addr || to == s.hostAddr {
+	if canon == s.addr || canon == s.hostAddr {
 		return ErrSelf
 	}
 	if amount <= 0 {
@@ -768,13 +910,14 @@ func (s *Safe) validPay(to address, amount int64) error {
 }
 
 func (s *Safe) validNewSigner(signer address) error {
-	if !signer.IsValid() {
-		return ErrInvalidAddress
+	canon, err := canonicalAddress(signer)
+	if err != nil {
+		return err
 	}
-	if signer == s.hostAddr || signer == s.addr {
+	if canon == s.hostAddr || canon == s.addr {
 		return ErrSelf
 	}
-	if s.isSigner(signer) {
+	if s.isSigner(canon) {
 		return ErrDuplicateSigner
 	}
 	if len(s.signers) >= MaxSigners {
@@ -784,7 +927,11 @@ func (s *Safe) validNewSigner(signer address) error {
 }
 
 func (s *Safe) validRemoveSigner(signer address) error {
-	if !s.isSigner(signer) {
+	canon, err := canonicalAddress(signer)
+	if err != nil {
+		return err
+	}
+	if !s.isSigner(canon) {
 		return ErrUnknownSigner
 	}
 	if len(s.signers) == 1 || s.threshold > len(s.signers)-1 {
@@ -861,17 +1008,42 @@ func (s *Safe) refreshArm(p *proposal, now int64) {
 }
 
 func (s *Safe) refreshAll(now int64) {
-	for _, p := range s.props {
-		s.refreshArm(p, now)
+	live := make(map[address]struct{}, len(s.signers))
+	for _, signer := range s.signers {
+		live[signer] = struct{}{}
 	}
+	for _, p := range s.props {
+		s.refreshArmLive(p, now, live)
+	}
+}
+
+func (s *Safe) refreshArmLive(p *proposal, now int64, live map[address]struct{}) {
+	if p.status != StatusPending {
+		return
+	}
+	n := 0
+	for _, a := range p.approvals {
+		if _, ok := live[a]; ok {
+			n++
+		}
+	}
+	if n >= s.threshold {
+		if !p.armed {
+			p.armed = true
+			p.armedAt = now
+		}
+		return
+	}
+	p.armed = false
+	p.armedAt = 0
 }
 
 // evictOne drops the oldest finished proposal. s.props is ordered by
 // ascending id, so the first evictable record is the oldest. An executed
 // call that has not been consumed stays: the target can still pull it.
-func (s *Safe) evictOne() bool {
+func (s *Safe) evictOne(now int64) bool {
 	for i, p := range s.props {
-		if !evictable(p) {
+		if !evictable(p, now) {
 			continue
 		}
 		dropped := p.id
@@ -888,12 +1060,15 @@ func (s *Safe) evictOne() bool {
 	return false
 }
 
-func evictable(p *proposal) bool {
+func evictable(p *proposal, now int64) bool {
 	switch p.status {
 	case StatusCancelled, StatusExpired:
 		return true
 	case StatusExecuted:
-		return p.kind != KindCall || p.consumed
+		if p.kind != KindCall || p.consumed {
+			return true
+		}
+		return p.consumeBy != 0 && now >= p.consumeBy
 	default:
 		return false
 	}
@@ -909,12 +1084,42 @@ func (s *Safe) countApprovals(p *proposal) int {
 	return n
 }
 
+func (s *Safe) countRejections(p *proposal) int {
+	n := 0
+	for _, a := range p.rejections {
+		if s.isSigner(a) {
+			n++
+		}
+	}
+	return n
+}
+
+// RejectionCount counts rejections that still belong to current signers.
+func (s *Safe) RejectionCount(id int64) (int, error) {
+	p, err := s.prop(id)
+	if err != nil {
+		return 0, err
+	}
+	return s.countRejections(p), nil
+}
+
+func (s *Safe) pendingBy(signer address) int {
+	n := 0
+	for _, p := range s.props {
+		if p.status == StatusPending && p.proposer == signer {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *Safe) stripApproval(signer address) {
 	for _, p := range s.props {
 		if p.status != StatusPending {
 			continue
 		}
 		p.approvals = dropAddr(p.approvals, signer)
+		p.rejections = dropAddr(p.rejections, signer)
 	}
 }
 
@@ -929,13 +1134,9 @@ func parseSigners(csv string) ([]address, error) {
 	}
 	out := make([]address, 0, len(parts))
 	for _, part := range parts {
-		text := strings.TrimSpace(part)
-		if text == "" {
-			return nil, ErrInvalidAddress
-		}
-		addr := address(text)
-		if !addr.IsValid() {
-			return nil, ErrInvalidAddress
+		addr, err := canonicalAddress(address(strings.TrimSpace(part)))
+		if err != nil {
+			return nil, err
 		}
 		if hasAddr(out, addr) {
 			return nil, ErrDuplicateSigner
@@ -943,6 +1144,39 @@ func parseSigners(csv string) ([]address, error) {
 		out = append(out, addr)
 	}
 	return out, nil
+}
+
+// canonicalAddress accepts any case spelling address.IsValid accepts
+// and returns the lowercase form the chain uses in Previous().Address().
+// Comparing or storing the raw string would open a signer slot that
+// can never authenticate.
+func canonicalAddress(addr address) (address, error) {
+	if !addr.IsValid() {
+		return "", ErrInvalidAddress
+	}
+	canon := address(strings.ToLower(addr.String()))
+	if !canon.IsValid() {
+		return "", ErrInvalidAddress
+	}
+	return canon, nil
+}
+
+func (s *Safe) prepareDraft(d draft) (draft, error) {
+	switch d.kind {
+	case KindCoin, KindGRC20:
+		to, err := canonicalAddress(d.to)
+		if err != nil {
+			return d, err
+		}
+		d.to = to
+	case KindAddSigner, KindRemoveSigner:
+		signer, err := canonicalAddress(d.signer)
+		if err != nil {
+			return d, err
+		}
+		d.signer = signer
+	}
+	return d, nil
 }
 
 func validText(s string, min, max int) bool {

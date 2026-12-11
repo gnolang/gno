@@ -75,7 +75,7 @@ func main(cur realm) {
 
 	// Impersonation: origin is alice, caller realm is evil.
 	asCode(t0, alice, "gno.land/r/demo/evil")
-	expectPanic("unauthorized", func() { multisig.Consume(cross(cur), id, call) })
+	expectPanic("unauthorized", func() { multisig.Consume(cross(cur), id, call, multisig.SafeAddress(id), 1) })
 
 	// A published realm explicitly listed as a signer can act on its own behalf.
 	asUser(t0, alice)
@@ -93,11 +93,11 @@ func main(cur realm) {
 	ctx.CurrentRealm = testing.NewCodeRealm(pkg)
 	ctx.OriginCaller = alice
 	testing.SetContext(ctx)
-	payload := multisig.Consume(cross(cur), id, call)
+	payload := multisig.Consume(cross(cur), id, call, multisig.SafeAddress(id), 1)
 	if payload != "secret" {
 		panic("payload")
 	}
-	expectPanic("already consumed", func() { multisig.Consume(cross(cur), id, call) })
+	expectPanic("already consumed", func() { multisig.Consume(cross(cur), id, call, multisig.SafeAddress(id), 1) })
 	expectPanic("not a signer", func() { multisig.Execute(cross(cur), id, coin) })
 	if multisig.SafeNonce(id) != 3 {
 		panic("nonce")

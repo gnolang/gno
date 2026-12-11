@@ -24,21 +24,21 @@ func host() (string, address) {
 	return pkg, chain.PackageAddress(pkg)
 }
 
-func newSafe(threshold int, delay int64) *Safe {
-	pkg, addr := host()
+func newSafe(cur realm, threshold int, delay int64) *Safe {
 	signers := alice.String() + "," + bob.String() + "," + carol.String()
-	s, err := New(pkg, addr, alice, "treasury", signers, threshold, delay)
-	if err != nil {
-		panic(err)
-	}
-	if _, err = s.Bind(1); err != nil {
-		panic(err)
-	}
-	return s
+	return newConfigured(cur, threshold, delay, signers)
+}
+
+// withHost runs fn as pkg. SetRealm has to sit in this frame: a helper
+// between the test and SetRealm would leave the test's cur unchanged,
+// and New reads the cur it is given.
+func withHost(cur realm, pkg string, fn func(cur realm)) {
+	testing.SetRealm(testing.NewCodeRealm(pkg))
+	fn(cur)
 }
 
 func TestThresholdAndExecuteOnce(cur realm, t *testing.T) {
-	s := newSafe(2, 0)
+	s := newSafe(cross(cur), 2, 0)
 	var id int64
 	testing.SetRealm(testing.NewUserRealm(alice))
 	func(cur realm) {
@@ -85,7 +85,7 @@ func TestThresholdAndExecuteOnce(cur realm, t *testing.T) {
 }
 
 func TestTimelockRestartsAfterRevoke(cur realm, t *testing.T) {
-	s := newSafe(2, 100)
+	s := newSafe(cross(cur), 2, 100)
 	var id int64
 	testing.SetRealm(testing.NewUserRealm(alice))
 	func(cur realm) {
@@ -114,7 +114,7 @@ func TestTimelockRestartsAfterRevoke(cur realm, t *testing.T) {
 }
 
 func TestExpiry(cur realm, t *testing.T) {
-	s := newSafe(1, 0)
+	s := newSafe(cross(cur), 1, 0)
 	var id int64
 	testing.SetRealm(testing.NewUserRealm(alice))
 	func(cur realm) {
@@ -134,7 +134,7 @@ func TestExpiry(cur realm, t *testing.T) {
 }
 
 func TestCancelAndArmedLock(cur realm, t *testing.T) {
-	s := newSafe(2, 0)
+	s := newSafe(cross(cur), 2, 0)
 	var id int64
 	testing.SetRealm(testing.NewUserRealm(alice))
 	func(cur realm) {
@@ -147,6 +147,10 @@ func TestCancelAndArmedLock(cur realm, t *testing.T) {
 		uassert.ErrorContains(t, s.Cancel(0, cur, id, t0), ErrNotSigner.Error())
 	}(cross(cur))
 	testing.SetRealm(testing.NewUserRealm(bob))
+	func(cur realm) {
+		uassert.ErrorContains(t, s.Cancel(0, cur, id, t0), ErrNotProposer.Error())
+	}(cross(cur))
+	testing.SetRealm(testing.NewUserRealm(alice))
 	func(cur realm) {
 		urequire.NoError(t, s.Cancel(0, cur, id, t0))
 	}(cross(cur))
@@ -166,12 +170,16 @@ func TestCancelAndArmedLock(cur realm, t *testing.T) {
 		urequire.NoError(t, s.Approve(0, cur, id, t0))
 		uassert.ErrorContains(t, s.Cancel(0, cur, id, t0), ErrArmed.Error())
 		urequire.NoError(t, s.Revoke(0, cur, id, t0))
+		uassert.ErrorContains(t, s.Cancel(0, cur, id, t0), ErrNotProposer.Error())
+	}(cross(cur))
+	testing.SetRealm(testing.NewUserRealm(alice))
+	func(cur realm) {
 		urequire.NoError(t, s.Cancel(0, cur, id, t0))
 	}(cross(cur))
 }
 
 func TestSignerRemovalClearsApprovals(cur realm, t *testing.T) {
-	s := newSafe(2, 0)
+	s := newSafe(cross(cur), 2, 0)
 	var spend, remove int64
 	testing.SetRealm(testing.NewUserRealm(alice))
 	func(cur realm) {
@@ -222,7 +230,7 @@ func TestSignerRemovalClearsApprovals(cur realm, t *testing.T) {
 }
 
 func TestPauseBlocksSpend(cur realm, t *testing.T) {
-	s := newSafe(1, 0)
+	s := newSafe(cross(cur), 1, 0)
 	testing.SetRealm(testing.NewUserRealm(alice))
 	func(cur realm) {
 		spend, err := s.ProposeCoin(0, cur, dest, "ugnot", 1, t0+100, "", t0)
@@ -246,7 +254,7 @@ func TestPauseBlocksSpend(cur realm, t *testing.T) {
 }
 
 func TestCallAuthorizationOnce(cur realm, t *testing.T) {
-	s := newSafe(1, 0)
+	s := newSafe(cross(cur), 1, 0)
 	const target = "gno.land/r/demo/worker"
 	var id int64
 	testing.SetRealm(testing.NewUserRealm(alice))
@@ -259,33 +267,36 @@ func TestCallAuthorizationOnce(cur realm, t *testing.T) {
 		urequire.NoError(t, err)
 		uassert.Equal(t, target, eff.TargetPkg)
 		uassert.Equal(t, "do-the-thing", eff.Payload)
-		_, err = s.Consume(0, cur, id)
+		_, err = s.Consume(0, cur, id, s.Address(), 1, t0)
 		uassert.ErrorContains(t, err, ErrUnauthorized.Error())
 	}(cross(cur))
 	testing.SetRealm(testing.NewCodeRealm(target))
 	func(cur realm) {
-		payload, err := s.Consume(0, cur, id)
+		payload, err := s.Consume(0, cur, id, s.Address(), 1, t0)
 		urequire.NoError(t, err)
 		uassert.Equal(t, "do-the-thing", payload)
-		_, err = s.Consume(0, cur, id)
+		_, err = s.Consume(0, cur, id, s.Address(), 1, t0)
 		uassert.ErrorContains(t, err, ErrConsumed.Error())
 	}(cross(cur))
 }
 
 func TestRejectsBadConfig(cur realm, t *testing.T) {
 	pkg, addr := host()
-	_, err := New(pkg, addr, alice, "ok", alice.String()+","+alice.String(), 1, 0)
-	uassert.ErrorContains(t, err, ErrDuplicateSigner.Error())
-	_, err = New(pkg, addr, alice, "ok", alice.String(), 2, 0)
-	uassert.ErrorContains(t, err, ErrThreshold.Error())
-	_, err = New(pkg, addr, alice, "ok", alice.String(), 1, MaxDelay+1)
-	uassert.ErrorContains(t, err, ErrDelay.Error())
-	_, err = New(pkg, addr, alice, "", alice.String(), 1, 0)
-	uassert.ErrorContains(t, err, ErrName.Error())
-	_, err = New("gno.land/p/nt/multisig/v0", addr, alice, "ok", alice.String(), 1, 0)
-	uassert.ErrorContains(t, err, ErrHost.Error())
+	withHost(cross(cur), pkg, func(cur realm) {
+		_, err := New(0, cur, alice, "ok", alice.String()+","+alice.String(), 1, 0)
+		uassert.ErrorContains(t, err, ErrDuplicateSigner.Error())
+		_, err = New(0, cur, alice, "ok", alice.String(), 2, 0)
+		uassert.ErrorContains(t, err, ErrThreshold.Error())
+		_, err = New(0, cur, alice, "ok", alice.String(), 1, MaxDelay+1)
+		uassert.ErrorContains(t, err, ErrDelay.Error())
+		_, err = New(0, cur, alice, "", alice.String(), 1, 0)
+		uassert.ErrorContains(t, err, ErrName.Error())
+	})
+	forged := testing.MakeRealm(addr, "gno.land/p/nt/multisig/v0", testing.OriginRealm())
+	_, err := New(0, forged, alice, "ok", alice.String(), 1, 0)
+	uassert.ErrorContains(t, err, ErrStaleRealm.Error())
 
-	s := newSafe(2, 0)
+	s := newSafe(cross(cur), 2, 0)
 	testing.SetRealm(testing.NewUserRealm(alice))
 	func(cur realm) {
 		_, err := s.ProposeCoin(0, cur, dest, "ugnot", 0, t0+10, "", t0)
@@ -299,13 +310,13 @@ func TestRejectsBadConfig(cur realm, t *testing.T) {
 	}(cross(cur))
 }
 
-func TestDelayChangeDoesNotRewritePending(cur realm, t *testing.T) {
-	s := newSafe(1, 0)
+func TestRaisingDelayHoldsPendingSpend(cur realm, t *testing.T) {
+	s := newSafe(cross(cur), 1, 0)
 	testing.SetRealm(testing.NewUserRealm(alice))
 	func(cur realm) {
-		id, err := s.ProposeCoin(0, cur, dest, "ugnot", 1, t0+100, "", t0)
+		id, err := s.ProposeCoin(0, cur, dest, "ugnot", 1, t0+10_000, "", t0)
 		urequire.NoError(t, err)
-		change, err := s.ProposeDelay(0, cur, 500, t0+100, "", t0)
+		change, err := s.ProposeDelay(0, cur, 500, t0+10_000, "", t0)
 		urequire.NoError(t, err)
 		urequire.NoError(t, s.Approve(0, cur, change, t0))
 		_, err = s.Execute(0, cur, change, t0)
@@ -313,9 +324,16 @@ func TestDelayChangeDoesNotRewritePending(cur realm, t *testing.T) {
 		uassert.Equal(t, int64(500), s.Delay())
 		view, err := s.View(id)
 		urequire.NoError(t, err)
-		uassert.Equal(t, int64(0), view.Delay)
+		uassert.Equal(t, int64(0), view.Delay, "the proposal keeps the delay it was created with")
+		wait, err := s.EffectiveDelay(id)
+		urequire.NoError(t, err)
+		uassert.Equal(t, int64(500), wait)
 		urequire.NoError(t, s.Approve(0, cur, id, t0))
 		_, err = s.Execute(0, cur, id, t0)
+		uassert.ErrorContains(t, err, ErrTimelock.Error())
+		_, err = s.Execute(0, cur, id, t0+499)
+		uassert.ErrorContains(t, err, ErrTimelock.Error())
+		_, err = s.Execute(0, cur, id, t0+500)
 		urequire.NoError(t, err)
 	}(cross(cur))
 }
