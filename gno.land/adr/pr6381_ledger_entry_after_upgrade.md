@@ -2,6 +2,8 @@
 
 > **Superseded in part by `pr6429_publish_releases_early.md`.** A final release is cut before its halt height is chosen, without `--halt-height`, so a coordinated release's tag message does not name its `halt_min_version` (Decision 3 below), and the halt proposal is created with `govdao-exec.sh set-halt` once the height is chosen.
 
+> **Superseded in part by `pr6578_rolling_ledger_entry_at_switch.md`.** A rolling release's mainnet entry is written in the same step as its promotion on the agreed switch day, before the nodes switch; a testnet candidate's, of either kind, once a fresh node has synced from genesis to the tip, ending on it (Decision 1 below). The halt height may also be chosen before the final is cut (its Decision 4).
+
 ## Context
 
 The upgrade ledger (`misc/deployments/<chain>.gno.land/upgrades.json`, rules in `gno.land/pkg/upgrades`) records one entry per release a network has run. #6228 made facts that have not happened yet `null`, rendered *(pending)*, and had `misc/release/cut-release.sh` refuse a final release the ledger does not record (its Decision 7). #6321 let the binaries be pending too, so the entry could be written before the release is cut, and had the script check that the entry names the commit being tagged. A coordinated upgrade's entry carries its halt height, and `cut-release.sh --halt-height` also writes that height into the annotated tag's message.

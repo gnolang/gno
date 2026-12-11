@@ -3,15 +3,15 @@
 #
 # Every release is published held: release / chain-tag publishes it as a
 # GitHub pre-release, and release / docker tags its images by version only. A
-# final release is out days before the chain switches to it, and until then
+# final release is out before the chain switches to it, and until then
 # the release the chain runs keeps GitHub's "Latest", misc/install.sh's default
 # and the CLI images' `latest`. This script moves all three to the final once
 # the switch is set: for a coordinated upgrade, once the halt proposal has
 # executed; for a rolling one, on the agreed day.
 #
 # A promotion only moves forward from the highest full release, which is not
-# always the highest tag: a patch to the running line can ship while the next
-# MINOR is held for its halt. Every promotion is held to mainnet's floor, its
+# always the highest tag: a final mainnet skips stays a pre-release, above
+# the release the chain runs. Every promotion is held to mainnet's floor, its
 # halt_min_version read from its RPC: a release below it is refused, and a new
 # MINOR waits until a halt proposal sets the floor on its line. A MAJOR, a new
 # network, is never promoted here.

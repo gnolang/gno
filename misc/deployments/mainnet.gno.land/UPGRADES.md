@@ -1,13 +1,13 @@
 # gnoland-1 upgrades
 
-Every binary the gno.land mainnet has run, one row per version. The source of truth is [`upgrades.json`](./upgrades.json) (format: [`misc/deployments/upgrades/upgrades.schema.json`](../upgrades/upgrades.schema.json), rules in `gno.land/pkg/upgrades`); the table below is generated from it and never edited by hand:
+Every binary the gno.land mainnet runs or has run, one row per version. The source of truth is [`upgrades.json`](./upgrades.json) (format: [`misc/deployments/upgrades/upgrades.schema.json`](../upgrades/upgrades.schema.json), rules in `gno.land/pkg/upgrades`); the table below is generated from it and never edited by hand:
 
 ```shell
 go run ./misc/deployments/upgrades render misc/deployments/mainnet.gno.land   # after editing upgrades.json
 go run ./misc/deployments/upgrades check  misc/deployments/mainnet.gno.land   # what CI runs
 ```
 
-An entry is added once the chain runs the release — after the halt for a coordinated upgrade, once validators run it for a rolling one (see [`RELEASING.md`](../../../RELEASING.md)) — when everything it records is known: the halt height and the proposal once the proposal has executed, the halt time once the chain has halted, the image digest and binaries once CI has built the release. A cell reads *(pending)* only for a fact that has not happened yet.
+A coordinated upgrade's entry is added after the halt, and a rolling release's when it is promoted on the agreed switch day, before the nodes switch: a supervisor reading this ledger installs a rolling release from its entry (see [`RELEASING.md`](../../../RELEASING.md)). Everything an entry records is known by then: the halt height and the proposal once the proposal has executed, the halt time once the chain has halted, the image digest and binaries once CI has built the release. A cell reads *(pending)* only for a fact that has not happened yet.
 
 - **To run a node today:** the version in the last row with no *(pending)* cell, pinned — the native binary from its release page (checksums in `binaries`), or `ghcr.io/gnolang/gno/gnoland:<version>`. Never a floating tag. Configuration: [`VALIDATOR.md`](./VALIDATOR.md).
 - **Joining from genesis:** run `v1.7.1`, with `GNOROOT` at a checkout of the same tag or its container image, from genesis up to `v1.8.0`'s halt height, then `v1.8.1`. `v1.8.0` and `v1.8.1` refuse transactions in a non-canonical encoding, which earlier blocks hold, so they cannot replay them. Up to that height, the node also stops at each earlier halt height below (the historical governance halts fire during replay too): restart it with `v1.7.1`, which satisfies every earlier `halt_min_version`. Verified on 2026-11-13: `v1.7.1` alone replays gnoland-1 from genesis identically (gnoreplay, 1,518,277 blocks); and on onyx, a fresh node synced to the tip on the candidates built from the same commits: `v1.7.1-rc.1`, then `v1.8.0-rc.1`, on 2026-11-17, and `v1.7.1-rc.1`, then `v1.8.1-rc.1`, on 2026-12-02.
