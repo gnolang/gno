@@ -54,15 +54,14 @@ func (oid *ObjectID) UnmarshalAmino(oids string) error {
 	if len(parts) != 2 {
 		return errors.New("invalid ObjectID %s", oids)
 	}
-	_, err := hex.Decode(oid.PkgID.Hashlet[:], []byte(parts[0]))
+	if err := oid.PkgID.UnmarshalAmino(parts[0]); err != nil {
+		return err
+	}
+	newTime, err := strconv.ParseUint(parts[1], 10, 64)
 	if err != nil {
 		return err
 	}
-	newTime, err := strconv.Atoi(parts[1])
-	if err != nil {
-		return err
-	}
-	oid.NewTime = uint64(newTime)
+	oid.NewTime = newTime
 	return nil
 }
 

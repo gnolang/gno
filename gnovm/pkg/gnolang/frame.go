@@ -325,9 +325,20 @@ func (e *Exception) WithPrevious(e2 *Exception) *Exception {
 	if e2 == nil {
 		return e
 	}
+	if e2.Next != nil {
+		panic("exception e2 already has a next link")
+	}
 	e.Previous = e2
 	e2.Next = e
 	return e
+}
+
+// unlinkNext drops e's link to a later exception that was recovered, so the
+// next WithPrevious onto e does not see it. A nil e does nothing.
+func (e *Exception) unlinkNext() {
+	if e != nil {
+		e.Next = nil
+	}
 }
 
 // UnhandledPanicError represents an error thrown when a panic is not handled in the realm.
