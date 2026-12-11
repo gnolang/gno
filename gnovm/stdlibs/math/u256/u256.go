@@ -41,9 +41,9 @@ func MulDiv(x, y, d [4]uint64) (q [4]uint64, inexact, overflow bool) {
 
 // umul returns the full 512-bit product of x and y, least significant first.
 func umul(x, y [4]uint64) (p [8]uint64) {
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		var carry uint64
-		for j := 0; j < 4; j++ {
+		for j := range 4 {
 			hi, lo := bits.Mul64(x[i], y[j])
 			lo, c := bits.Add64(lo, p[i+j], 0)
 			hi += c

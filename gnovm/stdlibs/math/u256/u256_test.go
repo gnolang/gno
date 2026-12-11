@@ -8,7 +8,7 @@ import (
 
 func randLimbs(r *rand.Rand) (z [4]uint64) {
 	n := r.Intn(5) // vary width so small and full-size values both appear
-	for i := 0; i < n; i++ {
+	for i := range n {
 		z[i] = r.Uint64()
 	}
 	return z
@@ -17,7 +17,7 @@ func randLimbs(r *rand.Rand) (z [4]uint64) {
 func TestAgainstBig(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	two256 := new(big.Int).Lsh(big.NewInt(1), 256)
-	for i := 0; i < 20000; i++ {
+	for range 20000 {
 		x, y, d := randLimbs(r), randLimbs(r), randLimbs(r)
 		bx, by, bd := toBig(x[:]), toBig(y[:]), toBig(d[:])
 		prod := new(big.Int).Mul(bx, by)

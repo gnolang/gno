@@ -58,6 +58,8 @@ import (
 // the merged nil-realm write-gate fix (#5758): crossrealm38 still produces e37075fb
 // on a clean origin/master. Behavior is unchanged (the zrealm_crossrealm38.gno
 // filetest passes); only the genesis encoding shifted.
+// Hash bumped 2026-12-11: adding the math/u256 stdlib (#6609) to the genesis
+// stdlib set shifts the iavlStore Merkle root; only the genesis encoding moved.
 // Hash bumped 2026-06-07: adding the errors stdlib (Unwrap/Is/Join) to the genesis
 // stdlib set shifts the iavlStore Merkle root. Behavior is unchanged (the
 // zrealm_crossrealm38.gno filetest still passes); only the genesis encoding shifted.
@@ -247,7 +249,7 @@ import (
 // Re-derived for the mainnet release line, which keeps markdown.gno identical
 // to the source gnoland-1 holds in state, so the CodeFence comment is not in
 // it. With develop's markdown.gno, develop's value above still holds.
-const expectedCrossrealm38Hash = "91649bb8181ca02d61f2880ddb7b5c9f59359d14d8e5a4c2cb429ab7893937b4"
+const expectedCrossrealm38Hash = "5aab7e8e99dd6d741fe9ee0fe1e38679327e485e22343d37098a37dfb9b48173"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()
