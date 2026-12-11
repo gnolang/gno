@@ -275,6 +275,12 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 		}
 	})
 
+	// Trim lazily rebuilt block nodes between blocks, never mid-block.
+	baseApp.SetBeginBlocker(func(sdk.Context, abci.RequestBeginBlock) abci.ResponseBeginBlock {
+		vmk.TrimBlockNodes()
+		return abci.ResponseBeginBlock{}
+	})
+
 	// Set EndBlocker
 	baseApp.SetEndBlocker(
 		EndBlocker(
@@ -292,6 +298,8 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 	baseApp.Router().AddRoute("vm", vm.NewHandler(vmk))
 
 	baseApp.SetQueryTimeout(queryTimeout(cfg.QueryTimeout, vmk.QueryMaxGas))
+
+	vmk.LazySource = baseApp.LatestCommittedMultiStore
 
 	// Load latest version.
 	if err := baseApp.LoadLatestVersion(); err != nil {
