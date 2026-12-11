@@ -574,7 +574,7 @@ func (ms *multiStore) getStoreByName(name string) types.Store {
 // TODO: add proof for `multistore -> substore`.
 func (ms *multiStore) Query(req abci.RequestQuery) (res abci.ResponseQuery) {
 	// The live stores hold commits that are not on disk while holding, and a
-	// reader on one would make the next commit's pruning panic.
+	// query there would answer from those held writes.
 	if ms.Holding() {
 		res.Error = serrors.ErrInternal("cannot query the live store while commits are held")
 		return

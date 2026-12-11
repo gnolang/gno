@@ -6,37 +6,38 @@ import (
 	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
-	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
 
-// defaultLexer emits the raw content as a single token. Chroma still
-// escapes HTML entities but performs no syntactic tokenisation.
-var defaultLexer = lexers.Fallback
+// plainLexer formats an indented block, and a fenced one whose tag gnoweb
+// does not highlight.
+var plainLexer = lexers.Fallback
 
 // ExtCodeExpand returns a Goldmark extension that renders fenced and indented
 // code blocks as collapsible <details class="b-doc-example"> disclosures with
-// Chroma syntax highlighting applied to the code content. The formatter and
-// style are injected by the caller.
+// Chroma applied to the code content, under the page's HighlightBudget like
+// ExtHighlight: a fence tagged in highlightLexers is syntax-coloured, any other
+// block formatted as plain text. The formatter and style are injected by the
+// caller.
 func ExtCodeExpand(formatter *chromahtml.Formatter, style *chroma.Style) goldmark.Extender {
-	return &codeExpandExtension{formatter: formatter, style: style}
+	return &codeExpandExtension{highlighter{formatter: formatter, style: style}}
 }
 
 type codeExpandExtension struct {
-	formatter *chromahtml.Formatter
-	style     *chroma.Style
+	highlighter
 }
 
 func (e *codeExpandExtension) Extend(m goldmark.Markdown) {
+	m.Parser().AddOptions(parser.WithASTTransformers(util.Prioritized(highlightBudgetTransformer{}, 1000)))
 	m.Renderer().AddOptions(renderer.WithNodeRenderers(
-		util.Prioritized(&codeExpandRenderer{formatter: e.formatter, style: e.style}, 0),
+		util.Prioritized(&codeExpandRenderer{e.highlighter}, 0),
 	))
 }
 
 type codeExpandRenderer struct {
-	formatter *chromahtml.Formatter
-	style     *chroma.Style
+	highlighter
 }
 
 func (r *codeExpandRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
@@ -49,46 +50,19 @@ func (r *codeExpandRenderer) render(w util.BufWriter, source []byte, n ast.Node,
 		return ast.WalkContinue, nil
 	}
 
-	var lines *text.Segments
-	var language []byte
-	switch block := n.(type) {
-	case *ast.FencedCodeBlock:
-		language = block.Language(source)
-		lines = block.Lines()
-	case *ast.CodeBlock:
-		lines = block.Lines()
-	default:
-		return ast.WalkContinue, nil
-	}
-
-	var code []byte
-	for i := 0; i < lines.Len(); i++ {
-		seg := lines.At(i)
-		code = append(code, seg.Value(source)...)
+	lexer := plainLexer
+	if block, ok := n.(*ast.FencedCodeBlock); ok {
+		if tagged := highlightLexer(block.Language(source)); tagged != nil {
+			lexer = tagged
+		}
 	}
 
 	w.WriteString(`<details class="b-doc-example"><summary>Example</summary>`)
-
-	// Use the named language when specified and recognised; fall back to
-	// the plain-text lexer otherwise.
-	var lexer chroma.Lexer
-	if len(language) > 0 {
-		lexer = lexers.Get(string(language))
-	}
-	if lexer == nil {
-		lexer = defaultLexer
-	}
-
-	iter, err := lexer.Tokenise(nil, string(code))
-	if err == nil {
-		err = r.formatter.Format(w, r.style, iter)
-	}
-	if err != nil {
+	if !r.tryHighlight(w, n, source, lexer) {
 		w.WriteString(`<pre><code>`)
-		w.Write(util.EscapeHTML(code))
+		w.Write(util.EscapeHTML(n.Lines().Value(source)))
 		w.WriteString(`</code></pre>`)
 	}
-
 	w.WriteString(`</details>`)
 
 	return ast.WalkSkipChildren, nil

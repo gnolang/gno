@@ -43,6 +43,7 @@ func TestReceiveBoundsLogOfPeerMessage(t *testing.T) {
 		msg  []byte
 	}{
 		{"non-ASCII type URL", p2pTesting.BadTypeURLMessage(1_000_000)},
+		{"non-ASCII type URL quoting to four bytes each", p2pTesting.BadTypeURLMessage(256)},
 		{"unhandled message", amino.MustMarshalAny(&p2pTesting.UnhandledMessage{Data: make([]byte, 1_000_000)})},
 		{"rejected message", amino.MustMarshalAny(&p2pTesting.RejectedMessage{Data: make([]byte, 1_000_000)})},
 		{"malformed message", p2pTesting.MalformedMessage(1_000_000)},
@@ -54,17 +55,20 @@ func TestReceiveBoundsLogOfPeerMessage(t *testing.T) {
 	store, err := discovery.NewStore(filepath.Join(t.TempDir(), "peers.json"), types.NetAddress{})
 	require.NoError(t, err)
 
-	var logged bytes.Buffer
+	var (
+		logged bytes.Buffer
+		sw     = &p2pTesting.StopRecorder{}
+	)
 
 	r := discovery.NewReactor(store)
 	r.SetLogger(p2pTesting.DebugLogger(&logged))
+	r.SetSwitch(sw)
 
 	for _, tc := range cases {
-		logged.Reset()
-
-		r.Receive(discovery.Channel, &mock.Peer{}, tc.msg)
+		p2pTesting.RequireBoundedReceive(t, &logged, sw, tc.name, true, func() {
+			r.Receive(discovery.Channel, &mock.Peer{}, tc.msg)
+		})
 
 		require.NotZero(t, logged.Len(), tc.name)
-		require.LessOrEqual(t, logged.Len(), p2pTesting.MaxReceiveLog, tc.name)
 	}
 }

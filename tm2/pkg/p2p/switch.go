@@ -23,6 +23,17 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/telemetry/metrics"
 )
 
+const (
+	// maxDialQueueLen bounds the dials of discovered peers and seeds. It fits
+	// the default address book, queued whole on start
+	maxDialQueueLen = 1000
+
+	// maxDialQueuePerSource bounds the dials one dial source holds in the dial
+	// queue to one discovery response, so it stays equal to maxPeersShared in
+	// the discovery package
+	maxDialQueuePerSource = 30
+)
+
 var (
 	// defaultDialTimeout is the default wait time for a dial to succeed
 	defaultDialTimeout = 3 * time.Second
@@ -850,42 +861,69 @@ func calculateBackoff(
 // configured address.
 // To monitor dial progress, subscribe to adequate p2p MultiplexSwitch events
 func (sw *MultiplexSwitch) DialPeers(peerAddrs ...*types.NetAddress) {
+	sw.dialPeers("", peerAddrs...)
+}
+
+// DialPeersSharedBy adds the peers the given peer shared to the dial queue,
+// like DialPeers, counted against the peer's dial source
+func (sw *MultiplexSwitch) DialPeersSharedBy(peer PeerConn, peerAddrs ...*types.NetAddress) {
+	sw.dialPeers(ipSource(peer.RemoteIP()), peerAddrs...)
+}
+
+// dialPeers adds the peers to the dial queue, counting them against the given
+// source. An empty source is bound by the queue length alone
+func (sw *MultiplexSwitch) dialPeers(source string, peerAddrs ...*types.NetAddress) {
 	peers := sw.Peers()
 
-	for _, peerAddr := range peerAddrs {
+	// Ignore the dials if the limit is reached. addPeer enforces it again
+	// when a dial connects, so a slot taken during the loop is still kept
+	if out := peers.NumOutbound(); out >= sw.maxOutboundPeers {
+		sw.Logger.Debug(
+			"ignoring dial requests: already have max outbound peers",
+			"skipped", len(peerAddrs),
+			"have", out,
+			"max", sw.maxOutboundPeers,
+		)
+
+		return
+	}
+
+	for i, peerAddr := range peerAddrs {
 		// Check if this is our address
 		if peerAddr.Same(sw.transport.NetAddress()) {
 			continue
 		}
 
-		// Check if this is a persistent peer
-		if sw.isPersistentPeer(peerAddr.ID) {
-			continue
-		}
-
-		// Check if the peer is already connected, or the address already
-		// queued. Peer exchange shares the same addresses over and over
-		if peers.Has(peerAddr.ID) || sw.dialQueue.Has(peerAddr) {
-			continue
-		}
-
-		// Ignore dial if the limit is reached
-		if out := peers.NumOutbound(); out >= sw.maxOutboundPeers {
-			sw.Logger.Warn(
-				"ignoring dial request: already have max outbound peers",
-				"have", out,
-				"max", sw.maxOutboundPeers,
-			)
-
+		// Check if this is a persistent peer, or a connected one
+		if sw.isPersistentPeer(peerAddr.ID) || peers.Has(peerAddr.ID) {
 			continue
 		}
 
 		item := dial.Item{
 			Time:    time.Now(),
 			Address: peerAddr,
+			Source:  source,
 		}
 
-		sw.dialQueue.Push(item)
+		// The queue skips an address already queued: peer exchange shares
+		// the same addresses over and over
+		err := sw.dialQueue.PushBounded(item, maxDialQueueLen, maxDialQueuePerSource)
+		if errors.Is(err, dial.ErrQueued) {
+			continue
+		}
+
+		// The call has one source, so a full queue or source would refuse the rest
+		if err != nil {
+			sw.Logger.Debug(
+				"ignoring dial requests",
+				"err", err,
+				"source", source,
+				"skipped", len(peerAddrs)-i,
+			)
+
+			return
+		}
+
 		sw.notifyAddPeerToDial()
 	}
 }
@@ -1176,9 +1214,8 @@ func (sw *MultiplexSwitch) addPeer(p PeerConn) error {
 	}
 
 	// Enforce the outbound limit where the peer is actually added. DialPeers
-	// only checks it when an address is queued, and NumOutbound cannot change
-	// while that loop runs, so a single batch of queued dials would otherwise
-	// overshoot the limit without bound. A connection replacing a registered
+	// checks it once, before it queues a batch, so a single batch of queued
+	// dials would otherwise overshoot the limit without bound. A connection replacing a registered
 	// inbound one takes an outbound slot like any other. Persistent peers are
 	// exempt, as MaxNumOutboundPeers documents
 	if p.IsOutbound() && !sw.isPersistentPeer(p.ID()) {

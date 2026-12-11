@@ -1,4 +1,5 @@
 loadpkg gno.land/r/foobar/bar $WORK/bar
+loadpkg gno.land/r/foobar/holder $WORK/holder
 
 ## start a new node
 gnoland start
@@ -12,6 +13,26 @@ stdout 'OK!'
 stdout 'GAS WANTED: 2000000'
 stdout 'GAS USED: '
 stdout 'TX HASH: '
+
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 20_000_000 -chainid=tendermint_test test1 $WORK/script/persist_func.gno
+stderr 'cannot persist function or method from the private realm gno.land/e/'
+
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 20_000_000 -chainid=tendermint_test test1 $WORK/script/persist_type.gno
+stderr 'cannot persist object of type defined in the private realm gno.land/e/'
+
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 20_000_000 -chainid=tendermint_test test1 $WORK/script/persist_slice.gno
+stderr 'cannot persist object of type defined in the private realm gno.land/e/'
+
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 20_000_000 -chainid=tendermint_test test1 $WORK/script/persist_int.gno
+stdout 'OK!'
+
+gnoland restart
+
+gnokey query vm/qeval --data 'gno.land/r/foobar/holder.Get()'
+stdout '42'
+
+gnokey maketx run -gas-fee 150001ugnot -gas-wanted 2_000_000 -chainid=tendermint_test test1 $WORK/script/script.gno
+stdout 'main: --- hello from foo ---'
 
 -- bar/gnomod.toml --
 module = "gno.land/r/foobar/bar"
@@ -28,4 +49,43 @@ package main
 import "gno.land/r/foobar/bar"
 func main() {
 	println("main: ---", bar.Render(""), "---")
+}
+-- holder/gnomod.toml --
+module = "gno.land/r/foobar/holder"
+gno = "0.9"
+
+-- holder/holder.gno --
+package holder
+
+var val any
+
+func Set(cur realm, v any) { val = v }
+
+func Get() any { return val }
+-- script/persist_func.gno --
+package main
+import "gno.land/r/foobar/holder"
+func main(cur realm) {
+	x := 41
+	holder.Set(cross(cur), func() int { return x + 1 })
+}
+-- script/persist_type.gno --
+package main
+import "gno.land/r/foobar/holder"
+type Eph struct{ N int }
+func main(cur realm) {
+	holder.Set(cross(cur), Eph{N: 42})
+}
+-- script/persist_slice.gno --
+package main
+import "gno.land/r/foobar/holder"
+type Eph struct{ N int }
+func main(cur realm) {
+	holder.Set(cross(cur), []*Eph{{N: 42}})
+}
+-- script/persist_int.gno --
+package main
+import "gno.land/r/foobar/holder"
+func main(cur realm) {
+	holder.Set(cross(cur), 42)
 }

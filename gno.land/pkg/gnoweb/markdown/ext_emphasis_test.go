@@ -8,7 +8,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // newEmphasisGuardedMarkdown builds a goldmark instance with ONLY the default
@@ -118,4 +122,42 @@ func TestBoundedEmphasis_StrikethroughSharesCap(t *testing.T) {
 	m := goldmark.New(goldmark.WithExtensions(extension.Strikethrough))
 	ExtEmphasis.Extend(m)
 	assertStrikethroughGuardActive(t, m)
+}
+
+// tildeDispatchCounter, registered ahead of the strikethrough guard, counts the
+// positions goldmark dispatches to the '~' parsers, and parses nothing.
+type tildeDispatchCounter struct{ dispatches int }
+
+func (c *tildeDispatchCounter) Trigger() []byte { return []byte{'~'} }
+
+func (c *tildeDispatchCounter) Parse(ast.Node, text.Reader, parser.Context) ast.Node {
+	c.dispatches++
+	return nil
+}
+
+// A run of three or more '~' reaches the '~' parsers at most three times, at
+// its first '~', its second and its last, whatever its length: each further
+// dispatch inside the run would scan the rest of it again.
+func TestStrikethroughGuard_RejectedRunDispatchesIndependentOfLength(t *testing.T) {
+	long := strings.Repeat("~", 1000)
+	cases := []struct {
+		in         string
+		dispatches int
+	}{
+		{"a ~~~ b", 3},
+		{"a ~~~~ b", 3},
+		{"a " + long + " b", 3},
+		// The escaped '~' is never dispatched; the rest is one run after a '~'.
+		{"a \\" + long + " b", 2},
+		// Two runs Strikethrough pushes, once each, then one it rejects.
+		{"a ~~b~~ " + long, 5},
+	}
+	for _, tc := range cases {
+		counter := &tildeDispatchCounter{}
+		m := goldmark.New(goldmark.WithExtensions(extension.Strikethrough))
+		ExtEmphasis.Extend(m)
+		m.Parser().AddOptions(parser.WithInlineParsers(util.Prioritized(counter, -1)))
+		renderMarkdownString(t, m, tc.in)
+		assert.Equalf(t, tc.dispatches, counter.dispatches, "dispatches for %d-byte input", len(tc.in))
+	}
 }

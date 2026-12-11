@@ -131,7 +131,7 @@ func isButtonHrefAllowed(href []byte) bool {
 	if len(dest) == 0 || bytes.ContainsFunc(dest, func(r rune) bool { return r < ' ' || r == 0x7f }) {
 		return false
 	}
-	return !mdhtml.IsDangerousURL(dest) && !(len(dest) >= 5 && bytes.EqualFold(dest[:5], []byte("data:")))
+	return !mdhtml.IsDangerousURL(dest) && !hasDataScheme(dest)
 }
 
 // buttonClass returns the class attribute for the given variant words.
