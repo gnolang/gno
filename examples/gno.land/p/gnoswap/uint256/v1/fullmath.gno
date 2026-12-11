@@ -59,7 +59,7 @@ func MulDivRoundingUp(a, b, denominator *Uint) *Uint {
 			return q
 		}
 	}
-	panic("overflow: MAX_UINT256 + 1 would exceed MAX_UINT256")
+	panic("overflow: result(" + MaxUint256().ToString() + ") + 1 would exceed MAX_UINT256")
 }
 
 // mulDiv returns floor(a*b/denominator) and whether a remainder was left.
@@ -69,7 +69,10 @@ func mulDiv(a, b, denominator *Uint) (*Uint, bool) {
 		if denominator.IsZero() {
 			panic("denominator must be greater than 0")
 		}
-		panic("uint256: MulDiv overflow (quotient exceeds 256 bits)")
+		// Overflow means hi >= denominator; rebuild hi for the original message.
+		p := umul(a, b)
+		hi := Uint{p[4], p[5], p[6], p[7]}
+		panic("overflow: denominator(" + denominator.ToString() + ") must be greater than hi(" + hi.ToString() + ")")
 	}
 	z := Uint(q)
 	return &z, inexact

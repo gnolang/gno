@@ -23,7 +23,9 @@ more than the four-limb loop.
 | `MulDiv(x, y, d)` | `floor(x*y/d)`, inexact, overflow | overflow=true |
 
 Natives never panic (stdlib convention); the library keeps its own zero checks
-and panic messages, so its API and behaviour are unchanged.
+and panic messages, so its API and behaviour are unchanged, with one exception:
+`z.DivMod(x, y, m)` with `z == m` now always leaves the remainder there; the Gno
+version left the quotient on its long-division path.
 Gas rows are flat (fixed-size operands), priced at the slowest benchmarked shape.
 
 ## Measurements

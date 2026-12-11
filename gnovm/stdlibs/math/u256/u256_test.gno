@@ -32,4 +32,11 @@ func TestKnownAnswers(t *testing.T) {
 	if q, inexact, of := MulDiv(two, [4]uint64{3, 0, 0, 0}, [4]uint64{4, 0, 0, 0}); q != one || !inexact || of {
 		t.Errorf("MulDiv(2, 3, 4) = %v, %v, %v", q, inexact, of)
 	}
+	// Only the top product limb is set: 2^255 * 2^193 = 2^448.
+	if z, of := Mul([4]uint64{0, 0, 0, 1 << 63}, [4]uint64{0, 0, 0, 2}); z != ([4]uint64{}) || !of {
+		t.Errorf("Mul(2^255, 2^193) = %v, %v", z, of)
+	}
+	if m := MulMod(all, all, [4]uint64{}); m != ([4]uint64{}) {
+		t.Errorf("MulMod by zero = %v", m)
+	}
 }
