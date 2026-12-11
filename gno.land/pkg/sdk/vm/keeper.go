@@ -316,6 +316,10 @@ func (vm *VMKeeper) Initialize(
 		}
 		for _, stdlib := range stdlibs.InitOrder() {
 			mp := vm.gnoStore.GetMemPackage(stdlib)
+			if mp == nil {
+				// State predates this stdlib: it is written only at genesis.
+				panic(fmt.Errorf("stdlib %q missing from state: run the binary that wrote this state, or start from a new genesis", stdlib))
+			}
 			pkg, err := gno.TypeCheckMemPackage(mp, opts)
 			if err != nil {
 				panic(fmt.Errorf("intialization error type checking %q: %w", stdlib, err))
