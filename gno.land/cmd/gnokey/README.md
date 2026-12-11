@@ -48,7 +48,10 @@ should not sign every transaction.
 
 ### `session create`
 
-Creates a session account authorized by a master key. Its flags are:
+Creates a session account authorized by a master key. The session examples
+target the testnet: put its current chain ID, listed in
+[Networks](../../../docs/resources/gnoland-networks.md), in place of
+`<chain-id>`. Its flags are:
 
 - `-pubkey` - the session subaccount's public key in bech32 format (`gpub1...`,
   not a `g1...` address)
@@ -70,8 +73,8 @@ gnokey maketx session create \
   -allow-paths "vm/exec:gno.land/r/myrealm" \
   -spend-limit 10000000ugnot \
   -gas-fee 2000ugnot -gas-wanted 2000000 \
-  -chainid staging \
-  -remote "https://rpc.staging.gno.land:443" \
+  -chainid <chain-id> \
+  -remote "https://rpc.latest.testnets.gno.land:443" \
   masterkey
 ```
 
@@ -89,8 +92,8 @@ Revokes a single session account by its public key:
 gnokey maketx session revoke \
   -pubkey gpub1... \
   -gas-fee 2000ugnot -gas-wanted 2000000 \
-  -chainid staging \
-  -remote "https://rpc.staging.gno.land:443" \
+  -chainid <chain-id> \
+  -remote "https://rpc.latest.testnets.gno.land:443" \
   masterkey
 ```
 
@@ -101,8 +104,8 @@ Revokes all session accounts for the master key:
 ```bash
 gnokey maketx session revokeall \
   -gas-fee 2000ugnot -gas-wanted 2000000 \
-  -chainid staging \
-  -remote "https://rpc.staging.gno.land:443" \
+  -chainid <chain-id> \
+  -remote "https://rpc.latest.testnets.gno.land:443" \
   masterkey
 ```
 
@@ -119,12 +122,16 @@ machine. The flow uses one online machine (`A`) and one offline (`B`):
 3. `B` (offline): sign it
 4. `A` (online): broadcast it
 
+The examples target the testnet: put its current chain ID, listed in
+[Networks](../../../docs/resources/gnoland-networks.md), in place of
+`<chain-id>`.
+
 **1. Fetch account information.** Query [`auth/accounts`](../../../docs/resources/gnokey.md#authaccounts) for the
 signing address and note its `account_number` and `sequence`. Both are folded into
 the signature to prevent replay, so signing needs them:
 
 ```bash
-gnokey query auth/accounts/<your_address> -remote "https://rpc.staging.gno.land:443"
+gnokey query auth/accounts/<your_address> -remote "https://rpc.latest.testnets.gno.land:443"
 ```
 
 **2. Build the unsigned transaction.** Any `maketx` with `-broadcast=false` prints
@@ -133,10 +140,10 @@ sending it; redirect the output to a file:
 
 ```bash
 gnokey maketx call \
-  -pkgpath "gno.land/r/demo/counter" -func "Increment" \
-  -gas-fee 2000ugnot -gas-wanted 2000000 \
+  -pkgpath "gno.land/r/gnoland/wugnot" -func "Deposit" -send "1000ugnot" \
+  -gas-fee 15000ugnot -gas-wanted 15000000 \
   -broadcast=false \
-  mykey > counter.tx
+  mykey > deposit.tx
 ```
 
 **3. Sign it.** `gnokey sign` fills in the signature, using the account number
@@ -148,7 +155,7 @@ and sequence from step 1. Optional flags:
 
 ```bash
 gnokey sign \
-  -tx-path counter.tx -chainid "staging" \
+  -tx-path deposit.tx -chainid "<chain-id>" \
   -account-number 468 -account-sequence 0 \
   mykey
 ```
@@ -157,7 +164,7 @@ gnokey sign \
 needed here, since the transaction is already signed:
 
 ```bash
-gnokey broadcast -remote "https://rpc.staging.gno.land:443" counter.tx
+gnokey broadcast -remote "https://rpc.latest.testnets.gno.land:443" deposit.tx
 ```
 
 `broadcast` also takes `-dry-run` to simulate the broadcast without committing.
@@ -187,25 +194,27 @@ The key argument is a name or address in the local keybase; a watch-only
 **Online**:
 
 ```bash
-gnokey verify -tx-path counter.tx -remote https://rpc.staging.gno.land:443 mykey
+gnokey verify -tx-path deposit.tx -remote https://rpc.latest.testnets.gno.land:443 mykey
 ```
 
 **Offline, or after broadcast**, pass all three, since broadcasting bumps the
 sequence the online form queries:
 
 ```bash
-gnokey verify -tx-path counter.tx \
-  -chainid "staging" -account-number 468 -account-sequence 0 \
+gnokey verify -tx-path deposit.tx \
+  -chainid "<chain-id>" -account-number 468 -account-sequence 0 \
   mykey
 ```
 
 A multisig member's signature file was signed with the multisig account's
 number and sequence, while the online form looks up the key argument's own
-account, so pass the multisig's values explicitly:
+account, so pass the multisig's values explicitly. `-chainid` is the chain
+the signature was made for: `dev` for the [multisig](#multisig-k-of-n)
+example, which runs on a local chain:
 
 ```bash
 gnokey verify -tx-path multisig-abc-send.json -sig-path alice-sig.json \
-  -chainid staging \
+  -chainid dev \
   -account-number "$MULTISIG_ACC_NUM" -account-sequence "$MULTISIG_ACC_SEQ" \
   --home ./alice-kb alice
 ```
@@ -217,6 +226,13 @@ key, and signature; anything else exits with an error.
 
 A k-of-n multisig spends only when k of its n member keys sign. The example below
 is a 2-of-3 between Alice, Bob, and Charlie.
+
+The commands run against a local chain such as
+[gnodev](../../../docs/resources/gnodev.md), gnokey's default (`dev` chain ID,
+`127.0.0.1:26657`), so the account query of airgapped signing step 1 runs
+without its `-remote`. To use the testnet, keep that `-remote`, add it to
+`gnokey broadcast`, and set `-chainid <chain-id>` on each `gnokey sign` and
+`gnokey verify`.
 
 > [!NOTE]
 > **Same members, same address**
@@ -261,7 +277,7 @@ and shares the JSON with the signers:
 
 ```sh
 gnokey maketx send --home ./alice-kb \
-  -chainid staging -send "100000ugnot" \
+  -send "100000ugnot" \
   -gas-fee 2000ugnot -gas-wanted 2000000 \
   -to g1pm60rkcvkt4j6s24vgygyfuu3c2f5gt76lqtss \
   -broadcast=false \
@@ -274,13 +290,12 @@ address, not their own, and writes a separate signature document:
 
 ```sh
 printf '\n\n' | gnokey sign --tx-path multisig-abc-send.json --home ./alice-kb alice \
-  -chainid staging \
   --account-number "$MULTISIG_ACC_NUM" --account-sequence "$MULTISIG_ACC_SEQ" \
   -insecure-password-stdin -quiet --output-document alice-sig.json
 ```
 
-Bob does the same against his keybase for `bob-sig.json`. Two signatures satisfy
-the 2-of-3, so Charlie's is optional.
+Bob does the same against his keybase for `bob-sig.json`. A 2-of-3 takes exactly
+2 signatures: Charlie can sign in place of Alice or Bob, not in addition.
 
 ### 3. Combine signatures and broadcast
 
@@ -292,7 +307,7 @@ gnokey multisign --tx-path multisig-abc-send.json --home ./alice-kb \
   --signature alice-sig.json --signature bob-sig.json \
   multisig-abc
 
-gnokey broadcast -remote "https://rpc.staging.gno.land:443" multisig-abc-send.json
+gnokey broadcast multisig-abc-send.json
 ```
 
 ```mermaid
@@ -301,10 +316,10 @@ flowchart TD
   B --> C[Query the chain for the latest multisig account number and account sequence]
   C --> D1[Alice signs payload with gnokey sign using multisig account_number and sequence, produces <br/>alice-sig.json]
   C --> D2[Bob signs payload with gnokey sign using multisig account_number and sequence, produces <br/>bob-sig.json]
-  C --> D3[Charlie optionally signs the payload, produces <br/>charlie-sig.json]
-  D1 --> E[Combine signatures with gnokey multisign.<br/>Each signature is matched to its member by public key]
+  C --> D3[Charlie may sign in place of Alice or Bob, produces <br/>charlie-sig.json]
+  D1 --> E[Combine exactly 2 signatures, the threshold, with gnokey multisign.<br/>Each signature is matched to its member by public key]
   D2 --> E
-  D3 -. optional .-> E
+  D3 -. instead of one of them .-> E
   E --> F[Broadcast TX<br/>gnokey broadcast]
   F --> G[Done]
 ```

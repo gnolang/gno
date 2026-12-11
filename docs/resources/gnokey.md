@@ -239,6 +239,13 @@ A run can send coins from your account to another address only up to
 Without the flag such a send fails with
 `run sends more coins than its max send allows`.
 
+The [storage deposit](./storage-deposit.md) is not a send, yet a script you
+have not read can move it away too. A realm the script calls can store data
+paid from your deposit, and whoever frees that data later gets the deposit
+back while `ugnot` transfers are unrestricted. `-max-deposit` caps it, and
+without the flag the cap is the chain's `vm:p:default_deposit` parameter,
+100,000,000ugnot by default. Set both flags to what the script needs.
+
 #### When to use `Run` over `Call`
 
 **1. Calling a method on an object.** `Call` only reaches a realm's exported
