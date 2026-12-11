@@ -126,6 +126,7 @@ func (bh bankHandler) queryBalance(ctx sdk.Context, req abci.RequestQuery) (res 
 		return
 	}
 
+	res.Height = req.Height
 	res.Data = bz
 	return
 }
@@ -215,6 +216,7 @@ func (bh bankHandler) querySpendable(ctx sdk.Context, req abci.RequestQuery) (re
 		return sdk.ABCIResponseQueryFromError(
 			std.ErrInternal(fmt.Sprintf("could not marshal result to JSON: %s", err.Error())))
 	}
+	res.Height = req.Height
 	res.Data = bz
 	return
 }
@@ -255,6 +257,7 @@ func (bh bankHandler) querySupply(ctx sdk.Context, req abci.RequestQuery) (res a
 		return sdk.ABCIResponseQueryFromError(
 			std.ErrInternal(fmt.Sprintf("could not marshal result to JSON: %s", err.Error())))
 	}
+	res.Height = req.Height
 	res.Data = bz
 	return
 }
