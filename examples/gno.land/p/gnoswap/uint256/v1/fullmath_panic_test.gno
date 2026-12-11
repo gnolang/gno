@@ -43,3 +43,23 @@ func TestDivModSharedResult(t *testing.T) {
 		t.Errorf("m = %s, want 1", got)
 	}
 }
+
+// With z and x the same pointer and x < y, m gets x before z is cleared.
+func TestDivModAliasedDividend(t *testing.T) {
+	x, m := NewUint(1), new(Uint)
+	x.DivMod(x, NewUint(2), m)
+	if x.ToString() != "0" || m.ToString() != "1" {
+		t.Errorf("x, m = %s, %s, want 0, 1", x.ToString(), m.ToString())
+	}
+}
+
+// Rounding up carries out of low limbs that are all ones.
+func TestMulDivRoundingUpCarry(t *testing.T) {
+	for _, k := range []uint{64, 128, 192} {
+		a := new(Uint).Sub(new(Uint).Lsh(NewUint(1), k+1), NewUint(1)) // floor(a/2) = 2^k-1, rem 1
+		want := new(Uint).Lsh(NewUint(1), k)
+		if got := MulDivRoundingUp(a, NewUint(1), NewUint(2)); !got.Eq(want) {
+			t.Errorf("k=%d: got %s, want %s", k, got.ToString(), want.ToString())
+		}
+	}
+}

@@ -23,9 +23,13 @@ more than the four-limb loop.
 | `MulDiv(x, y, d)` | `floor(x*y/d)`, inexact, overflow | overflow=true |
 
 Natives never panic (stdlib convention); the library keeps its own zero checks
-and panic messages, so its API and behaviour are unchanged, with one exception:
-`z.DivMod(x, y, m)` with `z == m` now always leaves the remainder there; the Gno
-version left the quotient on its long-division path.
+and panic messages, so its API and behaviour are unchanged, except when
+`z.DivMod(x, y, m)` gets aliased pointers. Both inputs are now copied before
+anything is written:
+- `z == m` always leaves the remainder there; the Gno version left the quotient
+  on its long-division path.
+- `z == x` with `x < y` sets `m = x`; the Gno version cleared `z` (and so `x`)
+  first and set `m = 0`.
 Gas rows are flat (fixed-size operands), priced at the slowest benchmarked shape.
 
 ## Measurements
@@ -95,6 +99,9 @@ a native call already costs ~9k on its own.
 
 - New stdlib import path `math/u256`; four gas-table rows, re-measured with the
   rest of the table when it is regenerated on the reference Xeon.
+- Ships only through a new genesis or a chain upgrade, like every stdlib before
+  it: stdlibs enter state at genesis, and `VMKeeper.Initialize` panics on one
+  that is missing, so this binary will not start on state without `math/u256`.
 - The library's Gno `udivrem` stays (string conversion uses it); `umul` and the
   Barrett `reduce4`/`Reciprocal` path are now unused by the library's own ops but
   kept to stay diff-aligned with upstream gnoswap.
