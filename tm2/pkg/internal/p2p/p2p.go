@@ -101,6 +101,7 @@ func MakeConnectedPeers(
 			*key,
 			conn.MConfigFromP2P(cfg.P2PCfg),
 			log.NewNoopLogger(),
+			p2p.WithTransportAllowDuplicateIP(true), // every node listens on the loopback address
 		)
 
 		require.NoError(t, transport.Listen(*addr))

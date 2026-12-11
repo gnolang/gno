@@ -388,6 +388,16 @@ func TestConfig_Set_Consensus(t *testing.T) {
 				assert.Equal(t, value, loadedCfg.Consensus.PeerQueryMaj23SleepDuration.String())
 			},
 		},
+		{
+			"peer block part resend interval updated",
+			[]string{
+				"consensus.peer_block_part_resend_interval",
+				"1s",
+			},
+			func(loadedCfg *config.Config, value string) {
+				assert.Equal(t, value, loadedCfg.Consensus.PeerBlockPartResendInterval.String())
+			},
+		},
 	}
 
 	verifySetTestTableCommon(t, testTable)

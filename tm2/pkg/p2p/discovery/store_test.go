@@ -201,6 +201,64 @@ func TestStore_Eviction_MaxSize(t *testing.T) {
 	assert.Equal(t, 3, s.Size())
 }
 
+func TestStore_GetPeers_NewestConnectionFirst(t *testing.T) {
+	t.Parallel()
+
+	s, err := NewStore(filepath.Join(t.TempDir(), "peers.json"), types.NetAddress{})
+	require.NoError(t, err)
+
+	// mark adds n addresses of host the node last held at the given time
+	mark := func(host string, n int, at time.Time) map[string]struct{} {
+		marked := make(map[string]struct{}, n)
+
+		for i := range n {
+			a := generateTestAddress(t, host, uint16(20000+i))
+			s.AddPeers(a)
+			setLastConnected(t, s, a, at)
+
+			marked[a.String()] = struct{}{}
+		}
+
+		return marked
+	}
+
+	// One source filling the store with addresses never connected to
+	for i := range defaultMaxPeers {
+		s.AddPeers(generateTestAddress(t, "192.0.2.2", uint16(30000+i)))
+	}
+
+	var (
+		now = time.Now()
+
+		// Held until the stop, held hours before it, held over a day ago
+		held   = mark("198.51.100.1", 10, now)
+		recent = mark("192.0.2.1", 100, now.Add(-2*time.Hour))
+		old    = mark("198.51.100.2", 10, now.Add(-30*time.Hour))
+	)
+
+	peers := s.GetPeers()
+	require.Len(t, peers, defaultMaxPeers)
+
+	start := 0
+	for _, group := range []map[string]struct{}{held, recent, old} {
+		for _, a := range peers[start : start+len(group)] {
+			assert.Contains(t, group, a.String())
+		}
+
+		start += len(group)
+	}
+}
+
+// setLastConnected sets when the node last held addr, leaving the dirty flag as is
+func setLastConnected(t *testing.T, s *Store, addr *types.NetAddress, at time.Time) {
+	t.Helper()
+
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+
+	s.peers[addr.String()].LastConnected = at
+}
+
 func TestStore_Eviction_KeepsConnected(t *testing.T) {
 	t.Parallel()
 

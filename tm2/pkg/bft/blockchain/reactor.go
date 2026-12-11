@@ -108,6 +108,8 @@ type BlockchainReactor struct {
 
 	switchToConsensusFn SwitchToConsensusFn
 
+	switchToConsensusInterval time.Duration // switchToConsensusIntervalSeconds, unless a test sets it before Start
+
 	deferred *DeferredWrites // nil: every block is written as it is applied
 
 	routineDone chan struct{} // closed when poolRoutine returns; nil if it never started
@@ -132,7 +134,7 @@ func NewBlockchainReactor(
 	requestsCh := make(chan BlockRequest, maxTotalRequesters)
 
 	const capacity = 1000                      // must be bigger than peers count
-	errorsCh := make(chan peerError, capacity) // so we don't block in #Receive#pool.AddBlock
+	errorsCh := make(chan peerError, capacity) // sendError drops a report that finds it full
 
 	// When the store is empty (fresh chain) and InitialHeight > 1, the
 	// Handshaker has set state.LastBlockHeight = InitialHeight - 1 but the
@@ -159,6 +161,7 @@ func NewBlockchainReactor(
 		errorsCh:            errorsCh,
 		switchToConsensusFn: switchToConsensusFn,
 	}
+	bcR.switchToConsensusInterval = switchToConsensusIntervalSeconds * time.Second
 	bcR.BaseReactor = *p2p.NewBaseReactor("BlockchainReactor", bcR)
 	return bcR
 }
@@ -338,7 +341,9 @@ func (bcR *BlockchainReactor) Receive(chID byte, src p2p.PeerConn, msgBytes []by
 	case *bcBlockRequestMessage:
 		bcR.respondToPeer(msg, src)
 	case *bcBlockResponseMessage:
-		bcR.pool.AddBlock(src.ID(), msg.Block, len(msgBytes))
+		if err := bcR.pool.AddBlock(src.ID(), msg.Block, len(msgBytes)); err != nil {
+			bcR.Switch.StopPeerForError(src, err)
+		}
 	case *bcStatusRequestMessage:
 		// Send peer our state.
 		msgBytes := amino.MustMarshalAny(&bcStatusResponseMessage{bcR.store.Height()})
@@ -376,7 +381,7 @@ func (bcR *BlockchainReactor) trySendRequest(request peerRequest) bool {
 func (bcR *BlockchainReactor) poolRoutine() {
 	trySyncTicker := time.NewTicker(trySyncIntervalMS * time.Millisecond)
 	statusUpdateTicker := time.NewTicker(statusUpdateIntervalSeconds * time.Second)
-	switchToConsensusTicker := time.NewTicker(switchToConsensusIntervalSeconds * time.Second)
+	switchToConsensusTicker := time.NewTicker(bcR.switchToConsensusInterval)
 
 	blocksSynced := 0
 
@@ -502,26 +507,15 @@ FOR_LOOP:
 			// NOTE: we can probably make this more efficient, but note that calling
 			// first.Hash() doesn't verify the tx contents, so MakePartSet() is
 			// currently necessary.
-			err := state.Validators.VerifyCommit(
-				chainID, firstID, first.Height, second.LastCommit)
-			if err == nil {
-				err = first.ValidateBasic()
-			}
+			rejected, err := verifyPair(chainID, state.Validators, firstID, first, second)
 			if err != nil {
 				bcR.Logger.Error("Error in validation", "err", err)
-				peerID := bcR.pool.RedoRequest(first.Height)
+				peerID := bcR.pool.RedoRequest(rejected)
 				peer := bcR.Switch.Peers().Get(peerID)
 				if peer != nil {
 					// NOTE: we've already removed the peer's request, but we
 					// still need to clean up the rest.
 					bcR.Switch.StopPeerForError(peer, fmt.Errorf("BlockchainReactor validation error: %w", err))
-				}
-				peerID2 := bcR.pool.RedoRequest(second.Height)
-				peer2 := bcR.Switch.Peers().Get(peerID2)
-				if peer2 != nil && peer2 != peer {
-					// NOTE: we've already removed the peer's request, but we
-					// still need to clean up the rest.
-					bcR.Switch.StopPeerForError(peer2, fmt.Errorf("BlockchainReactor validation error: %w", err))
 				}
 				continue FOR_LOOP
 			} else {
@@ -561,6 +555,22 @@ FOR_LOOP:
 			break FOR_LOOP
 		}
 	}
+}
+
+// verifyPair verifies first, whose BlockID is firstID, against the commit
+// second carries, and returns the block to reject when that fails. The commit
+// is the validators' signature over the block they committed at first's
+// height: one that does not verify rejects second, and one naming another
+// block, or a first block failing ValidateBasic, rejects first.
+func verifyPair(chainID string, validators *types.ValidatorSet, firstID types.BlockID, first, second *types.Block) (*types.Block, error) {
+	commit := second.LastCommit
+	if err := validators.VerifyCommit(chainID, commit.BlockID, first.Height, commit); err != nil {
+		return second, err
+	}
+	if !firstID.Equals(commit.BlockID) {
+		return first, fmt.Errorf("invalid commit -- wrong block id: want %v got %v", firstID, commit.BlockID)
+	}
+	return first, first.ValidateBasic()
 }
 
 // BroadcastStatusRequest broadcasts `BlockStore` height.
