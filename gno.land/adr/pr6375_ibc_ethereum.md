@@ -8,11 +8,13 @@
   gno.land every amount is a native `uint256` (gno-realms `feat/ibc-uint256`,
   [ADR 0005](https://github.com/allinbits/gno-realms/blob/master/docs/adrs/0005-uint256-amounts.md)),
   which depends on the VM's `int256`/`uint256` types (gnolang/gno#6387) and on grc20 v1 (gnolang/gno#6388), both for
-  new chains only; the bridge launches on a fresh chain whose genesis carries them (§13). The monitors, the watch
+  new chains only; the bridge launches on a fresh chain whose genesis carries them (§13). For a chain without
+  them, gnoland-1 first, §5.5 specifies a limited precision on `int64` amounts, which is not built. The monitors, the watch
   tool and the setup audit tool (T4–T6) are not built. This document describes the design as built; where the
   implementations depart from the design as reviewed, §8.5 lists each departure and each accepted residual.
-- **Date:** 2026-10-16; amended 2026-10-18, 2026-10-19 and 2026-10-20 to match the implementations, and 2026-10-21
-  for the `uint256` amounts and for the review of 794aafccf (§14).
+- **Date:** 2026-10-16; amended 2026-10-18, 2026-10-19 and 2026-10-20 to match the implementations, 2026-10-21
+  for the `uint256` amounts and for the review of 794aafccf, and 2026-12-11 for the limited precision of §5.5
+  (§14).
 - **Scope:** tm2, gnovm, gno.land, the IBC realms (allinbits/gno-realms), the Ethereum contracts, the relayers and
   the off-chain tooling.
 - **Related ADRs:** [`tm2/adr/pr6375_secp256k1_validator_keys.md`](../../tm2/adr/pr6375_secp256k1_validator_keys.md),
@@ -100,7 +102,8 @@ have no gno.land escrow, a fixed per-denom cap set by governance; each recipient
 each token has a per-message maximum and a day cap (a **leaky bucket**). Amounts are counted in full 256-bit
 precision on both chains (gno.land's vouchers are grc20 v1 tokens), so an 18-decimal Ethereum token bridges
 whole; Ethereum's transfer app takes at most 2^96 − 1 per packet, and gno.land applies the same bound on the
-route. At unchanged caps, forged receives are
+route. A chain without 256-bit amounts would instead keep such a token to a governed number of decimals, 6 at
+first, and refuse an amount that is not a whole multiple of its unit (§5.5, not built). At unchanged caps, forged receives are
 bounded to about two day caps in any 24 hours; forged refunds have a separate bound under the refund meter (below),
 and the total exposure is the sum of the two (§7.1, §7.2, §7.13; send limits and the route fee, §7.8).
 
@@ -396,7 +399,7 @@ Repositories and branches:
 | # | Component | Status | Where | Changes needed |
 |---|---|---|---|---|
 | C1 | secp256k1 validator consensus keys: params accept both key types; `gnoland secrets init -validator-key-type`; new keys default to secp256k1 | ✅ | gno: [`tm2/pkg/bft/types/params.go`](../../tm2/pkg/bft/types/params.go), [`tm2/pkg/bft/privval/signer/local/key.go`](../../tm2/pkg/bft/privval/signer/local/key.go), [`gno.land/cmd/gnoland/secrets_init.go`](../../gno.land/cmd/gnoland/secrets_init.go); ADR [`pr6375_secp256k1_validator_keys`](../../tm2/adr/pr6375_secp256k1_validator_keys.md); test `TestReactorBasicSecp256k1` | Upstream PR. It reverses [`pr5949_remove_secp256k1_validators`](../../tm2/adr/pr5949_remove_secp256k1_validators.md), so the PR must answer that ADR's reasons. Signatures are 64-byte `r‖s` over `sha256(signBytes)`, low-S. |
-| C2 | **Validator keys at launch**: secp256k1 consensus keys from genesis (C1's default for new keys) | ✅ by the launch path (§13) | gno: C1 | No live migration: the bridge launches on a fresh chain, not by upgrading gnoland-1 in place (§13 milestone 7). *gnoland-1, not this bridge's launch path:* the intent is to move the existing chain's validators to secp256k1 too, so that this bridge can connect it, in preference to a ZK client of its ed25519 commits (§11). That migration is a separate change, and connecting gnoland-1 also needs an answer for gnolang/gno#6387 and #6388, which today only a fresh chain carries (§13 milestone 7). The plan is to set `Validator.PubKeyTypeURLs` to allow both types, have each validator rotate its consensus key (valset change through GovDAO), then optionally restrict to secp256k1, coordinating with operators; while the set is mixed, `GnoLightClient` refuses ed25519 signers (it is secp256k1-only). |
+| C2 | **Validator keys at launch**: secp256k1 consensus keys from genesis (C1's default for new keys) | ✅ by the launch path (§13) | gno: C1 | No live migration: the bridge launches on a fresh chain, not by upgrading gnoland-1 in place (§13 milestone 7). *gnoland-1, not this bridge's launch path:* the intent is to move the existing chain's validators to secp256k1 too, so that this bridge can connect it, in preference to a ZK client of its ed25519 commits (§11). That migration is a separate change. Connecting gnoland-1 also needs an answer for gnolang/gno#6387 and #6388, which today only a fresh chain carries; §5.5 specifies one that needs neither, a limited precision on `int64` amounts (R20, not built). The plan is to set `Validator.PubKeyTypeURLs` to allow both types, have each validator rotate its consensus key (valset change through GovDAO), then optionally restrict to secp256k1, coordinating with operators; while the set is mixed, `GnoLightClient` refuses ed25519 signers (it is secp256k1-only). |
 | C3 | Colons in realm param names (IBC keys contain `:`) | ✅ | gno: [`gnovm/stdlibs/chain/params/params.go`](../../gnovm/stdlibs/chain/params/params.go), [`gno.land/pkg/sdk/vm/params_deposit.go`](../../gno.land/pkg/sdk/vm/params_deposit.go); ADR [`pr6358_param_key_colons`](../../gnovm/adr/pr6358_param_key_colons.md); upstream as [gnolang/gno#6358](https://github.com/gnolang/gno/pull/6358) | Needs a maintainer review. |
 | C4 | `vm/qrender` ignores the requested height | ❌ (nice to have) | — | Relayers and monitors cannot read render history at a height. Not blocking: proofs use `.store` queries. |
 | C5 | Lossless `block_results` (non-UTF-8 event bytes become U+FFFD in JSON) | n/a | — | Not needed for IBC: we prove state (ICS23), not results leaves. Relevant only if results-leaf proofs are ever used (the Hyperlane design depends on them). |
@@ -432,6 +435,7 @@ Repositories and branches:
 | R17 | **Route-scoped flags on gno** that keep returns open, and **public relaying for the Ethereum route** | ✅ (transfer `impl/controls/v0`; core `ensureRelayerFor`) | [`core/app.gno`](https://github.com/allinbits/gno-realms/blob/feat/ethereum-light-client/gno.land/r/aib/ibc/core/app.gno) `PauseApp` pauses the whole `transfer` port (sends included, so voucher returns too); [`core/core.gno`](https://github.com/allinbits/gno-realms/blob/feat/ethereum-light-client/gno.land/r/aib/ibc/core/core.gno) and [`core/client.gno`](https://github.com/allinbits/gno-realms/blob/feat/ethereum-light-client/gno.land/r/aib/ibc/core/client.gno) apply the relayer allow-list to `UpdateClient`, `RecvPacket`, `Acknowledgement` and `Timeout` | Per-client flags in the transfer impl that stop credits/payouts and sends of gno-native tokens, never burns of returning vouchers; plus the refund meter and the guardian `refunds` hold of §7.13 (the only controls that delay refunds, never cancel them). Refunds need fresh client updates as well as the ack/timeout itself, so exempting acks and timeouts alone is not enough: make every relaying entry point for the Ethereum client permissionless (they are proof-checked), or keep the allow-list with at least two independent relayers and a documented fail-over. Decide before deploying the core proxy. **Decided and built:** every relaying entry point for a router client (an Ethereum client, or an Arc one once gno-realms #98 lands) is permissionless on gno.land, and relaying is public in production on Ethereum (§7.3). One deliberate exception to "only the refund meter and the `refunds` hold delay refunds": **a closed route pays no refund until it reopens**, the healthy replacement client's refunds included (§7.12, §8.5). |
 | R18 | **Route replacement on gno.land** (§7.12): new Ethereum client and counterparty, `ibcgov` epoch, re-pointing the transfer realm's route alias (registries keyed by route key, translated to the current client id on the wire), freezing the old client, reconciliation of in-flight packets | ✅ | ADR 0004 R18, §7.12 gno side; `controls.Registry.Replace`, ibcgov `NewReplaceRouteRequest` | Built as §7.12 specifies. No fork-schedule rule ties the new client to the old one (governance vets its schedule, §7.12). The route key is the route's first client id; the old client is **marked retired** in the core rather than frozen (its verifier keeps its status), for the transfer port at once and for the `gov` port only by the governance retirement rule (§7.12). |
 | R19 | **Receipts that identify the packet**: gno core stores a constant receipt value ([`core/store.gno`](https://github.com/allinbits/gno-realms/blob/feat/ethereum-light-client/gno.land/r/aib/ibc/core/store.gno)) and its ack commitment hashes only the acknowledgement ([`p/aib/ibc/types/v0/commitment.gno`](https://github.com/allinbits/gno-realms/blob/feat/ethereum-light-client/gno.land/p/aib/ibc/types/v0/commitment.gno)), so nothing provable says *which* payload was received at a sequence | ✅ | `types.CommitPacketReceipt`, core `store.gno`, `impl/v0/packet.gno` | Store a hash of the received packet as the receipt value — e.g. sha256 of its canonical encoding — as eureka already does with its own encoding (`keccak256(abi.encode(packet))`, [`utils/ICS24Host.sol`](https://github.com/cosmos/solidity-ibc-eureka/blob/solidity-v3.0.2/contracts/utils/ICS24Host.sol) `packetReceiptCommitmentBytes32`), so reconciliation (§7.12) can tell which packet occupies a sequence. A store change behind the frozen core proxy: decide before deployment. **Built:** the receipt value is `sha256(0x03 ‖ uint64be(sequence) ‖ sha256(sourceClient) ‖ CommitPacket(packet))` at the ICS24 receipt path, for every route; a different packet at a received sequence now aborts (it returned `RESPONSE_NOOP`). Ethereum's `proveOutcome` recomputes it from the same vectors. |
+| R20 | **Limited precision on `int64` amounts** (§5.5): a per-denom `Shift`, whole-unit receives, grc20 v0 vouchers, for a chain without #6387 and #6388 | ❌ (specified) | base: gno-realms [`9a39aad`](https://github.com/allinbits/gno-realms/commit/9a39aad), the controls on `int64` amounts before R15 | Add `Shift` to the denom configuration and its builder; refuse a receive that is not a whole unit or passes 2^63 − 1; append the zeros on a send; take every amount as a decimal string in the `ibcgov` builders, add its generic transfer-operation builder, and record losses mirrored from Ethereum in base units; port R15's voucher decimals and #96, #98, #99, #100, #102 and #103 onto `int64` amounts; restore ADR 0004's checked arithmetic as it was at 9a39aad. **Before the transfer proxy and `ibcgov` are deployed** (§5.5, What is settled before deployment): decimal-string amounts, a unit on every governed amount, entry points that name the voucher, a per-voucher decimals check and one generic operation on each side, so a later precision needs no new proxy or governance realm. A change of precision once a denom is configured is a later implementation, not designed (open question 15). Replaces R15 on such a chain; the two are not deployed together. |
 
 **Changes that reach every route.** The controls cover router clients only (Ethereum's, and Arc's once gno-realms #98 lands), but some core and transfer changes reach every
 client, Tendermint ones included, each deliberate and tested against the base behaviour (ADR 0004, "Changes affecting
@@ -461,7 +465,7 @@ oversize governance envelope within the window and spends it (§5.4).
 | E7 | **Guardians, flags and holds** on Ethereum (4 guardian + 2 watch seats; hold = two guardian flags; unpause after 24 h clears only earlier flags; replacement under a hold no sooner than day 21) | ✅ (`lib/Guardians.sol`, with seat generations; vacancies refused, §8.5) | bridges: [`lib/Guardians.sol`](https://github.com/gnolang/bridges/blob/ethereum-draft/ethereum/bridge/contracts/src/lib/Guardians.sol) | Reuse nearly as is, in E6/E3 (deliveries) and E8 (decisions). |
 | E8 | **`IBCAdmin`** (permanent) + **`IBCAdminExec`** (replaceable executor). `IBCAdmin` is a small immutable IBC app on port `ibcgov` (accepting only source port `gov`) (router ports can never be re-registered, [`ICS26Router._addIBCApp`](https://github.com/cosmos/solidity-ibc-eureka/blob/solidity-v3.0.2/contracts/ICS26Router.sol)) that owns the ledger state (sequence, buffer, decision hashes, cancellations, maturity times, flags, hold history, recovery proposals) and **holds every authority** (`ADMIN_ROLE`, every proxy, `migrateClient`). It accepts packets only from the router, from `ibcgov` over the paired client, and delegatecalls an executor whose code hash it pins; decision kinds with delays, deferred by flags and holds; code-hash-pinned upgrades with after-checks. A hand-over (kind 9) only moves the executor pin, atomically, on a path `IBCAdmin` records and executes itself, never through the installed executor (gno-eth-ibc af6259d); no migration call, and no state or authority moves | ✅ (`IBCAdmin`, `IBCAdminExec`; `IBCAdminNative`, an immutable helper `IBCAdmin` deploys in its constructor (after the launch check) and exposes as `native()`, holding the recording verdict (`atRecording`: kind 9's parameter check, pin check, starvation floor, executor call, bounded canonical answer check, a refused answer reverting its frame with `Halted()` so the executor's own effects are undone), kind 3's and kind 9's deferral (`due(ep, seq, matureAt, flags)`, flags off for kind 3) and kind 9's execution, the guardians' recovery cancellation, `clearRecoveryBlock`, and kind 14's recording check and execution (the permanent disable of the emergency recovery); the executor itself handles kinds 2–8 and 10–13 (kinds 1, 9 and 14 are `IBCAdmin`'s own); a starved delivered decision reverts empty and is relayed again; `IBCAdminRecovery`, `IBCAdminChecks` and `IBCAdminSetupCheck` deployed by the executor and pinned with it; `FrozenLightClient` for retired ids) | pattern: bridges [`HlAdmin.sol`](https://github.com/gnolang/bridges/blob/ethereum-draft/ethereum/bridge/contracts/src/HlAdmin.sol), [`admin/HlAdminExec.sol`](https://github.com/gnolang/bridges/blob/ethereum-draft/ethereum/bridge/contracts/src/admin/HlAdminExec.sol) (there the executor is fixed and hand-over moves authorities to a successor) | Replace Hyperlane's `handle`/ISM plumbing with `IIBCApp` callbacks and implement the delivery protocol of §5.4 (refuse with non-empty errors (busy-hook deliveries and recording starvation of the delivered decision revert empty, so the packet stays relayable); expected refusals revert with custom errors; out-of-window packets error-ack for redispatch). Kinds remapped (§7.6). Keep each contract under EIP-170. |
 | E9 | **Quarantine** after a validator-set transition | ✅ (`GnoLightClient._isLiveTransition`; durations per route, §7.10) | bridges: [`GnoLightClient.sol`](https://github.com/gnolang/bridges/blob/ethereum-draft/ethereum/bridge/contracts/src/GnoLightClient.sol) (`quarantineEnd`) | The client keeps a **live epoch**: the `(validatorsHash, nextValidatorsHash)` pair of its latest accepted header. A newly accepted update (not a no-op, not misbehaviour checking) starts a quarantine only for a **live transition**: its `nextValidatorsHash` differs from the live epoch's (a new set announced), or its `validatorsHash` is neither the live set nor the live announced next set (a set the chain never announced: the > 1/3 skip). The verification anchor the relayer chooses plays no part, so an older anchor cannot restart it. Each transition sets its own deadline once (`quarantineEnd = max(quarantineEnd, transitionTime + duration)`); later headers of the established epoch do not extend it. `_verifyHeader` is `view`: it returns the transition data and `update` applies it (`contracts/src/GnoLightClient.sol`). E6 refuses token receives until `quarantineEnd`; `IBCAdmin` ignores it. |
-| E10 | 6-decimal wrapper for 18-decimal Ethereum tokens | n/a (superseded) | — | Not needed: gno.land counts in `uint256` (R15). The Ethereum side changes nothing; its 2^96 − 1 amount bound (E6) stands and gno.land mirrors it. |
+| E10 | 6-decimal wrapper for 18-decimal Ethereum tokens | n/a (superseded) | — | Not needed: gno.land counts in `uint256` (R15). The Ethereum side changes nothing; its 2^96 − 1 amount bound (E6) stands and gno.land mirrors it. A chain without `uint256` limits the precision on gno.land instead (§5.5, R20), which also needs no contract here. |
 | E11 | **Bootstrap role cleanup**: *before the controls* the deployment granted the deployer `ID_CUSTOMIZER_ROLE` and `ERC20_CUSTOMIZER_ROLE` besides the AccessManager admin; as built it grants neither ([`contracts/script/DeployGnoIBC.s.sol`](https://github.com/allinbits/gno-eth-ibc/blob/main/contracts/script/DeployGnoIBC.s.sol)) | ✅ (the deployer never holds the customizer roles; `ADMIN_ROLE` renounced; `IBCAdminSetupCheck`) | gno-eth-ibc [`contracts/script/DeployGnoIBC.s.sol`](https://github.com/allinbits/gno-eth-ibc/blob/main/contracts/script/DeployGnoIBC.s.sol) | `finishSetup` must enumerate and revoke every bootstrap role and admin, renounce the deployer, and check the result on chain (♻️ bridges `finishSetup`'s check list). **Built, with one limit:** `finishSetup` checks `IBCAdmin`'s and the deployer's roles only, since the AccessManager cannot list a role's members, so exclusive ownership needs an external audit of its `RoleGranted` log; its function list also omits the roles of `settleRecords`, `reopenRoute`, `checkpointForReplacement` (unassigned, so `ADMIN_ROLE` by default) and `sendTransferWithSender` (`DELEGATE_SENDER_ROLE`, granted to nobody), which the audit must confirm (§8.4). |
 | E12 | **Route replacement** (§7.12): retire and freeze an old client id, add a new one, open a new governance epoch (§5.4 envelope) dropping the old epoch's unexecuted state, `migrateRoute` re-pointing the route alias (constant work); the guardian-attested emergency path, enabled at launch until a kind 14 disables it for good | ✅ | `IBCAdminExec._route`, `IBCAdminRecovery`, `GnoICS20Controls.migrateRoute`, the reconciliation state machine of `docs/controls.md` | New, in `IBCAdmin`/`IBCAdminExec` and the ICS20 fork (E6), whose registries and escrows are keyed by route key with a client-id alias. |
 
@@ -608,6 +612,7 @@ oversize governance envelope within the window and spends it (§5.4).
   error ack; reconciliation relies on that (§5.4, Proven outcomes).
 - **Amounts** are raw base units, never scaled: a decimal of up to 2^256 − 1 on the wire, parsed as a `uint256` on
   gno.land (digits only, zero refused), and on an Ethereum route at most 2^96 − 1 in either direction (E6, R15).
+  §5.5 specifies a coarser unit on gno.land for a chain without `uint256`; the wire amount is the same there.
 
 ### 5.4 Governance channel (new)
 
@@ -890,6 +895,134 @@ stays pending until the kind 6 lands or the epoch moves on. **All or nothing**: 
   re-sends then show up as conflicts and flag `IBCAdmin`. That case is handled by the guardians' hold and the route
   replacement of §7.12, which starts a new governance epoch over a new client, not by GovDAO cancelling over the
   same channel.
+
+### 5.5 Limited precision on gno.land (specified, not built)
+
+R15 holds every amount as a native `uint256`, which needs gnolang/gno#6387 and #6388, both for new chains only. A
+chain without them, gnoland-1 first, has `int64` amounts and grc20 v0 tokens, and its DEX (gnoswap) takes `int64`
+at every token boundary. An 18-decimal token passes 2^63 − 1 at about 9.22 tokens.
+
+This section specifies how such a chain runs the route: **gno.land keeps an Ethereum token to a governed number of
+decimals, while the wire and Ethereum keep all of them.** At 6 decimals an `int64` holds about 9.22 × 10^12 tokens
+of a denom. None of it is built; R20 (§4.3) tracks the work. R15 is the same design with a shift of 0 on every
+denom.
+
+**The unit.** A minted denom's configuration, set per route and denom (§7.1), gains `Shift` beside `Decimals`:
+
+- `Decimals` stays the voucher's decimals: the decimals gno.land keeps.
+- `Shift` is the number of low-order decimal digits of the wire amount that gno.land does not keep, 0 to 28 (one
+  unit then fits the route's 2^96 − 1 bound). One base unit of the voucher is 10^`Shift` base units of the
+  Ethereum token, whose own decimals are `Decimals + Shift`.
+- Launch rule: `Decimals = min(the token's decimals, 6)`. An 18-decimal token takes `Decimals` 6 and `Shift` 12. A
+  6-decimal token takes `Shift` 0 and bridges exactly. A token whose whole supply would not fit 2^63 − 1 at 6
+  decimals takes fewer.
+- An escrowed (gno-native) denom has no shift: its token already counts in `int64`. Arc's tokens are configured
+  the same way as Ethereum's, per route and denom.
+
+**Rules at the packet boundary.** The packet format, Ethereum's contracts and Ethereum's escrow do not change:
+every packet carries the token's full base units. With `k` the denom's shift:
+
+| Event on gno.land | Rule |
+|---|---|
+| Receive of a minted denom, wire amount `w` | Accepted only if `w` ends in `k` zeros and `w / 10^k` is at most 2^63 − 1; the claim is booked for `w / 10^k`. Otherwise the receive is refused before anything changes |
+| Refused receive | Answered with the universal error acknowledgement, as every refused receive is (§5.3). Ethereum refunds the sender the whole `w` under its refund rules (§7.13). Nothing is rounded and no remainder is kept on either chain |
+| Send of a voucher (a return), amount `a` | `a` is burned and the packet carries `a · 10^k`: the decimal of `a` followed by `k` zeros. Refused above 2^96 − 1, the route's bound |
+| Error ack or timeout of that send | The send record holds `a`, and `a` is minted back. No scaling is involved |
+| Receive of an escrowed denom (a return of a gno-native token) | Unchanged, except that an amount above 2^63 − 1 is refused with an error ack: no coin or v0 token holds it |
+
+- **Conservation.** A wire amount is always a gno.land amount times 10^`k`, exactly, in both directions: gno.land
+  never books a fraction of a unit, and never sends one. The backing identity of §7.11 is unchanged and is
+  checked in Ethereum's base units: Ethereum's quantities as they are (escrow, packets in flight, refunds owed,
+  losses, unsolicited surplus), and each gno.land quantity multiplied by 10 to its own shift.
+- **The wire amount is never held as a number on gno.land.** It is a decimal string in the ICS20 data and 32 bytes
+  in the ABI payload; stripping and appending zeros is string work, as the codec's decimal conversion was before
+  R15 (`abienc.Uint256Decimal`, gno-realms 9a39aad).
+- **A sender who does not round pays for a round trip.** The bridge interface rounds the amount down to a whole
+  unit before sending. A direct call to Ethereum's transfer app with another amount costs its sender gas and a wait
+  for the refund, and costs relayers a receive and an acknowledgement, as any refused receive does (an unknown
+  denom, an amount over a limit). Governance should set Ethereum's `sendMin` for the token (kind 4) to at least
+  one unit, which refuses the smallest such sends at the source.
+
+**What is counted in units.** Every gno.land amount of the denom on the route: the day cap, the supply cap, the
+fee and its floor, the refund cap, the meters, claims, send records, refund queue, losses, voids, settlements and
+recapitalizations, and every render and event, which also show the shift. Three things stay in Ethereum's base
+units:
+
+- **Amounts in governance packets to Ethereum** (the limits of kind 4, the settlement items of kind 12, §5.4).
+  `ibcgov`'s builders take them as decimal strings and encode them as 32 bytes, with no wide integer.
+- **Ethereum's own records** (its limits, send records and refund queue).
+- **Comparisons across the chains.** The monitors (T4) and the reconciliation of §7.12 convert a gno.land amount
+  to base units, by the denom's shift, before comparing it with Ethereum's.
+- **Losses mirrored from Ethereum.** A compromised verifier is not bound by the whole-unit rule: Ethereum's
+  transfer app releases any amount within its limits, and reconciliation records exactly what was released. So a
+  loss mirrored on gno.land (`NewRecordLossRequest`, its balances, and the decisions that accept or cover it) is
+  recorded in Ethereum's base units, exactly, as a decimal string held in a wide counter, never rounded to units.
+  The same holds for a loss of a gno-native denom above 2^63 − 1. A mirror is still resolved only by accepting
+  the deficit (§7.9, §7.12), and the acceptance names the exact base-unit amount. Mirrored losses therefore have
+  balances of their own, per denom and per incident, apart from the losses gno.land owns, which stay in the
+  voucher's unit (at 9a39aad the two share one denom balance). Acceptance, reopening and the renders read each
+  balance in its own unit, and a route counts as having an unresolved loss while either is above zero.
+- **One unit must pass Ethereum's limits, in both directions.** Ethereum's limits are in base units. For a return
+  it applies the token's `maxPerMessage` and `dayCap`: one unit must be at most each of them, or no voucher could
+  return. For a deposit it requires `sendMin ≤ amount`, and `amount ≤ sendMax` unless `sendMax` is 0, which means
+  no maximum: that interval, cut at the route's 2^96 − 1 and at 2^63 − 1 units, must contain a whole multiple of
+  the unit, or nothing could be deposited. gno.land cannot read Ethereum's settings, so governance checks this
+  when it configures the denom and the monitors watch it: the kind 4 limits execute on Ethereum before the denom
+  is enabled, and a later kind 4 never breaks either condition.
+
+**The implementation.** It is the controls as built on `int64` amounts before R15 (gno-realms 9a39aad, ADR 0004),
+with the shift added and the later work ported onto it: the voucher's configurable decimals and their checks
+(part of R15, #85), consensus-state pruning (#96, #102), opaque proofs (#99),
+the Arc client (#98), multi-route governance (#100) and the tombstone horizon (#103).
+
+- **Vouchers are grc20 v0 tokens** in the chain's grc20 registry, so gnoswap lists one as it does any token. A
+  gno-native grc20 v0 token is escrowed directly, with no v1 wrapper.
+- **ADR 0004's checked arithmetic returns as it was at 9a39aad**: the wide counters, the minted supply's headroom
+  (`2^63 − 1` minus the vouchers outstanding, which cuts a payout and parks a settlement refund the supply cannot
+  hold) and the `int64` liability bound. With a shift chosen as above no genuine flow reaches them; they define
+  what happens under forged receives.
+
+**What is settled before deployment.** The transfer proxy is frozen once deployed (§4.3 R8) and `ibcgov` is
+permanent (R11). At 9a39aad both type amounts as `int64`, the proxy's `Transfer` names a denom, and a denom has
+one voucher, created with 0 decimals. R15's configurable decimals and its check (`CheckVoucherDecimals`, on
+gno-realms `master`) are part of the port, and that check too allows a denom one voucher. Deployed so, any later precision would need a new proxy,
+which means a new port and new vouchers, and a new governance realm. So the limited-precision build deploys them
+with these interfaces, which cannot be corrected afterwards:
+
+- **Amounts are canonical decimal strings** in the proxy's entry points, its `Logic` interface, every `ibcgov`
+  builder and the parameters handed to the transfer app (`GovApply`). A later implementation can then count in a
+  wider type, keeping its ledger in the proxy's extension store (`InitExt`).
+- **A gno.land amount in a governance decision names its unit**: it carries the shift it is stated in, taken
+  when the decision is built, so a decision approved before a change of precision means the same value after it.
+- **Entry points name the voucher, not only the denom**, and the decimals check is per voucher, so a denom can
+  have a second voucher in another unit.
+- **One generic operation on each side.** `ibcgov` has a builder for a transfer-app operation it does not know:
+  the operation's name and opaque parameters, passed to `GovApply`, always with the 7-day delay, and validated by
+  the installed implementation when the decision is recorded and when it executes. The proxy has the matching
+  entry point for a holder: a named operation with opaque parameters, run by the installed implementation with
+  the caller as the holder, and refused by an implementation that does not know it. A later implementation can
+  then add a precision decision and a holder's conversion between vouchers.
+
+**The precision is a governed setting, not a property of the protocol.** The wire and Ethereum carry full precision
+from the first packet. So governance can move a denom to more precision, or to less, by a decision on gno.land
+alone, as soon as gno.land's side supports the new precision. Ethereum's contracts, the relayers and the escrow
+need no change; Ethereum's configured limits must still pass one unit, as above.
+
+- **What "supports" means.** Two things, either of which may be missing:
+  1. An amount type wide enough for the new unit. An `int64` holds a 6-decimal unit of a typical token; a much
+     finer unit needs native `uint256` on the chain (#6387 and #6388, where gnolang/gno#6512 removes one obstacle
+     for gnoland-1) or a 256-bit ledger kept in the realm (the approach of gnolang/gno#6608).
+  2. A transfer implementation that can change a denom's precision, installed by a governed upgrade (7 days,
+     §7.5).
+- **The first build cannot change it once the denom is configured.** `Decimals` and `Shift` are fixed by the
+  denom's first configuration, which waits 7 days as every enabling does. This is stricter than R15, where the
+  decimals may change until the first receive: here the configuration creates the denom's launch floor and meters
+  in that unit at once, and a later shift would give those stored amounts another meaning. A wrong unit is
+  therefore caught in the 7 days before the configuration executes, or not at all.
+- **How a later implementation changes it is not designed.** A grc20 token's decimals are fixed and its balances
+  sit with holders, allowances and pools, so a change would issue a second voucher in the new unit and leave the
+  first one valid. The rest is open question 15 (§13), which lists what that design must solve. This section
+  only keeps the way open, through the interfaces above.
 
 ## 6. Flows
 
@@ -2665,6 +2798,9 @@ Further trust assumptions of the built controls, each stated where its rule is:
 - Amounts on gno.land are `uint256` (vouchers are grc20 v1 tokens; R15, gno #6387, #6388), so an 18-decimal ERC20
   bridges whole; native coins stay `int64`, so a native send (amount plus route fee) or release must fit 2^63 − 1.
   On an Ethereum route every amount is at most 2^96 − 1, Ethereum's transfer app's bound (E6), applied on both chains.
+- Under §5.5 (not built) a minted denom on gno.land has fewer decimals than its token: an amount that is not a
+  whole unit cannot be bridged in, the sender who tries is refunded after a round trip, and each denom holds at
+  most 2^63 − 1 units.
 - Each gno-side Ethereum client update stores about 6 KB; each update also prunes the oldest state past the trust
   window, refunding its deposit, so a client holds about one trust window of states (R3). A retired verifier's
   states are kept.
@@ -2841,6 +2977,7 @@ Proposed launch values, following gnolang/bridges where applicable.
 | kind 13 deficits per decision (Ethereum) | 16 tokens, the rest by `continueReopen` | constant |
 | receive / send amount on the Ethereum route (both chains) | at most 2^96 − 1 (`abi.MaxAmount` on gno.land) | constant |
 | native coin amounts on gno.land (a native send plus its fee, a native release, a recapitalization in coins) | at most 2^63 − 1 | the chain's coin type |
+| precision of a minted denom on gno.land under §5.5 (not built) | `Decimals` = min(the token's decimals, 6), `Shift` = the token's decimals − `Decimals`; at most 2^63 − 1 units per denom | fixed by the denom's first configuration (7 d); afterwards only by a later implementation, once gno.land supports the new precision (§5.5, open question 15) |
 | Ethereum `dayCap`, `refundCap` / quarantine | at most 2^128 − 1 / at most 365 days | kind 4 / kind 11 |
 | emergency recovery: delay / approvals / cancellations / silence / hold period | ≥ 30 d, launch 30 d (enabled; 0 deploys it disabled, test networks only) / 3 of 4 / 3 of 4 / 30 d / 14 d | deployment (`RecoveryConfig`), fixed; disabled for good by kind 14 (7 d), never re-enabled |
 | Ethereum hold history | 8 holds (a ninth merges the two oldest into a marked compressed interval); execution reads it to choose guardian-replacement anchors and never anchors on a compressed interval, so compression can add delay | constant |
@@ -2896,7 +3033,8 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
 | **Error ack instead of claim queue when meters are empty** | Simpler, but honest transfers bounce under attack; kept as a fallback option. |
 | **AccessManager guardians + execution delays alone** | AccessManager's guardian cancels (a veto), and its admin is a key; no cross-chain governance. |
 | **Scaling amounts for 18-decimal tokens inside ICS20** | Breaks escrow accounting and ICS20 conservation; touches audited code. |
-| **A 6-decimal wrapper on Ethereum for 18-decimal tokens (E10)** | Superseded by native `uint256` amounts on gno.land (R15): a second contract, dust refunds and a cap on every such token, for a limit the VM no longer has. |
+| **A 6-decimal wrapper on Ethereum for 18-decimal tokens (E10)** | Superseded by native `uint256` amounts on gno.land (R15): a second contract, dust refunds and a cap on every such token, for a limit the VM no longer has. Where the VM still has the limit, §5.5 applies it on gno.land: no contract, no dust, and the precision stays a gno.land decision because Ethereum and the wire keep all of it. |
+| **Unit tokens over a 256-bit ledger in the realm** (gnolang/gno#6608), for a chain without `uint256` | Keeps full precision on gno.land with `int64` tokens, but one balance is split over several tokens, each capped at 2^63 − 1 of its unit, and a DEX needs a pool per unit; it is under review upstream. §5.5's single unit is its one-unit case, and a later change of precision could add units (open question 15). |
 
 ## 12. Consequences
 
@@ -2909,11 +3047,14 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
 - **Negative.**
   - Requires a fresh chain (§13): secp256k1 validator keys from genesis (C1), the param change (C3), the natives
     (N1, N2) and the native `int256`/`uint256` and grc20 v1 changes (#6387, #6388), all in the launch release.
+    An existing chain needs neither #6387 nor #6388. It needs the validator migration (C2), C3, N1 and N2 by
+    chain upgrade, and §5.5's second code line of the realms on `int64` amounts, with Ethereum tokens cut to 6
+    decimals on gno.land.
   - Ethereum fork maintenance in Gno (each relevant fork needs a client upgrade first).
   - Heavy gno-side gas and storage per message type.
   - The governance channel depends on the light client.
   - Integrations on gno.land read amounts as decimal strings in renders and events and pass `uint256` to the
-    realms (#6387, #6388).
+    realms (R15; #6387, #6388). Under §5.5 they pass decimal strings.
   - The ported controls (from model-only audits) and all our custom pieces need a human review and an outside audit
     before real value moves.
   - A closed route defers every refund to its reopening, so refund liveness during an incident rests on governance
@@ -2989,6 +3130,9 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
    (§8.5). Connecting gnoland-1 is
    intended later, by moving its validators to secp256k1 (the plan sits under C2); it is not this bridge's launch
    path.
+8. **gnoland-1 (not started).** The validator migration (C2); C3 and the natives (N1, N2) by chain upgrade; the
+   limited-precision realms (R20, §5.5), whose proxy interface is settled before deployment; then the Ethereum
+   side deployed against gnoland-1, as in milestone 7. It needs neither #6387 nor #6388.
 
 ### Open questions
 
@@ -3002,7 +3146,8 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
 4. Quarantine duration and whether to enable it at launch (a 7-day gno → Eth outage per validator-set change).
 5. ~~18-decimal Ethereum tokens: wrapper (E10) or cap~~ — decided and built: native `uint256` amounts on gno.land
    (R15; gno #6387, #6388; gno-realms ADR 0005). Still open there: bridging grc20 v0 tokens (a v1 wrapper for now),
-   and whether the 2^96 − 1 bound stays a constant of the transfer app or becomes a route parameter.
+   and whether the 2^96 − 1 bound stays a constant of the transfer app or becomes a route parameter. For a chain
+   without `uint256`, §5.5 specifies a governed precision on gno.land (6 decimals at first), not a wrapper.
 6. ~~Mixed ed25519/secp256k1 validator sets during the migration~~ — moot: the chain launches with secp256k1 keys
    from genesis (§13 milestone 7), so `GnoLightClient` stays secp256k1-only.
 7. Pruning policy for the controls' records on gno.land (send records, claims, sweep entries, losses: none is
@@ -3020,6 +3165,13 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
 13. A recapitalization decision on Ethereum (today kind 13 accepts every loss as a deficit), and a surplus sweep
     operation on gno.land.
 14. Quarantining a freshly constructed Ethereum-side client from its installation (§8.4).
+15. How a denom's precision changes on gno.land once it is configured (§5.5). A design must solve at least:
+    which voucher a holder's call names and how a holder converts between two vouchers of a denom; one unit for
+    the denom's totals while its vouchers differ, with claims, refunds, fees and governed reductions kept to whole
+    units of the voucher they pay; rescaling every stored amount, a meter's rate, ceiling and fractional carry
+    included, in bounded steps over collections that grow without limit; repeated changes, a return to an earlier
+    unit included; decisions approved before the change and executed after it; Ethereum's limits against a
+    coarser unit; and what happens to liquidity pooled on the earlier voucher.
 
 ## 14. Review log
 
@@ -3631,6 +3783,13 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
   fixed verification keys, the zkVM's trust) and says gas is not one of them; C2 and §13 say that gnoland-1 is
   meant to move to secp256k1 so the bridge can connect it, as a separate change that also needs an answer for
   #6387 and #6388. The fresh chain stays the launch path.
+- 2026-12-11, limited precision for a chain without `uint256` (§5.5, R20; specified, not built): a per-denom
+  `Shift` beside `Decimals`, receives accepted in whole units only and refused otherwise with a full refund on
+  Ethereum, the wire and Ethereum unchanged, the controls on `int64` amounts from gno-realms 9a39aad with the
+  later work ported, and the proxy's amount types settled before deployment. The precision is a governed
+  setting: governance can move a denom to more or less of it on gno.land alone once gno.land supports it; how
+  is open question 15, and §5.5 fixes only the interfaces that keep the way open. Touched: the status, the overview, §4.1 C2, §4.3 R20, §4.4 E10, §5.3, §8.4, §9, §11, §12,
+  §13 (milestone 8, open questions 5 and 15). Which chain launches first is unchanged: the fresh chain (milestone 7).
 
 ## 15. References
 
