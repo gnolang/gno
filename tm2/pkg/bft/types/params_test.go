@@ -8,6 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
+	"github.com/gnolang/gno/tm2/pkg/crypto"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 )
 
 var (
@@ -17,6 +20,8 @@ var (
 
 func TestConsensusParamsValidation(t *testing.T) {
 	t.Parallel()
+
+	assert.Equal(t, valEd25519, DefaultValidatorParams().PubKeyTypeURLs)
 
 	testCases := []struct {
 		params abci.ConsensusParams
@@ -40,8 +45,10 @@ func TestConsensusParamsValidation(t *testing.T) {
 		9: {makeParams(1, 1024, 0, 10, []string{}), false},
 		// test invalid pubkey type provided
 		10: {makeParams(1, 1024, 0, 10, []string{"potatoes make good pubkeys"}), false},
-		// secp256k1 is not supported for validators
-		11: {makeParams(1, 1024, 0, 10, valSecp256k1), false},
+		// A chain may opt in to secp256k1.
+		11: {makeParams(1, 1024, 0, 10, valSecp256k1), true},
+		12: {makeParams(1, 1024, 0, 10, []string{valEd25519[0], valEd25519[0]}), false},
+		13: {makeParams(1, 1024, 0, 10, []string{valSecp256k1[0], valEd25519[0]}), true},
 	}
 	for i, tc := range testCases {
 		if tc.valid {
@@ -202,4 +209,28 @@ func TestConsensusParamsUpdate(t *testing.T) {
 	for _, tc := range testCases {
 		assert.Equal(t, tc.updatedParams, tc.params.Update(tc.updates))
 	}
+}
+
+func TestValidateConsensusPubKey(t *testing.T) {
+	for _, tc := range []struct {
+		key       crypto.PubKey
+		wantError string
+	}{
+		{ed25519.GenPrivKey().PubKey(), ""},
+		{ed25519.PubKeyEd25519{1}, "small-order ed25519 pubkey"},
+		{secp256k1.GenPrivKey().PubKey(), ""},
+		{secp256k1.PubKeySecp256k1{2}, "invalid secp256k1 pubkey"},
+	} {
+		err := ValidateConsensusPubKey(tc.key)
+		if tc.wantError == "" {
+			assert.NoError(t, err)
+		} else {
+			assert.EqualError(t, err, tc.wantError)
+		}
+	}
+}
+
+func TestValidateMissingConsensusParams(t *testing.T) {
+	assert.Error(t, ValidateConsensusParams(abci.ConsensusParams{Block: DefaultBlockParams()}))
+	assert.Error(t, ValidateConsensusParams(abci.ConsensusParams{Validator: DefaultValidatorParams()}))
 }

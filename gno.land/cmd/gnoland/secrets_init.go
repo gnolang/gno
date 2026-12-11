@@ -21,6 +21,7 @@ type secretsInitCfg struct {
 	commonAllCfg
 
 	forceOverwrite bool
+	keyType        string
 }
 
 // newSecretsInitCmd creates the secrets init command
@@ -47,6 +48,7 @@ func newSecretsInitCmd(io commands.IO) *commands.Command {
 
 func (c *secretsInitCfg) RegisterFlags(fs *flag.FlagSet) {
 	c.commonAllCfg.RegisterFlags(fs)
+	fs.StringVar(&c.keyType, "key-type", "ed25519", "validator key type (ed25519 or secp256k1)")
 
 	fs.BoolVar(
 		&c.forceOverwrite,
@@ -60,6 +62,10 @@ func execSecretsInit(cfg *secretsInitCfg, args []string, io commands.IO) error {
 	// Check the data output directory path
 	if cfg.dataDir == "" {
 		return errInvalidDataDir
+	}
+
+	if err := signer.ValidateFileKeyType(cfg.keyType); err != nil {
+		return err
 	}
 
 	// Verify the secrets key
@@ -92,7 +98,7 @@ func execSecretsInit(cfg *secretsInitCfg, args []string, io commands.IO) error {
 		}
 
 		// Initialize and save the validator's private key
-		return initAndSaveValidatorKey(validatorKeyPath, io)
+		return cfg.initAndSaveValidatorKey(validatorKeyPath, io)
 	case nodeIDKey:
 		if osm.FileExists(nodeKeyPath) && !cfg.forceOverwrite {
 			return fmt.Errorf("unable to overwrite the node' p2p key, %w", errOverwriteNotEnabled)
@@ -110,7 +116,7 @@ func execSecretsInit(cfg *secretsInitCfg, args []string, io commands.IO) error {
 	default:
 		// No key provided, initialize everything
 		return errors.Join(
-			overwriteGuard(validatorKeyPath, initAndSaveValidatorKey, cfg.forceOverwrite, io),
+			overwriteGuard(validatorKeyPath, cfg.initAndSaveValidatorKey, cfg.forceOverwrite, io),
 			overwriteGuard(validatorStatePath, initAndSaveValidatorState, cfg.forceOverwrite, io),
 			overwriteGuard(nodeKeyPath, initAndSaveNodeKey, cfg.forceOverwrite, io),
 		)
@@ -139,9 +145,9 @@ func overwriteGuard(
 }
 
 // initAndSaveValidatorKey generates a validator private key and saves it to the given path
-func initAndSaveValidatorKey(path string, io commands.IO) error {
+func (cfg *secretsInitCfg) initAndSaveValidatorKey(path string, io commands.IO) error {
 	// Initialize the validator's private key
-	if _, err := signer.GeneratePersistedFileKey(path); err != nil {
+	if _, err := signer.GeneratePersistedFileKeyOfType(path, cfg.keyType); err != nil {
 		return fmt.Errorf("unable to save validator key, %w", err)
 	}
 

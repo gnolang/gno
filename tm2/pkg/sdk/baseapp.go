@@ -59,9 +59,9 @@ type BaseApp struct {
 	deliverState *state          // for DeliverTx
 	voteInfos    []abci.VoteInfo // absent validators from begin block
 
-	// consensus params
-	// TODO: Move this in the future to baseapp param store on main store.
-	consensusParams *abci.ConsensusParams
+	// Consensus and mempool share a mutex, but query clients can simulate
+	// concurrently even before the first commit. Simulate selects its own store version.
+	consensusParams atomic.Pointer[abci.ConsensusParams]
 
 	// The minimum gas prices a validator is willing to accept for processing a
 	// transaction. This is mainly used for DoS and spam prevention.
@@ -208,16 +208,7 @@ func (app *BaseApp) initFromMainStore() error {
 	if app.checkState != nil {
 		panic("Consensus Params are already set in app, we should not overwrite it here")
 	}
-	consensusParamsBz := mainStore.Get(nil, mainConsensusParamsKey)
-	if consensusParamsBz != nil {
-		consensusParams := &abci.ConsensusParams{}
-		err := amino.Unmarshal(consensusParamsBz, consensusParams)
-		if err != nil {
-			panic(err)
-		}
-
-		app.setConsensusParams(consensusParams)
-	}
+	app.setConsensusParams(loadConsensusParams(mainStore))
 
 	// Load the consensus header from the main store.
 	// This is needed to setCheckState with the right chainID etc.
@@ -305,28 +296,35 @@ func (app *BaseApp) getLastBlockHeader() abci.Header {
 
 // setConsensusParams memoizes the consensus params.
 func (app *BaseApp) setConsensusParams(consensusParams *abci.ConsensusParams) {
-	app.consensusParams = consensusParams
+	app.consensusParams.Store(consensusParams)
+}
+
+func loadConsensusParams(mainStore store.Store) *abci.ConsensusParams {
+	bz := mainStore.Get(nil, mainConsensusParamsKey)
+	if bz == nil {
+		return nil
+	}
+	var params abci.ConsensusParams
+	amino.MustUnmarshal(bz, &params)
+	return &params
 }
 
 // storeConsensusParams stores the consensus params to the main store.
-func (app *BaseApp) storeConsensusParams(consensusParams *abci.ConsensusParams) {
-	consensusParamsBz, err := amino.Marshal(consensusParams)
-	if err != nil {
-		panic(err)
-	}
-	mainStore := app.cms.GetStore(app.mainKey)
-	mainStore.Set(nil, mainConsensusParamsKey, consensusParamsBz)
+func (app *BaseApp) storeConsensusParams(ms store.MultiStore, consensusParams *abci.ConsensusParams) {
+	mainStore := ms.GetStore(app.mainKey)
+	mainStore.Set(nil, mainConsensusParamsKey, amino.MustMarshal(consensusParams))
 }
 
 // getMaximumBlockGas gets the maximum gas from the consensus params. It panics
 // if maximum block gas is less than negative one and returns zero if negative
 // one.
 func (app *BaseApp) getMaximumBlockGas() int64 {
-	if app.consensusParams == nil || app.consensusParams.Block == nil {
+	params := app.consensusParams.Load()
+	if params == nil || params.Block == nil {
 		return 0
 	}
 
-	maxGas := app.consensusParams.Block.MaxGas
+	maxGas := params.Block.MaxGas
 	switch {
 	case maxGas < -1:
 		panic(fmt.Sprintf("invalid maximum block gas: %d", maxGas))
@@ -364,7 +362,7 @@ func (app *BaseApp) InitChain(req abci.RequestInitChain) (res abci.ResponseInitC
 	// stash the consensus params in the cms main store and memoize
 	if req.ConsensusParams != nil {
 		app.setConsensusParams(req.ConsensusParams)
-		app.storeConsensusParams(req.ConsensusParams)
+		app.storeConsensusParams(app.cms, req.ConsensusParams)
 	}
 
 	// Align multistore version with chain height for hardfork chains.
@@ -790,7 +788,7 @@ func (app *BaseApp) getContextForTx(mode RunTxMode, txBytes []byte) (ctx Context
 		WithMode(mode).
 		WithTxBytes(txBytes).
 		WithVoteInfos(app.voteInfos).
-		WithConsensusParams(app.consensusParams)
+		WithConsensusParams(app.consensusParams.Load())
 
 	// NOTE: This is especially required to simulate transactions because
 	// otherwise baseapp writes the antehandler mods (sequence and balance)
@@ -1126,12 +1124,25 @@ func (app *BaseApp) runTx(ctx Context, txBytes []byte) (result Result) {
 // EndBlock implements the ABCI interface.
 func (app *BaseApp) EndBlock(req abci.RequestEndBlock) (res abci.ResponseEndBlock) {
 	if app.endBlocker != nil {
-		// we need to load consensusParams to the end blocker Context
-		// end blocker use consensusParams to calculat the gas price changes.
-		ctx := app.deliverState.ctx.WithConsensusParams(app.consensusParams)
+		current := app.consensusParams.Load()
+		ctx := app.deliverState.ctx.WithConsensusParams(current)
 		app.clearRefusedIterators()
 		res = app.endBlocker(ctx, req)
 		app.checkRefusedIterators()
+		if res.ConsensusParams != nil {
+			var base abci.ConsensusParams
+			if current != nil {
+				base = *current
+			}
+			next := base.Update(*res.ConsensusParams)
+			if err := bft.ValidateConsensusParams(next); err != nil {
+				panic(fmt.Errorf("invalid EndBlock consensus params: %w", err))
+			}
+			// Commit the params with this block's other deliver-state writes.
+			app.storeConsensusParams(app.deliverState.ms, &next)
+			// EndBlock at H+1 must see the params tm2 enforces at H+1.
+			app.setConsensusParams(&next)
+		}
 	}
 
 	return

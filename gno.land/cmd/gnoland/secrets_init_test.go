@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gnolang/gno/tm2/pkg/amino"
 	signer "github.com/gnolang/gno/tm2/pkg/bft/privval/signer/local"
 	fstate "github.com/gnolang/gno/tm2/pkg/bft/privval/state"
 	"github.com/gnolang/gno/tm2/pkg/commands"
@@ -38,6 +39,19 @@ func verifyNodeKey(t *testing.T, path string) {
 
 	_, err := types.LoadNodeKey(path)
 	require.NoError(t, err)
+}
+
+func TestSecretsInitKeyType(t *testing.T) {
+	for _, tc := range []struct{ name, url string }{{"ed25519", "/tm.PubKeyEd25519"}, {"secp256k1", "/tm.PubKeySecp256k1"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cmd := newRootCmd(commands.NewTestIO())
+			require.NoError(t, cmd.ParseAndRun(context.Background(), []string{"secrets", "init", "--data-dir", dir, "--key-type", tc.name, validatorPrivateKeyKey}))
+			key, err := signer.LoadFileKey(filepath.Join(dir, defaultValidatorKeyName))
+			require.NoError(t, err)
+			require.Equal(t, tc.url, amino.GetTypeURL(key.PubKey))
+		})
+	}
 }
 
 func TestSecrets_Init_All(t *testing.T) {

@@ -445,17 +445,18 @@ func (cfg InitChainerConfig) InitChainer(ctx sdk.Context, req abci.RequestInitCh
 	if req.ConsensusParams != nil && req.ConsensusParams.Validator != nil {
 		allowedKeyTypes = req.ConsensusParams.Validator.PubKeyTypeURLs
 	}
-	if len(allowedKeyTypes) > 0 {
-		for _, v := range req.Validators {
-			if v.Power == 0 {
-				continue // non-voting entry, never enters the active set
-			}
-			if keyType := amino.GetTypeURL(v.PubKey); !slices.Contains(allowedKeyTypes, keyType) {
-				panic(fmt.Errorf(
-					"genesis validator %s has disallowed pubkey type %s (allowed: %v)",
-					v.Address.String(), keyType, allowedKeyTypes,
-				))
-			}
+	for _, v := range req.Validators {
+		if v.Power == 0 {
+			continue // non-voting entry, never enters the active set
+		}
+		if err := bft.ValidateConsensusPubKey(v.PubKey); err != nil {
+			panic(fmt.Errorf("genesis validator %s: %w", v.Address, err))
+		}
+		if keyType := amino.GetTypeURL(v.PubKey); len(allowedKeyTypes) > 0 && !slices.Contains(allowedKeyTypes, keyType) {
+			panic(fmt.Errorf(
+				"genesis validator %s has disallowed pubkey type %s (allowed: %v)",
+				v.Address.String(), keyType, allowedKeyTypes,
+			))
 		}
 	}
 
@@ -467,7 +468,7 @@ func (cfg InitChainerConfig) InitChainer(ctx sdk.Context, req abci.RequestInitCh
 	// and write valset:current directly.
 	ictx := ctx.WithValue(internalWriteCtxKey{}, true)
 	cfg.prmk.SetStrings(ictx, valsetCurrentPath, abci.EncodeValidatorUpdates(abci.ValidatorUpdates(req.Validators)))
-	// Mirror the allow-list into the params store for realms to read (genesis-immutable).
+	// Seed the realm-readable mirror with the genesis allow-list.
 	cfg.prmk.SetStrings(ictx, valsetPubKeyTypesPath, allowedKeyTypes)
 
 	// load app state. AppState may be nil mostly in some minimal testing setups;
@@ -1165,29 +1166,44 @@ func EndBlocker(
 			auth.EndBlocker(ctx, gpk)
 		}
 
+		var res abci.ResponseEndBlock
+		if prmk == nil {
+			return res
+		}
+
 		// Check if GovDAO has requested a halt at this height.
 		// Use == (not >=) so we only trigger once: at the exact halt height.
 		// SetHaltHeight causes BeginBlock of the *next* block to panic, ensuring
 		// this block is fully committed before the node stops.
 		// On restart, req.Height > halt_height, so == never re-fires — no infinite loop.
-		if prmk != nil {
-			var haltHeight int64
-			prmk.GetInt64(ctx, nodeParamHaltHeight, &haltHeight)
-			if haltHeight > 0 && req.Height == haltHeight {
-				app.Logger().Info(
-					"GovDAO halt height reached, will halt after this block",
-					"height", req.Height,
-					"halt_height", haltHeight,
-				)
-				app.SetHaltHeight(uint64(haltHeight))
-			}
+		var haltHeight int64
+		prmk.GetInt64(ctx, nodeParamHaltHeight, &haltHeight)
+		if haltHeight > 0 && req.Height == haltHeight {
+			app.Logger().Info(
+				"GovDAO halt height reached, will halt after this block",
+				"height", req.Height,
+				"halt_height", haltHeight,
+			)
+			app.SetHaltHeight(uint64(haltHeight))
+		}
+
+		var requested []string
+		prmk.GetStrings(ctx, nodeParamValidatorPubKeyTypes, &requested)
+		var allowedKeyTypes []string
+		if cp := ctx.ConsensusParams(); cp != nil && cp.Validator != nil {
+			allowedKeyTypes = cp.Validator.PubKeyTypeURLs
+		}
+		if len(requested) > 0 && !slices.Equal(requested, allowedKeyTypes) {
+			res.ConsensusParams = &abci.ConsensusParams{Validator: &abci.ValidatorParams{PubKeyTypeURLs: requested}}
+			prmk.SetStrings(ctx.WithValue(internalWriteCtxKey{}, true), valsetPubKeyTypesPath, requested)
+			app.Logger().Info("validator pubkey types changed", "types", requested)
 		}
 
 		// Check if there are any pending valset changes.
 		dirty := false
 		prmk.GetBool(ctx, valsetDirtyPath, &dirty)
 		if !dirty {
-			return abci.ResponseEndBlock{}
+			return res
 		}
 
 		var proposedEntries []string
@@ -1202,7 +1218,7 @@ func EndBlocker(
 		if err != nil {
 			app.Logger().Error("valset:proposed corrupted; dropping proposal", "err", err)
 			prmk.SetBool(ctx, valsetDirtyPath, false)
-			return abci.ResponseEndBlock{}
+			return res
 		}
 
 		// Parse current; corruption here is chain-internal (only chain
@@ -1251,33 +1267,27 @@ func EndBlocker(
 				"proposed_len", len(proposedSet),
 				"live_count", liveCount)
 			prmk.SetBool(ctx, valsetDirtyPath, false)
-			return abci.ResponseEndBlock{}
+			return res
 		}
 
 		// Compute diff. Whole-reject if any add/update has a disallowed
 		// pubkey type — atomic accept-or-reject avoids partial-application
 		// ambiguity (no filter losses, so valset:current = proposed exactly).
 		diff := currentSet.UpdatesFrom(proposedSet)
-		var allowedKeyTypes []string
-		if cp := ctx.ConsensusParams(); cp != nil && cp.Validator != nil {
-			allowedKeyTypes = cp.Validator.PubKeyTypeURLs
+		// tm2 validates H's updates under H's params. A type admitted at H
+		// can be proposed at H+1 and its validator first signs at H+3.
+		excluded, found := firstExcludedValidator(allowedKeyTypes, diff)
+		if !found && res.ConsensusParams != nil {
+			excluded, found = firstExcludedValidator(requested, diff)
 		}
-		for _, u := range diff {
-			if u.Power == 0 {
-				continue // removals always allowed
-			}
-			if len(allowedKeyTypes) == 0 {
-				continue // no allow-list configured -> accept all
-			}
-			if !slices.Contains(allowedKeyTypes, amino.GetTypeURL(u.PubKey)) {
-				app.Logger().Error(
-					"valset proposal contains disallowed pubkey type; rejecting whole proposal",
-					"address", u.Address.String(),
-					"pubkey_type", amino.GetTypeURL(u.PubKey),
-				)
-				prmk.SetBool(ctx, valsetDirtyPath, false)
-				return abci.ResponseEndBlock{}
-			}
+		if found {
+			app.Logger().Error(
+				"valset proposal contains disallowed pubkey type; rejecting whole proposal",
+				"address", excluded.Address.String(),
+				"pubkey_type", amino.GetTypeURL(excluded.PubKey),
+			)
+			prmk.SetBool(ctx, valsetDirtyPath, false)
+			return res
 		}
 
 		// ApplyBlock enforces the same bounds after this block is stored, so
@@ -1288,7 +1298,7 @@ func EndBlocker(
 				"err", err,
 			)
 			prmk.SetBool(ctx, valsetDirtyPath, false)
-			return abci.ResponseEndBlock{}
+			return res
 		}
 
 		app.Logger().Info("valset changes to be applied", "count", len(diff))
@@ -1306,9 +1316,8 @@ func EndBlocker(
 		// side already enforces single-writer via assertValsetCaller.
 		prmk.SetBool(ctx, valsetDirtyPath, false)
 
-		return abci.ResponseEndBlock{
-			ValidatorUpdates: diff,
-		}
+		res.ValidatorUpdates = diff
+		return res
 	}
 }
 

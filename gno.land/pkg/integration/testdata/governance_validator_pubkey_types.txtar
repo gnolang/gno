@@ -1,0 +1,156 @@
+loadpkg gno.land/r/gov/dao
+loadpkg gno.land/r/gov/dao/impl/v0
+loadpkg gno.land/r/sys/params
+loadpkg gno.land/r/gnops/valopers
+
+patchpkg "g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm" "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+
+loadpkg gno.land/r/gov/dao/loader/v0 $WORK/loader
+
+gnoland start
+
+! gnokey maketx run -gas-fee 6000001ugnot -gas-wanted 85_000_000 -chainid=tendermint_test test1 $WORK/register/register.gno
+stderr 'consensus pubkey type is not allowed for validators'
+
+gnokey maketx run -gas-fee 2500001ugnot -gas-wanted 29_000_000 -chainid=tendermint_test test1 $WORK/run/propose.gno
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 1900001ugnot -gas-wanted 22_000_000 -args 0 -args YES -chainid=tendermint_test test1
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 2200001ugnot -gas-wanted 22_000_000 -args 0 -chainid=tendermint_test test1
+stdout OK!
+stdout '"type":"set_validator_pubkey_types"'
+
+gnoland restart
+
+gnokey query vm/qeval --data 'gno.land/r/sys/params.GetValsetPubKeyTypes()'
+stdout '/tm.PubKeyEd25519'
+stdout '/tm.PubKeySecp256k1'
+
+gnokey maketx run -gas-fee 6000001ugnot -gas-wanted 85_000_000 -chainid=tendermint_test test1 $WORK/register/register.gno
+stdout OK!
+
+gnokey maketx run -gas-fee 6000001ugnot -gas-wanted 85_000_000 -chainid=tendermint_test test1 $WORK/add/add.gno
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 1900001ugnot -gas-wanted 22_000_000 -args 1 -args YES -chainid=tendermint_test test1
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 5000001ugnot -gas-wanted 35_000_000 -args 1 -chainid=tendermint_test test1
+stdout OK!
+
+gnokey query params/node:valset:current
+stdout 'gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pq0skzdkmzu0r9h6gny6eg8c9dc303xrrudee6z4he4y7cs5rnjwmyf40yaj:1'
+
+gnokey maketx run -gas-fee 6000001ugnot -gas-wanted 85_000_000 -chainid=tendermint_test test1 $WORK/contract/contract.gno
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 1900001ugnot -gas-wanted 22_000_000 -args 2 -args YES -chainid=tendermint_test test1
+stdout OK!
+
+! gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 5000001ugnot -gas-wanted 35_000_000 -args 2 -simulate skip -chainid=tendermint_test test1
+stderr 'excludes live validator'
+stdout 'HEIGHT:     [1-9]'
+
+gnokey query vm/qeval --data 'gno.land/r/sys/params.GetValsetPubKeyTypes()'
+stdout '/tm.PubKeyEd25519'
+stdout '/tm.PubKeySecp256k1'
+
+gnokey maketx run -gas-fee 6000001ugnot -gas-wanted 85_000_000 -chainid=tendermint_test test1 $WORK/clear/clear.gno
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 1900001ugnot -gas-wanted 22_000_000 -args 3 -args YES -chainid=tendermint_test test1
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 5000001ugnot -gas-wanted 35_000_000 -args 3 -chainid=tendermint_test test1
+stdout OK!
+! stdout '"type":"set_validator_pubkey_types"'
+
+gnokey query vm/qeval --data 'gno.land/r/sys/params.GetValsetPubKeyTypes()'
+stdout '/tm.PubKeyEd25519'
+stdout '/tm.PubKeySecp256k1'
+
+gnokey query vm/qeval --data 'gno.land/r/sys/params.len(GetValidatorPubKeyTypesRequest())'
+stdout '\(0 int\)'
+
+-- loader/load_govdao.gno --
+package loader
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/gov/dao/impl/v0"
+	"gno.land/r/gov/dao/memberstore/v0"
+)
+
+func init(cur realm) {
+	memberstore.Get(0, cur).SetTier(memberstore.T1)
+	memberstore.Get(0, cur).SetTier(memberstore.T2)
+	memberstore.Get(0, cur).SetTier(memberstore.T3)
+
+	memberstore.Get(0, cur).SetMember(memberstore.T1, address("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"), memberstore.NewMember(3))
+
+	dao.UpdateImpl(cross(cur), dao.NewUpdateRequest(impl.GetInstance(0, cur), []string{"gno.land/r/gov/dao/impl/v0"}))
+}
+
+-- run/propose.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	prop := params.NewSetValidatorPubKeyTypesRequest(cross(cur), []string{"/tm.PubKeyEd25519", "/tm.PubKeySecp256k1"})
+	dao.MustCreateProposal(cross(cur), prop)
+}
+
+-- register/register.gno --
+package main
+
+import "gno.land/r/gnops/valopers"
+
+func main(cur realm) {
+	const key = "gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pq0skzdkmzu0r9h6gny6eg8c9dc303xrrudee6z4he4y7cs5rnjwmyf40yaj"
+	valopers.Register(cross(cur), "validator", "secp256k1 operator registration", "cloud", address("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"), key)
+}
+
+-- add/add.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	v0 "gno.land/r/sys/validators/v0"
+)
+
+func main(cur realm) {
+	changes := []v0.ValoperChange{v0.NewValoperChange(address("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"), 1)}
+	dao.MustCreateProposal(cross(cur), v0.NewValidatorProposalRequest(cross(cur), changes, "Add secp256k1 validator", ""))
+}
+
+-- contract/contract.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	prop := params.NewSetValidatorPubKeyTypesRequest(cross(cur), []string{"/tm.PubKeyEd25519"})
+	dao.MustCreateProposal(cross(cur), prop)
+}
+
+-- clear/clear.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	prop := params.NewSetValidatorPubKeyTypesRequest(cross(cur), []string{})
+	dao.MustCreateProposal(cross(cur), prop)
+}

@@ -93,18 +93,16 @@ func (app *BaseApp) Simulate(txBytes []byte) (result Result) {
 		height = app.writtenCommitID().Version
 	}
 	if height < 1 {
-		// Nothing has been committed at all, so there is no snapshot to take:
-		// the genesis state still lives only in the uncommitted checkState.
-		// Reached between InitChain and the genesis commit, which the consensus
-		// handshake performs before the node starts its RPC listeners — so no
-		// external caller is here, and the in-process callers that are (tests,
-		// tooling driving BaseApp directly) get a lock rather than a claim that
-		// the window is unreachable. Serialising is correct and costs nothing
-		// measurable: it is a handful of calls, once, at startup.
+		// Before the first commit, InitChain's params live in cms while
+		// EndBlock's pending update lives in the deliver cache. The node opens
+		// its RPC listeners before block 1 commits, so query clients can reach
+		// this window. With no committed snapshot, concurrent simulations share
+		// checkState and must be serialized to protect its gas meter.
 		app.preCommitSimulateMu.Lock()
 		defer app.preCommitSimulateMu.Unlock()
 
-		ctx := app.getContextForTx(RunTxModeSimulate, txBytes)
+		ctx := app.getContextForTx(RunTxModeSimulate, txBytes).
+			WithConsensusParams(loadConsensusParams(app.cms.GetStore(app.mainKey)))
 		return app.runTx(ctx, txBytes)
 	}
 
@@ -122,7 +120,7 @@ func (app *BaseApp) Simulate(txBytes []byte) (result Result) {
 	ctx := NewContext(RunTxModeSimulate, cacheMS, header, app.logger).
 		WithTxBytes(txBytes).
 		WithMinGasPrices(app.minGasPrices).
-		WithConsensusParams(app.consensusParams)
+		WithConsensusParams(loadConsensusParams(cacheMS.GetStore(app.mainKey)))
 
 	return app.runTx(ctx, txBytes)
 }
