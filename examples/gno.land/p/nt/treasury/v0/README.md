@@ -19,7 +19,6 @@ Treasury management for coin and GRC20 token transfers in Gno realms. A `Treasur
 import (
     "chain"
     "chain/banker"
-    "chain/runtime"
 
     "gno.land/p/nt/grc20/v0"
     "gno.land/p/nt/treasury/v0"
@@ -30,13 +29,18 @@ var (
     tr     *treasury.Treasury
 )
 
-func init() {
-    owner := runtime.CurrentRealm().Address() // this realm holds and sends the funds
+// A realm banker needs the realm's own cur, which init does not have,
+// so the treasury is built by the first call that needs it.
+func getTreasury(cur realm) *treasury.Treasury {
+    if tr != nil {
+        return tr
+    }
+    owner := cur.Address() // this realm holds and sends the funds
 
     // Coins banker owned by this realm.
     coinsBanker, err := treasury.NewCoinsBankerWithOwner(
         owner,
-        banker.NewBanker(banker.BankerTypeRealmSend),
+        banker.NewBanker(banker.BankerTypeRealmSend, cur),
     )
     if err != nil {
         panic(err)
@@ -52,23 +56,27 @@ func init() {
 
     tr, err = treasury.New(
         []treasury.Banker{coinsBanker, grc20Banker},
-        runtime.CurrentRealm().PkgPath(),
+        cur.PkgPath(),
     )
     if err != nil {
         panic(err)
     }
+    return tr
 }
 
 // SendUgnot transfers ugnot from the realm to `to`.
 func SendUgnot(cur realm, to address, amount int64) {
     p := treasury.NewCoinsPayment(chain.Coins{{Denom: "ugnot", Amount: amount}}, to)
-    if err := tr.Send(0, cur, p); err != nil {
+    if err := getTreasury(cur).Send(0, cur, p); err != nil {
         panic(err)
     }
 }
 
 // Render exposes the treasury under the realm's render path.
 func Render(path string) string {
+    if tr == nil {
+        return "No payments yet."
+    }
     return tr.Render(path)
 }
 ```
