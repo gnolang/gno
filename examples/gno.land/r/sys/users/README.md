@@ -19,7 +19,7 @@ The whitelist check in `RegisterUser` (and the sibling
 
 ```go
 // store.gno
-if runtime.ChainHeight() > 0 && !controllers.Has(runtime.PreviousRealm().Address()) {
+if runtime.ChainHeight() > 0 && !controllers.Has(cur.Previous().Address()) {
     return NewErrNotWhitelisted()
 }
 ```

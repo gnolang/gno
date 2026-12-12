@@ -13,7 +13,7 @@ Provides an `Ownable` object that gates privileged operations behind a single ow
 package myrealm
 
 import (
-    "chain/runtime"
+    "chain/runtime/unsafe"
 
     "gno.land/p/nt/ownable/v0"
 )
@@ -21,10 +21,13 @@ import (
 // The owner address is chosen explicitly at construction. A common
 // choice is the deployer, captured in init after confirming it is a
 // real user call.
-var owner *ownable.Ownable
+var (
+    owner *ownable.Ownable
+    fee   int64
+)
 
 func init() {
-    caller := runtime.PreviousRealm()
+    caller := unsafe.PreviousRealm()
     if !caller.IsUserCall() {
         panic("must be deployed by a user")
     }
