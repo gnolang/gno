@@ -480,7 +480,7 @@ type v3FuncFrame struct {
 	mode       v3WriteMode
 	isScoped   bool // true for scoped func(...) closure body
 	isCrossing bool // true for xfn crossing closure/func body
-	hasMutRecv bool // true for a FuncDecl method with a `mut` receiver
+	mutAnyOut  bool // `mut` receiver method whose other params carry no reference
 	results    []FieldType
 }
 
@@ -571,6 +571,14 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 			hasMutRecv = IsMutType(rft.Type)
 		}
 	}
+	// A `mut` receiver vouches only for what the receiver holds, so a
+	// parameter that can carry a reference voids the any -> mut any exemption.
+	mutAnyOut := hasMutRecv
+	for _, p := range ft.Params {
+		if _, prim := baseOf(p.Type).(PrimitiveType); !prim {
+			mutAnyOut = false
+		}
+	}
 	hasMutOrScopedParam := hasMutRecv
 	if !hasMutOrScopedParam {
 		for _, p := range ft.Params {
@@ -614,7 +622,7 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 		scopeStart: 0,
 		mode:       mode,
 		isCrossing: ft.IsCrossing(),
-		hasMutRecv: hasMutRecv,
+		mutAnyOut:  mutAnyOut,
 		results:    ft.Results,
 	})
 
@@ -1838,9 +1846,10 @@ func isROFromMutIface(t Type) bool {
 }
 
 func (c *v3Checker) checkReturnMutCompat(actual, expected Type) {
-	if c.curFrame().hasMutRecv && isAnyInterface(expected) && IsMutType(expected) && isAnyInterface(actual) {
-		// Only a method on a `mut` receiver (e.g. `avl.Tree.GetMut`) may
-		// project an internal `any` slot out as `mut any`; D1 (`m.v3ReadOnly`)
+	if c.curFrame().mutAnyOut && isAnyInterface(expected) && IsMutType(expected) && isAnyInterface(actual) {
+		// Only a method on a `mut` receiver whose other parameters carry no
+		// reference (e.g. `avl.Tree.GetMut(key string)`) may hand an `any`
+		// slot out as `mut any`; D1 (`m.v3ReadOnly`)
 		// enforces at runtime that `v.(mut *T)` cannot write any realm-owned
 		// object while read-only code runs.
 		return
