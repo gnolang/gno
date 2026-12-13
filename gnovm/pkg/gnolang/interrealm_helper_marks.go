@@ -66,6 +66,13 @@ func markLocalHelpersIn(fn *FileNode, root Decl) {
 			_, isCall := ns[len(ns)-1].(*CallExpr)
 			inPlace[n] = ft != nil && ft.IsCrossing() || isCall && ftype == TRANS_CALL_FUNC
 			seedParams(n, &n.Type)
+		case *SwitchStmt:
+			// The type-switch variable is declared in each clause without a NameExpr.
+			if n.IsTypeSwitch && n.VarName != "" {
+				for i := range n.Clauses {
+					uses[helperKey{&n.Clauses[i], n.VarName}] = &helperUse{bad: true}
+				}
+			}
 		case *NameExpr:
 			if n.Name == blankIdentifier || n.Path.Type != VPBlock {
 				return n, TRANS_CONTINUE
