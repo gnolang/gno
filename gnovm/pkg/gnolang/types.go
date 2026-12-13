@@ -1548,6 +1548,9 @@ type DeclaredType struct {
 	isMut           bool
 	v3MarksRestored bool
 	orig            *DeclaredType
+	// mut clones taken while this declaration was still being filled in;
+	// refreshed once it is complete (see refreshMutClones).
+	mutClones []*DeclaredType
 }
 
 func (dt *DeclaredType) IsMut() bool { return dt.isMut }

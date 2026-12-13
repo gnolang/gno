@@ -101,9 +101,24 @@ func WithMut(t Type) Type {
 		cp.isMut = true
 		cp.orig = ct.Canonical()
 		cp.Base = WithMut(ct.Base)
+		cp.mutClones = nil
+		if c := cp.orig; !c.sealed {
+			c.mutClones = append(c.mutClones, &cp)
+		}
 		return &cp
 	default:
 		return t
+	}
+}
+
+// refreshMutClones re-copies the now complete declaration dt into the mut
+// clones taken while it was a placeholder (e.g. `type L []mut L`).
+func refreshMutClones(dt *DeclaredType, clones []*DeclaredType) {
+	for _, c := range clones {
+		*c = *dt
+		c.isMut = true
+		c.orig = dt
+		c.Base = WithMut(dt.Base)
 	}
 }
 

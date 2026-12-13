@@ -3360,7 +3360,9 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 						// if !n.IsAlias { // not sure why this was here.
 						tmp2.Seal()
 						// }
+						clones := dstT.mutClones
 						*dstT = *tmp2
+						refreshMutClones(dstT, clones)
 					}
 				case PrimitiveType:
 					dstTV.V = TypeValue{Type: tmp}
