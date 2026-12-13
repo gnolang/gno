@@ -1362,6 +1362,11 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 		if xt.Kind() == PointerKind && !IsMutType(xt) {
 			return ROProject(ft), xt
 		}
+		// The holder's effective type decides: a read-only view of a struct
+		// value has already lost `mut` on its fields.
+		if eft := effectiveFieldType(xt, sx.Sel); eft != nil {
+			return eft, xt
+		}
 		return ft, xt
 	}
 }
@@ -1915,6 +1920,24 @@ func (c *v3Checker) isPlaceMutable(x Expr) bool {
 // isForeignPkgSel reports whether sx (a VPBlock selector) names another
 // package's member; an own global in a closure preprocessed early (a range
 // or switch header) arrives as `pkg.X` too.
+// effectiveFieldType returns field name's type as xt (a struct, or a pointer
+// to one) declares it, or nil if xt has no such direct field.
+func effectiveFieldType(xt Type, name Name) Type {
+	if pt, ok := baseOf(xt).(*PointerType); ok {
+		xt = pt.Elt
+	}
+	st, ok := baseOf(xt).(*StructType)
+	if !ok {
+		return nil
+	}
+	for i := range st.Fields {
+		if st.Fields[i].Name == name {
+			return st.Fields[i].Type
+		}
+	}
+	return nil
+}
+
 func (c *v3Checker) isForeignPkgSel(sx *SelectorExpr) bool {
 	cx, ok := sx.X.(*ConstExpr)
 	if !ok {
@@ -1952,7 +1975,9 @@ func (c *v3Checker) exprReceiverType(x Expr) Type {
 		et := c.exprReceiverType(rx.X)
 		return &PointerType{Elt: et, isMut: c.isPlaceMutable(rx.X)}
 	}
-	return evalStaticTypeOfSafe(c.store, c.curBlock(), x)
+	// The effective type, not the declared one: a place reached through a
+	// read-only holder is read-only whatever its fields declare.
+	return c.checkExpr(x, nil)
 }
 
 func (c *v3Checker) methodRequiresMutReceiver(recvType Type, sx *SelectorExpr) bool {
