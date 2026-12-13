@@ -31,8 +31,8 @@ const (
 	maxMsgSize = 1048576 // 1MB; NOTE/TODO: keep in sync with types.PartSet sizes.
 
 	// Each channel's RecvMessageCapacity is the largest message a peer sends on
-	// it: the largest bit array or part its messages carry, plus msgFieldsBytes
-	// for every other field, a part's proof, the type URL and amino's framing.
+	// it: the largest bit array, part or signature its messages carry, plus
+	// msgFieldsBytes for every other field, a part's proof, the type URL and amino's framing.
 	// The largest message of each type fits with 543 bytes to spare at least
 	// (TestChannelCapacityFitsLargestMessage). A message past its channel's
 	// capacity stops the connection before it is decoded.
@@ -44,7 +44,7 @@ const (
 
 	maxStateMsgSize       = partsBitArrayBytes + msgFieldsBytes       // NewValidBlockMessage
 	maxDataMsgSize        = types.BlockPartSizeBytes + msgFieldsBytes // BlockPartMessage
-	maxVoteMsgSize        = msgFieldsBytes                            // VoteMessage
+	maxVoteMsgSize        = types.MaxSignatureSize + msgFieldsBytes   // VoteMessage
 	maxVoteSetBitsMsgSize = votesBitArrayBytes + msgFieldsBytes       // VoteSetBitsMessage
 )
 

@@ -4,6 +4,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1mldsa65"
 	"github.com/gnolang/gno/tm2/pkg/errors"
 )
 
@@ -55,8 +56,16 @@ const (
 	BlockTimeIotaMS int64 = 100 // ms
 )
 
+// validatorPubKeyTypeURLs is every key type a chain MAY allow for validator
+// consensus keys. What a chain DOES allow is ValidatorParams.PubKeyTypeURLs,
+// which DefaultValidatorParams keeps at ed25519 alone: the composite
+// secp256k1 + ML-DSA-65 key is known here but off until a genesis lists it.
+// Standalone ML-DSA-65 is deliberately not a validator key type: a validator
+// signature must need both a secp256k1 and an ML-DSA-65 break to forge. See
+// tm2/adr/pr6591_secp256k1_mldsa65_validators.md.
 var validatorPubKeyTypeURLs = map[string]struct{}{
-	amino.GetTypeURL(ed25519.PubKeyEd25519{}): {},
+	amino.GetTypeURL(ed25519.PubKeyEd25519{}):                   {},
+	amino.GetTypeURL(secp256k1mldsa65.PubKeySecp256k1MLDSA65{}): {},
 }
 
 func DefaultConsensusParams() abci.ConsensusParams {
