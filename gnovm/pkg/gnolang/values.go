@@ -2188,12 +2188,11 @@ func (tv *TypedValue) getPointerToFromTV(gm types.GasMeter, alloc *Allocator, st
 			}
 			panic(&Exception{Value: typedRuntimeError(msg)})
 		}
-		dtv2 := tv.V.(PointerValue).TV
-		dtv = &TypedValue{ // In case method is called on converted type, like ((*othertype)x).Method().
-			T: tv.T.Elem(),
-			V: dtv2.V,
-			N: dtv2.N,
-		}
+		// Deref materializes a byte in a data-backed array. A converted
+		// pointer still selects methods on its declared element type.
+		recv := tv.V.(PointerValue).Deref()
+		recv.T = tv.T.Elem()
+		dtv = &recv
 		isPtr = true
 		path.Type = VPValMethod
 	case VPDerefPtrMethod:
