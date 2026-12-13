@@ -10,6 +10,7 @@ import (
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/mock"
 	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 )
 
@@ -221,6 +222,9 @@ func TestValidateConsensusPubKey(t *testing.T) {
 		{ed25519.PubKeyEd25519{1}, "small-order ed25519 pubkey"},
 		{secp256k1.GenPrivKey().PubKey(), ""},
 		{secp256k1.PubKeySecp256k1{2}, "invalid secp256k1 pubkey"},
+		// A type this function does not know fails closed.
+		{mock.PubKeyMock("unknown"), "unsupported consensus pubkey type mock.PubKeyMock"},
+		{nil, "unsupported consensus pubkey type <nil>"},
 	} {
 		err := ValidateConsensusPubKey(tc.key)
 		if tc.wantError == "" {

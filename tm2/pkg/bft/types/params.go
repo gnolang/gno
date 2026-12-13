@@ -168,7 +168,9 @@ func ValidateValidatorPubKeyTypeURLs(urls []string) error {
 	return nil
 }
 
-// ValidateConsensusPubKey rejects keys that cannot verify a validator signature.
+// ValidateConsensusPubKey rejects keys that cannot verify a validator
+// signature. It fails closed: a type it has no check for is refused, so a
+// type added to validatorPubKeyTypeURLs must be given its check here.
 func ValidateConsensusPubKey(pk crypto.PubKey) error {
 	switch pk := pk.(type) {
 	case ed25519.PubKeyEd25519:
@@ -179,6 +181,8 @@ func ValidateConsensusPubKey(pk crypto.PubKey) error {
 		if !pk.IsValid() {
 			return errors.New("invalid secp256k1 pubkey")
 		}
+	default:
+		return errors.New("unsupported consensus pubkey type %T", pk)
 	}
 	return nil
 }
