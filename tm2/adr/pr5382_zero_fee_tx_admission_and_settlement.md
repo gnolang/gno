@@ -33,8 +33,9 @@ in-process `sdk.Context`, never on the wire.
 a 0-fee tx. It is the tx's whole gas budget: `PayGas` may shrink it to what
 `maxFee` buys, never raise it. It is validated `>= 0` and `<= Block.MaxGas`, so
 one sponsored tx is never larger than a block. Like the app's other block
-params it is read from the copy stored at InitChain, so turning the feature on
-or off takes a chain upgrade; a validator can only stop admitting 0-fee txs
+params it is read from the copy stored at InitChain, which nothing rewrites, so
+turning the feature on or off takes a new genesis (a hard fork), not an
+in-place upgrade at a halt; a validator can only stop admitting 0-fee txs
 locally.
 
 ### 2. Two gates: consensus enforcement vs. local admission policy
@@ -157,7 +158,10 @@ cap is only known after execution), so a block holds at most
   default a failing genesis tx stops `InitChain`. Unreachable today: no chain
   has sponsored txs.
 - **`MaxGasCreditPerTx` is fixed at genesis.** The app reads block params from
-  the copy stored at InitChain, so a change takes a chain upgrade.
+  the copy stored at InitChain, which nothing rewrites, so a change takes a new
+  genesis (a hard fork). An in-place upgrade at a halt could not enable the
+  feature anyway: it keeps the `chain/runtime` source the chain stored (see the
+  gno.land ADR).
 - **Feature off.** With the window closed a well-formed 0-fee tx is rejected
   with master's error at master's point, and fee-paying txs are unchanged. The
   stdlib grew: a tx that loads `chain/runtime` uses about 3.5K more gas.
