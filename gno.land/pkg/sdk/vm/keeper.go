@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoland/ugnot"
+	"github.com/gnolang/gno/gnovm"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/gnovm/pkg/gnomod"
@@ -228,10 +229,6 @@ type VMKeeper struct {
 	// Needs to be explicitly set, like in the case of gnodev.
 	Output io.Writer
 
-	// StdlibDir is where Initialize loads a stdlib from when the store,
-	// written by an earlier binary, lacks it; see loadMissingStdlibs.
-	StdlibDir string
-
 	// AtUpgradeHalt says the node is booting at a governance halt that names
 	// a version: the last committed block is halt_height and
 	// halt_min_version is set. Only then may Initialize load a missing
@@ -343,7 +340,7 @@ func (vm *VMKeeper) Initialize(
 }
 
 // loadMissingStdlibs stores every stdlib this binary lists that the store
-// lacks. Stdlibs are written once, at genesis, so a chain upgraded in place
+// lacks, read from the sources embedded in the binary (gnovm.Stdlibs). Stdlibs are written once, at genesis, so a chain upgraded in place
 // (halted, then restarted on a new binary) has none of the ones the new binary
 // adds, and type-checking them would dereference a nil package.
 //
@@ -362,12 +359,9 @@ func (vm *VMKeeper) loadMissingStdlibs(logger *slog.Logger) {
 		if !vm.AtUpgradeHalt {
 			panic(fmt.Errorf("stdlib %q is missing from the store; it can only be added when booting at a governance halt that names a version", stdlib))
 		}
-		if vm.StdlibDir == "" {
-			panic(fmt.Errorf("stdlib %q is missing from the store, and the keeper has no StdlibDir to load it from", stdlib))
-		}
 		logger.Info("Loading a stdlib missing from the store", "pkgpath", stdlib)
 		tx := vm.gnoStore.BeginTransaction(nil, nil, nil, nil)
-		loadStdlibPackage(stdlib, vm.StdlibDir, tx)
+		loadStdlibPackage(stdlib, gnovm.Stdlibs(), tx)
 		tx.Write()
 	}
 }

@@ -88,8 +88,8 @@ Merkle branches to the committee's pubkeys root. Same per-key pricing as
   once, at genesis, and `VMKeeper.Initialize` type-checks every stdlib the
   binary lists, so the new binary dereferenced a nil package at boot. This is
   the first stdlib added since `gnoland-1`'s genesis. `Initialize` now loads
-  any listed stdlib the store lacks, from `VMKeeper.StdlibDir` (the app's
-  `StdlibDir`), before the type check. The write goes through the
+  any listed stdlib the store lacks, from the sources embedded in the
+  binary (`gnovm.Stdlibs()`, gnolang/gno#6508), before the type check. The write goes through the
   multistore the app already writes back at boot, so it lands in the next
   block's app hash. The load is allowed only when the node boots at a
   governance halt that names a version: `halt_height` is set, the last
@@ -102,10 +102,10 @@ Merkle branches to the committee's pubkeys root. Same per-key pricing as
   out without a halt would otherwise let a node add the package at its own
   height, change its next app hash, and split the network. Every node stores
   the same files, and a later boot finds the package and writes nothing.
-  Without a `StdlibDir` the keeper panics naming the package.
 - So a release that adds a stdlib ships as a coordinated upgrade: a halt
-  proposal whose `halt_min_version` names that release, with the stdlib
-  sources shipped beside the binary (they are read from GNOROOT). If a halt
+  proposal whose `halt_min_version` names that release. The stdlib sources
+  are embedded in the binary, so the node needs no GNOROOT checkout of
+  that release at the halt. If a halt
   without a version is passed instead, the new binary refuses to start at it
   and nothing forks; the halt height is held in memory only, so operators
   restart on the old binary, which carries on past the height, and pass a

@@ -1,10 +1,10 @@
 package vm
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoland/ugnot"
+	"github.com/gnolang/gno/gnovm"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/gnovm/stdlibs"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
@@ -15,8 +15,6 @@ import (
 
 const upgradeNewStdlib = "crypto/bls12381"
 
-var upgradeStdlibDir = filepath.Join("..", "..", "..", "..", "gnovm", "stdlibs")
-
 // storeWithoutStdlib returns a test environment whose store holds every
 // stdlib but missing, as genesis on an earlier binary would have written it.
 func storeWithoutStdlib(t *testing.T, missing string) testEnv {
@@ -25,7 +23,7 @@ func storeWithoutStdlib(t *testing.T, missing string) testEnv {
 	tx := env.vmk.gnoStore.BeginTransaction(nil, nil, nil, nil)
 	for _, lib := range stdlibs.InitOrder() {
 		if lib != missing {
-			loadStdlibPackage(lib, upgradeStdlibDir, tx)
+			loadStdlibPackage(lib, gnovm.Stdlibs(), tx)
 		}
 	}
 	tx.Write()
@@ -41,7 +39,6 @@ func TestInitializeLoadsMissingStdlib(t *testing.T) {
 	require.Nil(t, env.vmk.gnoStore.GetMemPackage(upgradeNewStdlib))
 
 	vmk2 := NewVMKeeper(env.vmk.baseKey, env.vmk.iavlKey, env.acck, env.bankk, env.prmk)
-	vmk2.StdlibDir = upgradeStdlibDir
 	vmk2.AtUpgradeHalt = true
 	mcw := ms.MultiCacheWrap()
 	require.NotPanics(t, func() { vmk2.Initialize(log.NewNoopLogger(), mcw) })
@@ -74,24 +71,12 @@ func Size() int { return bls12381.PubKeySize }
 	require.NotPanics(t, func() { vmk3.Initialize(log.NewNoopLogger(), ms.MultiCacheWrap()) })
 }
 
-// Without a StdlibDir the keeper names the missing stdlib instead of
-// dereferencing a nil package.
-func TestInitializeMissingStdlibWithoutDir(t *testing.T) {
-	env := storeWithoutStdlib(t, upgradeNewStdlib)
-	vmk2 := NewVMKeeper(env.vmk.baseKey, env.vmk.iavlKey, env.acck, env.bankk, env.prmk)
-	vmk2.AtUpgradeHalt = true
-	require.PanicsWithError(t,
-		`stdlib "crypto/bls12381" is missing from the store, and the keeper has no StdlibDir to load it from`,
-		func() { vmk2.Initialize(log.NewNoopLogger(), env.ctx.MultiStore().MultiCacheWrap()) })
-}
-
 // Away from a governance halt that names a version, a missing stdlib stops
 // the node and nothing is written: nodes booting at different heights would
 // otherwise add it at different heights and fork.
 func TestInitializeMissingStdlibOutsideUpgradeHalt(t *testing.T) {
 	env := storeWithoutStdlib(t, upgradeNewStdlib)
 	vmk2 := NewVMKeeper(env.vmk.baseKey, env.vmk.iavlKey, env.acck, env.bankk, env.prmk)
-	vmk2.StdlibDir = upgradeStdlibDir
 	mcw := env.ctx.MultiStore().MultiCacheWrap()
 	require.PanicsWithError(t,
 		`stdlib "crypto/bls12381" is missing from the store; it can only be added when booting at a governance halt that names a version`,
