@@ -179,6 +179,12 @@ func (p Params) Validate() error {
 const (
 	// feeCollectorPath the params path for the fee collector account address
 	feeCollectorPath = "p:fee_collector"
+
+	// frozenAddrsPath lists the accounts governance has frozen. It is not a
+	// field of Params: the ante handler decodes Params on every transaction,
+	// and this list can hold thousands of addresses that only matter when it
+	// changes. The bit on each account is what enforcement reads.
+	frozenAddrsPath = "p:frozen_addrs"
 )
 
 func (ak AccountKeeper) FeeCollectorAddress(ctx sdk.Context) crypto.Address {
@@ -212,6 +218,11 @@ func (ak AccountKeeper) GetParams(ctx sdk.Context) Params {
 }
 
 func (ak AccountKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
+	if key == frozenAddrsPath {
+		// Not a Params field, so there is no struct to decode or revalidate.
+		ak.applyFrozenAddrsChange(ctx, sdkparams.MustParamStrings("frozen_addrs", value))
+		return
+	}
 	params := ak.GetParams(ctx)
 	switch key {
 	case "p:max_memo_bytes":
@@ -269,17 +280,19 @@ func (ak AccountKeeper) WillSetParam(ctx sdk.Context, key string, value any) {
 }
 
 func (ak AccountKeeper) applyUnrestrictedAddrsChange(ctx sdk.Context, params Params, newAddrs []string) {
-	// Build sets once.
 	oldSet := make(map[string]struct{}, len(params.UnrestrictedAddrs))
 	for _, addr := range params.UnrestrictedAddrs {
 		oldSet[addr.String()] = struct{}{}
 	}
+	// Refuse a bad list before touching any account, with its first bad entry's
+	// error: validators must agree on the refusal's text and on the gas it charges.
 	newSet := make(map[string]struct{}, len(newAddrs))
+	added := make([]crypto.Address, 0, len(newAddrs))
 	for _, s := range newAddrs {
+		if _, seen := newSet[s]; seen {
+			continue // a repeated entry: its account is handled once
+		}
 		newSet[s] = struct{}{}
-	}
-	// addition
-	for s := range newSet {
 		if _, ok := oldSet[s]; ok {
 			continue // in both, no change
 		}
@@ -287,29 +300,99 @@ func (ak AccountKeeper) applyUnrestrictedAddrsChange(ctx sdk.Context, params Par
 		if err != nil {
 			panic(fmt.Sprintf("invalid address: %v", err))
 		}
-		acc := ak.GetAccount(ctx, addr)
-		uacc, ok := acc.(std.AccountUnrestricter)
-		if !ok {
-			continue
+		added = append(added, addr)
+	}
+	for _, addr := range added {
+		ak.setTokenLockWhitelisted(ctx, addr, true)
+	}
+	for _, addr := range params.UnrestrictedAddrs {
+		s := addr.String()
+		if _, ok := newSet[s]; ok {
+			continue // in both, or a repeated entry already revoked
 		}
-		uacc.SetTokenLockWhitelisted(true)
+		newSet[s] = struct{}{}
+		ak.setTokenLockWhitelisted(ctx, addr, false)
+	}
+}
+
+// setTokenLockWhitelisted grants or revokes addr's right to send a locked
+// token, by the flag on its account; an address with no account is skipped.
+func (ak AccountKeeper) setTokenLockWhitelisted(ctx sdk.Context, addr crypto.Address, whitelisted bool) {
+	acc := ak.GetAccount(ctx, addr)
+	uacc, ok := acc.(std.AccountUnrestricter)
+	if !ok {
+		return
+	}
+	uacc.SetTokenLockWhitelisted(whitelisted)
+	ak.SetAccount(ctx, acc)
+}
+
+// applyFrozenAddrsChange sets the frozen bit on addresses entering the list and
+// clears it on those leaving. It runs before the params keeper writes newAddrs,
+// so the store still holds the previous list.
+//
+// Unlike the unrestricted list, nothing is skipped silently: an address with no
+// account gets one, so coins it receives later arrive frozen, and an account
+// that cannot carry the bit panics, failing the proposal.
+//
+// A freeze stops only what an address signs (see std.AccountFreezer). Listing
+// an address that never signs, such as a package's, is accepted and stops
+// nothing: telling one apart would mean walking every package ever deployed, a
+// cost anyone can grow until no freeze fits in a block.
+//
+// The lists are walked in order, never a map: creating an account takes the
+// next account number, so the order has to be the same on every node.
+func (ak AccountKeeper) applyFrozenAddrsChange(ctx sdk.Context, newStrs []string) {
+	var oldStrs []string
+	ak.prmk.GetStrings(ctx, frozenAddrsPath, &oldStrs)
+	oldAddrs, newAddrs := parseAddrs(oldStrs), parseAddrs(newStrs)
+
+	setFrozen := func(addr crypto.Address, frozen bool) {
+		acc := ak.GetAccount(ctx, addr)
+		if acc == nil {
+			if !frozen {
+				return
+			}
+			acc = ak.NewAccountWithAddress(ctx, addr)
+		}
+		facc, ok := acc.(std.AccountFreezer)
+		if !ok {
+			panic(fmt.Sprintf("account %s cannot be frozen", addr))
+		}
+		facc.SetFrozen(frozen)
 		ak.SetAccount(ctx, acc)
 	}
-	// removal
-	for s := range oldSet {
-		if _, ok := newSet[s]; ok {
-			continue // in both, no change
-		}
+	for _, addr := range addrsNotIn(newAddrs, oldAddrs) {
+		setFrozen(addr, true)
+	}
+	for _, addr := range addrsNotIn(oldAddrs, newAddrs) {
+		setFrozen(addr, false)
+	}
+}
+
+func parseAddrs(ss []string) []crypto.Address {
+	addrs := make([]crypto.Address, len(ss))
+	for i, s := range ss {
 		addr, err := crypto.AddressFromString(s)
 		if err != nil {
 			panic(fmt.Sprintf("invalid address: %v", err))
 		}
-		acc := ak.GetAccount(ctx, addr)
-		uacc, ok := acc.(std.AccountUnrestricter)
-		if !ok {
-			continue
-		}
-		uacc.SetTokenLockWhitelisted(false)
-		ak.SetAccount(ctx, acc)
+		addrs[i] = addr
 	}
+	return addrs
+}
+
+// addrsNotIn returns the addresses of a absent from b, in a's order.
+func addrsNotIn(a, b []crypto.Address) []crypto.Address {
+	in := make(map[crypto.Address]struct{}, len(b))
+	for _, addr := range b {
+		in[addr] = struct{}{}
+	}
+	var out []crypto.Address
+	for _, addr := range a {
+		if _, ok := in[addr]; !ok {
+			out = append(out, addr)
+		}
+	}
+	return out
 }

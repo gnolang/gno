@@ -44,6 +44,10 @@ type Frame struct {
 
 	// test info
 	TestOverridden bool // bool if overridden by test SetContext.
+
+	// numTraceCalls counts the frames up to and including this one that a
+	// stacktrace lists, so Stacktrace finds them without walking the stack.
+	numTraceCalls int
 }
 
 func (fr Frame) String() string {
