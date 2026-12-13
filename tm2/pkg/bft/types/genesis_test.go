@@ -150,7 +150,7 @@ func TestGenesis_Validate(t *testing.T) {
 	t.Parallel()
 
 	getValidTestGenesis := func() *GenesisDoc {
-		key := randPubKey()
+		key := ed25519.GenPrivKey().PubKey()
 
 		return &GenesisDoc{
 			GenesisTime:     time.Now(),
@@ -256,6 +256,7 @@ func TestGenesis_Validate(t *testing.T) {
 			{
 				Power:   1,
 				Address: Address{}, // zero address
+				PubKey:  ed25519.GenPrivKey().PubKey(),
 			},
 		}
 
@@ -270,7 +271,7 @@ func TestGenesis_Validate(t *testing.T) {
 			{
 				Power:   1,
 				Address: Address{1},
-				PubKey:  randPubKey(),
+				PubKey:  ed25519.GenPrivKey().PubKey(),
 			},
 		}
 
