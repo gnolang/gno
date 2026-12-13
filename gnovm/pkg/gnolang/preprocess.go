@@ -6281,6 +6281,7 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl, stack [
 				// create new declared type.
 				pn := packageOf(last)
 				dt := declareWith(pn.PkgPath, last, d.Name, t)
+				dt.declaring = true
 				t = dt
 			}
 			// fill in later.

@@ -102,7 +102,8 @@ func WithMut(t Type) Type {
 		cp.orig = ct.Canonical()
 		cp.Base = WithMut(ct.Base)
 		cp.mutClones = nil
-		if c := cp.orig; !c.sealed {
+		cp.declaring = false
+		if c := cp.orig; c.declaring {
 			c.mutClones = append(c.mutClones, &cp)
 		}
 		return &cp

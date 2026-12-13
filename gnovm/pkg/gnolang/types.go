@@ -1548,8 +1548,10 @@ type DeclaredType struct {
 	isMut           bool
 	v3MarksRestored bool
 	orig            *DeclaredType
-	// mut clones taken while this declaration was still being filled in;
+	// declaring is set on the placeholder of a type whose declaration is
+	// still being filled in; mutClones are the mut clones taken meanwhile,
 	// refreshed once it is complete (see refreshMutClones).
+	declaring bool
 	mutClones []*DeclaredType
 }
 
