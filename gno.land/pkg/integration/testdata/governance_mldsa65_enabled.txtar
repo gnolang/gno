@@ -1,0 +1,96 @@
+## The ML-DSA-65 key type starts disabled and GovDAO can enable it through
+## auth:p:mldsa65_enabled. A non-bool value is refused by the auth keeper, so
+## that proposal fails to execute and the switch stays as it was.
+
+loadpkg gno.land/r/gov/dao
+loadpkg gno.land/r/gov/dao/impl/v0
+loadpkg gno.land/r/sys/params
+
+patchpkg "g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm" "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+
+loadpkg gno.land/r/gov/dao/loader/v0 $WORK/loader
+
+gnoland start
+
+gnokey query params/auth:p:mldsa65_enabled
+stdout 'data: false$'
+
+## Proposal 0: a string where a bool belongs.
+gnokey maketx run -gas-fee 2500001ugnot -gas-wanted 29_000_000 -chainid=tendermint_test test1 $WORK/run/propose_string.gno
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 1900001ugnot -gas-wanted 22_000_000 -args 0 -args YES -chainid=tendermint_test test1
+stdout OK!
+
+! gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 2200001ugnot -gas-wanted 22_000_000 -args 0 -chainid=tendermint_test test1
+stderr 'invalid type for mldsa65_enabled param: expected bool'
+
+gnokey query params/auth:p:mldsa65_enabled
+stdout 'data: false$'
+
+## Proposal 1: enable.
+gnokey maketx run -gas-fee 2500001ugnot -gas-wanted 29_000_000 -chainid=tendermint_test test1 $WORK/run/propose.gno
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 1900001ugnot -gas-wanted 22_000_000 -args 1 -args YES -chainid=tendermint_test test1
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 2200001ugnot -gas-wanted 22_000_000 -args 1 -chainid=tendermint_test test1
+stdout OK!
+
+gnokey query params/auth:p:mldsa65_enabled
+stdout 'data: true$'
+
+## The switch is read back from the store after a restart.
+gnoland restart
+
+gnokey query params/auth:p:mldsa65_enabled
+stdout 'data: true$'
+
+gnokey maketx send -gas-fee 1000000ugnot -gas-wanted 1_000_000 -send 1ugnot -to $test1_user_addr -chainid=tendermint_test test1
+stdout OK!
+
+-- loader/load_govdao.gno --
+package loader
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/gov/dao/impl/v0"
+	"gno.land/r/gov/dao/memberstore/v0"
+)
+
+func init(cur realm) {
+	memberstore.Get(0, cur).SetTier(memberstore.T1)
+	memberstore.Get(0, cur).SetTier(memberstore.T2)
+	memberstore.Get(0, cur).SetTier(memberstore.T3)
+
+	memberstore.Get(0, cur).SetMember(memberstore.T1, address("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"), memberstore.NewMember(3))
+
+	dao.UpdateImpl(cross(cur), dao.NewUpdateRequest(impl.GetInstance(0, cur), []string{"gno.land/r/gov/dao/impl/v0"}))
+}
+
+-- run/propose_string.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	prop := params.NewSysParamStringPropRequest(cross(cur), "auth", "p", "mldsa65_enabled", "true")
+	dao.MustCreateProposal(cross(cur), prop)
+}
+
+-- run/propose.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	prop := params.NewSysParamBoolPropRequest(cross(cur), "auth", "p", "mldsa65_enabled", true)
+	dao.MustCreateProposal(cross(cur), prop)
+}
