@@ -3,6 +3,7 @@ package p2p
 import (
 	"context"
 	"log/slog"
+	"net"
 
 	"github.com/gnolang/gno/tm2/pkg/errors"
 	"github.com/gnolang/gno/tm2/pkg/p2p/conn"
@@ -295,4 +296,40 @@ func (m *mockReactor) Receive(chID byte, peer PeerConn, msgBytes []byte) {
 	if m.receiveFn != nil {
 		m.receiveFn(chID, peer, msgBytes)
 	}
+}
+
+type (
+	listenerAcceptDelegate func() (net.Conn, error)
+	closeDelegate          func() error
+	addrDelegate           func() net.Addr
+)
+
+type mockListener struct {
+	acceptFn listenerAcceptDelegate
+	closeFn  closeDelegate
+	addrFn   addrDelegate
+}
+
+func (m *mockListener) Accept() (net.Conn, error) {
+	if m.acceptFn != nil {
+		return m.acceptFn()
+	}
+
+	return nil, nil
+}
+
+func (m *mockListener) Close() error {
+	if m.closeFn != nil {
+		return m.closeFn()
+	}
+
+	return nil
+}
+
+func (m *mockListener) Addr() net.Addr {
+	if m.addrFn != nil {
+		return m.addrFn()
+	}
+
+	return nil
 }

@@ -76,6 +76,48 @@ func TestNodeStartStop(t *testing.T) {
 	}
 }
 
+// TestNodeTransportFollowsAllowDuplicateIP checks that the node's transport
+// bounds the inbound handshakes from one IP only where the switch keeps one
+// peer per IP.
+func TestNodeTransportFollowsAllowDuplicateIP(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		t.Run(fmt.Sprintf("allow duplicate IP %v", allow), func(t *testing.T) {
+			config, genesisFile := cfg.ResetTestRoot(fmt.Sprintf("node_duplicate_ip_%v", allow))
+			defer os.RemoveAll(config.RootDir)
+
+			config.P2P.ListenAddress = "tcp://127.0.0.1:0"
+			config.P2P.AllowDuplicateIP = allow
+
+			n, err := DefaultNewNode(config, genesisFile, events.NewEventSwitch(), log.NewNoopLogger())
+			require.NoError(t, err)
+			require.NoError(t, n.Start())
+			defer n.Stop()
+
+			na := n.transport.NetAddress()
+
+			// The fifth of five silent connections from one IP gets the
+			// handshake key only where duplicate IPs are allowed
+			var admitted int
+			for range 5 {
+				c, err := net.Dial("tcp", na.DialString())
+				require.NoError(t, err)
+				defer c.Close()
+
+				require.NoError(t, c.SetReadDeadline(time.Now().Add(time.Second)))
+				if k, _ := c.Read(make([]byte, 1)); k > 0 {
+					admitted++
+				}
+			}
+
+			if allow {
+				assert.Equal(t, 5, admitted)
+			} else {
+				assert.Equal(t, 4, admitted)
+			}
+		})
+	}
+}
+
 // TestNodeRPCBatchLimit verifies that a node started from the default config
 // refuses a batch one call over the default limit, over HTTP and WebSocket.
 func TestNodeRPCBatchLimit(t *testing.T) {
@@ -380,9 +422,12 @@ func TestNodeReady(t *testing.T) {
 	require.NoError(t, err)
 	defer n.Stop()
 
-	// Wait until the node is ready or timeout
+	// Wait until the node is ready or timeout. The budget only has to rule out
+	// a node that never signals, so it is generous: a loaded CI machine takes
+	// well over a second to boot the node and commit a block, and the check is
+	// for liveness, not speed.
 	select {
-	case <-time.After(time.Second):
+	case <-time.After(30 * time.Second):
 		require.FailNow(t, "timeout while waiting for first block signal")
 	case <-n.Ready(): // ready
 	}
