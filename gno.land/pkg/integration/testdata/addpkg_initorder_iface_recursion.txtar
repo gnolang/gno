@@ -1,0 +1,82 @@
+# A realm's initial state depends on the package variable initialization order
+# that AddPackage computes (gnolang/gno#6625).
+#
+# - fromIface reaches later through a call on an interface. Calls through an
+#   interface are not references (Go spec, "Package initialization"; go/types
+#   agrees), so fromIface is initialized first and stores later's zero value.
+# - fromRecursion = g(1) reaches later through f, which g calls while f calls
+#   g: a dependency through mutually recursive functions, which is a
+#   reference. fromRecursion must wait for later. fromFunc = f(1) enters the
+#   same recursion through f first, which is what used to hide later from g.
+#
+# The state stays the same after a restart, which loads the stored values
+# instead of running the initializers again.
+
+gnoland start
+
+gnokey maketx addpkg -pkgdir $WORK/initorder -pkgpath gno.land/r/demo/initorder -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+
+gnokey query vm/qeval --data 'gno.land/r/demo/initorder.State()'
+stdout 'data: \("iface=0 func=1 recursion=42 later=42" string\)'
+
+gnoland restart
+
+gnokey query vm/qeval --data 'gno.land/r/demo/initorder.State()'
+stdout 'data: \("iface=0 func=1 recursion=42 later=42" string\)'
+
+-- initorder/gnomod.toml --
+module = "gno.land/r/demo/initorder"
+gno = "0.9"
+
+-- initorder/initorder.gno --
+package initorder
+
+import "strconv"
+
+type Reader interface{ Read() int }
+
+type source struct{}
+
+func (source) Read() int { return later }
+
+func f(n int) int {
+	if n == 0 {
+		return later
+	}
+	return g(n - 1)
+}
+
+func g(n int) int {
+	if n == 0 {
+		return seed
+	}
+	return f(n - 1)
+}
+
+var fromIface = Reader(source{}).Read()
+
+var fromFunc = f(1)
+
+var fromRecursion = g(1)
+
+var seed = compute(1)
+
+var later = compute(42)
+
+// compute loops so that no Go compiler can fold the initializers into static
+// data; gc then shows the same state as Gno with or without optimizations.
+func compute(v int) int {
+	r := 0
+	for i := 0; i < v; i++ {
+		r++
+	}
+	return r
+}
+
+func State() string {
+	return "iface=" + strconv.Itoa(fromIface) +
+		" func=" + strconv.Itoa(fromFunc) +
+		" recursion=" + strconv.Itoa(fromRecursion) +
+		" later=" + strconv.Itoa(later)
+}

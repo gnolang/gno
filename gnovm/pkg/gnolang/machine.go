@@ -1,7 +1,6 @@
 package gnolang
 
 import (
-	"container/heap"
 	"fmt"
 	"io"
 	"math"
@@ -717,23 +716,6 @@ func (m *Machine) PreprocessFiles(pkgName, pkgPath string, fset *FileSet, save, 
 	return pn, pv
 }
 
-// initHeap is a min-heap of pending-declaration indices, used by runFileDecls
-// to always pick the earliest-in-declaration-order ready entry.
-type initHeap []int
-
-func (h initHeap) Len() int           { return len(h) }
-func (h initHeap) Less(i, j int) bool { return h[i] < h[j] }
-func (h initHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *initHeap) Push(x any)        { *h = append(*h, x.(int)) }
-
-func (h *initHeap) Pop() any {
-	old := *h
-	n := len(old)
-	x := old[n-1]
-	*h = old[:n-1]
-	return x
-}
-
 // Add files to the package's *FileSet and run decls in them.
 // This will also run each init function encountered.
 // Returns the updated typed values of package.
@@ -809,13 +791,7 @@ func (m *Machine) runFileDecls(withOverrides bool, fns ...*FileNode) []TypedValu
 	//    stepwise, with each step selecting the variable earliest in declaration
 	//    order which has no dependencies on uninitialized variables.
 	//
-	// Implementation: Kahn's topological sort with declaration-order tiebreaking
-	// via a min-heap keyed on declaration index.
-	//
-	// Phase 1: Collect all non-FuncDecl declarations in source order and compute
-	// effective deps (collapsing FuncDecl edges) once for all declarations.
-	// Phase 2: Build reverse-dep index and unsatisfied counts, then use a
-	// min-heap to always pick the earliest-in-declaration-order ready entry.
+	// See initializationOrder.
 
 	// Build ordered pending list from all non-FuncDecl decls, preserving source
 	// declaration order. declFiles tracks which FileNode each decl belongs to.
@@ -831,32 +807,7 @@ func (m *Machine) runFileDecls(withOverrides bool, fns ...*FileNode) []TypedValu
 		}
 	}
 
-	// Compute effective deps for all decls at once (memoized DFS, O(V+E)).
-	effectiveDeps := resolveEffectiveDeps(pending, pn, fdeclared)
-
-	// Build reverse deps and unsatisfied counts. reverseDeps maps a ValueDecl
-	// to the indices of pending entries that depend on it.
-	unsatisfied := make([]int, len(pending))
-	reverseDeps := map[*ValueDecl][]int{}
-	for i, decl := range pending {
-		deps := effectiveDeps[decl]
-		unsatisfied[i] = len(deps)
-		for _, dep := range deps {
-			reverseDeps[dep] = append(reverseDeps[dep], i)
-		}
-	}
-
-	// Seed heap with zero-dep entries.
-	ready := &initHeap{}
-	for i := range pending {
-		if unsatisfied[i] == 0 {
-			heap.Push(ready, i)
-		}
-	}
-
-	// Kahn's loop: always pop the earliest-in-declaration-order ready entry.
-	for ready.Len() > 0 {
-		idx := heap.Pop(ready).(int)
+	for _, idx := range initializationOrder(pending, pn, fdeclared) {
 		decl := pending[idx]
 		fb := pv.GetFileBlock(m.Store, declFiles[idx].FileName)
 		m.PushBlock(fb)
@@ -864,27 +815,6 @@ func (m *Machine) runFileDecls(withOverrides bool, fns ...*FileNode) []TypedValu
 		m.PopBlock()
 		for _, n := range decl.GetDeclNames() {
 			fdeclared[n] = struct{}{}
-		}
-		// Notify dependents; enqueue newly-ready ones.
-		if vd, ok := decl.(*ValueDecl); ok {
-			for _, depIdx := range reverseDeps[vd] {
-				unsatisfied[depIdx]--
-				if unsatisfied[depIdx] == 0 {
-					heap.Push(ready, depIdx)
-				}
-			}
-		}
-	}
-
-	// Sanity check: all entries must have been processed. If any remain,
-	// it means resolveEffectiveDeps missed a cycle or the reverse-dep
-	// notification has a gap.
-	for i, decl := range pending {
-		if unsatisfied[i] > 0 {
-			panic(fmt.Sprintf(
-				"incomplete initialization: %v still has %d unsatisfied deps",
-				decl.GetDeclNames(), unsatisfied[i],
-			))
 		}
 	}
 

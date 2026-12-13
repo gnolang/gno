@@ -6617,10 +6617,10 @@ func codaInitOrderDeps(pn *PackageNode, fn *FileNode) {
 						TranscribeB(last, n.Source, visit)
 					}
 				case *SelectorExpr:
-					// Track same-package method calls so that resolveEffectiveDeps
+					// Track same-package method calls so that initializationOrder
 					// can transitively discover vars referenced in method bodies.
 					// e.g. `A = T{}.GetB()` records "T.GetB" as a dep of A;
-					// resolveEffectiveDeps then walks GetB's body to find B.
+					// initializationOrder then follows GetB's deps to B.
 					switch n.Path.Type {
 					case VPValMethod, VPPtrMethod, VPDerefValMethod, VPDerefPtrMethod:
 						// Get the receiver type from ATTR_REF_ELEM_TYPE
@@ -6706,107 +6706,6 @@ func resolveDeclDep(name Name, pn *PackageNode) Decl {
 		panic(fmt.Sprintf("name %s not found in package %s", name, pn.PkgName))
 	}
 	return pn.NameSources[li].Origin.(Decl)
-}
-
-// resolveEffectiveDeps computes, for every Decl reachable from the given
-// declarations, the set of *ValueDecl dependencies obtained by collapsing
-// FuncDecl edges (FuncDecls are transparent pass-throughs).
-//
-// The result is a shared cache: cache[d] = list of *ValueDecl that d
-// (transitively through FuncDecls) depends on. Each Decl is visited at most
-// once across all calls, so total work is O(V+E).
-//
-// Circular variable dependencies are detected and cause a panic with a
-// descriptive chain.
-func resolveEffectiveDeps(decls []Decl, pn *PackageNode, fdeclared map[Name]struct{}) map[Decl][]*ValueDecl {
-	cache := map[Decl][]*ValueDecl{} // fully resolved
-	onStack := map[Decl]bool{}       // grey: currently in DFS path
-
-	// inFDeclared reports whether all names declared by d are already in
-	// fdeclared, meaning d has already been initialized.
-	inFDeclared := func(d *ValueDecl) bool {
-		for _, n := range d.GetDeclNames() {
-			if _, ok := fdeclared[n]; !ok {
-				return false
-			}
-		}
-		return true
-	}
-
-	var walk func(d Decl, path []Name) []*ValueDecl
-	walk = func(d Decl, path []Name) []*ValueDecl {
-		if res, ok := cache[d]; ok {
-			return res
-		}
-		onStack[d] = true
-		m, _ := d.GetAttribute(ATTR_DECL_DEPS).(map[Name]struct{})
-		// Sort dependency names for deterministic DFS traversal order.
-		names := slices.Collect(maps.Keys(m))
-		slices.Sort(names)
-
-		var result []*ValueDecl
-		for _, name := range names {
-			dep := resolveDeclDep(name, pn)
-			switch dep := dep.(type) {
-			case *FuncDecl:
-				if onStack[dep] {
-					// Mutually recursive functions are fine; skip.
-					continue
-				}
-				// Collapse: inherit effective deps from the FuncDecl.
-				for _, vd := range walk(dep, append(path, name)) {
-					if !slices.Contains(result, vd) {
-						result = append(result, vd)
-					}
-				}
-			case *ValueDecl:
-				if onStack[dep] {
-					bld := strings.Builder{}
-					if fn, sourceDecl, ok := pn.FileSet.GetDeclForSafe(path[0]); ok {
-						fmt.Fprintf(&bld, "%s/%s:%s: ", pn.PkgPath, fn.FileName, (*sourceDecl).GetSpan().Pos.String())
-					}
-					bld.WriteString("circular dependency: ")
-					for _, n := range path {
-						bld.WriteString(string(n))
-						bld.WriteString(" -> ")
-					}
-					bld.WriteString(string(name))
-					panic(bld.String())
-				}
-				// Skip already-initialized decls entirely.
-				if len(fdeclared) > 0 && inFDeclared(dep) {
-					continue
-				}
-				if !slices.Contains(result, dep) {
-					result = append(result, dep)
-				}
-				// Recurse into ValueDecl deps to detect cycles and to
-				// discover transitive deps through FuncDecl chains rooted
-				// in this ValueDecl. Kahn's handles direct ValueDecl→ValueDecl
-				// transitivity, but we still need to walk through for cycle
-				// detection and for FuncDecl collapse.
-				walk(dep, append(path, name))
-			default:
-				panic(fmt.Sprintf("unexpected gnolang.Decl: %#v", dep))
-			}
-		}
-		delete(onStack, d)
-		cache[d] = result
-		return result
-	}
-
-	for _, d := range decls {
-		if _, ok := cache[d]; ok {
-			continue
-		}
-		rootNames := d.GetDeclNames()
-		rootName := Name("_")
-		if len(rootNames) > 0 {
-			rootName = rootNames[0]
-		}
-		walk(d, []Name{rootName})
-	}
-	return cache
 }
 
 // A name is locally defined on a block node
