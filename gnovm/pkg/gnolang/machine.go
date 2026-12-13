@@ -1582,6 +1582,42 @@ const (
 	OpCPUBand      = 71
 	OpCPUBandn     = 71
 
+	// int256/uint256 operators: the full cost of the 256-bit operation.
+	// Every handler charges the 64-bit cost as for any integer, then the
+	// operator's int256/uint256 case adds the difference
+	// (m.incrCPU(OpCPU*Int256 - OpCPU*)).
+	//
+	// Ratio-scaled, like OpCPULazyBoundResolve: each 256-bit handler was
+	// benchmarked next to the same handler on int (bench_int256_test.go,
+	// median of 10 runs of 2e6 ops on an Apple M4 Pro dev machine), and
+	// the 64-bit constant below scaled by the measured ratio, so the
+	// machine-speed factor cancels. 256-bit operands are full width; Quo
+	// and Rem take the slowest of their 64/128/192-bit divisor and signed
+	// variants. The measured time includes boxing the result (one 32-byte
+	// heap allocation), which alloc gas also charges, so these round up.
+	// TODO(calibration): measure directly on the reference hardware.
+	OpCPUAddInt256   = 166            // 81 x 78.6/38.3 ns
+	OpCPUSubInt256   = 155            // 70 x 86.2/39.0 ns
+	OpCPUMulInt256   = 152            // 71 x 82.0/38.3 ns
+	OpCPUQuoInt256   = 343            // 138 x 135.3/54.5 ns (signed, 128-bit divisor)
+	OpCPURemInt256   = 321            // 142 x 139.4/61.6 ns (signed, 128-bit divisor)
+	OpCPUBandInt256  = 142            // 71 x 83.0/41.5 ns
+	OpCPUBorInt256   = 144            // 71 x 83.7/41.2 ns
+	OpCPUXorInt256   = 149            // 71 x 85.6/40.8 ns
+	OpCPUBandnInt256 = 144            // 71 x 83.3/41.1 ns
+	OpCPUShlInt256   = 186            // 80 x 86.4/37.2 ns
+	OpCPUShrInt256   = 179            // 79 x 86.3/38.0 ns
+	OpCPUEqlInt256   = 113            // 93 x 60.1/49.4 ns (also Neq)
+	OpCPULssInt256   = 105            // 73 x 57.8/40.0 ns (also Leq, Gtr, Geq)
+	OpCPUUnegInt256  = 132            // 69 x 76.2/39.9 ns
+	OpCPUUxorInt256  = 125            // 69 x 74.3/41.0 ns
+	OpCPUIncInt256   = OpCPUAddInt256 // x+1 runs the same addition
+	OpCPUDecInt256   = OpCPUAddInt256 // as Add (Sub's carry chain measured no slower)
+	// Conversions to or from a 256-bit kind, charged instead of
+	// OpCPUConvertNumeric. Float conversions go through math/big.
+	OpCPUConvertInt256      = 297 // 151 x 60.0/30.5 ns (int -> int256; int256 -> int is 42.4 ns)
+	OpCPUConvertInt256Float = 628 // 151 x 126.8/30.5 ns (int256 -> float64; float64 -> int256 is 106.8 ns)
+
 	/* Other expression operators */
 	OpCPUEval                = 82  // parameterized for NameExpr; base from fit (81.7)
 	OpCPUBinary1             = 69  // max(LAND true=69, LAND false=66)

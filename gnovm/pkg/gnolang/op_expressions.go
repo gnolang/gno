@@ -123,8 +123,10 @@ func (m *Machine) doOpSlice() {
 	if sx.High == nil {
 		highVal = xv.GetLength()
 	}
-	// all low:high:max cases
-	if maxVal == -1 {
+	// all low:high:max cases. The 2-index form is chosen by the syntax, not
+	// by a sentinel max: a supplied max of -1 (or a 256-bit value below
+	// MinInt64, which converts to -1) must reach GetSlice2's bounds check.
+	if sx.Max == nil {
 		sv := xv.GetSlice(m.Alloc, lowVal, highVal)
 		m.PushValue(sv)
 	} else {
@@ -815,10 +817,22 @@ func (m *Machine) convertValue(xv *TypedValue, t Type) {
 	// Gas based on conversion variant. Both directions allocate and copy,
 	// so they share the same flat cost; []byte→string additionally pays a
 	// per-byte slope below (string→[]byte's copy is covered by alloc gas).
-	if xv.T != nil && xv.T.Kind() == StringKind && t.Kind() == SliceKind {
+	var xk Kind
+	if xv.T != nil {
+		xk = xv.T.Kind()
+	}
+	tk := t.Kind()
+	if xk == StringKind && tk == SliceKind {
 		m.incrCPU(OpCPUConvertStrBytes) // string -> []byte
-	} else if xv.T != nil && xv.T.Kind() == SliceKind && t.Kind() == StringKind {
+	} else if xk == SliceKind && tk == StringKind {
 		m.incrCPU(OpCPUConvertStrBytes) // []byte -> string
+	} else if xk != tk && xv.T != nil && (is256Kind(xk) || is256Kind(tk)) {
+		// To or from int256/uint256; floats go through math/big.
+		if xk == Float32Kind || xk == Float64Kind || tk == Float32Kind || tk == Float64Kind {
+			m.incrCPU(OpCPUConvertInt256Float)
+		} else {
+			m.incrCPU(OpCPUConvertInt256)
+		}
 	} else {
 		m.incrCPU(OpCPUConvertNumeric)
 	}

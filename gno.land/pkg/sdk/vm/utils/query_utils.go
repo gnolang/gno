@@ -73,6 +73,10 @@ func PrimitiveTypeName(pt gno.PrimitiveType) string {
 		return "uint32"
 	case gno.Uint64Type:
 		return "uint64"
+	case gno.Int256Type:
+		return "int256"
+	case gno.Uint256Type:
+		return "uint256"
 	case gno.Float32Type:
 		return "float32"
 	case gno.Float64Type:
@@ -121,6 +125,8 @@ func PrimitiveString(pt gno.PrimitiveType, tv gno.TypedValue) string {
 		return strconv.FormatUint(uint64(tv.GetUint16()), 10)
 	case gno.Uint32Type:
 		return strconv.FormatUint(uint64(tv.GetUint32()), 10)
+	case gno.Int256Type, gno.Uint256Type:
+		return tv.GetBig256().String()
 	case gno.Float32Type:
 		return strconv.FormatFloat(float64(math.Float32frombits(tv.GetFloat32())), 'g', -1, 32)
 	case gno.Float64Type:

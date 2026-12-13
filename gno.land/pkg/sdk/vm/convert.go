@@ -12,6 +12,7 @@ import (
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	stypes "github.com/gnolang/gno/tm2/pkg/store/types"
+	"github.com/holiman/uint256"
 )
 
 func assertNoPlusPrefix(s string) {
@@ -161,6 +162,10 @@ func convertArgToGno(arg string, argT gno.Type) (tv gno.TypedValue) {
 			assertIntegerArgFormat("uint64", arg, strconv.FormatUint(u64, 10))
 			tv.SetUint64(u64)
 			return
+		case gno.Int256Type, gno.Uint256Type:
+			bits := convertInt256Arg(arg, bt == gno.Int256Type)
+			tv.SetBits256(nil, &bits)
+			return
 		case gno.Float32Type:
 			value := convertFloat(arg, 32)
 			tv.SetFloat32(math.Float32bits(float32(value)))
@@ -236,6 +241,20 @@ func convertArgToGno(arg string, argT gno.Type) (tv gno.TypedValue) {
 	default:
 		panic(fmt.Sprintf("unexpected type in contract arg: %v", argT))
 	}
+}
+
+// convertInt256Arg parses an int256 (signed) or uint256 argument, in the
+// canonical decimal form only (gno.ParseDecimal256).
+func convertInt256Arg(arg string, signed bool) uint256.Int {
+	z, err := gno.ParseDecimal256(arg, signed)
+	if err != nil {
+		name := "uint256"
+		if signed {
+			name = "int256"
+		}
+		panic(fmt.Sprintf("error parsing %s %q: %v", name, arg, err))
+	}
+	return z
 }
 
 func convertFloat(value string, precision int) float64 {
