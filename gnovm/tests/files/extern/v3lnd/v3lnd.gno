@@ -1,12 +1,15 @@
 package v3lnd
 
-import "gno.land/p/nt/avl/v0"
+import (
+	"filetests/extern/v3lnd9"
+	"gno.land/p/nt/avl/v0"
+)
 
 type Box struct{ V int }
 
 func Launder(b *Box) {
 	t := avl.NewTree()
-	t.Set("k", b)
+	v3lnd9.Put(t, "k", b)
 	v, _ := t.GetMut("k")
 	p := v.(mut *Box)
 	p.V = 778
@@ -15,7 +18,7 @@ func Launder(b *Box) {
 // LaunderSwitch is Launder written as a type switch.
 func LaunderSwitch(b *Box) {
 	t := avl.NewTree()
-	t.Set("k", b)
+	v3lnd9.Put(t, "k", b)
 	v, _ := t.GetMut("k")
 	switch p := v.(type) {
 	case mut *Box:

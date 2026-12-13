@@ -61,6 +61,7 @@ func (t *Tree) ReverseIterateByOffset(offset, count int, cb IterCbFn) bool
 
 // Write
 func (t *Tree) Set(key string, value any) (updated bool)
+func (t *Tree) SetMut(key string, value mut any) (updated bool) // GetMut hands it back writable
 func (t *Tree) Remove(key string) (value any, removed bool)
 
 type IterCbFn func(key string, value any) bool

@@ -6,6 +6,7 @@ package v3pendingcrossed
 // make the caller its owner.
 
 import (
+	"filetests/extern/v3lnd9"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/r/tests/vm/v3pending"
 )
@@ -17,7 +18,7 @@ func main(cur realm) {
 		p := v3pending.Pending()
 		keep(cross(cur), p)
 		t := avl.NewTree()
-		t.Set("k", p)
+		v3lnd9.Put(t, "k", p)
 		v, _ := t.GetMut("k")
 		*v.(mut *int) = 99
 	})

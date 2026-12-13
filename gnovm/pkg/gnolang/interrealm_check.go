@@ -480,7 +480,6 @@ type v3FuncFrame struct {
 	mode       v3WriteMode
 	isScoped   bool // true for scoped func(...) closure body
 	isCrossing bool // true for xfn crossing closure/func body
-	mutAnyOut  bool // `mut` receiver method whose other params carry no reference
 	results    []FieldType
 }
 
@@ -571,14 +570,6 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 			hasMutRecv = IsMutType(rft.Type)
 		}
 	}
-	// A `mut` receiver vouches only for what the receiver holds, so a
-	// parameter that can carry a reference voids the any -> mut any exemption.
-	mutAnyOut := hasMutRecv
-	for _, p := range ft.Params {
-		if _, prim := baseOf(p.Type).(PrimitiveType); !prim {
-			mutAnyOut = false
-		}
-	}
 	hasMutOrScopedParam := hasMutRecv
 	if !hasMutOrScopedParam {
 		for _, p := range ft.Params {
@@ -622,7 +613,6 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 		scopeStart: 0,
 		mode:       mode,
 		isCrossing: ft.IsCrossing(),
-		mutAnyOut:  mutAnyOut,
 		results:    ft.Results,
 	})
 
@@ -800,7 +790,7 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 					panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "return statement"))
 				}
 				if i < len(results) {
-					c.checkReturnMutCompat(rt, results[i].Type)
+					c.checkMutCompat(rt, results[i].Type)
 				}
 			}
 		} else {
@@ -814,7 +804,7 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 					panic(fmt.Sprintf(refuseV3ScopedEscape, rt.String(), "return statement"))
 				}
 				if exp != nil {
-					c.checkReturnMutCompat(rt, exp)
+					c.checkMutCompat(rt, exp)
 				}
 			}
 		}
@@ -1843,18 +1833,6 @@ func isROFromMutIface(t Type) bool {
 		return it.roFromMut
 	}
 	return false
-}
-
-func (c *v3Checker) checkReturnMutCompat(actual, expected Type) {
-	if c.curFrame().mutAnyOut && isAnyInterface(expected) && IsMutType(expected) && isAnyInterface(actual) {
-		// Only a method on a `mut` receiver whose other parameters carry no
-		// reference (e.g. `avl.Tree.GetMut(key string)`) may hand an `any`
-		// slot out as `mut any`; D1 (`m.v3ReadOnly`)
-		// enforces at runtime that `v.(mut *T)` cannot write any realm-owned
-		// object while read-only code runs.
-		return
-	}
-	c.checkMutCompat(actual, expected)
 }
 
 func (c *v3Checker) checkMutCompat(actual, expected Type) {

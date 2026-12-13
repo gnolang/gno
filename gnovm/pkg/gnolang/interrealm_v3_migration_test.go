@@ -399,14 +399,14 @@ type Item struct {
 }
 
 type Bag struct {
-	v any
+	v mut any
 }
 
 func NewBag() mut *Bag {
 	return &Bag{}
 }
 
-func (b mut *Bag) Put(x any) {
+func (b mut *Bag) Put(x mut any) {
 	b.v = x
 }
 
@@ -428,12 +428,15 @@ func (b mut *Bag) GetMut() (mut any, bool) {
 			Name: "rb.gno",
 			Body: `package rb
 
-import "gno.land/p/demo/box"
+import (
+	"gno.land/p/demo/box"
+	"gno.land/p/demo/box/put9"
+)
 
 var bag = box.NewBag()
 
 func TryMutate(cur realm, x any) bool {
-	bag.Put(x)
+	put9.Put(bag, x)
 	v, ok := bag.GetMut()
 	if !ok {
 		return false
@@ -485,11 +488,10 @@ func CrossAttack(cur realm) (bool, int) {
 		}},
 	}
 
-	prev := EnableInterrealmV3Check
-	EnableInterrealmV3Check = true
-	defer func() { EnableInterrealmV3Check = prev }()
-
 	for _, mp := range []*std.MemPackage{pkgP, pkgB, pkgA} {
+		mp.Files = append(mp.Files, &std.MemFile{Name: "gnomod.toml", Body: GenGnoModV3(mp.Path)})
+	}
+	for _, mp := range []*std.MemPackage{pkgP, v3Put9Pkg("gno.land/p/demo/box"), pkgB, pkgA} {
 		errMsg := wgDeploy(store, mp)
 		require.Empty(t, errMsg, "deploy %s failed: %s", mp.Path, errMsg)
 	}
@@ -529,10 +531,10 @@ func TestInterrealmV3StampCrossingReturn(t *testing.T) {
 
 type Item struct { Val int }
 
-type Bag struct { v any }
+type Bag struct { v mut any }
 
 func NewBag() mut *Bag { return &Bag{} }
-func (b mut *Bag) Put(x any) { b.v = x }
+func (b mut *Bag) Put(x mut any) { b.v = x }
 func (b mut *Bag) GetMut() (mut any, bool) {
 	if b.v == nil {
 		return nil, false
@@ -586,12 +588,13 @@ func MintCaptured(cur realm) (it *box.Item, read func() int) {
 
 import (
 	box "gno.land/p/demo/retbox"
+	"gno.land/p/demo/retbox/put9"
 	"gno.land/r/demo/minter"
 )
 
 func checkOne(cur realm, it *box.Item, read func() int) (bool, int) {
 	bag := box.NewBag()
-	bag.Put(it)
+	put9.Put(bag, it)
 	v, ok := bag.GetMut()
 	if !ok {
 		return true, -1
@@ -621,7 +624,7 @@ func AttackCaptured(cur realm) (bool, int) {
 func AttackMustPanic(cur realm) {
 	it, _ := minter.MintPlain(cross(cur))
 	bag := box.NewBag()
-	bag.Put(it)
+	put9.Put(bag, it)
 	v, _ := bag.GetMut()
 	m := v.(mut *box.Item)
 	m.Val = 999
@@ -630,7 +633,7 @@ func AttackMustPanic(cur realm) {
 		},
 	}
 
-	for _, mp := range []*std.MemPackage{pkgP, pkgMinter, pkgCaller} {
+	for _, mp := range []*std.MemPackage{pkgP, v3Put9Pkg("gno.land/p/demo/retbox"), pkgMinter, pkgCaller} {
 		errMsg := wgDeploy(store, mp)
 		require.Empty(t, errMsg, "deploy %s failed: %s", mp.Path, errMsg)
 	}
@@ -690,16 +693,32 @@ func TestInterrealmV3R2_1UnmarkedROValues(t *testing.T) {
 
 type Box struct{ V int }
 
-type Bag struct{ v any }
+type Bag struct{ v mut any }
 
 func NewBag() mut *Bag              { return &Bag{} }
-func (b mut *Bag) Put(x any)        { b.v = x }
+func (b mut *Bag) Put(x mut any)    { b.v = x }
 func (b mut *Bag) GetMut() mut any  { return b.v }
+`},
+		},
+	}
 
-func Launder(x *Box, v int) {
-	bg := NewBag()
-	bg.Put(x)
-	p := bg.GetMut().(mut *Box)
+	pkgLndr := &std.MemPackage{
+		Type: MPUserProd,
+		Name: "lndr",
+		Path: "gno.land/p/demo/lndr",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/p/demo/lndr")},
+			{Name: "lndr.gno", Body: `package lndr
+
+import (
+	"gno.land/p/demo/lnd10"
+	"gno.land/p/demo/lnd10/put9"
+)
+
+func Launder(x *lnd10.Box, v int) {
+	bg := lnd10.NewBag()
+	put9.Put(bg, x)
+	p := bg.GetMut().(mut *lnd10.Box)
 	p.V = v
 }
 `},
@@ -731,6 +750,7 @@ func Set(b *lnd10.Box, v int) { b.V = v }
 
 import (
 	"gno.land/p/demo/lnd10"
+	"gno.land/p/demo/lndr"
 	"gno.land/p/demo/old9"
 )
 
@@ -743,13 +763,13 @@ type mholder struct{ V int }
 
 var hGlobal = &holder{tag: 1}
 
-func touchFn10(cb scoped func())           { lnd10.Launder(box10, 778); cb() }
+func touchFn10(cb scoped func())           { lndr.Launder(box10, 778); cb() }
 func touchFn09(cb scoped func())           { old9.Set(box09, 779); cb() }
-func touchMut10(b mut *lnd10.Box)          { lnd10.Launder(box10, 780); b.V = 99 }
+func touchMut10(b mut *lnd10.Box)          { lndr.Launder(box10, 780); b.V = 99 }
 func touchMut09(b mut *lnd10.Box)          { old9.Set(box09, 781); b.V = 99 }
-func (h *holder) touch10(cb scoped func()) { lnd10.Launder(box10, 782); cb() }
+func (h *holder) touch10(cb scoped func()) { lndr.Launder(box10, 782); cb() }
 func (h *holder) touch09(cb scoped func()) { old9.Set(box09, 783); cb() }
-func (m mut *mholder) mutRecv10(d int)     { lnd10.Launder(box10, 784); m.V += d }
+func (m mut *mholder) mutRecv10(d int)     { lndr.Launder(box10, 784); m.V += d }
 func (m mut *mholder) mutRecv09(d int)     { old9.Set(box09, 785); m.V += d }
 func directHelper(b mut *lnd10.Box, cb scoped func()) {
 	b.V += 5
@@ -925,7 +945,7 @@ func AttackGetterT09(cur realm) { rvs.EachT(cross(cur), rvs.GetT09()) }
 		},
 	}
 
-	for _, mp := range []*std.MemPackage{pkgLib10, pkgOld9, pkgVictim, pkgEve} {
+	for _, mp := range []*std.MemPackage{pkgLib10, v3Put9Pkg("gno.land/p/demo/lnd10"), pkgLndr, pkgOld9, pkgVictim, pkgEve} {
 		errMsg := wgDeploy(store, mp)
 		require.Empty(t, errMsg, "deploy %s failed: %s", mp.Path, errMsg)
 	}
@@ -1024,7 +1044,7 @@ func TestInterrealmV3MethodQualifiersSurviveStoreDecode(t *testing.T) {
 		Path: "gno.land/p/demo/bag",
 		Files: []*std.MemFile{
 			{Name: "gnomod.toml", Body: GenGnoModV3("gno.land/p/demo/bag")},
-			{Name: "bag.gno", Body: "package bag\ntype Bag struct{ v any }\nfunc New() mut *Bag { return &Bag{} }\nfunc (b mut *Bag) Put(x any) { b.v = x }\nfunc (b mut *Bag) GetMut() mut any { return b.v }\n"},
+			{Name: "bag.gno", Body: "package bag\ntype Bag struct{ v mut any }\nfunc New() mut *Bag { return &Bag{} }\nfunc (b mut *Bag) Put(x mut any) { b.v = x }\nfunc (b mut *Bag) GetMut() mut any { return b.v }\n"},
 		},
 	}
 	vicPkg := &std.MemPackage{
@@ -1192,9 +1212,9 @@ func TestInterrealmV3R4_2aScopedBMVRequiresStartKeep(t *testing.T) {
 type Cb scoped func()
 type Hopper interface{ Hop(cb Cb) }
 type Box struct{ V int }
-type Bag struct{ v any }
+type Bag struct{ v mut any }
 func NewBag() mut *Bag { return &Bag{} }
-func (b mut *Bag) Put(x any) { b.v = x }
+func (b mut *Bag) Put(x mut any) { b.v = x }
 func (b mut *Bag) GetMut() mut any { return b.v }
 func TryMut(b mut *Bag) bool {
 	_, ok := b.GetMut().(mut *Box)
@@ -1203,6 +1223,7 @@ func TryMut(b mut *Bag) bool {
 `},
 			},
 		},
+		v3Put9Pkg("gno.land/p/demo/f1ifc"),
 		{
 			Type: MPUserProd, Name: "f1bridge", Path: "gno.land/r/demo/f1bridge",
 			Files: []*std.MemFile{
@@ -1222,6 +1243,7 @@ func New() any { return Impl(0) }
 				{Name: "f1ra.gno", Body: `package f1ra
 import (
 	"gno.land/p/demo/f1ifc"
+	"gno.land/p/demo/f1ifc/put9"
 	"gno.land/r/demo/f1bridge"
 )
 type Hold struct{ bag mut *f1ifc.Bag }
@@ -1235,7 +1257,7 @@ func Run(cur realm) {
 	bag.Put(&f1ifc.Box{V: 1})
 	h := &Hold{bag: bag}
 	b := f1ifc.NewBag()
-	b.Put(f1bridge.New())
+	put9.Put(b, f1bridge.New())
 	hp := b.GetMut().(mut f1ifc.Hopper)
 	hp.Hop(h.check)
 }
@@ -1251,4 +1273,19 @@ func Run(cur realm) {
 	x := Call(X("Run"))
 	m.MaybeInjectCurForEval(x)
 	m.Eval(x)
+}
+
+// v3Put9Pkg is a gno 0.9 package, which the 0.10 checker does not read: it
+// puts any value into a 0.10 Bag, leaving only the run-time guard in the way.
+func v3Put9Pkg(bagPath string) *std.MemPackage {
+	path := bagPath + "/put9"
+	return &std.MemPackage{
+		Type: MPUserProd,
+		Name: "put9",
+		Path: path,
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: "module = \"" + path + "\"\ngno = \"0.9\"\n"},
+			{Name: "put9.gno", Body: "package put9\nimport bag \"" + bagPath + "\"\nfunc Put(b *bag.Bag, x any) { b.Put(x) }\n"},
+		},
+	}
 }

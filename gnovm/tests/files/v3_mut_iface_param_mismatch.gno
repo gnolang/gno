@@ -10,9 +10,9 @@ func (t *T) put(b mut *Box) { b.V++ }
 
 type W interface{ put(b *Box) }
 
-type Bag struct{ v any }
+type Bag struct{ v mut any }
 
-func (b mut *Bag) put(x any)       { b.v = x }
+func (b mut *Bag) put(x mut any)   { b.v = x }
 func (b mut *Bag) getMut() mut any { return b.v }
 
 var saved = &Box{V: 1}

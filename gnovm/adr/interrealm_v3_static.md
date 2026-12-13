@@ -57,7 +57,7 @@ Gno shall meet the **Rust / Swift static-safety standard** for interrealm isolat
 ### 3.4 Explicit Runtime Primitive (Bucket B — `v.(mut *T)`)
 
 * Plain `any` is read-only and **cannot** be asserted to a `mut` type (`x.(mut *T)` on `any` is a compile error, closing PR #6207's confused-deputy argument hazard).
-* Only **`mut any`** (e.g., returned by `mutTree.GetMut(k) (mut any, bool)`) permits `u, ok := v.(mut *T)`.
+* Only **`mut any`** (e.g., returned by `mutTree.GetMut(k) (mut any, bool)` for a value stored with `SetMut(k, v mut any)`) permits `u, ok := v.(mut *T)`.
 * At runtime, `v.(mut *T)` performs an $O(1)$ check: (a) concrete type is `*T`, and (b) `owner(v) ∈ {R_act, Fresh}` (where `R_act` is the currently active writable realm).
 
 ---
@@ -215,7 +215,7 @@ cd examples && go run ../gnovm/cmd/gno test -p 4 ./...
 * **Enforcement:**
   * While `m.v3ReadOnly` (or `m.viewOnly`) is set, `checkMutAssertOwner` (`v.(mut *T)`) refuses every realm-owned object (`owner, owned := m.objectEffectiveOwner(obj); owned == true`) and allows only fresh (`!owned`) objects — directly implementing §7.1 (*"in read-only code, no realm is writable"*).
   * `IsReadonly` and `isExternalRealm` also refuse writes to stored realm objects while `m.v3ReadOnly` is set (allowing only fresh/scratch objects), closing any write-through when an opted-in read-only body calls into a legacy `0.9` `/p/` package.
-* **Container Bridge (`any` -> `mut any`):** Arbitrary `any` cannot be converted to `mut any` in user or `/p/` code (closing F-G Route 2). Only explicit `mut any` values (such as returned by `avl.Tree.GetMut` with a `mut *Tree` receiver) may be asserted via `v.(mut *T)`, and D1 ensures `GetMut` + `v.(mut *T)` cannot launder a realm-owned object when invoked from any read-only body or caller-chosen function/method value (closing F-G Route 3 and R2-1).
+* **Container Bridge (`any` -> `mut any`):** Arbitrary `any` cannot be converted to `mut any` in user or `/p/` code (closing F-G Route 2). No function is exempt: `avl.Tree` keeps a value stored with `Set(key, value any)` in a read-only slot and one stored with `SetMut(key, value mut any)` in a `mut any` slot, and `GetMut` hands out only the second. Only such `mut any` values may be asserted via `v.(mut *T)`, and D1 ensures `GetMut` + `v.(mut *T)` cannot launder a realm-owned object when invoked from any read-only body or caller-chosen function/method value (closing F-G Route 3 and R2-1).
 
 ### D2 — Per-Package Opt-In via `gnomod.toml` (`gno = "0.10"`)
 

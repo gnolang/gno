@@ -142,7 +142,7 @@ func TestHas(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var tree *Node
+			var tree mut *Node
 			for _, key := range tt.input {
 				tree, _ = tree.Set(key, nil)
 			}
@@ -201,7 +201,7 @@ func TestGet(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var tree *Node
+			var tree mut *Node
 			for _, key := range tt.input {
 				tree, _ = tree.Set(key, nil)
 			}
@@ -276,7 +276,7 @@ func TestGetByIndex(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var tree *Node
+			var tree mut *Node
 			for _, key := range tt.input {
 				tree, _ = tree.Set(key, nil)
 			}
@@ -345,7 +345,7 @@ func TestRemove(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var tree *Node
+			var tree mut *Node
 			for _, key := range tt.input {
 				tree, _ = tree.Set(key, nil)
 			}
@@ -395,7 +395,7 @@ func TestTraverse(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var tree *Node
+			var tree mut *Node
 			for _, key := range tt.input {
 				tree, _ = tree.Set(key, nil)
 			}
@@ -502,7 +502,7 @@ func TestRotateWhenHeightDiffers(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var tree *Node
+			var tree mut *Node
 			for _, key := range tt.input {
 				tree, _ = tree.Set(key, nil)
 			}
@@ -554,7 +554,7 @@ func TestRotateAndBalance(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var tree *Node
+			var tree mut *Node
 			for _, key := range tt.input {
 				tree, _ = tree.Set(key, nil)
 			}
@@ -575,7 +575,7 @@ func TestRotateAndBalance(t *testing.T) {
 }
 
 func TestRemoveFromEmptyTree(t *testing.T) {
-	var tree *Node
+	var tree mut *Node
 	newTree, _, val, removed := tree.Remove("NonExistent")
 	if newTree != nil {
 		t.Errorf("Removing from an empty tree should still be nil tree.")
@@ -638,7 +638,7 @@ func TestBalanceAfterRemoval(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var tree *Node
+			var tree mut *Node
 			for _, key := range tt.insertKeys {
 				tree, _ = tree.Set(key, nil)
 			}
@@ -662,7 +662,7 @@ func TestBalanceAfterRemoval(t *testing.T) {
 }
 
 func TestBSTProperty(t *testing.T) {
-	var tree *Node
+	var tree mut *Node
 	keys := []string{"D", "B", "F", "A", "C", "E", "G"}
 	for _, key := range keys {
 		tree, _ = tree.Set(key, nil)

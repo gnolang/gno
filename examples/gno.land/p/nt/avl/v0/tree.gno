@@ -25,7 +25,7 @@ type IterCbFn scoped func(key string, value any) bool
 
 // The zero struct can be used as an empty tree.
 type Tree struct {
-	node *Node
+	node mut *Node
 }
 
 // NewTree creates a new empty AVL tree.
@@ -60,15 +60,11 @@ func (tree *Tree) Get(key string) any {
 	return value
 }
 
-// GetMut retrieves the value associated with the given key with mutable
-// capability when the caller holds mutable access to the tree.
+// GetMut retrieves, with mutable capability, the value stored with SetMut
+// under the given key; a value stored with Set is not handed out.
 // Callers may follow up with a Bucket B assertion `v.(mut *T)`.
 func (tree mut *Tree) GetMut(key string) (mut any, bool) {
-	_, value, exists := tree.node.Get(key)
-	if !exists {
-		return nil, false
-	}
-	return value, true
+	return tree.node.GetMut(key)
 }
 
 // GetByIndex retrieves the key-value pair at the specified index in the tree.
@@ -82,6 +78,14 @@ func (tree *Tree) GetByIndex(index int) (key string, value any) {
 // It returns a boolean indicating whether the key was newly inserted or updated.
 func (tree mut *Tree) Set(key string, value any) (updated bool) {
 	newnode, updated := tree.node.Set(key, value)
+	tree.node = newnode
+	return updated
+}
+
+// SetMut is Set for a value the caller may write: GetMut hands it back
+// writable, while Get and iteration still show it read-only.
+func (tree mut *Tree) SetMut(key string, value mut any) (updated bool) {
+	newnode, updated := tree.node.SetMut(key, value)
 	tree.node = newnode
 	return updated
 }

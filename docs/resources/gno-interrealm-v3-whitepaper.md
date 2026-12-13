@@ -268,9 +268,10 @@ func (c *Counter) Value() int        { return c.N } // read-only getter, callabl
 
 ```go
 // gno.land/p/nt/avl/v0/tree.gno
-func (tree mut *Tree) Set(key string, value any) (updated bool)
-func (tree *Tree) Get(key string) (value any, exists bool)
-func (tree mut *Tree) GetMut(key string) (value mut any, exists bool)
+func (tree mut *Tree) Set(key string, value any) (updated bool)        // stored read-only
+func (tree mut *Tree) SetMut(key string, value mut any) (updated bool) // stored writable
+func (tree *Tree) Get(key string) (value any)
+func (tree mut *Tree) GetMut(key string) (value mut any, exists bool)  // SetMut values only
 func (tree *Tree) Iterate(start, end string, cb scoped func(key string, value any) bool) bool
 ```
 
@@ -289,6 +290,8 @@ Every one of PR #6495's five syntactic loan limits compiles and runs cleanly in 
 ### 7.4 Heterogeneous Container Mutation (Bucket B)
 
 ```go
+func Open(cur realm, user string) { accounts.SetMut(user, &Account{}) } // Set would store it read-only
+
 func Credit(cur realm, user string, delta int64) {
     if raw, ok := accounts.GetMut(user); ok {
         acc := raw.(mut *Account) // explicit O(1) type + owner check

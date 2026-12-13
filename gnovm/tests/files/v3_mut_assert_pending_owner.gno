@@ -6,6 +6,7 @@ package v3pendingcaller
 // reaching it through a non-crossing getter cannot assert it mutable.
 
 import (
+	"filetests/extern/v3lnd9"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/r/tests/vm/v3pending"
 )
@@ -14,8 +15,8 @@ func main(cur realm) {
 	v3pending.Run(cross(cur), func(cur realm) {
 		own := new(int)
 		t := avl.NewTree()
-		t.Set("own", own)
-		t.Set("k", v3pending.Pending())
+		t.SetMut("own", own)
+		v3lnd9.Put(t, "k", v3pending.Pending())
 		v, _ := t.GetMut("own")
 		*v.(mut *int) = 7 // the caller's own fresh object stays mutable
 		println("own:", *own)

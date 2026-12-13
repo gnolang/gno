@@ -51,7 +51,7 @@ func main(cur realm) {
 	mutMap(m)
 
 	tr := avl.NewTree()
-	tr.Set("k", saved)
+	tr.SetMut("k", saved)
 	raw, _ := tr.GetMut("k")
 	got := raw.(mut *Box)
 	got.add(8) // 20

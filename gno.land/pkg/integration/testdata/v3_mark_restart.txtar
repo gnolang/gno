@@ -1,4 +1,5 @@
 loadpkg gno.land/p/nt/avl/v0
+loadpkg gno.land/p/zzr/put9 $WORK/put9
 loadpkg gno.land/p/zzr/lib2 $WORK/lib2
 loadpkg gno.land/p/zzr/lnd $WORK/lnd
 loadpkg gno.land/p/zzr/old9 $WORK/old9
@@ -49,6 +50,17 @@ stdout '\(1 int\)'
 gnokey query vm/qeval --data "gno.land/r/zzr/rv9.V()"
 stdout '\(1 int\)'
 
+-- put9/gnomod.toml --
+module = "gno.land/p/zzr/put9"
+gno = "0.9"
+-- put9/put9.gno --
+// Package put9 is gno 0.9 code, which the 0.10 checker does not read.
+package put9
+
+import "gno.land/p/nt/avl/v0"
+
+func Put(t *avl.Tree, k string, v any) { t.SetMut(k, v) }
+
 -- lib2/gnomod.toml --
 module = "gno.land/p/zzr/lib2"
 gno = "0.10"
@@ -65,11 +77,12 @@ package lnd
 import (
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/zzr/lib2"
+	"gno.land/p/zzr/put9"
 )
 
 func Launder(b *lib2.Box) {
 	t := avl.NewTree()
-	t.Set("k", b)
+	put9.Put(t, "k", b)
 	v, _ := t.GetMut("k")
 	p := v.(mut *lib2.Box)
 	p.V = 778
