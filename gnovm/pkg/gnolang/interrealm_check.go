@@ -64,6 +64,7 @@ const (
 	refuseV3WriteGlobalRO       = "interrealm v3: cannot mutate package global %s in read-only or post-init /p/ mode"
 	refuseV3WriteForeignGlobal  = "interrealm v3: cannot mutate another package's variable %s (only a crossing function of its own realm can)"
 	refuseV3ROToMut             = "interrealm v3: cannot pass or assign read-only value of type %s where %s (mut) is required"
+	refuseV3UnnamedMutInIface   = "interrealm v3: cannot use value of type %s as %s: an unnamed struct does not keep its embedded mut field in storage (give this type a package-level name)"
 	refuseV3ScopedEscape        = "interrealm v3 (R2/R4): scoped value of type %s cannot escape its lexical call frame (%s)"
 	refuseV3MutAssertOnRO       = "interrealm v3: cannot perform mutable type assertion %s on read-only interface %s (requires mut any)"
 	refuseV3MutAssertInRO       = "interrealm v3: cannot perform mutable type assertion %s in read-only mode (requires crossing RW or /p/ Poly mode)"
@@ -1838,6 +1839,9 @@ func isROFromMutIface(t Type) bool {
 func (c *v3Checker) checkMutCompat(actual, expected Type) {
 	if actual == nil || expected == nil {
 		return
+	}
+	if _, ok := baseOf(expected).(*InterfaceType); ok && unnamedMutEmbed(actual) {
+		panic(fmt.Sprintf(refuseV3UnnamedMutInIface, actual.String(), expected.String()))
 	}
 	// Option A interface satisfaction (F-G Route 1) + method signature mut/scoped check.
 	if it, ok := baseOf(expected).(*InterfaceType); ok && len(it.Methods) > 0 {

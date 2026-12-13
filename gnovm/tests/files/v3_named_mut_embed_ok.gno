@@ -1,0 +1,25 @@
+// PKGPATH: gno.land/p/demo/v3namedembed
+// GNO: 0.10
+package v3namedembed
+
+type Base struct{ V int }
+
+func (b mut *Base) add(d int) { b.V += d }
+
+type adder interface{ add(int) }
+
+type W struct{ mut *Base }
+
+func main() {
+	var x mut any = &W{&Base{}}
+	x.(mut adder).add(1)
+	// Unnamed types with mut that embed nothing keep working.
+	var y mut any = &struct{ p mut *Base }{&Base{}}
+	y.(mut *struct{ p mut *Base }).p.add(2)
+	var z mut any = []mut *Base{&Base{}}
+	z.(mut []mut *Base)[0].add(3)
+	println(x.(*W).V, y.(*struct{ p mut *Base }).p.V, z.([]mut *Base)[0].V)
+}
+
+// Output:
+// 1 2 3

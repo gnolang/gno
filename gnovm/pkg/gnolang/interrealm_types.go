@@ -263,6 +263,25 @@ func containsMutType(t Type, seen map[Type]bool) bool {
 	}
 }
 
+// unnamedMutEmbed reports whether t is an unnamed struct, or a pointer to one,
+// that embeds a mut field. A stored value's type does not keep that mut, so
+// the methods it promotes stop matching a mut interface once read back.
+func unnamedMutEmbed(t Type) bool {
+	if pt, ok := t.(*PointerType); ok {
+		t = pt.Elt
+	}
+	st, ok := t.(*StructType)
+	if !ok {
+		return false
+	}
+	for i := range st.Fields {
+		if st.Fields[i].Embedded && IsMutType(st.Fields[i].Type) {
+			return true
+		}
+	}
+	return false
+}
+
 // ContainsBoundaryMutType reports whether a value of type t exposes any
 // writable (`mut`) capability across a realm boundary (Law B1). Unlike
 // ContainsMutType, it does not recurse past a read-only pointer, slice, or
