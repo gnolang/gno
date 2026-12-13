@@ -1840,11 +1840,13 @@ func (c *v3Checker) checkMutCompat(actual, expected Type) {
 	if actual == nil || expected == nil {
 		return
 	}
-	if _, ok := baseOf(expected).(*InterfaceType); ok && unnamedMutEmbed(actual) {
-		panic(fmt.Sprintf(refuseV3UnnamedMutInIface, actual.String(), expected.String()))
+	it, isIface := baseOf(expected).(*InterfaceType)
+	// Only a mut interface can call the promoted mut-receiver methods.
+	if isIface && IsMutType(expected) && unnamedMutEmbed(actual) {
+		panic(fmt.Sprintf(refuseV3UnnamedMutInIface, actual.String(), qualTypeString(expected)))
 	}
 	// Option A interface satisfaction (F-G Route 1) + method signature mut/scoped check.
-	if it, ok := baseOf(expected).(*InterfaceType); ok && len(it.Methods) > 0 {
+	if isIface && len(it.Methods) > 0 {
 		if _, actIface := baseOf(actual).(*InterfaceType); !actIface {
 			if mname, reason, bad := ifaceMethodMutMismatch(c.store, it, actual, IsMutType(expected), IsMutType(actual)); bad {
 				if !IsMutType(expected) && reason == "requires a mut receiver or takes a mut/scoped parameter" {

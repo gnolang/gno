@@ -14,4 +14,4 @@ func main() {
 }
 
 // Error:
-// gno.land/r/demo/v3unnamedembed/v3_unnamed_mut_embed_refused.gno:12:6-47: interrealm v3: cannot use value of type *struct{Base *gno.land/r/demo/v3unnamedembed.Base} as interface {}: an unnamed struct does not keep its embedded mut field in storage (give this type a package-level name)
+// gno.land/r/demo/v3unnamedembed/v3_unnamed_mut_embed_refused.gno:12:6-47: interrealm v3: cannot use value of type *struct{Base *gno.land/r/demo/v3unnamedembed.Base} as mut interface {}: an unnamed struct does not keep its embedded mut field in storage (give this type a package-level name)

@@ -24,8 +24,8 @@ func NewNode(key string, value any) mut *Node {
 	}
 }
 
-// NewMutNode creates a new node whose value GetMut hands out writable.
-func NewMutNode(key string, value mut any) mut *Node {
+// newMutNode creates a new node whose value GetMut hands out writable.
+func newMutNode(key string, value mut any) mut *Node {
 	return &Node{
 		key:    key,
 		mvalue: value,
@@ -166,9 +166,11 @@ func (node mut *Node) Set(key string, value any) (newSelf mut *Node, updated boo
 
 // SetMut is Set for a value that GetMut hands out writable.
 func (node mut *Node) SetMut(key string, value mut any) (newSelf mut *Node, updated bool) {
-	return node.set(NewMutNode(key, value))
+	return node.set(newMutNode(key, value))
 }
 
+// set puts leaf, a fresh value node, into the subtree in place of any node
+// with the same key.
 // XXX consider a better way to do this... perhaps split Node from Node.
 func (node mut *Node) set(leaf mut *Node) (newSelf mut *Node, updated bool) {
 	if node == nil {

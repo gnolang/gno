@@ -18,6 +18,9 @@ func main() {
 	y.(mut *struct{ p mut *Base }).p.add(2)
 	var z mut any = []mut *Base{&Base{}}
 	z.(mut []mut *Base)[0].add(3)
+	// A plain interface cannot reach the promoted mut method, so it may hold one.
+	var w any = &struct{ mut *Base }{&Base{}}
+	_ = w
 	println(x.(*W).V, y.(*struct{ p mut *Base }).p.V, z.([]mut *Base)[0].V)
 }
 

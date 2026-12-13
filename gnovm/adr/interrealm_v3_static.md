@@ -58,6 +58,7 @@ Gno shall meet the **Rust / Swift static-safety standard** for interrealm isolat
 
 * Plain `any` is read-only and **cannot** be asserted to a `mut` type (`x.(mut *T)` on `any` is a compile error, closing PR #6207's confused-deputy argument hazard).
 * Only **`mut any`** (e.g., returned by `mutTree.GetMut(k) (mut any, bool)` for a value stored with `SetMut(k, v mut any)`) permits `u, ok := v.(mut *T)`.
+* An unnamed struct (or pointer to one) that embeds a `mut` field cannot become a `mut` interface value: a stored value's type keeps `mut` only for package-level named types, so the promoted methods would match in the creating transaction and in no later one. Give the struct a package-level name.
 * At runtime, `v.(mut *T)` performs an $O(1)$ check: (a) concrete type is `*T`, and (b) `owner(v) ∈ {R_act, Fresh}` (where `R_act` is the currently active writable realm).
 
 ---
