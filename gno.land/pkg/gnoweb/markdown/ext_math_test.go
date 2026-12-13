@@ -17,6 +17,7 @@ import (
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 	"golang.org/x/net/html"
 )
 
@@ -505,8 +506,8 @@ func FuzzMathRender(f *testing.F) {
 	gm := goldmark.New(goldmark.WithExtensions(NewGnoExtension()))
 	f.Fuzz(func(t *testing.T, tex string) {
 		for _, src := range []string{"$" + tex + "$", "$$" + tex + "$$", "$$\n" + tex + "\n$$"} {
-			out, ok := convertWithin(t, gm, src, 10*time.Second)
-			if !ok {
+			out, err := convertWithin(t, gm, src, 10*time.Second)
+			if err != nil {
 				return
 			}
 			// The MathML of a page is bounded like one expression of the
@@ -522,29 +523,33 @@ func FuzzMathRender(f *testing.F) {
 	})
 }
 
-// convertWithin renders src, failing the test if that takes longer than
-// timeout: fuzzing would otherwise sit on an input that loops forever
-// without reporting it. ok is false if goldmark returned an error.
-func convertWithin(t *testing.T, gm goldmark.Markdown, src string, timeout time.Duration) (out string, ok bool) {
+// convertWithin renders src and returns the HTML and goldmark's error,
+// failing the test if that takes longer than timeout: fuzzing would otherwise
+// sit on an input that loops forever without reporting it.
+func convertWithin(t *testing.T, gm goldmark.Markdown, src string, timeout time.Duration) (string, error) {
 	t.Helper()
-	type result struct {
-		out string
-		err error
-	}
-	done := make(chan result, 1)
+	var buf bytes.Buffer
+	var err error
+	finishWithin(t, timeout, fmt.Sprintf("rendering %.200q", src), func() { err = gm.Convert([]byte(src), &buf) })
+	return buf.String(), err
+}
+
+// finishWithin runs f on another goroutine and fails the test, naming what f
+// does and printing every goroutine's stack, if f has not returned after d: a
+// loop that never ends fails the test rather than hanging the test binary. f
+// must not call t's Fatal methods.
+func finishWithin(t *testing.T, d time.Duration, what string, f func()) {
+	t.Helper()
+	done := make(chan struct{})
 	go func() {
-		var buf bytes.Buffer
-		err := gm.Convert([]byte(src), &buf)
-		done <- result{buf.String(), err}
+		defer close(done)
+		f()
 	}()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
 	select {
-	case r := <-done:
-		return r.out, r.err == nil
-	case <-timer.C:
-		t.Fatalf("rendering %q took over %v", src, timeout)
-		return "", false
+	case <-done:
+	case <-time.After(d):
+		stacks := make([]byte, 1<<20)
+		t.Fatalf("%s: still running after %v:\n%s", what, d, stacks[:runtime.Stack(stacks, true)])
 	}
 }
 
@@ -661,36 +666,69 @@ func BenchmarkMathDisplayBlockLines(b *testing.B) {
 	}
 }
 
-// A paragraph of one expression per line used to be quadratic: the inline
-// parser read each expression back through block.Value, which walks the
-// paragraph's lines back from its last one. 1 MiB of "$a$\n" took ~20s.
+// valueSteps counts what the inline math parser asks of its block reader.
+type valueSteps struct {
+	parses int
+	walked int
+}
+
+// valueStepsReader counts the lines goldmark's block reader steps back over
+// in Value: from the paragraph's last line to the one seg starts on.
+type valueStepsReader struct {
+	text.Reader
+	lines *text.Segments
+	steps *valueSteps
+}
+
+func (r valueStepsReader) Value(seg text.Segment) []byte {
+	for i := r.lines.Len() - 1; i >= 0 && seg.Start < r.lines.At(i).Start; i-- {
+		r.steps.walked++
+	}
+	return r.Reader.Value(seg)
+}
+
+// steppedMathParser runs the inline math parser over a valueStepsReader.
+type steppedMathParser struct {
+	parser.InlineParser
+	steps *valueSteps
+}
+
+func (p steppedMathParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
+	p.steps.parses++
+	return p.InlineParser.Parse(parent, valueStepsReader{block, parent.Lines(), p.steps}, pc)
+}
+
+// A paragraph of one expression per line is quadratic when the inline parser
+// reads each expression back through block.Value, which steps back over the
+// paragraph's lines from its last one: about lines²/2 steps, and ~20 s for
+// 1 MiB of "$a$\n". Reading the expressions from the lines takes no such step.
+// 1 MiB must render within 10 s, about 40 times what it takes, which also
+// bounds a quadratic that reads the lines some other way.
 func TestMathOneExpressionPerLineIsLinear(t *testing.T) {
 	units := []string{"$a$\n", `\\(a\\)` + "\n", "$$a$$\n", "$a\nb$\n", "$$ $$\n", "> $a$\n", "> $a\n> b$\n"}
-	// Rendering eight times the lines must cost about eight times as much:
-	// the quadratic version cost sixty-four times as much. Inputs are large
-	// enough to dominate timer noise, and the best of three runs after a GC
-	// keeps scheduler and collector noise out of the ratio.
-	best := func(src string) time.Duration {
-		d := time.Duration(1<<63 - 1)
-		for range 3 {
-			runtime.GC()
-			start := time.Now()
-			renderMathMarkdown(t, src)
-			d = min(d, time.Since(start))
-		}
-		return d
-	}
 	for _, unit := range units {
-		small, large := strings.Repeat(unit, 1<<12), strings.Repeat(unit, 1<<15)
-		ratio := float64(best(large)) / float64(best(small))
-		assert.Less(t, ratio, 24.0, "%q: 8x the input took %.1fx the time", unit, ratio)
+		t.Run(fmt.Sprintf("%q", unit), func(t *testing.T) {
+			const repeats = 1 << 12
+			src := strings.Repeat(unit, repeats)
+			var steps valueSteps
+			gm := goldmark.New(
+				goldmark.WithExtensions(NewGnoExtension()),
+				goldmark.WithParserOptions(parser.WithInlineParsers(
+					util.Prioritized(steppedMathParser{NewTexInlineRegionParser(), &steps}, priorityMathInlineParser-1),
+				)),
+			)
+			_, err := convertWithin(t, gm, src, time.Minute)
+			require.NoError(t, err)
+
+			require.GreaterOrEqual(t, steps.parses, repeats, "the math parser ran")
+			lines := strings.Count(src, "\n")
+			assert.LessOrEqual(t, steps.walked, lines, "block.Value took %d steps back over %d lines", steps.walked, lines)
+		})
 	}
-	// End to end, with a generous bound.
+	gm := goldmark.New(goldmark.WithExtensions(NewGnoExtension()))
 	for _, unit := range []string{"$a$\n", "> $a$\n"} {
-		src := strings.Repeat(unit, (1<<20)/len(unit))
-		start := time.Now()
-		out := renderMathMarkdown(t, src)
-		assert.Less(t, time.Since(start), 10*time.Second, "%q", unit)
+		out, err := convertWithin(t, gm, strings.Repeat(unit, (1<<20)/len(unit)), 10*time.Second)
+		require.NoError(t, err)
 		assert.Contains(t, out, "<math", "%q", unit)
 	}
 }

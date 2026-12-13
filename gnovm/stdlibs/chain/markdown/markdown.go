@@ -800,11 +800,12 @@ func escapeLineLeader(line string, escapeLeader, escapePipe bool) (string, byte,
 			return line[:i] + "\\" + line[i:], 0, 0
 		}
 	case '|':
-		// GFM table-row line leader. gnoweb loads
-		// extension.Table (see render_config.go), so a line-leading
+		// GFM table-row line leader. gnoweb loads its GFM table
+		// extension, md.ExtTable (see render_config.go), so a line-leading
 		// `|` followed by a delimiter line forms a real table.
-		// Block keeps tables out of user content (strict posture);
-		// BlockRich preserves them so authors can compose tables.
+		// Block escapes that leader, which does not keep every table
+		// out of user content. BlockRich preserves them so authors can
+		// compose tables.
 		if escapePipe {
 			return line[:i] + "\\" + line[i:], 0, 0
 		}

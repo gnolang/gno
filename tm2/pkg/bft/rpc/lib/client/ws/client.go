@@ -241,6 +241,13 @@ func (c *Client) runReadRoutine(ctx context.Context) {
 			responseHash = generateIDHash(response.ID.String())
 			responses = types.RPCResponses{response}
 		} else {
+			// `null` and `[]` decode to an empty batch that no request can own
+			if len(responses) == 0 {
+				c.logger.Error("empty batch response", "data", string(data))
+
+				continue
+			}
+
 			// This is a batch response, generate the unique ID
 			// from the combined IDs
 			ids := make([]string, 0, len(responses))

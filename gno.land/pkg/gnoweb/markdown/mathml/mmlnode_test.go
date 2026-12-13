@@ -485,3 +485,57 @@ func TestNestedFontCommands(t *testing.T) {
 		assert.Contains(t, convertWithin(t, tex, false), want, tex)
 	}
 }
+
+// \class, \multirow, \multicolumn, \mathop and \operatorname can return their
+// argument already in its font: nested, it keeps that font and one variation
+// selector per character, whatever the depth.
+func TestNestedCommandsKeepTheirFont(t *testing.T) {
+	nest := func(wrap, inner string, depth int) string {
+		for range depth {
+			inner = strings.Replace(wrap, "%s", inner, 1)
+		}
+		return inner
+	}
+	wraps := []string{
+		`\class{a}{%s}`,
+		`\mathop{%s}`,
+		`\multirow{1}{*}{%s}`,
+		`\multicolumn{1}{*}{%s}`,
+	}
+	for _, font := range []struct{ cmd, selector string }{
+		{`\mathcal`, "\ufe00"},
+		{`\mathscr`, "\ufe01"},
+	} {
+		// \operatorname sets its argument upright: \mathcal puts it back.
+		for _, wrap := range append(wraps, `\operatorname{\mathcal{%s}}`, `\operatorname{\mathcal{%s}x}`) {
+			tex := font.cmd + "{" + nest(wrap, "A", 20) + "}"
+			out := convertWithin(t, tex, false)
+			assert.Equal(t, 1, strings.Count(out, "\ufe00")+strings.Count(out, "\ufe01"), tex)
+		}
+		for _, wrap := range wraps {
+			tex := font.cmd + "{" + nest(wrap, `\text{AB}`, 3) + "}"
+			want := ">𝒜" + font.selector + "ℬ" + font.selector + "<"
+			assert.Contains(t, convertWithin(t, tex, false), want, tex)
+		}
+	}
+	// The inner font command picks the letter, its selector and its class.
+	for tex, want := range map[string]string{
+		`\mathcal{\class{a}{\mathscr{A}}}`: `<mi class="mathscr">𝒜` + "\ufe01</mi>",
+		`\mathscr{\class{a}{\mathcal{A}}}`: `<mi class="mathcal">𝒜` + "\ufe00</mi>",
+	} {
+		assert.Contains(t, convertWithin(t, tex, false), want, tex)
+	}
+}
+
+// A script font puts its selector after every character it reaches, a
+// selector typed in the source included, and reaches the text of \text and
+// \operatorname.
+func TestScriptFontSelectorOnEachCharacter(t *testing.T) {
+	for tex, want := range map[string]string{
+		`\mathcal{\text{A` + "\ufe0e" + `}}`: "<mtext class=\"mathcal\">𝒜\ufe00\ufe0e\ufe00</mtext>",
+		`\mathscr{\text{A` + "\ufe00" + `}}`: "<mtext class=\"mathscr\">𝒜\ufe01\ufe00\ufe01</mtext>",
+		`\mathcal{\operatorname{A}}`:         ">𝒜\ufe00</mo>",
+	} {
+		assert.Contains(t, convertWithin(t, tex, false), want, tex)
+	}
+}

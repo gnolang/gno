@@ -65,7 +65,12 @@ func (sv StringValue) String() string {
 	return strconv.Quote(string(sv))
 }
 
+// String returns the decimal digits of biv, or only its bit length past
+// ratOverflowBits, since no gas pays for a conversion slower than linear.
 func (biv BigintValue) String() string {
+	if bits := biv.V.BitLen(); bits > ratOverflowBits {
+		return fmt.Sprintf("<bigint, bits=%d>", bits)
+	}
 	return biv.V.String()
 }
 

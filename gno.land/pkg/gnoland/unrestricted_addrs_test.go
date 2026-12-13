@@ -83,3 +83,151 @@ func TestUnrestrictedAddrsParamGrantsAndRevokes(t *testing.T) {
 	assert.True(t, whitelisted(t, granted),
 		"an address added to unrestricted_addrs must gain the whitelist bit")
 }
+
+// newUnrestrictedAddrsEnv returns a context and keeper on a fresh store where
+// listed is the stored list, each with its bit set, and others are plain accounts.
+func newUnrestrictedAddrsEnv(t *testing.T, listed, others []crypto.Address) (sdk.Context, auth.AccountKeeper) {
+	t.Helper()
+
+	env := setupTestEnv()
+	ctx, acck := env.ctx, env.acck
+
+	for _, addr := range others {
+		acck.SetAccount(ctx, acck.NewAccountWithAddress(ctx, addr))
+	}
+	for _, addr := range listed {
+		if acck.GetAccount(ctx, addr) != nil {
+			continue // an address listed twice still has one account
+		}
+		acc := acck.NewAccountWithAddress(ctx, addr)
+		acc.(std.AccountUnrestricter).SetTokenLockWhitelisted(true)
+		acck.SetAccount(ctx, acc)
+	}
+	p := auth.DefaultParams()
+	p.UnrestrictedAddrs = listed
+	require.NoError(t, acck.SetParams(ctx, p))
+	// A new cache layer: a read of what this one holds would charge no gas.
+	return ctx.WithMultiStore(ctx.MultiStore().MultiCacheWrap()), acck
+}
+
+// Repeated because a walk in map order passes on some runs: a refused list must
+// charge nothing on every validator.
+func TestUnrestrictedAddrsRefusedListTouchesNoAccount(t *testing.T) {
+	t.Parallel()
+
+	member := crypto.AddressFromPreimage([]byte("member"))
+	stored := crypto.AddressFromPreimage([]byte("stored"))
+	for range 64 {
+		ctx, acck := newUnrestrictedAddrsEnv(t, []crypto.Address{stored}, []crypto.Address{member})
+		meter := store.NewInfiniteGasMeter()
+		require.PanicsWithValue(t, "invalid address: invalid separator index -1", func() {
+			acck.WillSetParam(ctx.WithGasMeter(meter), "p:unrestricted_addrs", []string{member.String(), "notanaddress"})
+		})
+		require.Zero(t, meter.GasConsumed())
+		require.False(t, acck.GetAccount(ctx, member).(std.AccountUnrestricter).IsTokenLockWhitelisted())
+		require.True(t, acck.GetAccount(ctx, stored).(std.AccountUnrestricter).IsTokenLockWhitelisted())
+	}
+}
+
+// The refusal's text enters the block's results hash, so two entries failing
+// with different errors must always report the first one's.
+func TestUnrestrictedAddrsRefusalReportsFirstBadEntry(t *testing.T) {
+	t.Parallel()
+
+	const (
+		noSeparator = "notanaddress"
+		badChecksum = "g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6tq"
+	)
+	cases := []struct {
+		list []string
+		want string
+	}{
+		{[]string{noSeparator, badChecksum}, "invalid address: invalid separator index -1"},
+		{[]string{badChecksum, noSeparator}, "invalid address: invalid checksum (expected (bech32=nld6t0, bech32m=nld6t0xrakwd), got nld6tq)"},
+	}
+	for _, tc := range cases {
+		for range 64 {
+			ctx, acck := newUnrestrictedAddrsEnv(t, nil, nil)
+			require.PanicsWithValue(t, tc.want, func() {
+				acck.WillSetParam(ctx, "p:unrestricted_addrs", tc.list)
+			})
+		}
+	}
+}
+
+// An entry the list keeps is neither read nor written.
+func TestUnrestrictedAddrsKeptEntriesChargeNothing(t *testing.T) {
+	t.Parallel()
+
+	member := crypto.AddressFromPreimage([]byte("member"))
+	other := crypto.AddressFromPreimage([]byte("other"))
+	ctx, acck := newUnrestrictedAddrsEnv(t, []crypto.Address{member, other}, nil)
+	meter := store.NewInfiniteGasMeter()
+	acck.WillSetParam(ctx.WithGasMeter(meter), "p:unrestricted_addrs", []string{member.String(), other.String()})
+	require.Zero(t, meter.GasConsumed())
+	require.True(t, acck.GetAccount(ctx, member).(std.AccountUnrestricter).IsTokenLockWhitelisted())
+}
+
+// refundCounter counts gas refunds: the store refunds a key's earlier write
+// charge each time the key is written again.
+type refundCounter struct {
+	store.GasMeter
+	refunds int
+}
+
+func (m *refundCounter) RefundGas(amount store.Gas, descriptor string) {
+	m.refunds++
+	m.GasMeter.RefundGas(amount, descriptor)
+}
+
+// Validate accepts a list naming one address twice, and a plain set proposal
+// stores it as written. Granting or revoking it must charge what one entry
+// charges and write the account once, since the account changes once either way.
+func TestUnrestrictedAddrsRepeatedEntryChargesOnce(t *testing.T) {
+	t.Parallel()
+
+	member := crypto.AddressFromPreimage([]byte("member"))
+	writeGas := func(ctx sdk.Context, acck auth.AccountKeeper, list []string) int64 {
+		meter := &refundCounter{GasMeter: store.NewInfiniteGasMeter()}
+		acck.WillSetParam(ctx.WithGasMeter(meter), "p:unrestricted_addrs", list)
+		require.Zero(t, meter.refunds, "an account was written more than once")
+		return meter.GasConsumed()
+	}
+
+	ctx, acck := newUnrestrictedAddrsEnv(t, nil, []crypto.Address{member})
+	once := writeGas(ctx, acck, []string{member.String()})
+	ctx, acck = newUnrestrictedAddrsEnv(t, nil, []crypto.Address{member})
+	twice := writeGas(ctx, acck, []string{member.String(), member.String()})
+	require.NotZero(t, once)
+	require.Equal(t, once, twice, "granting [member, member]")
+	require.True(t, acck.GetAccount(ctx, member).(std.AccountUnrestricter).IsTokenLockWhitelisted())
+
+	ctx, acck = newUnrestrictedAddrsEnv(t, []crypto.Address{member}, nil)
+	once = writeGas(ctx, acck, []string{})
+	ctx, acck = newUnrestrictedAddrsEnv(t, []crypto.Address{member, member}, nil)
+	twice = writeGas(ctx, acck, []string{})
+	require.NotZero(t, once)
+	require.Equal(t, once, twice, "revoking a stored [member, member]")
+	require.False(t, acck.GetAccount(ctx, member).(std.AccountUnrestricter).IsTokenLockWhitelisted())
+}
+
+// A listed address may have no account yet: granting or revoking it is a no-op
+// that creates none.
+func TestUnrestrictedAddrsAddressWithoutAccount(t *testing.T) {
+	t.Parallel()
+
+	fresh := crypto.AddressFromPreimage([]byte("fresh"))
+	ctx, acck := newUnrestrictedAddrsEnv(t, nil, nil)
+	require.NotPanics(t, func() {
+		acck.WillSetParam(ctx, "p:unrestricted_addrs", []string{fresh.String()})
+	})
+	require.Nil(t, acck.GetAccount(ctx, fresh))
+
+	p := auth.DefaultParams()
+	p.UnrestrictedAddrs = []crypto.Address{fresh}
+	require.NoError(t, acck.SetParams(ctx, p))
+	require.NotPanics(t, func() {
+		acck.WillSetParam(ctx, "p:unrestricted_addrs", []string{})
+	})
+	require.Nil(t, acck.GetAccount(ctx, fresh))
+}

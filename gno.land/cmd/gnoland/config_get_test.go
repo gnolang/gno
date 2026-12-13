@@ -456,6 +456,18 @@ func TestConfig_Get_Consensus(t *testing.T) {
 			},
 			false,
 		},
+		{
+			"peer block part resend interval updated",
+			"consensus.peer_block_part_resend_interval",
+			func(loadedCfg *config.Config, value []byte) {
+				assert.Equal(
+					t,
+					loadedCfg.Consensus.PeerBlockPartResendInterval,
+					unmarshalJSONCommon[time.Duration](t, value),
+				)
+			},
+			false,
+		},
 	}
 
 	verifyGetTestTableCommon(t, testTable)

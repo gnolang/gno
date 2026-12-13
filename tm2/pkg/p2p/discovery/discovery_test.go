@@ -549,12 +549,12 @@ func TestReactor_DiscoveryResponse(t *testing.T) {
 		t.Parallel()
 
 		var (
-			// A response carrying more peers than the protocol shares is
-			// rejected by ValidateBasic
+			// The most peers one response may carry
 			peers   = mock.GeneratePeers(t, maxPeersShared)
 			notifCh = make(chan struct{}, 1)
 
-			capturedDials []*types.NetAddress
+			capturedDials  []*types.NetAddress
+			capturedSource p2p.PeerConn
 
 			ps = &mockPeerSet{
 				listFn: func() []p2p.PeerConn {
@@ -575,7 +575,8 @@ func TestReactor_DiscoveryResponse(t *testing.T) {
 				peersFn: func() p2p.PeerSet {
 					return ps
 				},
-				dialPeersFn: func(addresses ...*types.NetAddress) {
+				dialPeersSharedByFn: func(source p2p.PeerConn, addresses ...*types.NetAddress) {
+					capturedSource = source
 					capturedDials = append(capturedDials, addresses...)
 
 					notifCh <- struct{}{}
@@ -615,8 +616,9 @@ func TestReactor_DiscoveryResponse(t *testing.T) {
 		case <-time.After(5 * time.Second):
 		}
 
-		// Make sure the correct peers were dialed
+		// Make sure the correct peers were dialed, as shared by the sender
 		assert.Equal(t, capturedDials, peerAddrs)
+		assert.Same(t, sender, capturedSource)
 	})
 
 	t.Run("invalid peer response received", func(t *testing.T) {
@@ -625,7 +627,7 @@ func TestReactor_DiscoveryResponse(t *testing.T) {
 		var (
 			peers = mock.GeneratePeers(t, 50)
 
-			capturedDials []*types.NetAddress
+			dialCalls int
 
 			ps = &mockPeerSet{
 				listFn: func() []p2p.PeerConn {
@@ -646,8 +648,8 @@ func TestReactor_DiscoveryResponse(t *testing.T) {
 				peersFn: func() p2p.PeerSet {
 					return ps
 				},
-				dialPeersFn: func(addresses ...*types.NetAddress) {
-					capturedDials = append(capturedDials, addresses...)
+				dialPeersSharedByFn: func(_ p2p.PeerConn, _ ...*types.NetAddress) {
+					dialCalls++
 				},
 			}
 		)
@@ -660,9 +662,9 @@ func TestReactor_DiscoveryResponse(t *testing.T) {
 		// Set the mock switch
 		r.SetSwitch(mockSwitch)
 
-		// Prepare the message
+		// Valid addresses, one more than a response may carry
 		req := &Response{
-			Peers: make([]*types.NetAddress, 0), // empty
+			Peers: generateNetAddrs(t, maxPeersShared+1),
 		}
 
 		preparedReq, err := amino.MarshalAny(req)
@@ -672,7 +674,7 @@ func TestReactor_DiscoveryResponse(t *testing.T) {
 		r.Receive(Channel, newRequestedPeer(t, r), preparedReq)
 
 		// Make sure no peers were dialed
-		assert.Empty(t, capturedDials)
+		assert.Zero(t, dialCalls)
 	})
 }
 
@@ -774,6 +776,11 @@ func TestReactor_Store_DialsPersistedPeersOnStart(t *testing.T) {
 	}
 
 	store.AddPeers(peerAddrs...)
+
+	// The one peer the node connected to is dialed first
+	held := peerAddrs[len(peerAddrs)-1]
+	store.MarkConnected(held)
+
 	require.NoError(t, store.Save())
 
 	// Create a fresh store that loads from disk
@@ -801,7 +808,46 @@ func TestReactor_Store_DialsPersistedPeersOnStart(t *testing.T) {
 	}
 
 	// All persisted peers should have been dialed
-	assert.Len(t, capturedDials, len(peers))
+	require.Len(t, capturedDials, len(peers))
+	assert.Equal(t, held.String(), capturedDials[0].String())
+}
+
+func TestReactor_Store_OnStopWritesRenewedMarks(t *testing.T) {
+	t.Parallel()
+
+	var (
+		addrs       = generateNetAddrs(t, 2)
+		held, other = addrs[0], addrs[1]
+
+		storePath = filepath.Join(t.TempDir(), peerStoreFile)
+	)
+
+	store, err := NewStore(storePath, types.NetAddress{})
+	require.NoError(t, err)
+
+	store.AddPeers(held, other)
+
+	// On disk, other was held more recently
+	now := time.Now()
+	setLastConnected(t, store, other, now.Add(-time.Hour))
+	setLastConnected(t, store, held, now.Add(-2*time.Hour))
+	require.NoError(t, store.Flush())
+
+	// The discovery round renews held, which a save alone would not write
+	setLastConnected(t, store, held, now)
+	require.False(t, store.dirty)
+
+	r := NewReactor(
+		store,
+		WithDiscoveryInterval(time.Hour), // avoid background discovery
+	)
+
+	r.OnStop()
+
+	reloaded, err := NewStore(storePath, types.NetAddress{})
+	require.NoError(t, err)
+
+	assert.Equal(t, held.String(), reloaded.GetPeers()[0].String())
 }
 
 // newRequestedPeer returns a peer the reactor has sent a discovery Request
@@ -857,8 +903,8 @@ func TestReactor_UnsolicitedResponse(t *testing.T) {
 
 		r := NewReactor(store, WithDiscoveryInterval(time.Hour))
 		r.SetSwitch(&mockSwitch{
-			peersFn:     func() p2p.PeerSet { return ps },
-			dialPeersFn: func(addrs ...*types.NetAddress) { dialed += len(addrs) },
+			peersFn:             func() p2p.PeerSet { return ps },
+			dialPeersSharedByFn: func(_ p2p.PeerConn, addrs ...*types.NetAddress) { dialed += len(addrs) },
 		})
 
 		return r, store, &dialed
