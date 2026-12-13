@@ -642,6 +642,34 @@ func TestInterrealmV3CrossingStampAndBucketBOwnerCheck(t *testing.T) {
 	assert.False(t, checkMutAssertOwner(m, &tv), "stamped object must be rejected by Bucket B check in realm B")
 }
 
+// A crossing stamp must not outlive its object: GC drops the stamps of
+// objects it could not reach and keeps the rest.
+func TestInterrealmV3CrossingStampSweptByGC(t *testing.T) {
+	t.Parallel()
+
+	m := NewMachineWithOptions(MachineOptions{
+		PkgPath:       "gno.land/r/alice/a",
+		Store:         NewStore(nil, nil, nil),
+		MaxAllocBytes: 1 << 20,
+	})
+	defer m.Release()
+	pidA := PkgIDFromPkgPath("gno.land/r/alice/a")
+	st := &StructType{}
+	live := &StructValue{Fields: []TypedValue{{T: IntType}}}
+	dead := &StructValue{Fields: []TypedValue{{T: IntType}}}
+	liveTV := TypedValue{T: st, V: live}
+	m.stampCrossingValues(pidA, liveTV, TypedValue{T: st, V: dead})
+	require.Len(t, m.crossOwners, 2)
+
+	m.PushValue(liveTV) // only live stays reachable
+	_, ok := m.GarbageCollect()
+	require.True(t, ok)
+
+	_, owned := m.objectEffectiveOwner(live)
+	assert.True(t, owned, "a reachable object keeps its stamp")
+	assert.Len(t, m.crossOwners, 1, "the stamp of an unreachable object is dropped")
+}
+
 func TestInterrealmV3InnerMutInvariance(t *testing.T) {
 	refused := []struct {
 		name, src, wantSub string
