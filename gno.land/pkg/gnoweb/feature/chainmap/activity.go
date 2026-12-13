@@ -330,32 +330,56 @@ func readBand(ctx context.Context, idx Indexer, lower, upper int) ([]indexer.Tx,
 	return append(low, high...), lowOK && highOK, nil
 }
 
-// windowStart estimates the first height of the window from the block rate
-// over the last rateProbe blocks, then reads that block's time so the map can
-// say exactly where its window starts. A chain younger than the probe is
-// counted from its first block. until is the tip's time, which anchors
-// estimates made from a cached aggregate to the chain, not to the reader.
+// windowStart finds the first block at or after the cutoff, one week before
+// the indexed tip. The recent block rate gives a first guess only.
 func windowStart(ctx context.Context, idx Indexer, tip int) (from int, since, until time.Time, err error) {
 	head, err := idx.Block(ctx, tip)
 	if err != nil {
 		return 0, time.Time{}, time.Time{}, err
 	}
-	from = 1
-	if tip > rateProbe {
-		probe, err := idx.Block(ctx, tip-rateProbe)
-		if err != nil {
+	cutoff := head.Time.Add(-activityWindow)
+
+	// Search (low, high], keeping the time of the earliest eligible block
+	// found so far. An upgraded chain can start above height one.
+	low, high := 0, tip
+	since = head.Time
+	var missing error
+	probe := max(1, tip-rateProbe)
+	var estimate int
+	for h := probe; high-low > 1; {
+		b, err := idx.Block(ctx, h)
+		switch {
+		case errors.Is(err, indexer.ErrNotFound):
+			// Narrow toward known history. Only a later block at or before
+			// the cutoff can prove that this missing height is irrelevant.
+			low, missing = h, err
+		case err != nil:
 			return 0, time.Time{}, time.Time{}, err
-		}
-		elapsed := head.Time.Sub(probe.Time)
-		if elapsed <= 0 {
+		case !b.Time.Before(since):
 			return 0, time.Time{}, time.Time{}, errors.New("indexer block times do not increase")
+		case b.Time.Before(cutoff):
+			low, missing = h, nil
+		case b.Time.Equal(cutoff):
+			return h, b.Time, head.Time, nil
+		default:
+			high, since = h, b.Time
+			if h == probe && h > 1 {
+				elapsed := head.Time.Sub(since)
+				blocks := int(float64(rateProbe) * float64(activityWindow) / float64(elapsed))
+				estimate = max(1, min(h-1, tip-blocks))
+				h = estimate
+				continue
+			}
+			if h == estimate {
+				// At a steady rate the preceding block settles the cutoff.
+				h--
+				continue
+			}
 		}
-		blocks := int(float64(rateProbe) * float64(activityWindow) / float64(elapsed))
-		from = max(tip-blocks, 1)
+		h = low + (high-low)/2
 	}
-	start, err := idx.Block(ctx, from)
-	if err != nil {
-		return 0, time.Time{}, time.Time{}, err
+	if missing != nil {
+		return 0, time.Time{}, time.Time{}, missing
 	}
-	return from, start.Time, head.Time, nil
+	return high, since, head.Time, nil
 }
