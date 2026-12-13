@@ -1030,6 +1030,9 @@ func (ml *MapList) Remove(mli *MapListItem) {
 	} else {
 		next.Prev = prev
 	}
+	// A range may still hold this item. Mark it removed with a self-link
+	// in Prev and keep Next so the range can reach surviving entries.
+	mli.Prev = mli
 	ml.Size--
 }
 
