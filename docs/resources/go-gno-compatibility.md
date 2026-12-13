@@ -138,6 +138,21 @@ Pointers to two distinct zero-sized variables are never equal in Gno, even where
 Go may report them equal. See [the memory
 model](gno-memory-model.md#pointer-equality).
 
+## Package variable initialization
+
+Gno initializes package variables stepwise, following the Go spec's
+dependency rules. A call or method value on an interface is not a
+reference, so it does not make a variable wait for what the concrete method
+reads. Go binaries can show a later variable's value early in that case: gc
+writes initializers it can evaluate at compile time (constants, string,
+array and struct literals, `&T{...}`, and with optimizations some inlined calls)
+into the binary, before any initializer runs. In Gno such a read sees the
+zero value. Do not read package variables through an interface from another
+variable's initializer; use `init()` or a direct call instead.
+
+One known gap: a method selected on a call result (`mk().M()`) is not yet
+counted as a reference to `M`, so its dependencies do not delay the variable.
+
 ## Stdlibs
 
 Legend:

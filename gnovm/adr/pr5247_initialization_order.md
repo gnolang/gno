@@ -149,7 +149,10 @@ conflate two concerns.
   SelectorExpr `TRANS_LEAVE`).
 - Interface dispatch (`Getter(T{}).GetB()`) does not trace into the concrete
   method body, since the static receiver type is `*InterfaceType`. This is
-  spec-compliant but diverges from gc's behavior in simple cases.
+  spec-compliant and matches go/types; gc binaries differ only when they emit
+  the later variable as static data. See
+  `prxxxx_init_order_interface_calls.md`, which also replaces
+  `resolveEffectiveDeps` with `initializationOrder`.
 
 ## Key Files
 
