@@ -17,11 +17,23 @@ import (
 )
 
 // Block defines the atomic unit of a Tendermint blockchain.
+//
+// A block has one of two forms. Without a LastCommitRef, LastCommit is part of
+// the block's parts. With one, the parts carry the ref only, and LastCommit is
+// the commit the ref names, attached to the block in memory: it comes from the
+// node's own precommits, from peers or from the block store, never from the
+// parts. Either way Header.LastCommitHash is LastCommit.Hash(), and a block
+// passes ValidateBasic only with its LastCommit in place.
+//
+// The amino form of a Block is not the form its parts carry: it includes an
+// attached LastCommit, which is how a fast-sync block response carries the
+// commit beside the block. MakePartSet and Size give the parts' form.
 type Block struct {
-	mtx        sync.Mutex
-	Header     `json:"header"`
-	Data       `json:"data"`
-	LastCommit *Commit `json:"last_commit"`
+	mtx           sync.Mutex
+	Header        `json:"header"`
+	Data          `json:"data"`
+	LastCommit    *Commit    `json:"last_commit"`
+	LastCommitRef *CommitRef `json:"last_commit_ref,omitempty"`
 }
 
 // ValidateBasic performs basic validation that doesn't involve state data.
@@ -42,6 +54,12 @@ func (b *Block) ValidateBasic() error {
 			b.LastCommit.Hash(),
 			b.LastCommitHash,
 		)
+	}
+	if b.LastCommitRef != nil {
+		// Nothing else bounds a commit kept outside the parts.
+		if err := b.LastCommit.validateSigSizes(); err != nil {
+			return fmt.Errorf("wrong LastCommit: %w", err)
+		}
 	}
 	// NOTE: b.Data.Txs may be nil, but b.Data.Hash()
 	// still works fine
@@ -117,6 +135,18 @@ func (b *Block) validateHeaderBasic() error {
 	if len(b.LastCommitHash) == 0 && len(b.LastCommit.Precommits) > 0 {
 		return errors.New("empty Header.LastCommitHash over a non-empty LastCommit")
 	}
+	if b.LastCommitRef != nil {
+		if err := b.LastCommitRef.ValidateBasic(); err != nil {
+			return fmt.Errorf("wrong LastCommitRef: %w", err)
+		}
+		if err := b.LastCommitRef.names(b.LastCommit); err != nil {
+			return fmt.Errorf("wrong LastCommit for LastCommitRef: %w", err)
+		}
+		// Commit.Hash does not cover Commit.BlockID.
+		if !b.LastCommit.BlockID.Equals(b.LastBlockID) {
+			return fmt.Errorf("wrong LastCommit.BlockID. Expected %v, got %v", b.LastBlockID, b.LastCommit.BlockID)
+		}
+	}
 	if err := ValidateHash(b.DataHash); err != nil {
 		return fmt.Errorf("wrong Header.DataHash: %w", err)
 	}
@@ -162,11 +192,55 @@ func (b *Block) Hash() []byte {
 	b.mtx.Lock()
 	defer b.mtx.Unlock()
 
-	if b.LastCommit == nil {
+	// A block with a LastCommitRef hashes before its commit is attached: the
+	// header already holds LastCommitHash.
+	if b.LastCommit == nil && b.LastCommitRef == nil {
 		return nil
 	}
 	b.fillHeader()
 	return b.Header.Hash()
+}
+
+// AttachLastCommit sets LastCommit to the commit LastCommitRef names, made of
+// sigs: one entry per validator, nil where the ref has no signer. It fails,
+// and leaves the block as it was, unless that commit hashes to
+// Header.LastCommitHash.
+func (b *Block) AttachLastCommit(sigs []*CommitSig) error {
+	b.mtx.Lock()
+	defer b.mtx.Unlock()
+
+	if b.LastCommitRef == nil {
+		return errors.New("block has no LastCommitRef")
+	}
+	commit := NewCommit(b.LastBlockID, sigs)
+	if err := b.LastCommitRef.names(commit); err != nil {
+		return err
+	}
+	if !bytes.Equal(b.LastCommitHash, commit.Hash()) {
+		return fmt.Errorf("commit hashes to %X, Header.LastCommitHash is %X", commit.Hash(), b.LastCommitHash)
+	}
+	b.LastCommit = commit
+	return nil
+}
+
+// DropStrayCommitRef clears the LastCommitRef of a block decoded from parts
+// that hold a LastCommit too, and reports whether it did. Parts that hold the
+// commit hold no ref: one decoded beside it is a field past the block's end.
+func (b *Block) DropStrayCommitRef() bool {
+	if b.LastCommit == nil || b.LastCommitRef == nil {
+		return false
+	}
+	b.LastCommitRef = nil
+	return true
+}
+
+// inParts returns the block as its parts carry it: without the LastCommit a
+// LastCommitRef names.
+func (b *Block) inParts() *Block {
+	if b.LastCommitRef == nil || b.LastCommit == nil {
+		return b
+	}
+	return &Block{Header: b.Header, Data: b.Data, LastCommitRef: b.LastCommitRef}
 }
 
 // MakePartSet returns a PartSet containing parts of a serialized block.
@@ -181,7 +255,7 @@ func (b *Block) MakePartSet(partSize int) *PartSet {
 
 	// We prefix the byte length, so that unmarshaling
 	// can easily happen via a reader.
-	bz, err := amino.MarshalSized(b)
+	bz, err := amino.MarshalSized(b.inParts())
 	if err != nil {
 		panic(err)
 	}
@@ -200,9 +274,9 @@ func (b *Block) HashesTo(hash []byte) bool {
 	return bytes.Equal(b.Hash(), hash)
 }
 
-// Size returns size of the block in bytes.
+// Size returns the size in bytes of the block as its parts carry it.
 func (b *Block) Size() int {
-	bz, err := amino.Marshal(b)
+	bz, err := amino.Marshal(b.inParts())
 	if err != nil {
 		return 0
 	}
@@ -441,6 +515,9 @@ type Commit struct {
 	round    int
 	hash     []byte
 	bitArray *bitarray.BitArray
+
+	// memoized with hash: the size of the largest precommit's amino bytes
+	maxLeafSize int
 }
 
 // NewCommit returns a new Commit with the given blockID and precommits.
@@ -638,13 +715,48 @@ func (commit *Commit) Hash() []byte {
 		return nil
 	}
 	if commit.hash == nil {
-		bs := make([][]byte, len(commit.Precommits))
-		for i, precommit := range commit.Precommits {
-			bs[i] = bytesOrNil(precommit)
+		leaves := commit.leaves()
+		for _, leaf := range leaves {
+			commit.maxLeafSize = max(commit.maxLeafSize, len(leaf))
 		}
-		commit.hash = merkle.SimpleHashFromByteSlices(bs)
+		commit.hash = merkle.SimpleHashFromByteSlices(leaves)
 	}
 	return commit.hash
+}
+
+// leaves returns the leaves Hash is the Merkle root of: one per validator.
+func (commit *Commit) leaves() [][]byte {
+	leaves := make([][]byte, len(commit.Precommits))
+	for i, precommit := range commit.Precommits {
+		leaves[i] = precommit.HashLeaf()
+	}
+	return leaves
+}
+
+// SigProofs returns, by validator index, the proof that the precommit there
+// is under Hash.
+func (commit *Commit) SigProofs() []*merkle.SimpleProof {
+	_, proofs := merkle.SimpleProofsFromByteSlices(commit.leaves())
+	return proofs
+}
+
+// HashLeaf returns the precommit's leaf under Commit.Hash: its amino bytes,
+// or nil for no precommit.
+func (cs *CommitSig) HashLeaf() []byte {
+	return bytesOrNil(cs)
+}
+
+// validateSigSizes checks that no precommit is larger than a vote can be, so
+// that the commit is no larger than MaxOutsideCommitBytes.
+func (commit *Commit) validateSigSizes() error {
+	if len(commit.Precommits) > MaxVotesCount {
+		return fmt.Errorf("commit has too many precommits: %d, max: %d", len(commit.Precommits), MaxVotesCount)
+	}
+	// Hash marshals every precommit, and keeps the largest one's size.
+	if commit.Hash(); commit.maxLeafSize > MaxVoteBytes {
+		return fmt.Errorf("a precommit is too big: %d bytes, max: %d", commit.maxLeafSize, MaxVoteBytes)
+	}
+	return nil
 }
 
 // StringIndented returns a string representation of the commit
@@ -665,6 +777,80 @@ func (commit *Commit) StringIndented(indent string) string {
 		indent,
 		indent, strings.Join(precommitStrings, "\n"+indent+"    "),
 		indent, commit.hash)
+}
+
+//-----------------------------------------------------------------------------
+
+// CommitRef stands in a block's parts for its LastCommit, under the
+// CommitOutsideBody consensus parameter. With Header.LastBlockID and
+// Header.LastCommitHash it names one commit: Signers has a bit per validator
+// of the last block, set where the commit holds a precommit, and Round is that
+// commit's round.
+type CommitRef struct {
+	Round   int                `json:"round"`
+	Signers *bitarray.BitArray `json:"signers"`
+}
+
+// NewCommitRef returns the ref that names commit.
+func NewCommitRef(commit *Commit) *CommitRef {
+	return &CommitRef{Round: commit.Round(), Signers: commit.BitArray().Copy()}
+}
+
+// ValidateBasic performs basic validation.
+func (ref *CommitRef) ValidateBasic() error {
+	if ref.Round < 0 {
+		return errors.New("negative Round")
+	}
+	signers := ref.Signers
+	if signers == nil {
+		// The block at the chain's initial height follows no commit.
+		if ref.Round != 0 {
+			return errors.New("non-zero Round without Signers")
+		}
+		return nil
+	}
+	if signers.Bits <= 0 || signers.Bits > MaxVotesCount {
+		return fmt.Errorf("signers holds %d bits, want 1 to %d", signers.Bits, MaxVotesCount)
+	}
+	if err := signers.ValidateBasic(); err != nil {
+		return fmt.Errorf("wrong Signers: %w", err)
+	}
+	// One encoding per set of signers: no bit past the last validator.
+	if used := signers.Bits % 64; used != 0 && signers.Elems[len(signers.Elems)-1]>>used != 0 {
+		return errors.New("Signers has a bit set past its size")
+	}
+	if signers.IsEmpty() {
+		return errors.New("Signers is empty")
+	}
+	return nil
+}
+
+// names returns nil if commit is one this ref can name: a precommit exactly
+// where Signers has a bit, in the ref's round.
+func (ref *CommitRef) names(commit *Commit) error {
+	if commit == nil {
+		return errors.New("nil commit")
+	}
+	if len(commit.Precommits) != ref.Signers.Size() {
+		return fmt.Errorf("commit has %d precommits, Signers %d bits", len(commit.Precommits), ref.Signers.Size())
+	}
+	for i, precommit := range commit.Precommits {
+		if (precommit != nil) != ref.Signers.GetIndex(i) {
+			return fmt.Errorf("precommit %d does not match Signers", i)
+		}
+	}
+	if commit.Round() != ref.Round {
+		return fmt.Errorf("commit is for round %d, ref for round %d", commit.Round(), ref.Round)
+	}
+	return nil
+}
+
+// String returns a string representation of the ref.
+func (ref *CommitRef) String() string {
+	if ref == nil {
+		return "nil-CommitRef"
+	}
+	return fmt.Sprintf("CommitRef{R:%d %v}", ref.Round, ref.Signers)
 }
 
 //-----------------------------------------------------------------------------

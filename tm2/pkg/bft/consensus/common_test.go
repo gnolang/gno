@@ -590,6 +590,15 @@ func randConsensusNet(nValidators int, testName string, tickerFunc func() Timeou
 	appFunc func() abci.Application, configOpts ...func(*cfg.Config),
 ) ([]*ConsensusState, cleanupFunc) {
 	genDoc, privVals := randGenesisDoc(nValidators, false, 30)
+	return consensusNetFromGenesis(genDoc, privVals, testName, tickerFunc, appFunc, configOpts...)
+}
+
+// consensusNetFromGenesis is randConsensusNet for a given genesis: one
+// consensus state per validator of genDoc.
+func consensusNetFromGenesis(genDoc *types.GenesisDoc, privVals []types.PrivValidator, testName string,
+	tickerFunc func() TimeoutTicker, appFunc func() abci.Application, configOpts ...func(*cfg.Config),
+) ([]*ConsensusState, cleanupFunc) {
+	nValidators := len(privVals)
 	css := make([]*ConsensusState, nValidators)
 	apps := make([]abci.Application, nValidators)
 	logger := log.NewNoopLogger()

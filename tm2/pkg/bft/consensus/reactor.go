@@ -59,6 +59,8 @@ type ConsensusReactor struct {
 	mtx      sync.RWMutex
 	fastSync bool
 	evsw     events.EventSwitch
+
+	lastCommitAsks lastCommitAsks
 }
 
 type ReactorOption func(*ConsensusReactor)
@@ -311,6 +313,14 @@ func (conR *ConsensusReactor) Receive(chID byte, src p2p.PeerConn, msgBytes []by
 		case *BlockPartMessage:
 			ps.SetHasProposalBlockPart(msg.Height, msg.Round, msg.Part.Index)
 			conR.conS.peerMsgQueue <- msgInfo{msg, src.ID()}
+		case *LastCommitRequestMessage:
+			ps.setLastCommitRequest(msg)
+		case *LastCommitSigMessage:
+			// Only what this node asked this peer for reaches the queue and
+			// the WAL.
+			if ps.takeLastCommitSig(msg) {
+				conR.conS.peerMsgQueue <- msgInfo{msg, src.ID()}
+			}
 		default:
 			conR.Logger.Error(fmt.Sprintf("Unknown message type %v", reflect.TypeOf(msg)))
 		}
@@ -484,6 +494,11 @@ OUTER_LOOP:
 		}
 		rs := conR.conS.GetRoundState()
 		prs := ps.GetRoundState()
+
+		// Send and ask for precommits of a proposal block's last commit?
+		if conR.gossipLastCommit(peer, ps, rs, prs) {
+			continue OUTER_LOOP
+		}
 
 		// Send proposal Block parts?
 		if rs.ProposalBlockParts.HasHeader(prs.ProposalBlockPartsHeader) {
@@ -957,6 +972,8 @@ type PeerState struct {
 	// counted by this node, so the peer cannot clear them as it clears PRS.
 	proposalParts partBudget
 	catchupParts  partBudget
+
+	lastCommit peerLastCommit
 }
 
 // partBudget lets copiesPerBlock copies of a block go to a peer unpaced, then
@@ -1472,15 +1489,17 @@ type ConsensusMessage interface {
 	assertConsensusMessage()
 }
 
-func (*NewRoundStepMessage) assertConsensusMessage()  {}
-func (*NewValidBlockMessage) assertConsensusMessage() {}
-func (*ProposalMessage) assertConsensusMessage()      {}
-func (*ProposalPOLMessage) assertConsensusMessage()   {}
-func (*BlockPartMessage) assertConsensusMessage()     {}
-func (*VoteMessage) assertConsensusMessage()          {}
-func (*HasVoteMessage) assertConsensusMessage()       {}
-func (*VoteSetMaj23Message) assertConsensusMessage()  {}
-func (*VoteSetBitsMessage) assertConsensusMessage()   {}
+func (*NewRoundStepMessage) assertConsensusMessage()      {}
+func (*NewValidBlockMessage) assertConsensusMessage()     {}
+func (*ProposalMessage) assertConsensusMessage()          {}
+func (*ProposalPOLMessage) assertConsensusMessage()       {}
+func (*BlockPartMessage) assertConsensusMessage()         {}
+func (*VoteMessage) assertConsensusMessage()              {}
+func (*HasVoteMessage) assertConsensusMessage()           {}
+func (*VoteSetMaj23Message) assertConsensusMessage()      {}
+func (*VoteSetBitsMessage) assertConsensusMessage()       {}
+func (*LastCommitRequestMessage) assertConsensusMessage() {}
+func (*LastCommitSigMessage) assertConsensusMessage()     {}
 
 func decodeMsg(bz []byte) (msg ConsensusMessage, err error) {
 	if len(bz) > maxMsgSize {
@@ -1512,6 +1531,10 @@ func msgHeightRound(msg ConsensusMessage) (int64, int) {
 		return m.Height, m.Round
 	case *VoteSetBitsMessage:
 		return m.Height, m.Round
+	case *LastCommitRequestMessage:
+		return m.Height, 0
+	case *LastCommitSigMessage:
+		return m.Height, 0
 	}
 	return 0, 0
 }

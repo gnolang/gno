@@ -24,6 +24,15 @@ func (state State) ValidateBlock(block *types.Block) error {
 		return err
 	}
 
+	// The form is not the proposer's choice: under CommitOutsideBody the
+	// parts carry a CommitRef, and otherwise the commit.
+	if outside := state.ConsensusParams.Block.CommitOutsideBody; outside != (block.LastCommitRef != nil) {
+		return fmt.Errorf("wrong Block.LastCommitRef. Block.CommitOutsideBody is %v, got ref %v",
+			outside,
+			block.LastCommitRef,
+		)
+	}
+
 	// Validate basic info.
 	if block.Version != state.BlockVersion {
 		return fmt.Errorf("wrong Block.Header.Version. Expected %v, got %v",

@@ -136,6 +136,9 @@ func (state State) MakeBlock(
 	}
 	// Build base block with block data.
 	block := types.MakeBlock(height, txs, commit)
+	if state.ConsensusParams.Block.CommitOutsideBody {
+		block.LastCommitRef = types.NewCommitRef(commit)
+	}
 
 	// Set time. The genesis block (height == state.InitialHeight) uses the
 	// genesis time; later blocks use the median time of the previous round's

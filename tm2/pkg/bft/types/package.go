@@ -28,6 +28,7 @@ var Package = amino.RegisterPackage(amino.NewPackage(
 		Data{},
 		// EvidenceData{},
 		Commit{},
+		CommitRef{},
 		BlockID{},
 		CommitSig{},
 		Vote{},

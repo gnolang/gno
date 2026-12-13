@@ -25,6 +25,7 @@ message Block {
 	Header header = 1;
 	Data data = 2;
 	Commit last_commit = 3;
+	CommitRef last_commit_ref = 4;
 }
 
 message Header {
@@ -53,6 +54,11 @@ message Data {
 message Commit {
 	BlockID block_id = 1;
 	repeated CommitSig precommits = 2;
+}
+
+message CommitRef {
+	sint64 round = 1;
+	BitArray signers = 2;
 }
 
 message BlockID {

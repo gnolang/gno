@@ -257,6 +257,15 @@ type BlockParams struct {
 	MaxBlockBytes int64 // must be > 0
 	MaxGas        int64 // must be >= -1
 	TimeIotaMS    int64 // must be > 0
+
+	// CommitOutsideBody makes a block carry a CommitRef in place of its
+	// LastCommit: the round and who signed. Header.LastCommitHash still
+	// commits to the full commit, which nodes hold and serve beside the block.
+	// It applies from the block after the one whose EndBlock sets it.
+	//
+	// Left out of JSON while off, so that clients that know no such field
+	// still decode the parameters of a chain that does not use it.
+	CommitOutsideBody bool `json:",omitempty"`
 }
 
 type ValidatorParams struct {

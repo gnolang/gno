@@ -78,6 +78,8 @@ func (cs *ConsensusState) readReplayMessage(msg *walm.TimedWALMessage, meta *wal
 				p.BlockID.PartsHeader, "pol", p.POLRound, "peer", peerID)
 		case *BlockPartMessage:
 			cs.Logger.Debug("Replay: BlockPart", "height", msg.Height, "round", msg.Round, "peer", peerID)
+		case *LastCommitSigMessage:
+			cs.Logger.Debug("Replay: LastCommitSig", "height", msg.Height, "index", msg.Proof.Index, "peer", peerID)
 		case *VoteMessage:
 			v := msg.Vote
 			cs.Logger.Debug("Replay: Vote", "height", v.Height, "round", v.Round, "type", v.Type,

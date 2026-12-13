@@ -48,6 +48,15 @@ const (
 	// queued behind it starves.
 	MaxBlockOverheadBytes int64 = 128 << 10 // 128KB
 
+	// MaxOutsideCommitBytes is the largest LastCommit of a block that has a
+	// LastCommitRef: MaxVotesCount precommits of MaxVoteBytes, each with a
+	// field key and a length prefix, and the commit's BlockID. The block's
+	// parts do not hold that commit, so MaxDataBytes does not bound it, but a
+	// fast-sync block response carries both: a chain with
+	// Block.CommitOutsideBody has to leave this much of MaxBlockDataBytesLimit
+	// above its MaxDataBytes.
+	MaxOutsideCommitBytes int64 = MaxVotesCount*(int64(MaxVoteBytes)+4) + 1024
+
 	// MaxBlockMaxGas is the max gas limit for the block
 	MaxBlockMaxGas int64 = 3000000000 // 3B gas
 
@@ -111,6 +120,13 @@ func ValidateConsensusParams(params abci.ConsensusParams) error {
 	if params.Block.MaxTxBytes+MaxBlockOverheadBytes > params.Block.MaxDataBytes {
 		return errors.New("Block.MaxTxBytes must leave %d bytes of Block.MaxDataBytes for the block header and commit. %d + %d > %d",
 			MaxBlockOverheadBytes, params.Block.MaxTxBytes, MaxBlockOverheadBytes, params.Block.MaxDataBytes)
+	}
+
+	// A fast-sync block response carries the block and, beside it, the commit
+	// its LastCommitRef names, and has to fit the size peers accept.
+	if params.Block.CommitOutsideBody && params.Block.MaxDataBytes+MaxOutsideCommitBytes > MaxBlockDataBytesLimit {
+		return errors.New("Block.MaxDataBytes must leave %d bytes of %d for the commit beside a block under Block.CommitOutsideBody. %d + %d > %d",
+			MaxOutsideCommitBytes, MaxBlockDataBytesLimit, params.Block.MaxDataBytes, MaxOutsideCommitBytes, MaxBlockDataBytesLimit)
 	}
 
 	if params.Block.MaxGas < -1 {

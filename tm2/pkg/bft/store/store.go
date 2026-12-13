@@ -18,9 +18,10 @@ There are three types of information stored:
   - Block part:  Parts of each block, aggregated w/ PartSet
   - Commit:      The commit part of each block, for gossiping precommit votes
 
-Currently the precommit signatures are duplicated in the Block parts as
-well as the Commit.  In the future this may change, perhaps by moving
-the Commit data outside the Block. (TODO)
+A block's parts hold its LastCommit unless the block has a LastCommitRef
+(the CommitOutsideBody consensus parameter). Either way the Commit record of
+the height before holds that LastCommit, and LoadBlock returns the block with
+it in place.
 
 // NOTE: BlockStore methods will panic if they encounter errors
 // deserializing loaded data, indicating probable corruption on disk.
@@ -91,6 +92,12 @@ func (bs *BlockStore) LoadBlock(height int64) *types.Block {
 	// whatever parts +2/3 precommitted: ignore bytes after the block, and keep
 	// a block the decode filled before failing, as on an unknown trailing field.
 	_, err := amino.UnmarshalSizedReader(types.NewPartSetReader(parts), block, size)
+	// A ref beside a commit is a field past the block's end, which consensus
+	// ignored too.
+	if !block.DropStrayCommitRef() && block.LastCommitRef != nil {
+		// The parts hold a ref to the commit SaveBlock wrote beside them.
+		bs.attachRefCommit(block)
+	}
 	// Hash before validating, as decodeBlockParts does: Hash fills a header
 	// hash the encoding left out. Being tolerant must not load some other
 	// block: a corrupt length prefix reads as length 0, or overflows, and
@@ -105,6 +112,20 @@ func (bs *BlockStore) LoadBlock(height int64) *types.Block {
 		panic(fmt.Sprintf("Error reading block: stored block at height %v does not hash to %X", height, blockMeta.BlockID.Hash))
 	}
 	return block
+}
+
+// attachRefCommit attaches to block the commit its LastCommitRef names, which
+// SaveBlock stored in the batch that stored the block's parts.
+func (bs *BlockStore) attachRefCommit(block *types.Block) {
+	// The commit the chain's first block follows is empty, and stored as no
+	// bytes: no record, no precommits.
+	var sigs []*types.CommitSig
+	if commit := bs.LoadBlockCommit(block.Height - 1); commit != nil {
+		sigs = commit.Precommits
+	}
+	if err := block.AttachLastCommit(sigs); err != nil {
+		panic(fmt.Sprintf("Error reading block: the stored commit is not the one the LastCommitRef of the block at height %v names: %v", block.Height, err))
+	}
 }
 
 // LoadBlockPart returns the Part at the given index
@@ -228,7 +249,11 @@ func (bs *BlockStore) SaveBlock(block *types.Block, blockParts *types.PartSet, s
 		mustSet(batch, calcBlockPartKey(height, i), amino.MustMarshal(part))
 	}
 
-	// Save block commit (duplicate and separate from the Block)
+	// Save block commit: a duplicate of what the parts hold, or, for a block
+	// with a LastCommitRef, the only copy.
+	if block.LastCommit == nil {
+		panic("BlockStore can only save a block with its LastCommit")
+	}
 	blockCommitBytes := amino.MustMarshal(block.LastCommit)
 	mustSet(batch, calcBlockCommitKey(height-1), blockCommitBytes)
 
