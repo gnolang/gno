@@ -7,9 +7,8 @@ package main
 // Both are treated as ready immediately; they are initialized in declaration
 // order (A first, then B), so A = B (zero) = 0.
 //
-// Note: the real Go compiler sees through the interface conversion and produces
-// a different result. That behaviour is not required by the Go spec; Gno's
-// result of 0 is spec-compliant.
+// gc and go/types agree: B's initializer is a call, so gc cannot emit it as
+// static data, and A = 0 in every build.
 
 type Getter interface {
 	Get() int

@@ -7,10 +7,11 @@ package main
 // be inferred. A is therefore treated as having no deps and is initialized
 // before B, so A = B (zero) = 0.
 //
-// Note: the real Go compiler performs a more sophisticated analysis that can
-// see through interface conversions in simple cases like this and produces 42.
-// That behaviour is not required by the Go spec, which only mandates stepwise
-// initialization; Gno's result of 0 is spec-compliant.
+// Note: go/types orders A before B too, but a gc binary prints 42: gc
+// emits a variable with a constant or literal initializer (B = 42) as static
+// data, set before any initializer runs, in every build mode. That is code generation,
+// not dependency analysis; the Go spec's stepwise order gives A = 0, which is
+// what Gno does. See gnovm/adr/prxxxx_init_order_interface_calls.md.
 
 type Getter interface {
 	GetB() int
