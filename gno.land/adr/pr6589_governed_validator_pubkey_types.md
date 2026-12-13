@@ -26,7 +26,7 @@ Registration and consensus admission open at the same height. The mirror a valop
 
 The checks compare validator updates by address and power. They rely on every known type deriving its address from the full public key. A type that kept the address while changing the key would pass unseen and would need key equality in the comparison.
 
-secp256k1 joins the known set. tm2 already signs and verifies accounts with it, so no new cryptography enters. #6375 changes the default list to both types. This change keeps ed25519 alone so a genesis without explicit validator params hashes as before. The node keeper and tm2 both parse the compressed curve point before admitting a positive-power secp256k1 update, as they already refuse small-order ed25519 keys. Zero-power removals remain possible. A post-quantum composite type needs its own implementation and review before it joins the known set.
+secp256k1 joins the known set. tm2 already signs and verifies accounts with it, so no new cryptography enters. This change builds on #6375, which makes the default list `[secp256k1, ed25519]` (`DefaultValidatorParams`), so a genesis without explicit validator params hashes differently from one read by an ed25519-only binary; a chain that wants ed25519 alone lists it in its genesis. The node keeper and tm2 both parse the compressed curve point before admitting a positive-power secp256k1 update, as they already refuse small-order ed25519 keys. Zero-power removals remain possible. A post-quantum composite type needs its own implementation and review before it joins the known set.
 
 ## Alternatives
 
@@ -38,7 +38,7 @@ secp256k1 joins the known set. tm2 already signs and verifies accounts with it, 
 
 ## Consequences and rollout
 
-Installing the binary on a chain with a valid default genesis changes nothing until governance writes the key. Explicit genesis lists are validated, so custom genesis files with duplicate entries that earlier binaries accepted are refused.
+Installing the binary on a chain whose genesis lists its validator key types explicitly changes nothing until governance writes the key. Explicit genesis lists are validated, so custom genesis files with duplicate entries that earlier binaries accepted are refused.
 
 Run a [halt_min_version upgrade](pr5368_govdao_halt_height.md) before the parameter proposal. Old binaries panic on the unknown key in WillSetParam and compute a different transaction result. A chain whose sys/params realm predates this change cannot redeploy it and uses `NewSysParamStringsPropRequest(cur, "node", "p", "validator_pubkey_types", urls)`. On a chain carrying the updated realm, only the named factory writes the key. Nodes replaying through activation and restores at a later height need a compatible binary.
 
@@ -50,4 +50,4 @@ Adding the post-quantum composite type later still needs a binary upgrade for th
 
 `gnogenesis fork generate` copies the source genesis consensus params. Set `consensus_params.Validator.PubKeyTypeURLs` to the list effective at the fork height, and clear the final request or set it to that list so the first EndBlock preserves it. InitChain seeds `valset:current` from the fork-time set, so historical requests and valset proposals skip the live-set and allow-list checks while keeping URL validation. Replay runs without the original EndBlock boundaries, so a history that admitted a type and later removed it may need intermediate mirror values for registrations to replay. Reproducing those transitions is follow-up work.
 
-`gnoland secrets init --key-type secp256k1` generates a local secp256k1 validator key. The default stays ed25519.
+`gnoland secrets init` generates a secp256k1 validator key by default, #6375's `--validator-key-type` default; `--validator-key-type ed25519` keeps an ed25519 one.

@@ -21,7 +21,7 @@ var (
 func TestConsensusParamsValidation(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, valEd25519, DefaultValidatorParams().PubKeyTypeURLs)
+	assert.Equal(t, []string{valSecp256k1[0], valEd25519[0]}, DefaultValidatorParams().PubKeyTypeURLs)
 
 	testCases := []struct {
 		params abci.ConsensusParams
@@ -45,10 +45,11 @@ func TestConsensusParamsValidation(t *testing.T) {
 		9: {makeParams(1, 1024, 0, 10, []string{}), false},
 		// test invalid pubkey type provided
 		10: {makeParams(1, 1024, 0, 10, []string{"potatoes make good pubkeys"}), false},
-		// A chain may opt in to secp256k1.
+		// A chain may opt in to secp256k1, alone or beside ed25519, in any order.
 		11: {makeParams(1, 1024, 0, 10, valSecp256k1), true},
 		12: {makeParams(1, 1024, 0, 10, []string{valEd25519[0], valEd25519[0]}), false},
 		13: {makeParams(1, 1024, 0, 10, []string{valSecp256k1[0], valEd25519[0]}), true},
+		14: {makeParams(1, 1024, 0, 10, []string{valEd25519[0], valSecp256k1[0]}), true},
 	}
 	for i, tc := range testCases {
 		if tc.valid {
