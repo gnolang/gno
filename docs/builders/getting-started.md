@@ -434,7 +434,7 @@ reference, see [Interact with gnokey](../users/interact-with-gnokey.md).
 
 ## Next steps
 
-1. [r/docs](https://github.com/gnolang/gno/tree/master/examples/quarantined/gno.land/r/docs): example realms, one per concept
+1. [r/docs](https://github.com/gnolang/gno/tree/master/examples/gno.land/r/docs): example realms, one per concept
 2. [Effective Gno](../resources/effective-gno.md): idiomatic patterns
 3. [Example: the `minisocial` dApp](./tutorial-minisocial.md): end-to-end with deploy
 4. [Gas fees](../resources/gas-fees.md): pricing, estimation, and the "out of gas" fix
