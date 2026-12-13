@@ -11,6 +11,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519mldsa65"
 	"github.com/gnolang/gno/tm2/pkg/crypto/tmhash"
 )
 
@@ -282,6 +283,26 @@ func TestVoteVerify(t *testing.T) {
 func TestMaxVoteBytes(t *testing.T) {
 	t.Parallel()
 
+	tests := []struct {
+		name string
+		pv   *mockPV
+		max  int
+	}{
+		{"ed25519", NewMockPV(), MaxVoteBytes},
+		{"ed25519-mldsa65", NewMockPVWithPrivKey(ed25519mldsa65.GenPrivKey()), MaxVoteBytesEd25519MLDSA65},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			testMaxVoteBytes(t, tc.pv, tc.max)
+		})
+	}
+}
+
+func testMaxVoteBytes(t *testing.T, privVal *mockPV, want int) {
+	t.Helper()
+
 	// time is varint encoded so need to pick the max.
 	// year int, month Month, day, hour, min, sec, nsec int, loc *Location
 	timestamp := time.Date(math.MaxInt64, 0, 0, 0, 0, 0, math.MaxInt64, time.UTC)
@@ -306,14 +327,13 @@ func TestMaxVoteBytes(t *testing.T) {
 		},
 	}
 
-	privVal := NewMockPV()
 	err := privVal.SignVote("test_chain_id", vote)
 	require.NoError(t, err)
 
 	bz, err := amino.MarshalSized(vote)
 	require.NoError(t, err)
 
-	assert.EqualValues(t, MaxVoteBytes, len(bz))
+	assert.EqualValues(t, want, len(bz))
 }
 
 func TestVoteString(t *testing.T) {
