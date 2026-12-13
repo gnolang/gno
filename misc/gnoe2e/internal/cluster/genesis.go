@@ -108,7 +108,7 @@ func applyGenesisParams(genState *gnoland.GnoGenesisState, overrides []Override)
 		case strings.HasPrefix(o.Key, "vm."):
 			verr = genState.VM.Params.ApplyLegacyDefaults().Validate()
 		case strings.HasPrefix(o.Key, "auth."):
-			verr = genState.Auth.Params.Validate()
+			verr = genState.Auth.Params.ApplyLegacyDefaults().Validate()
 		case strings.HasPrefix(o.Key, "bank."):
 			verr = genState.Bank.Params.Validate()
 		}

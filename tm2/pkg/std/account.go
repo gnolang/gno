@@ -14,6 +14,7 @@ import (
 	// forgeable, and registering it makes it decodable as a constituent key of a
 	// multisig.PubKeyMultisigThreshold anywhere this package is linked in.
 	_ "github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	_ "github.com/gnolang/gno/tm2/pkg/crypto/falcon512"
 	_ "github.com/gnolang/gno/tm2/pkg/crypto/multisig"
 	_ "github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 )
