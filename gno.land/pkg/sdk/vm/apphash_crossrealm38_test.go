@@ -247,7 +247,13 @@ import (
 // Re-derived for the mainnet release line, which keeps markdown.gno identical
 // to the source gnoland-1 holds in state, so the CodeFence comment is not in
 // it. With develop's markdown.gno, develop's value above still holds.
-const expectedCrossrealm38Hash = "91649bb8181ca02d61f2880ddb7b5c9f59359d14d8e5a4c2cb429ab7893937b4"
+//
+// Re-derived for the merge of master into the math/big stdlib PR: the new
+// math/big stdlib package adds its source to the genesis stdlib set, so the
+// committed multistore root moves again on top of master's value.
+// Re-derived once more for the MaxBytes bound in math/big's int.gno, and again
+// on the merge of master's v1.8.1 fixes, whose stdlib changes sit beside it.
+const expectedCrossrealm38Hash = "efb203f914689522f478ebda1b6537e2cdfac9984bc14db3bf66725f30b16743"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()
