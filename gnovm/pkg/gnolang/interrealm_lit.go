@@ -43,8 +43,8 @@ func typeHoldsRealm(t types.Type, seen map[types.Type]bool) bool {
 	case *types.Named:
 		return typeHoldsRealm(u.Underlying(), seen)
 	case *types.Interface:
-		for i := range u.NumMethods() {
-			if m := u.Method(i); m.Name() == "seal" && m.Pkg() != nil && m.Pkg().Path() == "gnobuiltins/gno0p9" {
+		for m := range u.Methods() {
+			if m.Name() == "seal" && m.Pkg() != nil && m.Pkg().Path() == "gnobuiltins/gno0p9" {
 				return true
 			}
 		}
@@ -57,14 +57,14 @@ func typeHoldsRealm(t types.Type, seen map[types.Type]bool) bool {
 	case *types.Map:
 		return typeHoldsRealm(u.Key(), seen) || typeHoldsRealm(u.Elem(), seen)
 	case *types.Struct:
-		for i := range u.NumFields() {
-			if typeHoldsRealm(u.Field(i).Type(), seen) {
+		for field := range u.Fields() {
+			if typeHoldsRealm(field.Type(), seen) {
 				return true
 			}
 		}
 	case *types.Signature:
-		for i := range u.Results().Len() {
-			if typeHoldsRealm(u.Results().At(i).Type(), seen) {
+		for v := range u.Results().Variables() {
+			if typeHoldsRealm(v.Type(), seen) {
 				return true
 			}
 		}
