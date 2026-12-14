@@ -961,7 +961,12 @@ units:
   the deficit (§7.9, §7.12), and the acceptance names the exact base-unit amount. Mirrored losses therefore have
   balances of their own, per denom and per incident, apart from the losses gno.land owns, which stay in the
   voucher's unit (at 9a39aad the two share one denom balance). Acceptance, reopening and the renders read each
-  balance in its own unit, and a route counts as having an unresolved loss while either is above zero.
+  balance in its own unit, and a route counts as having an unresolved loss while either is above zero. As
+  built: a mirror is at most 2^96 − 1 base units, the route's bound on one packet, and an acceptance on mirrors
+  at most 36 digits; a mirror's decision carries a unit stamp of shift 0, whatever the denom's; the renders give
+  a mirror's amount as a decimal string with shift 0, and each denom's mirrored balance (lost, accepted,
+  unresolved) beside its owned one; and a reopening reports how many incidents it accepted a deficit on, never
+  a sum across denoms.
 - **One unit must pass Ethereum's limits, in both directions.** Ethereum's limits are in base units. For a return
   it applies the token's `maxPerMessage` and `dayCap`: one unit must be at most each of them, or no voucher could
   return. For a deposit it requires `sendMin ≤ amount`, and `amount ≤ sendMax` unless `sendMax` is 0, which means
