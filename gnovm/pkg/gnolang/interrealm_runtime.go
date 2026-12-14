@@ -327,6 +327,16 @@ func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name
 		cur = pt.Elt
 	}
 	for {
+		if it, ok := baseOf(cur).(*InterfaceType); ok {
+			// Promoted from an embedded interface: its receiver is that
+			// interface value, mut only if the interface type is.
+			if _, _, _, ift, _ := it.FindEmbeddedFieldType(callerPath, mname); ift != nil {
+				if mft, ok := ift.(*FuncType); ok {
+					return mft.UnboundType(FieldType{Type: cur}), pathMut, true
+				}
+			}
+			return nil, false, false
+		}
 		dt, ok := cur.(*DeclaredType)
 		if !ok || dt == nil {
 			return nil, false, false
@@ -343,7 +353,8 @@ func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name
 }
 
 // ifaceHidesMutMethod returns the first method of non-empty interface it that
-// xt implements via a non-crossing `mut` receiver or `mut`/`scoped` parameter.
+// xt implements via a non-crossing `mut` receiver or `mut`/`scoped` parameter,
+// or that it cannot resolve on xt.
 func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 	if it == nil || len(it.Methods) == 0 || xt == nil {
 		return "", false
@@ -351,7 +362,10 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 	for i := range it.Methods {
 		im := &it.Methods[i]
 		mft, _, ok := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name, false)
-		if ok && mft != nil && !mft.IsCrossing() {
+		if !ok || mft == nil {
+			return im.Name, true
+		}
+		if !mft.IsCrossing() {
 			for j := range mft.Params {
 				pt := mft.Params[j].Type
 				if (j == 0 && IsMutType(pt)) || (j > 0 && plainIfaceParamNeedsMut(pt)) {
@@ -379,7 +393,7 @@ func ifaceMethodMutMismatch(store Store, it *InterfaceType, xt Type, isMutIface,
 		im := &it.Methods[i]
 		mft, pathMut, ok := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name, rootMut)
 		if !ok || mft == nil {
-			continue
+			return im.Name, "cannot be resolved", true
 		}
 		if !mft.IsCrossing() && len(mft.Params) > 0 && IsMutType(mft.Params[0].Type) && !pathMut {
 			return im.Name, "promoted mut receiver traverses a non-mut embedded pointer", true
