@@ -1,12 +1,13 @@
 package omnisearch
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
@@ -49,19 +50,19 @@ func renderSelector() *Selector {
 }
 
 func (h *Handler) resolveRender(ctx context.Context, q *Query, term string) ([]Result, error) {
+	// Folded, each byte of a term that is not UTF-8 would match any such
+	// byte in a body; refuse the term instead.
+	if !utf8.ValidString(term) {
+		return nil, inputError("rendered-content search needs valid UTF-8 text")
+	}
+	foldedTerm := appendCaseFolded(nil, []byte(term))
+
 	candidates, notices, err := h.renderCandidates(ctx, q)
 	if err != nil {
 		return nil, err
 	}
 	if len(candidates) == 0 {
 		return nil, joinNotices(notices)
-	}
-
-	// Over the original bytes: an offset into a lowercased copy can be
-	// wrong, since ToLower is not length-preserving for every rune.
-	re, err := regexp.Compile(`(?i)` + regexp.QuoteMeta(term))
-	if err != nil {
-		return nil, err
 	}
 
 	var (
@@ -102,8 +103,8 @@ func (h *Handler) resolveRender(ctx context.Context, q *Query, term string) ([]R
 				fail(err)
 				return nil
 			}
-			loc := re.FindIndex(body)
-			if loc == nil {
+			from, to, found := indexCaseFolded(body, foldedTerm)
+			if !found {
 				return nil
 			}
 
@@ -111,7 +112,7 @@ func (h *Handler) resolveRender(ctx context.Context, q *Query, term string) ([]R
 			defer mu.Unlock()
 			hits = append(hits, Result{
 				Title:  pkgPath,
-				Detail: snippetAround(body, loc[0], loc[1]),
+				Detail: snippetAround(body, from, to),
 				Href:   safePathHref(pkgPath),
 				Tags:   []string{"rendered"},
 			})
@@ -221,4 +222,73 @@ func snippetAround(body []byte, from, to int) string {
 		s += "…"
 	}
 	return s
+}
+
+// invalidRuneFold is the byte appendRuneFolded writes for utf8.RuneError,
+// whether the source held U+FFFD or a byte that is not UTF-8: Go's regexp
+// reads both as U+FFFD, so both fold alike. 0xFF occurs nowhere in UTF-8, so
+// it is never part of a folded rune and a match in folded text starts and
+// ends on a rune. Being one byte, it keeps folded text no longer than its
+// source, as folding to the lowest rune of an orbit does.
+const invalidRuneFold = 0xFF
+
+// appendCaseFolded appends src with each rune replaced by the lowest rune of
+// its unicode.SimpleFold orbit, itself included, so two runes are equal under
+// (?i) exactly when they fold to the same bytes: k, K and the Kelvin sign all
+// fold to K.
+func appendCaseFolded(dst, src []byte) []byte {
+	for len(src) > 0 {
+		r, size := utf8.DecodeRune(src)
+		src = src[size:]
+		dst = appendRuneFolded(dst, r)
+	}
+	return dst
+}
+
+// appendRuneFolded appends the fold of one rune. ASCII skips the SimpleFold
+// loop and gives what it would: the lowest rune of an ASCII letter's orbit
+// is its upper case.
+func appendRuneFolded(dst []byte, r rune) []byte {
+	switch {
+	case r == utf8.RuneError:
+		return append(dst, invalidRuneFold)
+	case r < utf8.RuneSelf:
+		if 'a' <= r && r <= 'z' {
+			r -= 'a' - 'A'
+		}
+		return append(dst, byte(r))
+	}
+	lowest := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		lowest = min(lowest, f)
+	}
+	return utf8.AppendRune(dst, lowest)
+}
+
+// indexCaseFolded returns the byte range in body of the first match of a
+// UTF-8 term, given foldedTerm, its appendCaseFolded: the range
+// `(?i)` + regexp.QuoteMeta(term) finds. It costs a folded copy of the body,
+// a bytes.Index, and on a match a second walk of the body, whatever the term.
+func indexCaseFolded(body, foldedTerm []byte) (from, to int, found bool) {
+	// Folding never lengthens, so the body's length is the capacity it needs.
+	foldedBody := appendCaseFolded(make([]byte, 0, len(body)), body)
+	at := bytes.Index(foldedBody, foldedTerm)
+	if at < 0 {
+		return 0, 0, false
+	}
+	// Walk the body and its folded copy in step to turn the folded offsets
+	// back into body offsets: a fold can shorten a rune, so the two differ.
+	// Each rune of the body is one rune of the copy, 0xFF included, and a
+	// match starts and ends on a rune, so the walk meets both offsets exactly.
+	for i, j := 0, 0; ; {
+		if j == at {
+			from = i
+		}
+		if j == at+len(foldedTerm) {
+			return from, i, true
+		}
+		_, size := utf8.DecodeRune(body[i:])
+		_, foldedSize := utf8.DecodeRune(foldedBody[j:])
+		i, j = i+size, j+foldedSize
+	}
 }

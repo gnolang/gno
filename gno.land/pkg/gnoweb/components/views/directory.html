@@ -13,11 +13,12 @@
   <header class="b-content-header">
     <h1 class="title b-content-h1">{{ $pkgpath }}</h1>
     <div class="header-info">
-      <span>Directory · {{ len .Files }} Files</span>
+      <span>Directory · {{ .FileTotal }} Files</span>
     </div>
   </header>
 
   {{ if .DocUnavailable }}{{ template "ui/doc_unavailable" }}{{ end }}
+  {{ template "ui/files_truncated" (dict "Listed" (len .Files) "Total" .FileTotal) }}
   {{ template "ui/file_list" .Files }}
 
   {{ if .Readme }}

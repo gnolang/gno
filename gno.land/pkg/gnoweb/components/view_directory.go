@@ -13,10 +13,13 @@ type DirData struct {
 	PkgPath string
 	// FileCounter is an explorer listing's package count.
 	FileCounter int
-	// Files are a package's files, one row each (ui/file_list).
-	Files  []FileLink
-	Mode   ViewMode
-	Readme Component
+	// Files are a package's files, one row each (ui/file_list); at most
+	// maxListedFiles of them (listedFiles).
+	Files []FileLink
+	// FileTotal is how many files the package holds, which Files may not all list.
+	FileTotal int
+	Mode      ViewMode
+	Readme    Component
 	// DocUnavailable is set when the package's doc could not be read, so
 	// the rows say nothing of what the files declare.
 	DocUnavailable bool
@@ -87,9 +90,11 @@ func countFolders(root string, paths []string) int {
 // package's or a realm without Render's Content tab. jdoc says what each file
 // declares; nil when it could not be read.
 func DirectoryView(pkgPath string, files []string, jdoc *doc.JSONDocumentation, mode ViewMode, readme Component) *View {
+	listed, _ := listedFiles(files, codeFirst)
 	return NewTemplateView(DirectoryViewType, "renderDir", DirData{
 		PkgPath:        pkgPath,
-		Files:          buildFileLinks(pkgPath, files, jdoc, mode == ViewModeRealm),
+		FileTotal:      len(files),
+		Files:          buildFileLinks(pkgPath, listed, jdoc, mode == ViewModeRealm),
 		Mode:           mode,
 		Readme:         readme,
 		DocUnavailable: jdoc == nil,

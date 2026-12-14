@@ -43,6 +43,10 @@ type ConsensusConfig struct {
 	// Reactor sleep duration parameters
 	PeerGossipSleepDuration     time.Duration `json:"peer_gossip_sleep_duration" toml:"peer_gossip_sleep_duration" comment:"Reactor sleep duration parameters"`
 	PeerQueryMaj23SleepDuration time.Duration `json:"peer_query_maj_23_sleep_duration" toml:"peer_query_maj23_sleep_duration"`
+
+	// Paces a block a peer asks for again. Not PeerGossipSleepDuration, which
+	// networks set to 10ms: a part per 10ms outruns a connection's send rate.
+	PeerBlockPartResendInterval time.Duration `json:"peer_block_part_resend_interval" toml:"peer_block_part_resend_interval" comment:"Once a peer has been sent four copies of a block, it gets one more part of\n that block per this interval, however often it clears its record of the\n parts it holds. 0 sends every part at once."`
 }
 
 // DefaultConsensusConfig returns a default configuration for the consensus service
@@ -62,6 +66,7 @@ func DefaultConsensusConfig() *ConsensusConfig {
 		CreateEmptyBlocksInterval:   0 * time.Second,
 		PeerGossipSleepDuration:     100 * time.Millisecond,
 		PeerQueryMaj23SleepDuration: 2000 * time.Millisecond,
+		PeerBlockPartResendInterval: 100 * time.Millisecond,
 	}
 }
 
@@ -79,6 +84,7 @@ func TestConsensusConfig() *ConsensusConfig {
 	cfg.SkipTimeoutCommit = true
 	cfg.PeerGossipSleepDuration = 5 * time.Millisecond
 	cfg.PeerQueryMaj23SleepDuration = 250 * time.Millisecond
+	cfg.PeerBlockPartResendInterval = 5 * time.Millisecond
 	return cfg
 }
 
@@ -162,6 +168,9 @@ func (cfg *ConsensusConfig) ValidateBasic() error {
 	}
 	if cfg.PeerQueryMaj23SleepDuration < 0 {
 		return errors.New("peer_query_maj23_sleep_duration can't be negative")
+	}
+	if cfg.PeerBlockPartResendInterval < 0 {
+		return errors.New("peer_block_part_resend_interval can't be negative")
 	}
 	return nil
 }

@@ -2,6 +2,8 @@ package conn
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -137,6 +139,40 @@ func TestShareLowOrderPubkey(t *testing.T) {
 				return nil, nil, false
 			})
 	}
+}
+
+// The handshake refuses a message declaring more than maxHandshakeMsgSize
+// bytes for its length, before reading it.
+func TestHandshakeRefusesOversizedMessage(t *testing.T) {
+	t.Parallel()
+
+	msg := binary.AppendUvarint(nil, maxHandshakeMsgSize)
+	msg = append(msg, make([]byte, maxHandshakeMsgSize)...)
+
+	t.Run("ephemeral key", func(t *testing.T) {
+		t.Parallel()
+
+		conn := struct {
+			io.Reader
+			io.Writer
+			io.Closer
+		}{bytes.NewReader(msg), io.Discard, io.NopCloser(nil)}
+		locEphPub, _ := genEphKeys()
+		_, err := shareEphPubKey(conn, locEphPub)
+		require.ErrorContains(t, err, "read overflow")
+	})
+
+	t.Run("auth signature", func(t *testing.T) {
+		t.Parallel()
+
+		fooSecConn, barSecConn := makeSecretConnPair(t)
+		defer fooSecConn.Close()
+		defer barSecConn.Close()
+		go fooSecConn.Write(msg) //nolint:errcheck // fails once the conns close
+		pubKey := ed25519.GenPrivKey().PubKey().(ed25519.PubKeyEd25519)
+		_, err := shareAuthSignature(barSecConn, pubKey, make([]byte, ed25519.SignatureSize))
+		require.ErrorContains(t, err, "read overflow")
+	})
 }
 
 const lowOrderPointError = `crypto/ecdh: bad X25519 remote ECDH input: low order point`

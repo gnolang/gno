@@ -37,6 +37,20 @@ func TestTransactionStore(t *testing.T) {
 	m.SetActivePackage(pv)
 	m.RunMain()
 
+	const runPath = "gno.land/e/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/run"
+	mr := NewMachineWithOptions(MachineOptions{Store: txSt, Output: io.Discard})
+	_, rpv := mr.RunMemPackage(&std.MemPackage{
+		Type: MPUserProd,
+		Name: "main",
+		Path: runPath,
+		Files: []*std.MemFile{
+			{Name: "run.gno", Body: "package main; func main() { if true { println(1) } }"},
+		},
+	}, false)
+	mr.SetActivePackage(rpv)
+	mr.RunMain()
+	assert.NotNil(t, txSt.GetBlockNodeSafe(PackageNodeLocation(runPath)))
+
 	// mem package should only exist in txSt
 	// (check both memPackage and types - one is stored directly in the db,
 	// the other uses txlog)
@@ -57,6 +71,10 @@ func TestTransactionStore(t *testing.T) {
 	res := st.GetMemPackage("gno.vm/t/hello")
 	assert.NotNil(t, res)
 	assert.Equal(t, txSt.GetMemPackage("gno.vm/t/hello"), res)
+	assert.NotNil(t, st.GetBlockNodeSafe(PackageNodeLocation("gno.vm/t/hello")))
+	for loc := range st.cacheNodes.Iterate() {
+		assert.NotEqual(t, runPath, loc.PkgPath, "ephemeral node published: %v", loc)
+	}
 	helloA := st.GetType("gno.vm/t/hello.A")
 	assert.NotNil(t, helloA)
 	// Normalize nil vs empty slice: amino-unmarshal of an empty repeated field
