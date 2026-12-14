@@ -4,7 +4,7 @@ We will create a MiniSocial [realm](../resources/realms.md),
 a minimalist social media application. This tutorial showcases the full local
 development flow for Gno.
 
-Find the full app in [`r/docs/minisocial/v1`](https://github.com/gnolang/gno/tree/master/examples/quarantined/gno.land/r/docs/minisocial/v1).
+Find the full app in [`r/docs/minisocial/v1`](../../examples/quarantined/gno.land/r/docs/minisocial/v1).
 
 ## Prerequisites
 
@@ -345,7 +345,7 @@ You've built a multi-file realm with persistent state, markdown rendering,
 and unit tests. Congratulations!
 
 Full code of this app is in
-[`r/docs/minisocial`](https://github.com/gnolang/gno/tree/master/examples/quarantined/gno.land/r/docs/minisocial).
+[`r/docs/minisocial`](../../examples/quarantined/gno.land/r/docs/minisocial).
 
 ## Bonus - resolving usernames
 
