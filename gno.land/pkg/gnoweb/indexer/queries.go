@@ -143,18 +143,7 @@ func (c *Client) cachedTip() (int, bool) {
 
 // TxByHash looks up a single transaction.
 func (c *Client) TxByHash(ctx context.Context, hash string) (*Tx, error) {
-	var out struct {
-		Txs []Tx `json:"getTransactions"`
-	}
-	q := fmt.Sprintf(`{ getTransactions(where: { hash: { eq: %s } }) { %s } }`,
-		gqlString(hash), txFields)
-	if err := c.Query(ctx, q, &out); err != nil {
-		return nil, err
-	}
-	if len(out.Txs) == 0 {
-		return nil, fmt.Errorf("transaction %w: %s", ErrNotFound, hash)
-	}
-	return &out.Txs[0], nil
+	return byHash[Tx](ctx, c, hash, txFields)
 }
 
 // RecentByPackage returns the most recent transactions touching a package,
