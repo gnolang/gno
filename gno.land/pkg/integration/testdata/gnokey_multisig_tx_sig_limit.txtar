@@ -1,0 +1,99 @@
+# A 4-of-8 multisig counts 8 against auth:p:tx_sig_limit however few of its
+# keys sign: std.CountSubKeys counts each of its 8 leaf keys, not the
+# signatures present. At the default limit of 7 its transactions are refused,
+# and a refused transaction commits nothing, so once governance raises the
+# limit to 8 the same signed transaction goes through unchanged.
+
+adduserfrom k1 'exhibit climb ritual carbon affair state misery mad style inch spider museum lady idle melody poverty own crumble license sniff quarter one session vault'
+adduserfrom k2 'diagram portion boost cool must shed baby fish strike divorce candy copy base distance narrow wealth park father celery nothing plate trash lift famous'
+adduserfrom k3 'skull patient twelve notice issue abuse awesome album lunar rebel curtain possible position kitchen toddler tenant parrot match snow topple outside rice steel license'
+adduserfrom k4 'glare river point fatigue ice urge october moon rocket fence soap over clever tree hospital buddy uniform cover spoon ugly add frog decrease correct'
+adduserfrom k5 'clever verify when plate advice unfair able spatial lumber broccoli put situate gaze sight charge still sphere immense fossil hard expect dash evidence custom'
+adduserfrom k6 'express bronze nut client guard sound enact social sing match consider defy black unit setup solar science acquire fossil winter wrist north rebel pencil'
+adduserfrom k7 'learn observe deliver stamp basic tennis payment talent popular method guitar artefact mandate rabbit diagram hundred coyote frog book silver stick return amateur sound'
+adduserfrom k8 'select effort bullet burst expand volume birth initial gallery prosper jazz slim involve divert shield imitate kiwi broccoli silk cousin curious develop one inform'
+
+loadpkg gno.land/r/sys/params
+loadpkg gno.land/r/gov/dao/init/v0
+loadpkg gno.land/r/gov/dao
+
+gnoland start
+
+gnokey add multisig treasury --multisig k1 --multisig k2 --multisig k3 --multisig k4 --multisig k5 --multisig k6 --multisig k7 --multisig k8 --threshold 4
+stdout 'Key "treasury" saved to disk.'
+gnokey list
+stdout 'treasury.*multi.*g105x7u0pa2z62d2m03s34ht2mxngp86m9eafeu7'
+
+# Fund the multisig, creating its account.
+gnokey maketx send -to g105x7u0pa2z62d2m03s34ht2mxngp86m9eafeu7 -send 10000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -broadcast -chainid=tendermint_test test1
+stdout 'OK!'
+gnokey query auth/accounts/g105x7u0pa2z62d2m03s34ht2mxngp86m9eafeu7
+stdout '"coins": "10000000ugnot"'
+stdout '"account_number": "113"'
+stdout '"sequence": "0"'
+
+# Four of the eight keys sign a send from it.
+gnokey maketx send -to g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 -send 1000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -broadcast=false treasury
+cp stdout $WORK/send.tx
+gnokey sign -tx-path $WORK/send.tx -chainid=tendermint_test -account-number 113 -account-sequence 0 -output-document $WORK/k1.sig k1
+gnokey sign -tx-path $WORK/send.tx -chainid=tendermint_test -account-number 113 -account-sequence 0 -output-document $WORK/k2.sig k2
+gnokey sign -tx-path $WORK/send.tx -chainid=tendermint_test -account-number 113 -account-sequence 0 -output-document $WORK/k3.sig k3
+gnokey sign -tx-path $WORK/send.tx -chainid=tendermint_test -account-number 113 -account-sequence 0 -output-document $WORK/k4.sig k4
+gnokey multisign -tx-path $WORK/send.tx -signature $WORK/k1.sig -signature $WORK/k2.sig -signature $WORK/k3.sig -signature $WORK/k4.sig treasury
+
+# At the default limit of 7 it is refused, and charged nothing.
+! gnokey broadcast $WORK/send.tx
+stderr 'signatures: 8, limit: 7'
+gnokey query auth/accounts/g105x7u0pa2z62d2m03s34ht2mxngp86m9eafeu7
+stdout '"coins": "10000000ugnot"'
+stdout '"sequence": "0"'
+
+# Raise the limit to 8 with a GovDAO proposal, test1 being its only member:
+# one transaction creates the proposal and votes on it, another executes it.
+gnokey maketx run -gas-fee 3400001ugnot -gas-wanted 42_000_000 -chainid=tendermint_test test1 $WORK/run/load_user.gno
+stdout 'OK!'
+gnokey maketx run -gas-fee 5000001ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/run/propose.gno
+stdout 'OK!'
+gnokey maketx run -gas-fee 5000001ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/run/execute.gno
+stdout 'executed'
+gnokey query params/auth:p:tx_sig_limit
+stdout 'data: "8"'
+
+# The same signed transaction now goes through.
+gnokey broadcast $WORK/send.tx
+stdout 'OK!'
+gnokey query auth/accounts/g105x7u0pa2z62d2m03s34ht2mxngp86m9eafeu7
+stdout '"coins": "8000000ugnot"'
+stdout '"sequence": "1"'
+
+-- run/load_user.gno --
+package main
+
+import i "gno.land/r/gov/dao/init/v0"
+
+func main(cur realm) {
+	i.InitWithUsers(cross(cur), address("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"))
+}
+-- run/propose.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	r := params.NewSysParamInt64PropRequest(cross(cur), "auth", "p", "tx_sig_limit", 8)
+	pid := dao.MustCreateProposal(cross(cur), r)
+	dao.MustVoteOnProposalSimple(cross(cur), int64(pid), "YES")
+}
+-- run/execute.gno --
+package main
+
+import "gno.land/r/gov/dao"
+
+func main(cur realm) {
+	if dao.ExecuteProposal(cross(cur), dao.ProposalID(0)) {
+		println("executed")
+	}
+}
