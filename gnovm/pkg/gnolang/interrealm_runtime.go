@@ -1,5 +1,7 @@
 package gnolang
 
+import "fmt"
+
 // Interrealm v3 runtime primitives:
 // 1. Crossing Stamp Rule (ADR §7.2): stamp Fresh (unreal) objects leaving
 //    RW(A) (or /e/) via crossing call args, crossing returns, or xfn captures.
@@ -267,6 +269,27 @@ func v3MethodFuncType(store Store, fv *FuncValue) *FuncType {
 		}
 	}
 	return fv.GetType(store)
+}
+
+// assertLentParams refuses a checked call that hands a scoped value to a
+// function that is unchecked (gno 0.9) or declares that parameter unscoped:
+// the static rule that a lent callback is never kept does not bind such code.
+func (m *Machine) assertLentParams(cx *CallExpr, fv *FuncValue, bound bool) {
+	lent, _ := cx.GetAttribute(ATTR_V3_LENT_PARAMS).([]int)
+	if len(lent) == 0 {
+		return
+	}
+	ft := v3MethodFuncType(m.Store, fv)
+	off := 0
+	if fv.IsMethod && bound {
+		off = 1 // the receiver; a method expression's call passes it as an argument
+	}
+	checked := ft != nil && isPackageV3(m.Store, fv.PkgPath)
+	for _, i := range lent {
+		if !checked || i+off >= len(ft.Params) || IsEscapableType(ft.Params[i+off].Type) {
+			panic(fmt.Sprintf(refuseV3LentToUnchecked, fv.PkgPath, fv.Name))
+		}
+	}
 }
 
 type v3CompatKey struct {

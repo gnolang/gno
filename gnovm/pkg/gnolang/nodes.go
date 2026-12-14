@@ -166,6 +166,8 @@ const (
 	ATTR_V3_DIRECT_CALL GnoAttribute = "ATTR_V3_DIRECT_CALL"
 	// Interrealm v3 (R3-2): marks SelectorExpr forming a scoped mut-receiver BoundMethodValue.
 	ATTR_V3_SCOPED_BMV GnoAttribute = "ATTR_V3_SCOPED_BMV"
+	// Interrealm v3 (D5): on a CallExpr, the parameter indexes ([]int) that receive a scoped value.
+	ATTR_V3_LENT_PARAMS GnoAttribute = "ATTR_V3_LENT_PARAMS"
 )
 
 // Embedded in each Node.

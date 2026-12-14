@@ -2788,6 +2788,7 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 	}
 	m.Package = pv
 
+	m.assertLentParams(cx, fv, recv.IsDefined())
 	f := callFacts{cx: cx, fv: fv, pv: pv, withCross: withCross,
 		realmPkg: IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath),
 		last:     fr.LastPackage, recvSet: recv.IsDefined(), bindPID: bindPID,

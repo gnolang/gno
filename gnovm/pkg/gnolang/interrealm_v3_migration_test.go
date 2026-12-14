@@ -1198,9 +1198,10 @@ func TestInterrealmV3R3_5DeferredCallMutCheck(t *testing.T) {
 		"defer argument")
 }
 
-// TestInterrealmV3R4_2aScopedBMVRequiresStartKeep pins cs.kind == startKeep in
-// pushFrameCall (mutant F1): a scoped BMV called back from 0.9 f1bridge without
-// crossing (startReadOnly) must turn m.v3ReadOnly on and reject TryMut.
+// TestInterrealmV3R4_2aScopedBMVRequiresStartKeep: a 0.9 realm method reached
+// through a laundered mut interface is not lent a scoped method value at all
+// (ADR D5); were it lent one, the startKeep rule in pushFrameCall would still
+// run it read-only.
 func TestInterrealmV3R4_2aScopedBMVRequiresStartKeep(t *testing.T) {
 	st := wgNewStore()
 	pkgs := []*std.MemPackage{
@@ -1272,7 +1273,9 @@ func Run(cur realm) {
 	defer m.Release()
 	x := Call(X("Run"))
 	m.MaybeInjectCurForEval(x)
-	m.Eval(x)
+	assert.PanicsWithValue(t,
+		"interrealm v3: gno.land/r/demo/f1bridge.Hop cannot be lent a callback: it is gno 0.9 code or declares that parameter without scoped",
+		func() { m.Eval(x) })
 }
 
 // v3Put9Pkg is a gno 0.9 package, which the 0.10 checker does not read: it

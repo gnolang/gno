@@ -65,6 +65,7 @@ const (
 	refuseV3WriteForeignGlobal  = "interrealm v3: cannot mutate another package's variable %s (only a crossing function of its own realm can)"
 	refuseV3ROToMut             = "interrealm v3: cannot pass or assign read-only value of type %s where %s (mut) is required"
 	refuseV3ROValueInIface      = "interrealm v3: cannot use %s as %s through a read-only reference: its value-receiver methods expect its mut fields (use pointer receivers, or pass a mut reference)"
+	refuseV3LentToUnchecked     = "interrealm v3: %s.%s cannot be lent a callback: it is gno 0.9 code or declares that parameter without scoped"
 	refuseV3HelperValue         = "interrealm v3 (Law B1): %s takes cur and takes or returns mut; it can only be called by name with cur, not with cross or as a value"
 	refuseV3ScopedEscape        = "interrealm v3 (R2/R4): scoped value of type %s cannot escape its lexical call frame (%s)"
 	refuseV3MutAssertOnRO       = "interrealm v3: cannot perform mutable type assertion %s on read-only interface %s (requires mut any)"
@@ -1773,9 +1774,19 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 	// Regular, method, or interface call.
 	var calleeRawFT Type
 	var calleeFT *FuncType
+	calleePkg := "" // the package of a callee known here, if another one
 	if sx, ok := cx.Func.(*SelectorExpr); ok {
 		ft, recvT := c.checkSelector(sx, true)
 		calleeRawFT = ft
+		if sx.Path.Type == VPBlock {
+			if pn := c.selectorPackageNode(sx); pn != nil {
+				calleePkg = pn.PkgPath
+			}
+		} else if dt := unwrapDeclaredType(recvT); dt != nil && sx.Path.Type != VPInterface && sx.Path.Type != VPDerefInterface {
+			if _, ok := dt.lookupMethod(sx.Sel); ok {
+				calleePkg = dt.PkgPath
+			}
+		}
 		c.markDirectCall(cx)
 		calleeFT, _ = baseOf(ft).(*FuncType)
 		if isMutCurFuncType(ft) && (cx.WithCross || !sx.Path.IsMethod()) {
@@ -1856,8 +1867,12 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 			return calleeResults(calleeFT)
 		}
 	}
+	var lent []int // parameters that receive a scoped value, checked again at run time
 	for i, arg := range cx.Args {
 		paramT := paramAt(i)
+		if paramT != nil && paramT != gRealmType && !IsEscapableType(paramT) {
+			lent = append(lent, min(i, len(calleeFT.Params)-1))
+		}
 		// Crossing arg 0 (`cur` or `cross(cur)`): check capture safety on `cur`, then continue.
 		if i == 0 && calleeFT.IsCrossing() {
 			at := c.checkExpr(arg, gRealmType)
@@ -1875,6 +1890,12 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 			at = c.checkExpr(arg, paramT)
 		}
 		checkArg(at, paramT)
+	}
+	if lent != nil {
+		if calleePkg != "" && !isPackageV3(c.store, calleePkg) {
+			panic(fmt.Sprintf(refuseV3LentToUnchecked, calleePkg, cx.Func.String()))
+		}
+		cx.SetAttribute(ATTR_V3_LENT_PARAMS, lent)
 	}
 	return calleeResults(calleeFT)
 }

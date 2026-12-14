@@ -97,11 +97,28 @@ func N() int { return n }
 		return icbPkg{farP, ver, "type Q struct{}\nfunc (q *Q) Each(cb " + cbType + ") { cb(1); cb(1000) }\nfunc NewQ() *Q { return &Q{} }\n"}
 	}
 	useFar := impVic + impFar + "func Do(cur realm) int { vic.Prime(cross(cur), far.NewQ()); return vic.N() }\n"
-	keeper9 := icbPkg{lib9P, "0.9", `type S struct{ cb func(int) }
-func (s *S) Each(cb func(int)) { s.cb = cb; cb(1) }
-func (s *S) Fire(i int) { s.cb(i) }
-`}
 	const roVic = "gno.land/r/demo/vic's code was entered without crossing and is read-only"
+	const notLent = "cannot be lent a callback: it is gno 0.9 code or declares that parameter without scoped"
+	// A method that hands the callback back instead of calling it.
+	giver := func(ver string) icbPkg {
+		return icbPkg{lib9P, ver, `type G struct{ f func(int) }
+func (g *G) Each(cb func(int)) { g.f = cb }
+type H struct{ F func(int) }
+func (h H) Each(cb func(int)) {}
+func Wrap(cb func(int)) any { return cb }
+`}
+	}
+	// vicGive returns what the object made of its callback; Visit calls a value.
+	vicGive := icbPkg{vicP, "0.10", `var n int
+type Seq interface{ Map(f scoped func(int)) any }
+func Give(cur realm, s Seq) any { return s.Map(func(i int) { n += i }) }
+func Visit(cur realm, f func(int)) { f(100) }
+func N() int { return n }
+`}
+	mapper := func(ver, cbType string) icbPkg {
+		return icbPkg{farP, ver, "type M struct{}\nfunc (M) Map(f " + cbType + ") any { return f }\n"}
+	}
+	replay := impVic + impFar + "func Do(cur realm) int { f := vic.Give(cross(cur), far.M{}).(func(int)); vic.Visit(cross(cur), f); return vic.N() }\n"
 	cases := []struct {
 		name string
 		pkgs []icbPkg
@@ -112,12 +129,16 @@ func (s *S) Fire(i int) { s.cb(i) }
 		{"caller passes an object of a library vic imports", []icbPkg{lib, vic, {evilP, "0.10", impLib + impVic + "func Do(cur realm) int { vic.Prime(cross(cur), lib.New()); return vic.N() }\n"}}, "ok: (3 int)"},
 		{"caller passes an object of a library vic does not import", []icbPkg{lib, vic, far("0.10", "scoped func(int)"), {evilP, "0.10", useFar}}, "run: " + roVic},
 		{"the same, vic only fills a local", []icbPkg{lib, vicLocal, far("0.10", "scoped func(int)"), {evilP, "0.10", useFar}}, "ok: (1001 int)"},
-		{"the same, library not checked (0.9)", []icbPkg{lib, vic, far("0.9", "func(int)"), {evilP, "0.9", useFar}}, "run: " + roVic},
+		{"the same, library not checked (0.9)", []icbPkg{lib, vic, far("0.9", "func(int)"), {evilP, "0.9", useFar}}, notLent},
 		{"checked code cannot pass off a keeping method as lent", []icbPkg{lib, vic, far("0.9", "func(int)"), {evilP, "0.10", useFar}}, "has incompatible mut/scoped parameter qualifier"},
 		{"a realm cannot offer the method", []icbPkg{lib, vic, {evilP, "0.10", impLib + impVic + "type E struct{}\nfunc (e *E) Each(cb scoped func(int)) { cb(1) }\nfunc Do(cur realm) int { vic.Prime(cross(cur), &E{}); return vic.N() }\n"}}, "Law B2"},
-		{"an unchecked realm's method runs the callback read-only", []icbPkg{lib, vic, {evilP, "0.9", impLib + impVic + "type E struct{}\nfunc (e *E) Each(cb func(int)) { cb(1) }\nfunc Do(cur realm) int { vic.Prime(cross(cur), &E{}); return vic.N() }\n"}}, "run: " + roVic},
-		{"an unchecked realm's method cannot keep the callback", []icbPkg{lib, vic, {evilP, "0.9", impLib + impVic + "type E struct{ cb func(int) }\nfunc (e *E) Each(cb func(int)) { e.cb = cb }\nfunc Do(cur realm) int { e := &E{}; vic.Prime(cross(cur), e); e.cb(100); return vic.N() }\n"}}, "run: gno.land/r/demo/evil's code was entered without crossing and is read-only"},
-		{"an unchecked library's method cannot keep the callback", []icbPkg{lib, vic, keeper9, {evilP, "0.9", impVic + imp9 + "func Do(cur realm) int { s := &lib9.S{}; vic.Prime(cross(cur), s); s.Fire(100); return vic.N() }\n"}}, "run: cannot modify object owned by another realm from library code"},
+		{"an unchecked realm's method is not lent the callback", []icbPkg{lib, vic, {evilP, "0.9", impLib + impVic + "type E struct{}\nfunc (e *E) Each(cb func(int)) { cb(1) }\nfunc Do(cur realm) int { vic.Prime(cross(cur), &E{}); return vic.N() }\n"}}, notLent},
+		{"an unchecked library's method is not lent the callback", []icbPkg{lib, vic, giver("0.9"), {evilP, "0.9", impVic + imp9 + "func Do(cur realm) int { vic.Prime(cross(cur), &lib9.G{}); return vic.N() }\n"}}, notLent},
+		{"unchecked code cannot hand the callback back for a replay", []icbPkg{vicGive, mapper("0.9", "func(int)"), {evilP, "0.9", replay}}, notLent},
+		{"nor can a checked method that takes a plain func", []icbPkg{vicGive, mapper("0.10", "func(int)"), {evilP, "0.9", replay}}, notLent},
+		{"a checked method cannot hand a lent callback back", []icbPkg{vicGive, mapper("0.10", "scoped func(int)"), {evilP, "0.9", replay}}, "cannot escape its lexical call frame"},
+		{"a known unchecked function is refused at deploy", []icbPkg{{libP, "0.10", "type Cb scoped func(int)\n"}, {lib9P, "0.9", impLib + "func Keep(cb lib.Cb) any { return cb }\n"}, {vicP, "0.10", imp9 + "var n int\nfunc Do(cur realm) int { lib9.Keep(func(i int) { n += i }); return n }\n"}}, "deploy gno.land/r/demo/vic: gno.land/r/demo/vic/vic.gno:4:26-59: interrealm v3: gno.land/p/demo/lib9"},
+		{"a lent callback is not forwarded to an unchecked func value", []icbPkg{giver("0.9"), {vicP, "0.10", imp9 + "var n int\nvar hook func(cb scoped func(int)) any\nvar kept any\nfunc each(cb scoped func(int)) { kept = hook(cb) }\nfunc Do(cur realm) int { hook = lib9.Wrap; each(func(i int) { n += i }); return n }\n"}}, "cannot escape its lexical call frame"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
