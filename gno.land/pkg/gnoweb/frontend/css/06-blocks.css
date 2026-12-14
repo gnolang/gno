@@ -3369,23 +3369,23 @@ main.is-dev-mode .b-toc a {
 	}
 
 	.gno-mermaid__c7 {
-		--mermaid-c: color-mix(in oklab, var(--g-color-green-400) 55%, white);
+		--mermaid-c: color-mix(in oklab, var(--g-color-green-400) 55%, var(--g-color-light));
 	}
 
 	.gno-mermaid__c8 {
-		--mermaid-c: color-mix(in oklab, var(--g-color-blue-400) 55%, white);
+		--mermaid-c: color-mix(in oklab, var(--g-color-blue-400) 55%, var(--g-color-light));
 	}
 
 	.gno-mermaid__c9 {
-		--mermaid-c: color-mix(in oklab, var(--g-color-orange-400) 55%, white);
+		--mermaid-c: color-mix(in oklab, var(--g-color-orange-400) 55%, var(--g-color-light));
 	}
 
 	.gno-mermaid__c10 {
-		--mermaid-c: color-mix(in oklab, var(--g-color-purple-300) 55%, white);
+		--mermaid-c: color-mix(in oklab, var(--g-color-purple-300) 55%, var(--g-color-light));
 	}
 
 	.gno-mermaid__c11 {
-		--mermaid-c: color-mix(in oklab, var(--g-color-red-400) 55%, white);
+		--mermaid-c: color-mix(in oklab, var(--g-color-red-400) 55%, var(--g-color-light));
 	}
 
 	/* Sequence diagrams: notes and frames. */
