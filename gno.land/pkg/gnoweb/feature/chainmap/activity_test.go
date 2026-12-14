@@ -121,6 +121,56 @@ func TestWeeklyUsersAcrossRateChanges(t *testing.T) {
 	}
 }
 
+type jitteredChain struct {
+	changingRate
+	lookups int
+}
+
+func (f *jitteredChain) Block(ctx context.Context, height int) (*indexer.Block, error) {
+	f.lookups++
+	b, err := f.changingRate.Block(ctx, height)
+	if err != nil {
+		return nil, err
+	}
+	b.Time = b.Time.Add(time.Duration(height%7) * 10 * time.Millisecond)
+	return b, nil
+}
+
+func TestWindowStartLookups(t *testing.T) {
+	t.Parallel()
+
+	// A small rate change and jitter put the estimate about 300 blocks
+	// either side of the cutoff. Each Block call is a serial round trip.
+	for _, tc := range []struct {
+		name     string
+		before   time.Duration
+		wantFrom int
+	}{
+		{"estimate too early", time.Second + 500*time.Microsecond, 795_493},
+		{"estimate too late", time.Second - 500*time.Microsecond, 794_908},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := &jitteredChain{changingRate: changingRate{
+				fakeIndexer: &fakeIndexer{tip: 1_400_000, t0: time.Unix(0, 0)},
+				change:      1_380_000, before: tc.before, after: time.Second,
+			}}
+			from, _, _, err := windowStart(t.Context(), f, f.tip)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("from %d, %d block lookups", from, f.lookups)
+			if from != tc.wantFrom {
+				t.Errorf("window starts at %d, want %d", from, tc.wantFrom)
+			}
+			if f.lookups > 8 {
+				t.Errorf("made %d block lookups, want at most 8", f.lookups)
+			}
+		})
+	}
+}
+
 // limitedHistory models an indexer whose first block can be above one.
 type limitedHistory struct {
 	changingRate

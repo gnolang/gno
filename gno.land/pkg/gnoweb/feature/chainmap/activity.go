@@ -343,6 +343,8 @@ func windowStart(ctx context.Context, idx Indexer, tip int) (from int, since, un
 	// found so far. An upgraded chain can start above height one.
 	low, high := 0, tip
 	since = head.Time
+	var lowTime time.Time
+	var interpolate bool
 	var missing error
 	probe := max(1, tip-rateProbe)
 	var estimate int
@@ -358,7 +360,7 @@ func windowStart(ctx context.Context, idx Indexer, tip int) (from int, since, un
 		case !b.Time.Before(since):
 			return 0, time.Time{}, time.Time{}, errors.New("indexer block times do not increase")
 		case b.Time.Before(cutoff):
-			low, missing = h, nil
+			low, lowTime, missing = h, b.Time, nil
 		case b.Time.Equal(cutoff):
 			return h, b.Time, head.Time, nil
 		default:
@@ -376,7 +378,17 @@ func windowStart(ctx context.Context, idx Indexer, tip int) (from int, since, un
 				continue
 			}
 		}
-		h = low + (high-low)/2
+		// Once two known times bracket the cutoff, use their rate to
+		// skip ahead. Halve on alternate steps so even a long halt
+		// cannot turn the search into a walk one block at a time.
+		interpolate = low > 0 && missing == nil && !interpolate
+		if interpolate {
+			fraction := float64(cutoff.Sub(lowTime)) / float64(since.Sub(lowTime))
+			offset := int(float64(high-low) * fraction)
+			h = low + max(1, min(offset, high-low-1))
+		} else {
+			h = low + (high-low)/2
+		}
 	}
 	if missing != nil {
 		return 0, time.Time{}, time.Time{}, missing
