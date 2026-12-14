@@ -955,7 +955,9 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 				if len(cl.Cases) == 1 {
 					if ct, ok := cl.Cases[0].(*constTypeExpr); ok && ct.Type != nil {
 						caseT := ct.Type
-						if !IsMutType(tagType) {
+						// Only a top-level mut case is owner-checked at run time;
+						// mut below it is stripped, as `a.([1]mut *T)` does.
+						if !IsMutType(tagType) || !IsMutType(caseT) {
 							caseT = ROProject(caseT)
 						}
 						c.bind(st.VarName, caseT)

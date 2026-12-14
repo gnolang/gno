@@ -105,3 +105,25 @@ func TestInterrealmV3ROValueFuncMut(t *testing.T) {
 	}
 	runGapCases(t, cases)
 }
+
+// A type switch case with mut only below its top level gives a read-only
+// view, as the assertion `a.([1]mut *T)` does: no owner check vouches for
+// the pointers inside.
+func TestInterrealmV3TypeSwitchInnerMut(t *testing.T) {
+	const roWrite = "cannot mutate read-only reference"
+	lib := func(cs, body string) []icbPkg {
+		return []icbPkg{{"gno.land/p/demo/lib", "0.10", "type T struct{ F int }\nfunc Smash(a mut any) int {\n\tswitch v := a.(type) {\n\tcase " + cs + ":\n\t\t" + body + "\n\t}\n\treturn 0\n}\n"}}
+	}
+	cases := []gapCase{
+		{"array case", lib("[1]mut *T", "v[0].F = 9"), roWrite},
+		{"array case, element copied out", lib("[1]mut *T", "p := v[0]; p.F = 9"), roWrite},
+		{"struct case", lib("struct{ P mut *T }", "v.P.F = 9"), roWrite},
+		{"slice case", lib("[]mut *T", "v[0].F = 9"), roWrite},
+		{"top-level mut case keeps its owner check", []icbPkg{
+			{"gno.land/p/demo/lib", "0.10", "type T struct{ F int }\nfunc Smash(a mut any) int {\n\tswitch v := a.(type) {\n\tcase mut *T:\n\t\tv.F = 9\n\t\treturn v.F\n\t}\n\treturn 0\n}\n"},
+			{"gno.land/r/demo/own", "0.10", "import \"gno.land/p/demo/lib\"\nfunc Do(cur realm) int { return lib.Smash(&lib.T{}) }\n"},
+		}, "ok: (9 int)"},
+		{"array case may be read", lib("[1]mut *T", "return v[0].F"), "ok: deployed"},
+	}
+	runGapCases(t, cases)
+}
