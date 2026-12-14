@@ -4,6 +4,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 	"github.com/gnolang/gno/tm2/pkg/errors"
 )
 
@@ -56,7 +57,8 @@ const (
 )
 
 var validatorPubKeyTypeURLs = map[string]struct{}{
-	amino.GetTypeURL(ed25519.PubKeyEd25519{}): {},
+	amino.GetTypeURL(ed25519.PubKeyEd25519{}):     {},
+	amino.GetTypeURL(secp256k1.PubKeySecp256k1{}): {},
 }
 
 func DefaultConsensusParams() abci.ConsensusParams {
@@ -75,8 +77,23 @@ func DefaultBlockParams() *abci.BlockParams {
 	}
 }
 
+// DefaultValidatorParams allows both secp256k1 and ed25519 consensus keys.
+// A chain whose headers must be verified on Ethereum (ecrecover) should
+// restrict this to secp256k1 in its genesis.
+//
+// GenesisDoc.ValidateAndComplete fills this in for a genesis without an
+// explicit consensus_params.validator, and the result feeds
+// ConsensusParams.Hash and so every block's ConsensusHash. A node started
+// from such a genesis by this binary therefore computes a different
+// ConsensusHash from one started by a binary whose default was ed25519 only,
+// and rejects (or produces) blocks the other side will not accept. A genesis
+// already written by gnogenesis carries the list explicitly and is
+// unaffected; gnogenesis now writes both types into new ones (it starts from
+// DefaultConsensusParams), so a deployment that wants ed25519 only sets the
+// list itself. Hand-written genesis files that omit it change meaning.
 func DefaultValidatorParams() *abci.ValidatorParams {
 	return &abci.ValidatorParams{PubKeyTypeURLs: []string{
+		amino.GetTypeURL(secp256k1.PubKeySecp256k1{}),
 		amino.GetTypeURL(ed25519.PubKeyEd25519{}),
 	}}
 }
