@@ -142,9 +142,9 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 	}
 	// A /p/ method reached through an interface or a method value runs code the
 	// caller picked; it acts for the realm only if foreignLib trusts its
-	// package. A method value built while view-only (zero stamp) acts for no
-	// realm at all.
-	if f.viaValue && f.bindPID.IsZero() && actor != nil && f.fv.PkgPath != uversePkgPath {
+	// package. A method value bound under another realm, or while view-only
+	// (zero stamp), acts for no realm at all, whatever its receiver.
+	if f.viaValue && actor != nil && f.bindPID != actor.ID && f.fv.PkgPath != uversePkgPath {
 		kind, realm, view, actor = startView, nil, true, nil
 	}
 	if (f.viaIface || f.viaValue) && !f.pOwned && actor != nil &&
