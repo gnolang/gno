@@ -1608,6 +1608,10 @@ func (c *v3Checker) checkTypeAssert(ta *TypeAssertExpr) Type {
 		return nil
 	}
 	checkNonMutInterfaceTypes(tt, map[Type]bool{})
+	// A named or alias type of `mut *T` asserts as `mut *T` does.
+	if !ta.IsMut() && IsMutType(tt) {
+		ta.SetMut(true)
+	}
 	if ta.IsMut() {
 		// Bucket B: `v.(mut *T)` requires `v : mut any` and mode ∈ {RW, Poly}.
 		if !IsMutType(xt) || !isAnyInterface(xt) {

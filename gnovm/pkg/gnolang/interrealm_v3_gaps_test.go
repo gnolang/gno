@@ -311,3 +311,16 @@ func TestInterrealmV3EmbedMutIface(t *testing.T) {
 		{"read-only view writes nothing", app("type Wrap struct{ mut Mutator }\nvar g = &Wrap{Mutator: &c{}}\nfunc poke(w *Wrap) { w.Mutator.Mutate() }\nfunc Do(cur realm) int { poke(g); return 1 }\n"), "run: cannot directly modify readonly tainted object"},
 	})
 }
+
+// Asserting to a named or alias type of `mut *T` is a mut assertion.
+func TestInterrealmV3AssertNamedMut(t *testing.T) {
+	const hdr = "type T struct{ F int }\ntype MutPtr mut *T\ntype Alias = mut *T\n"
+	app := func(src string) []icbPkg { return []icbPkg{{"gno.land/r/demo/vic", "0.10", hdr + src}} }
+	runGapCases(t, []gapCase{
+		{"named type writes", app("func Do(cur realm) int { var ma mut any = MutPtr(&T{F: 1}); p := ma.(MutPtr); p.F = 5; return p.F }\n"), "ok: (5 int)"},
+		{"named type with ok", app("func Do(cur realm) int { var ma mut any = MutPtr(&T{F: 1}); p, ok := ma.(MutPtr); if !ok { return 0 }; p.F = 5; return p.F }\n"), "ok: (5 int)"},
+		{"alias writes", app("func Do(cur realm) int { var ma mut any = &T{F: 1}; p := ma.(Alias); p.F = 5; return p.F }\n"), "ok: (5 int)"},
+		{"needs mut any", app("func Do(cur realm) int { var a any = &T{F: 1}; p := a.(Alias); return p.F }\n"), "cannot perform mutable type assertion"},
+		{"needs a writable frame", app("func peek(ma mut any) int { p := ma.(MutPtr); return p.F }\nfunc Do(cur realm) int { return 1 }\n"), "in read-only mode"},
+	})
+}
