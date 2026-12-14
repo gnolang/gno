@@ -2,7 +2,7 @@
 // in its callback, for gnovm/tests/files/v3_mut_assert_pending_owner.gno.
 package v3pending
 
-var pending *int
+var pending mut *int
 
 func Pending() *int { return pending }
 

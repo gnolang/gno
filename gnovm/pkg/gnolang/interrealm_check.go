@@ -1082,8 +1082,8 @@ func (c *v3Checker) lhsExpectedType(lhs Expr) Type {
 		}
 		if b, found, _ := c.lookupVar(lx.Name); found && b.typ != nil {
 			return b.typ
-		} else if !found {
-			return c.pn.GetStaticTypeOf(c.store, lx.Name)
+		} else if gt := c.pn.GetStaticTypeOf(c.store, lx.Name); gt != nil {
+			return c.ownGlobalType(lx.Name, gt)
 		}
 	case *IndexExpr:
 		if xt := c.checkExpr(lx.X, nil); xt != nil {
@@ -1205,8 +1205,7 @@ func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 		// Package-level variable or function.
 		if gt := c.pn.GetStaticTypeOf(c.store, ex.Name); gt != nil {
 			if c.curFrame().mode == v3ModeRW {
-				// In RW(P), same-package globals keep their mutable capability.
-				return promoteOwnedGlobal(gt)
+				return c.ownGlobalType(ex.Name, gt)
 			}
 			// In RO or Poly, package globals project to read-only.
 			return ROProject(gt)
@@ -2161,7 +2160,7 @@ func (c *v3Checker) exprReceiverType(x Expr) Type {
 		}
 		if gt := c.pn.GetStaticTypeOf(c.store, nx.Name); gt != nil {
 			if c.curFrame().mode == v3ModeRW {
-				return promoteOwnedGlobal(gt)
+				return c.ownGlobalType(nx.Name, gt)
 			}
 			return ROProject(gt)
 		}
@@ -2287,16 +2286,57 @@ func unwrapDeclaredType(t Type) *DeclaredType {
 	return nil
 }
 
-// promoteOwnedGlobal returns gt with top-level mutability when accessed inside
-// its own package's RW(P) mode (e.g. `var m = map[string]int{}` or `var t *Tree`
-// declared as a package variable owned by the realm).
-func promoteOwnedGlobal(gt Type) Type {
+// ownGlobalType returns the type of own package variable name (static type
+// gt) where it is writable: its declared type, or `mut` when it is declared
+// without a type from a fresh value (`&T{}`, `T{}`, make, new), as a local is.
+func (c *v3Checker) ownGlobalType(name Name, gt Type) Type {
+	if IsMutType(gt) || c.pn.FileSet == nil {
+		return gt
+	}
 	switch baseOf(gt).(type) {
-	case *PointerType, *SliceType, *MapType, *InterfaceType:
-		return WithMut(gt)
+	case *PointerType, *SliceType, *MapType:
 	default:
 		return gt
 	}
+	_, d, ok := c.pn.FileSet.GetDeclForSafe(name)
+	if !ok {
+		return gt
+	}
+	vd, ok := (*d).(*ValueDecl)
+	if !ok || vd.Type != nil || len(vd.Values) != len(vd.NameExprs) {
+		return gt
+	}
+	for i := range vd.NameExprs {
+		if vd.NameExprs[i].Name == name && c.isFreshInit(vd.Values[i]) {
+			return WithMut(gt)
+		}
+	}
+	return gt
+}
+
+// isFreshInit reports whether package initializer x, as written (it may not
+// be preprocessed yet), allocates a new value.
+func (c *v3Checker) isFreshInit(x Expr) bool {
+	switch ex := x.(type) {
+	case *CompositeLitExpr:
+		return true
+	case *RefExpr:
+		_, ok := ex.X.(*CompositeLitExpr)
+		return ok
+	case *CallExpr:
+		switch fx := ex.Func.(type) {
+		case *NameExpr: // not preprocessed yet
+			if fx.Name != "make" && fx.Name != "new" {
+				return false
+			}
+			_, _, shadowed := c.pn.FileSet.GetDeclForSafe(fx.Name)
+			return !shadowed
+		case *ConstExpr:
+			fv, ok := fx.V.(*FuncValue)
+			return ok && fv.PkgPath == uversePkgPath && (fv.Name == "make" || fv.Name == "new")
+		}
+	}
+	return false
 }
 
 // viewThrough returns inner as read through holder. An array value is its own

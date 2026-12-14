@@ -110,6 +110,7 @@ Because Gno is garbage-collected and permits aliasing within a single realm, Rus
 1. **Globals & `init()`:**
    * During `init()` (both `/r/` and `/p/`), `w = RW(P)` and package globals are writable.
    * Same-realm global in `RW(R)` has its declared type `τ_g` (assignable); in `RO` has `ro(τ_g)`.
+   * `τ_g` is `mut` only as written (`var p mut *T`), or when declared without a type from a fresh value (`&T{}`, `T{}`, `make`, `new`) or a call returning `mut`; `var p *T` reads read-only even after `p = &T{}`.
    * Post-init `/p/` globals (`w = Poly`) project via `ro(τ_g)` (read-only).
    * Foreign realm globals (`R' ≠ P`) project via `ro(τ_g)` (and reject value reads of realm-pinned `S_R'`).
 2. **Mutation (`=`, `+=`, `++`, `append`, `copy`, `delete`, map/slice/deref write):**
