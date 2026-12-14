@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoland/ugnot"
-	"github.com/gnolang/gno/gnovm"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/gnovm/pkg/gnomod"
@@ -229,12 +228,6 @@ type VMKeeper struct {
 	// Needs to be explicitly set, like in the case of gnodev.
 	Output io.Writer
 
-	// AtUpgradeHalt says the node is booting at a governance halt that names
-	// a version: the last committed block is halt_height and
-	// halt_min_version is set. Only then may Initialize load a missing
-	// stdlib; see loadMissingStdlibs.
-	AtUpgradeHalt bool
-
 	// Gas and allocation budget of one query. Set per node, not consensus state.
 	QueryMaxGas   int64
 	QueryMaxAlloc int64
@@ -343,36 +336,6 @@ func (vm *VMKeeper) Initialize(
 	}
 }
 
-<<<<<<< HEAD
-// loadMissingStdlibs stores every stdlib this binary lists that the store
-// lacks, read from the sources embedded in the binary (gnovm.Stdlibs). Stdlibs are written once, at genesis, so a chain upgraded in place
-// (halted, then restarted on a new binary) has none of the ones the new binary
-// adds, and type-checking them would dereference a nil package.
-//
-// The write goes to the multistore Initialize was given, which the app
-// writes through, so it lands in the next block's app hash. It is allowed
-// only when AtUpgradeHalt is set, so it lands on the halt boundary on every
-// node: a node booting the new binary anywhere else (a halt with no
-// halt_min_version, skip_upgrade_height, a release rolled out without a
-// halt) refuses to start instead of writing at its own height and forking.
-// On any later boot the package is present and nothing is written.
-func (vm *VMKeeper) loadMissingStdlibs(logger *slog.Logger) {
-	for _, stdlib := range stdlibs.InitOrder() {
-		if vm.gnoStore.GetMemPackage(stdlib) != nil {
-			continue
-		}
-		if !vm.AtUpgradeHalt {
-			panic(fmt.Errorf("stdlib %q is missing from the store; it can only be added when booting at a governance halt that names a version", stdlib))
-		}
-		logger.Info("Loading a stdlib missing from the store", "pkgpath", stdlib)
-		tx := vm.gnoStore.BeginTransaction(nil, nil, nil, nil)
-		loadStdlibPackage(stdlib, gnovm.Stdlibs(), tx)
-		tx.Write()
-	}
-}
-
-||||||| parent of 376953a8e (feat(vm): add the stdlibs a store lacks when booting at a versioned halt)
-=======
 // SetStdlibs gives Initialize the binary's stdlib sources, each package under
 // its import path, and whether this boot may bring the stored stdlibs in line
 // with them: only one right after a governance halt that names a version, the
@@ -469,7 +432,6 @@ func extendStdlibPackage(memPkg *std.MemPackage, added []string, store gno.Store
 	m.ExtendPackage(memPkg, gnoFiles)
 }
 
->>>>>>> 376953a8e (feat(vm): add the stdlibs a store lacks when booting at a versioned halt)
 // PopulateStdlibCache populates the stdlib byte cache on the gno store.
 func (vm *VMKeeper) PopulateStdlibCache() {
 	vm.gnoStore.PopulateStdlibCache(stdlibs.InitOrder())

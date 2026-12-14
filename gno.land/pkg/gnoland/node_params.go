@@ -218,6 +218,15 @@ func checkNodeStartupParams(prmk sdkparams.ParamsKeeperI, ms store.MultiStore, l
 	return nil
 }
 
+// atUpgradeHalt reports whether the node boots right after a governance halt
+// that names the version to run: the one boot at which every node runs the
+// new binary on the same state, so a change it makes outside a block is the
+// same on all of them.
+func atUpgradeHalt(prmk sdkparams.ParamsKeeperI, ms store.MultiStore, lastBlockHeight int64) bool {
+	haltHeight, minVersion := readHaltParams(prmk, ms)
+	return haltHeight > 0 && lastBlockHeight == haltHeight && minVersion != ""
+}
+
 // readHaltParams reads the governance halt params from the committed state.
 func readHaltParams(prmk sdkparams.ParamsKeeperI, ms store.MultiStore) (haltHeight int64, minVersion string) {
 	// Build a minimal read-only context with just the multistore and a placeholder chain ID.
@@ -226,15 +235,6 @@ func readHaltParams(prmk sdkparams.ParamsKeeperI, ms store.MultiStore) (haltHeig
 	prmk.GetInt64(ctx, nodeParamHaltHeight, &haltHeight)
 	prmk.GetString(ctx, nodeParamHaltMinVersion, &minVersion)
 	return haltHeight, minVersion
-}
-
-// atVersionedHalt reports whether the node boots right after a governance halt
-// that names the version to run: the one boot at which every node runs the
-// new binary on the same state, so a change it makes outside a block is the
-// same on all of them.
-func atVersionedHalt(prmk sdkparams.ParamsKeeperI, ms store.MultiStore, lastBlockHeight int64) bool {
-	haltHeight, minVersion := readHaltParams(prmk, ms)
-	return haltHeight > 0 && lastBlockHeight == haltHeight && minVersion != ""
 }
 
 // safeBlockHeight returns ctx.BlockHeight() or 0 if the context has no block header.
