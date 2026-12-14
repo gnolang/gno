@@ -181,3 +181,20 @@ func TestInterrealmV3DeferScopedRecv(t *testing.T) {
 	}
 	runGapCases(t, cases)
 }
+
+// cur handed to a 0.9 function's realm parameter is not tracked by the
+// checker: it can come back as any and be read, but not kept or used to act.
+func TestInterrealmV3CurThrough09(t *testing.T) {
+	p09 := icbPkg{"gno.land/p/demo/p09", "0.9", "func BoxRealm(i int, r realm) any { return r }\n"}
+	imp := "import \"gno.land/p/demo/p09\"\n"
+	cases := []gapCase{
+		{"read", []icbPkg{p09, {"gno.land/r/demo/att", "0.10", imp + "func Do(cur realm) string { r := p09.BoxRealm(0, cur).(realm); return r.PkgPath() }\n"}}, "ok: (\"gno.land/r/demo/att\" string)"},
+		{"kept", []icbPkg{p09, {"gno.land/r/demo/att", "0.10", imp + "var G any\nfunc Do(cur realm) int { G = p09.BoxRealm(0, cur); return 1 }\n"}}, "run: cannot persist realm value"},
+		{"used by another realm to cross", []icbPkg{p09,
+			{"gno.land/r/demo/tgt", "0.10", "func Who(cur realm) string { return cur.Previous().PkgPath() }\n"},
+			{"gno.land/r/demo/att", "0.10", imp + "func Leak(cur realm) any { return p09.BoxRealm(0, cur) }\n"},
+			{"gno.land/r/demo/evl", "0.10", "import \"gno.land/r/demo/att\"\nimport \"gno.land/r/demo/tgt\"\nfunc Do(cur realm) string { r := att.Leak(cross(cur)).(realm); return tgt.Who(cross(r)) }\n"},
+		}, "run: cross: rlm is not the current cur"},
+	}
+	runGapCases(t, cases)
+}
