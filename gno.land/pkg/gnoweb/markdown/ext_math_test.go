@@ -363,8 +363,10 @@ func TestMathPointyDestinationsAcrossSearchesAreLinear(t *testing.T) {
 
 // Backtick runs of 1, 2, 3... backticks are all left unclosed. Searching for
 // each one's closing run used to read the rest of the line every time,
-// O(n^1.5): 64 times the input took about 512 times as long. The search must
-// now take about 64 times as long, well under 160.
+// O(n^1.5): searching 64 times the input once took about 6 times as long as
+// searching the input 64 times. It must now take about half as long, under 2x.
+// Both sides do the same amount of work and are timed in turn, so CI load
+// slows both alike; a noisy pair only buys more pairs.
 func TestMathUnclosedBacktickRunsAreLinear(t *testing.T) {
 	line := func(n int) []byte {
 		var b strings.Builder
@@ -373,19 +375,6 @@ func TestMathUnclosedBacktickRunsAreLinear(t *testing.T) {
 		}
 		return []byte(b.String())
 	}
-	fastest := func(find closeFinder, b []byte) time.Duration {
-		best := time.Hour
-		for range 5 {
-			start := time.Now()
-			if idx, _, _ := find(b, 0, nil, nil); idx >= 0 {
-				t.Fatal("unexpected close")
-			}
-			best = min(best, time.Since(start))
-		}
-		return best
-	}
-	// 64x the input: linear costs about 64x, the quadratic search it guards
-	// against about 512x, so the bound sits far from both under CI load.
 	small, large := line(16<<10), line(1<<20)
 	for name, find := range map[string]closeFinder{
 		"$":   findDollarClose,
@@ -393,8 +382,22 @@ func TestMathUnclosedBacktickRunsAreLinear(t *testing.T) {
 		`\\(`: findDelimClose(_inlineclose),
 		`\\[`: findDelimClose(_displayclose),
 	} {
-		ratio := float64(fastest(find, large)) / float64(fastest(find, small))
-		assert.Less(t, ratio, 160.0, "%s: 64x the input took %.0fx as long", name, ratio)
+		search := func(b []byte, times int) time.Duration {
+			runtime.GC()
+			start := time.Now()
+			for range times {
+				if idx, _, _ := find(b, 0, nil, nil); idx >= 0 {
+					t.Fatal("unexpected close")
+				}
+			}
+			return time.Since(start)
+		}
+		smallx64, large1 := time.Hour, time.Hour
+		for i := 0; i < 5 || (large1 >= 2*smallx64 && i < 20); i++ {
+			smallx64 = min(smallx64, search(small, 64))
+			large1 = min(large1, search(large, 1))
+		}
+		assert.Less(t, large1, 2*smallx64, "%s: 64x the input once took %v, the input 64 times %v", name, large1, smallx64)
 	}
 }
 
