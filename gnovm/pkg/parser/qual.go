@@ -256,14 +256,17 @@ func MaskTypeQualifiersForFmt(src []byte) ([]byte, bool) {
 		}
 		seen[off] = true
 		start, end, wrap := off, int(x.End())-base, fmtMutWrap
+		span := end - start
 		if q == TypeQualScoped {
 			wrap = fmtScopedWrap
 		} else if el, ok := x.(*ast.Ellipsis); ok && el.Elt != nil {
 			start, wrap = int(el.Elt.Pos())-base, fmtMutVarWrap
+			// One wider than its element, so `mut ...mut T` nests this wrap outside.
+			span = end - start + 1
 		}
 		edits = append(edits,
-			edit{pos: start, to: start, span: end - start, text: wrap + "["},
-			edit{pos: end, to: end, span: end - start, closer: true, text: "]"})
+			edit{pos: start, to: start, span: span, text: wrap + "["},
+			edit{pos: end, to: end, span: span, closer: true, text: "]"})
 		return true
 	})
 	if clash || len(seen) != len(quals) {

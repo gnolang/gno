@@ -143,6 +143,22 @@ func TestMaskUnmaskTypeQualifiersForFmt(t *testing.T) {
 	}
 }
 
+// A variadic parameter may carry two marks: one on the slice, one on its elements.
+func TestMaskUnmaskVariadicBothMut(t *testing.T) {
+	for _, src := range []string{
+		"package p\n\nfunc F(xs mut ...mut any) {}\n",
+		"package p\n\nfunc F(xs mut ...mut *T) {}\n\nfunc G(ys mut ...mut []mut any) {}\n",
+	} {
+		masked, ok := MaskTypeQualifiersForFmt([]byte(src))
+		if !ok {
+			t.Fatalf("not masked: %s", src)
+		}
+		if got := string(UnmaskTypeQualifiersFromFmt(masked)); got != src {
+			t.Fatalf("round-trip mismatch:\ngot:\n%s\nwant:\n%s", got, src)
+		}
+	}
+}
+
 func fmtWithQualifiers(t *testing.T, src string) string {
 	t.Helper()
 	masked, _ := MaskTypeQualifiersForFmt([]byte(src))

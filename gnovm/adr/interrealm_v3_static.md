@@ -251,3 +251,10 @@ cd examples && go run ../gnovm/cmd/gno test -p 4 ./...
 * **Why:** iterating through a read-only view (`rotree`, `pager`) otherwise needs a `mut` holder: a write ticket just to read.
 * **Why it is safe:** checked code can only call the callback while the call lasts, so the object's author chooses when and with what it runs, which returning data to a loop already gives. A realm cannot offer such a method (Law B2). Checked code cannot pass a method that takes a plain `func` as one that takes a lent one, and unchecked (`0.9`) code that gets there anyway cannot keep the callback at run time. An object of a library the calling realm does not import still runs view-only (#6495's run-time rule): its callback fills locals but writes no state. `TestInterrealmV3PlainIfaceCallback` pins each case.
 * **Kept strict:** a `realm` value lets its holder act as the realm, so handing one to an object the caller picked stays refused.
+
+### D6 — A Private `cur` Helper May Pass `mut`
+
+* **Rule:** an unexported realm function or method whose first parameter is `cur realm` may take and return `mut` types, e.g. `func find(cur realm, k string) mut *User`. It can only be called by name with `cur`: calling it with `cross(cur)`, or using it as a value (assigned, passed, returned, a method value or a method expression), is refused. Scoped parameters stay refused (Law B2), and so does every exported or function-literal crossing signature.
+* **Why:** a realm could already write through `func bump(cur realm)`, but could not factor out a lookup that hands back writable state without a `mut any` detour.
+* **Why it is safe:** the name is package-private, a `cur` exists only inside a crossing call into this realm, and a crossing function type that carries `mut` cannot be written as a type, so the call always runs in the realm's own writing frame. `TestInterrealmV3PrivateCurHelper` pins each case.
+* **Alongside:** an element of an array value keeps the array's own `mut` marks (a local `[1]mut *T` is writable; a read-only view of one is not).

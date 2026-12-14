@@ -294,10 +294,12 @@ func (m *Machine) doOpTypeAssert1() {
 			if m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
 				if mname, reason, bad := ifaceMethodMutMismatch(m.Store, it, xt, isMutAssert, isMutAssert); bad {
 					kind := "non-mut "
-					if isMutAssert {
+					if IsMutType(it) {
+						kind = "" // the type's own text says mut
+					} else if isMutAssert {
 						kind = "mut "
 					}
-					ex := fmt.Sprintf("%s doesn't implement %s%s (method %s %s)", xt.String(), kind, it.String(), mname, reason)
+					ex := fmt.Sprintf("%s doesn't implement %s%s (method %s %s)", xt.String(), kind, qualTypeString(it), mname, reason)
 					m.pushPanic(typedRuntimeError(ex))
 					return
 				}

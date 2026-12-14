@@ -65,6 +65,7 @@ const (
 	refuseV3WriteForeignGlobal  = "interrealm v3: cannot mutate another package's variable %s (only a crossing function of its own realm can)"
 	refuseV3ROToMut             = "interrealm v3: cannot pass or assign read-only value of type %s where %s (mut) is required"
 	refuseV3ROValueInIface      = "interrealm v3: cannot use %s as %s through a read-only reference: its value-receiver methods expect its mut fields (use pointer receivers, or pass a mut reference)"
+	refuseV3HelperValue         = "interrealm v3 (Law B1): %s takes cur and takes or returns mut; it can only be called by name with cur, not with cross or as a value"
 	refuseV3ScopedEscape        = "interrealm v3 (R2/R4): scoped value of type %s cannot escape its lexical call frame (%s)"
 	refuseV3MutAssertOnRO       = "interrealm v3: cannot perform mutable type assertion %s on read-only interface %s (requires mut any)"
 	refuseV3MutAssertInRO       = "interrealm v3: cannot perform mutable type assertion %s in read-only mode (requires crossing RW or /p/ Poly mode)"
@@ -259,6 +260,10 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 			}
 			exported := isUpper(string(decl.Name))
 			isBoundary := (isRealmPkg && exported) || ft.IsCrossing()
+			// An unexported function that takes cur is reached only by name
+			// from its own realm (checkExpr refuses any other use), so mut
+			// may pass through its parameters and results.
+			mutBoundary := isBoundary && !(isRealmPkg && !exported && ft.IsCrossing())
 
 			// Check method receiver if method.
 			if decl.IsMethod {
@@ -291,7 +296,7 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 					panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, pt.String()))
 				}
 				if isBoundary {
-					if ContainsBoundaryMutType(pt) {
+					if mutBoundary && ContainsBoundaryMutType(pt) {
 						panic(fmt.Sprintf(refuseV3BoundaryMutParam, decl.Name, ft.Params[i].Name, pt.String()))
 					}
 					if !IsEscapableType(pt) {
@@ -315,7 +320,7 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 				if !IsEscapableType(rt) {
 					panic(fmt.Sprintf(refuseV3BoundaryScopedRes, decl.Name, rt.String()))
 				}
-				if isBoundary && ContainsBoundaryMutType(rt) {
+				if mutBoundary && ContainsBoundaryMutType(rt) {
 					panic(fmt.Sprintf(refuseV3BoundaryMutResult, decl.Name, rt.String()))
 				}
 				checkCrossingFuncTypesInType(rt, pkgPath, string(decl.Name), map[Type]bool{})
@@ -493,6 +498,8 @@ type v3Checker struct {
 	frames  []v3FuncFrame
 	blocks  []BlockNode
 	curNode *Node
+	// helperCallee is the callee of the cur-call being checked, if any.
+	helperCallee Expr
 }
 
 func (c *v3Checker) curFrame() *v3FuncFrame {
@@ -1110,8 +1117,37 @@ func (c *v3Checker) checkExpr(x Expr, expected Type) Type {
 		*c.curNode = x
 	}
 	t := c.checkExprInner(x, expected)
+	if x != c.helperCallee && isMutCurFuncType(t) {
+		panic(fmt.Sprintf(refuseV3HelperValue, x.String()))
+	}
 	*c.curNode = prevNode
 	return t
+}
+
+// isMutCurFuncType reports whether t is a crossing func type that takes or
+// returns mut: the type of a private helper, which must never be a value.
+func isMutCurFuncType(t Type) bool {
+	return mutCurFuncAt(t, 0)
+}
+
+// mutCurFuncAt is isMutCurFuncType with cur at parameter at: 1 for a method
+// expression, whose first parameter is the receiver.
+func mutCurFuncAt(t Type, at int) bool {
+	ft, ok := baseOf(t).(*FuncType)
+	if !ok || len(ft.Params) <= at || ft.Params[at].Type != gRealmType {
+		return false
+	}
+	for i := at + 1; i < len(ft.Params); i++ {
+		if ContainsBoundaryMutType(ft.Params[i].Type) {
+			return true
+		}
+	}
+	for i := range ft.Results {
+		if ContainsBoundaryMutType(ft.Results[i].Type) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
@@ -1252,6 +1288,11 @@ func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 			return nil
 		}
 		elem := indexElemType(xt)
+		// An array value is its own holder, like a struct value: a read-only
+		// view of it has already lost `mut` on its elements.
+		if _, isArr := baseOf(xt).(*ArrayType); isArr {
+			return elem
+		}
 		if !IsMutType(xt) {
 			return ROProject(elem)
 		}
@@ -1295,6 +1336,13 @@ func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 	case *FuncLitExpr:
 		return c.checkFuncLit(ex, expected)
 
+	case *FuncHandleExpr:
+		// A method expression used as a value: apply the selector's rules.
+		if sx, ok := ex.X.(*SelectorExpr); ok && sx.Path.Type != VPBlock {
+			c.checkSelector(sx, false)
+		}
+		return evalStaticTypeOfSafe(c.store, c.curBlock(), ex)
+
 	case *CallExpr:
 		res := c.checkCallMulti(ex)
 		if len(res) == 1 {
@@ -1323,6 +1371,10 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 	xt := c.checkExpr(sx.X, nil)
 	if xt == nil {
 		return evalStaticTypeOfSafe(c.store, c.curBlock(), sx), nil
+	}
+	// A method expression T.helper: its first parameter is the receiver.
+	if xt.Kind() == TypeKind && mutCurFuncAt(evalStaticTypeOfSafe(c.store, c.curBlock(), sx), 1) {
+		panic(fmt.Sprintf(refuseV3HelperValue, sx.String()))
 	}
 
 	switch sx.Path.Type {
@@ -1726,6 +1778,9 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 		calleeRawFT = ft
 		c.markDirectCall(cx)
 		calleeFT, _ = baseOf(ft).(*FuncType)
+		if isMutCurFuncType(ft) && (cx.WithCross || !sx.Path.IsMethod()) {
+			panic(fmt.Sprintf(refuseV3HelperValue, sx.String()))
+		}
 		// If this is a non-crossing method call requiring a mut receiver, verify receiver mutability.
 		if calleeFT != nil && !cx.WithCross && c.methodRequiresMutReceiver(recvT, sx) {
 			if !c.receiverIsMutable(sx.X, recvT) {
@@ -1737,7 +1792,12 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 		}
 	} else {
 		c.markDirectCall(cx)
+		prevCallee := c.helperCallee
+		if cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true && !cx.WithCross {
+			c.helperCallee = cx.Func
+		}
 		ft := c.checkExpr(cx.Func, nil)
+		c.helperCallee = prevCallee
 		calleeRawFT = ft
 		calleeFT, _ = baseOf(ft).(*FuncType)
 	}

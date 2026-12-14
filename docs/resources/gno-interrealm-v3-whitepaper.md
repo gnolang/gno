@@ -126,6 +126,7 @@ Because Gno permits aliasing within a single realm, soundness without lifetimes 
 Exported functions and methods of a realm `/r/R`, and all crossing function types `func(cur realm, ...)`, **must not** contain `mut` in any parameter or return type (deeply checked via `ContainsBoundaryMutType`, respecting `ro` projection past read-only indirections).
 
 - **Sole exception:** The receiver of an exported crossing method `func (c mut *Counter) Inc(cur realm)` when `Counter` is declared by `/r/R` itself. Callers outside `/r/R` hold `*R.Counter` (read-only); invoking `c.Inc(cross(cur))` crosses into `/r/R` and upgrades `c` to `mut *Counter` inside `RW(R)`.
+- **Private helper:** An unexported function or method of `/r/R` that takes `cur realm` may take and return `mut` (`func find(cur realm, k string) mut *User`). It is callable only by name with `cur`, never with `cross` or as a value, so it always runs inside `RW(R)`.
 - **Globals:** Exported variables of `/r/R` project through `ro(τ)` when read from any other package.
 
 ### Law B2 — No `scoped` Across Realm Boundaries or Returns
