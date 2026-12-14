@@ -593,7 +593,8 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 	if fd.IsMethod {
 		if rft, ok := getTypeSafe(&fd.Recv).(FieldType); ok {
 			recvType = rft.Type
-			hasMutRecv = IsMutType(rft.Type)
+			// A value receiver carries write access through its mut fields.
+			hasMutRecv = ContainsBoundaryMutType(rft.Type)
 		}
 	}
 	hasMutOrScopedParam := hasMutRecv
