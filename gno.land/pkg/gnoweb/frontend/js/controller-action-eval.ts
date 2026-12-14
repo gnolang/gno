@@ -54,9 +54,10 @@ export class ActionEvalController extends BaseController {
 			"click",
 			() => {
 				const expr = encodeURIComponent(this.inputEl.value.trim());
+				const url = this.getValue("help-url");
 				share.setAttribute(
 					"data-copy-text-value",
-					`${this.getValue("help-url")}&.expr=${expr}`,
+					expr ? `${url}&.expr=${expr}` : url,
 				);
 			},
 			{ capture: true },
