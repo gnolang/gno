@@ -909,7 +909,7 @@ denom.
 
 **The unit.** A minted denom's configuration, set per route and denom (§7.1), gains `Shift` beside `Decimals`:
 
-- `Decimals` stays the voucher's decimals: the decimals gno.land keeps.
+- `Decimals` stays the voucher's decimals: the decimals gno.land keeps, 0 to 18.
 - `Shift` is the number of low-order decimal digits of the wire amount that gno.land does not keep, 0 to 28 (one
   unit then fits the route's 2^96 − 1 bound). One base unit of the voucher is 10^`Shift` base units of the
   Ethereum token, whose own decimals are `Decimals + Shift`.
