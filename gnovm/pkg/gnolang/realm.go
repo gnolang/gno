@@ -356,6 +356,10 @@ func (rlm *Realm) DidUpdate(m *Machine, po, xo, co Object) {
 	if po == nil || !po.GetIsReal() {
 		return // do nothing.
 	}
+	// A realm value written into stored state is refused at the write.
+	if hiv, ok := co.(*HeapItemValue); ok {
+		refusePersistRealmHIV(hiv)
+	}
 	if poPkgID := po.GetObjectID().PkgID; poPkgID != rlm.ID {
 		// The write target isn't the active realm's own data, yet the
 		// pre-check (IsReadonly) allowed it. The one legitimate case is a
@@ -1427,14 +1431,11 @@ func getChildObjects(val Value, more []Value) []Value {
 		if cv.Base == nil {
 			panic("should not happen")
 		}
-		if hiv, ok := cv.Base.(*HeapItemValue); ok && isOriginRealmHIV(hiv) {
-			// Origin realm — shared chain-root marker. Skip so the
-			// persistence walk (incRefCreatedDescendants in particular,
-			// which fires before our refusePersistRealmHIV panic at
-			// save time) doesn't mutate the global origin's ObjectInfo
-			// (SetOwner / IncRefCount / MarkNewReal) — that mutation
-			// would survive the tx panic and corrupt subsequent txs.
-			return more
+		if hiv, ok := cv.Base.(*HeapItemValue); ok {
+			// A realm value reached by a persistence walk is refused here,
+			// before incRefCreatedDescendants mutates its ObjectInfo (the
+			// origin placeholder is shared across txs).
+			refusePersistRealmHIV(hiv)
 		}
 		more = getSelfOrChildObjects(cv.Base, more)
 		return more

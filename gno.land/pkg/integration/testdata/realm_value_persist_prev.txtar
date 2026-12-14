@@ -1,0 +1,64 @@
+# The caller's realm value (cur.Previous()) is never stored: a direct write and
+# a write nested in a new object are both refused, and the realm stays usable.
+adduser alice 100000000ugnot
+gnoland start
+
+gnokey maketx addpkg -pkgdir $WORK/sv -pkgpath gno.land/r/test/sv -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test alice
+stdout OK!
+
+! gnokey maketx call -pkgpath gno.land/r/test/sv -func Save -gas-fee 1000000ugnot -gas-wanted 10000000 -broadcast -chainid=tendermint_test alice
+stderr 'cannot persist realm value'
+
+! gnokey maketx call -pkgpath gno.land/r/test/sv -func BoxDirect -gas-fee 1000000ugnot -gas-wanted 10000000 -broadcast -chainid=tendermint_test alice
+stderr 'cannot persist realm value'
+
+gnokey maketx call -pkgpath gno.land/r/test/sv -func DoBox -gas-fee 1000000ugnot -gas-wanted 10000000 -broadcast -chainid=tendermint_test alice
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/test/sv -func Read -gas-fee 1000000ugnot -gas-wanted 10000000 -broadcast -chainid=tendermint_test alice
+stdout OK!
+gnokey query vm/qrender --data 'gno.land/r/test/sv:'
+stdout 'saved=false out=nil'
+
+gnoland restart
+gnokey maketx call -pkgpath gno.land/r/test/sv -func Read -gas-fee 1000000ugnot -gas-wanted 10000000 -broadcast -chainid=tendermint_test alice
+stdout OK!
+
+-- sv/gnomod.toml --
+module = "gno.land/r/test/sv"
+gno = "0.9"
+
+-- sv/sv.gno --
+package sv
+
+type BoxT struct{ R realm }
+
+var (
+	Saved realm
+	B     *BoxT
+	Out   string
+)
+
+func Save(cur realm) { Saved = cur.Previous() }
+
+func DoBox(cur realm) {
+	B = &BoxT{R: Saved}
+	Saved = nil
+}
+
+func Read(cur realm) {
+	if B.R == nil {
+		Out = "nil"
+	} else {
+		Out = B.R.String()
+	}
+}
+
+func BoxDirect(cur realm) { B = &BoxT{R: cur.Previous()} }
+
+func Render(string) string {
+	s := "saved=false"
+	if Saved != nil {
+		s = "saved=true"
+	}
+	return s + " out=" + Out
+}
