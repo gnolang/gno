@@ -872,6 +872,35 @@ func BenchmarkProtectedString_Primitive_String(b *testing.B) {
 	}
 }
 
+// TestBigintStringBitCap pins where a bigint stops rendering as digits, through
+// the method, the streaming formatter behind TypedValue.String, and a ConstExpr.
+func TestBigintStringBitCap(t *testing.T) {
+	shl := func(n uint) *big.Int { return new(big.Int).Lsh(big.NewInt(1), n) }
+	atCap := shl(ratOverflowBits - 1)
+	pastCap := shl(ratOverflowBits)
+	summary := fmt.Sprintf("<bigint, bits=%d>", ratOverflowBits+1)
+
+	tests := []struct {
+		name string
+		v    *big.Int
+		want string
+	}{
+		{"at the cap", atCap, atCap.String()},
+		{"past the cap", pastCap, summary},
+		{"negative past the cap", new(big.Int).Neg(pastCap), summary},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			biv := BigintValue{V: tc.v}
+			tv := TypedValue{T: UntypedBigintType, V: biv}
+			wantTyped := "(" + tc.want + " <untyped> bigint)"
+			assert.Equal(t, tc.want, biv.String())
+			assert.Equal(t, wantTyped, tv.String())
+			assert.Equal(t, "(const "+wantTyped+")", ConstExpr{TypedValue: tv}.String())
+		})
+	}
+}
+
 // FuzzWriteQuote pins the invariant the chunked quoting rests on: WriteQuote
 // writes exactly strconv.Quote(s), byte for byte, at any chunk alignment. The
 // seeds in TestWriteQuoteMatchesStrconv exercise known boundaries; this keeps

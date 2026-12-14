@@ -1081,33 +1081,21 @@ func ConvertTo(alloc *Allocator, store Store, tv *TypedValue, t Type, isConst bo
 				svo := sv.Offset
 				svl := sv.Length
 				svb := sv.GetBase(store)
-				if svb.Data == nil {
-					switch tk {
-					case Uint8Kind:
-						data := make([]byte, svl)
-						copyListToData(
-							data[:svl],
-							svb.List[svo:svo+svl])
-						strv := alloc.NewString(string(data))
-						tv.T = t
-						tv.V = strv
-					case Int32Kind:
-						runes := make([]rune, svl)
-						copyListToRunes(
-							runes[:svl],
-							svb.List[svo:svo+svl])
-						strv := alloc.NewString(string(runes))
-						tv.T = t
-						tv.V = strv
-					default:
-						panic("should not happen")
-					}
-				} else {
-					data := svb.Data[svo : svo+svl]
-					strv := alloc.NewString(string(data))
+				// Charge before building the string so maxAllocTx bounds the Go copy.
+				if svb.Data != nil {
+					alloc.AllocateString(int64(svl))
 					tv.T = t
-					tv.V = strv
+					tv.V = StringValue(string(svb.Data[svo : svo+svl]))
+					break
 				}
+				list := svb.List[svo : svo+svl]
+				size := len(list)
+				if tk == Int32Kind {
+					size = runesStringLen(list)
+				}
+				alloc.AllocateString(int64(size))
+				tv.T = t
+				tv.V = StringValue(listToString(list, size, tk == Int32Kind))
 			default:
 				panic("should not happen")
 			}

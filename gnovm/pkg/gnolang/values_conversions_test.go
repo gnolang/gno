@@ -12,6 +12,98 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Not parallel: TotalAlloc counts every goroutine's allocations.
+func TestConvertSliceToStringChargeFirst(t *testing.T) {
+	const n = 1 << 20
+	for _, backing := range []string{"data bytes", "list bytes", "list runes"} {
+		t.Run(backing, func(t *testing.T) {
+			base := &ArrayValue{}
+			var elt Type = Uint8Type
+			if backing == "data bytes" {
+				base.Data = make([]byte, n)
+			} else {
+				base.List = make([]TypedValue, n)
+				if backing == "list runes" {
+					elt = Int32Type
+				}
+				for i := range base.List {
+					base.List[i] = TypedValue{T: elt}
+				}
+			}
+			tv := TypedValue{T: &SliceType{Elt: elt}, V: &SliceValue{Base: base, Length: n, Maxcap: n}}
+			alloc := NewAllocator(512 << 10)
+			var before, after runtime.MemStats
+			var recovered any
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			func() {
+				defer func() { recovered = recover() }()
+				ConvertTo(alloc, nil, &tv, StringType, false)
+			}()
+			runtime.ReadMemStats(&after)
+			require.Equal(t, "allocation limit exceeded (no GC)", recovered)
+			require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(n), "allocated before rejection")
+		})
+	}
+}
+
+func TestConvertSliceToString(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		runes []rune
+		data  []byte
+	}{
+		{"ASCII", []rune("hello"), []byte("hello")},
+		{"multibyte", []rune("hé世界😀"), []byte("hé世界😀")},
+		{"invalid", []rune{-1, utf8.MaxRune + 1, math.MinInt32, math.MaxInt32}, []byte{0xff, 0xc0, 0, 0x80}},
+		{"surrogates", []rune{0xd800, 0xdfff, 0xd7ff, 0xe000}, []byte{0xed, 0xa0, 0x80}},
+		{"empty", []rune{}, []byte{}},
+	} {
+		for _, backing := range []string{"data bytes", "list bytes", "list runes"} {
+			for _, offset := range []int{0, 2} {
+				t.Run(fmt.Sprintf("%s/%s/offset%d", tc.name, backing, offset), func(t *testing.T) {
+					t.Parallel()
+
+					base := &ArrayValue{}
+					var elt Type = Uint8Type
+					n := len(tc.data)
+					want := string(tc.data)
+					if backing == "list runes" {
+						elt, n, want = Int32Type, len(tc.runes), string(tc.runes)
+					}
+					if backing == "data bytes" {
+						base.Data = make([]byte, offset+n+1)
+						copy(base.Data[offset:], tc.data)
+					} else {
+						base.List = make([]TypedValue, offset+n+1)
+						for i := 0; i < n; i++ {
+							v := TypedValue{T: elt}
+							if backing == "list runes" {
+								v.SetInt32(tc.runes[i])
+							} else {
+								v.SetUint8(tc.data[i])
+							}
+							base.List[offset+i] = v
+						}
+					}
+					for _, alloc := range []*Allocator{NewAllocator(math.MaxInt64), nil} {
+						tv := TypedValue{T: &SliceType{Elt: elt}, V: &SliceValue{Base: base, Offset: offset, Length: n, Maxcap: n}}
+						ConvertTo(alloc, nil, &tv, StringType, false)
+						require.Equal(t, StringType, tv.T)
+						require.Equal(t, want, tv.GetString())
+						if alloc != nil {
+							_, bytes := alloc.Status()
+							require.Equal(t, int64(allocString+len(want)), bytes)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestConvertStringToRunes(t *testing.T) {
 	t.Parallel()
 

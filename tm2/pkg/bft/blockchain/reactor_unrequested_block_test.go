@@ -2,6 +2,7 @@ package blockchain
 
 import (
 	"bytes"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -47,8 +48,7 @@ func reported(errorsCh chan peerError) (ids []p2pTypes.ID) {
 // A peer sending a block the pool did not ask it for must cost the node
 // neither the decode of that block nor a hash of its body, whose work grows
 // with the number of txs the peer packed into it. Receive stops the peer of a
-// message that fails to decode or to validate, while the pool reports a peer
-// through its errors channel.
+// message that fails to decode or to validate, or of a block the pool refuses.
 func TestReceiveSkipsUnrequestedBlock(t *testing.T) {
 	t.Parallel()
 
@@ -89,19 +89,18 @@ func TestReceiveSkipsUnrequestedBlock(t *testing.T) {
 	require.Empty(t, reported(errorsCh))
 
 	// A block for a height the pool asked another peer for, asked nobody for,
-	// or already holds, is reported once its header checks out.
+	// or already holds, stops its peer once its header checks out.
 	bcR.pool.AddBlock(second.ID(), &types.Block{Header: types.Header{Height: 5}}, 1)
 	bcR.Receive(BlockchainChannel, first, validHeader(4))
 	bcR.Receive(BlockchainChannel, first, validHeader(50))
 	bcR.Receive(BlockchainChannel, second, validHeader(5))
 	bcR.Receive(BlockchainChannel, second, validHeader(1))
-	require.Empty(t, sw.stopped)
-	require.Equal(t, []p2pTypes.ID{first.ID(), first.ID(), second.ID(), second.ID()}, reported(errorsCh))
+	require.Equal(t, []p2pTypes.ID{first.ID(), first.ID(), second.ID(), second.ID()}, sw.stopped)
+	sw.stopped = nil
 
-	// AddBlock reports such a block from a peer the pool waits on for nothing
+	// AddBlock refuses such a block from a peer the pool waits on for nothing
 	// too.
-	bcR.pool.AddBlock(idle.ID(), &types.Block{Header: types.Header{Height: 50}}, 1)
-	require.Equal(t, []p2pTypes.ID{idle.ID()}, reported(errorsCh))
+	require.ErrorContains(t, bcR.pool.AddBlock(idle.ID(), &types.Block{Header: types.Header{Height: 50}}, 1), "didn't ask it for")
 
 	// A block the pool asked for is checked against its header alone, so a
 	// body its DataHash does not describe is left for the pool routine.
@@ -115,7 +114,7 @@ func TestReceiveSkipsUnrequestedBlock(t *testing.T) {
 	require.Empty(t, reported(errorsCh))
 
 	// Every decoded block is checked against its header, asked for or not, and
-	// the peer of one that fails is stopped rather than reported.
+	// the peer of one that fails is stopped.
 	bcR.Receive(BlockchainChannel, first, invalidBlock(1))
 	bcR.Receive(BlockchainChannel, first, invalidBlock(50))
 	bcR.Receive(BlockchainChannel, second, invalidBlock(0))
@@ -168,8 +167,8 @@ func TestPickSkipsPoppedRequester(t *testing.T) {
 
 // A peer re-asked for a block whose first deliverer dropped while the pool
 // verified it answers after the pop, for a height below pool.height. It sent
-// what it was asked for, so it is not reported.
-func TestAnswerAfterPopIsNotReported(t *testing.T) {
+// what it was asked for, so the pool takes its answer.
+func TestAnswerAfterPopIsAccepted(t *testing.T) {
 	t.Parallel()
 
 	requestsCh := make(chan BlockRequest, maxTotalRequesters)
@@ -210,12 +209,9 @@ func TestAnswerAfterPopIsNotReported(t *testing.T) {
 	// Only q was re-asked for height 1, and only once.
 	const r = p2pTypes.ID("r")
 	pool.SetPeerHeight(r, 0)
-	pool.AddBlock(r, &types.Block{Header: types.Header{Height: 1}}, 1)
-	require.Equal(t, []p2pTypes.ID{r}, reported(errorsCh))
-	pool.AddBlock(q, &types.Block{Header: types.Header{Height: 1}}, 1)
-	require.Empty(t, reported(errorsCh))
-	pool.AddBlock(q, &types.Block{Header: types.Header{Height: 1}}, 1)
-	require.Equal(t, []p2pTypes.ID{q}, reported(errorsCh))
+	require.ErrorContains(t, pool.AddBlock(r, &types.Block{Header: types.Header{Height: 1}}, 1), "didn't ask it for")
+	require.NoError(t, pool.AddBlock(q, &types.Block{Header: types.Header{Height: 1}}, 1))
+	require.ErrorContains(t, pool.AddBlock(q, &types.Block{Header: types.Header{Height: 1}}, 1), "didn't ask it for")
 }
 
 // A requester popped after a redo cleared its peer and before a new pick was
@@ -228,10 +224,10 @@ func TestPopWithoutPeer(t *testing.T) {
 	require.NotPanics(t, pool.PopRequest)
 }
 
-// A peer the pool waits on is reported for a block below the pool's height
-// that it was not re-asked for, so it cannot keep sending stuffed ones there,
-// each decoded, until it times out.
-func TestBlockBelowPoolHeightIsReported(t *testing.T) {
+// The pool refuses a block below its height from a peer it waits on but did
+// not re-ask for it, so that peer cannot keep sending stuffed ones there, each
+// decoded, until it times out.
+func TestBlockBelowPoolHeightIsRefused(t *testing.T) {
 	t.Parallel()
 
 	requestsCh := make(chan BlockRequest, maxTotalRequesters)
@@ -243,13 +239,12 @@ func TestBlockBelowPoolHeightIsReported(t *testing.T) {
 	const p = p2pTypes.ID("p")
 	pool.SetPeerHeight(p, 3)
 	require.Eventually(t, func() bool { return len(requestsCh) == 3 }, 5*time.Second, time.Millisecond)
-	pool.AddBlock(p, &types.Block{Header: types.Header{Height: 1}}, 1)
-	pool.AddBlock(p, &types.Block{Header: types.Header{Height: 2}}, 1)
+	require.NoError(t, pool.AddBlock(p, &types.Block{Header: types.Header{Height: 1}}, 1))
+	require.NoError(t, pool.AddBlock(p, &types.Block{Header: types.Header{Height: 2}}, 1))
 	pool.PopRequest()
 	require.True(t, pool.IsWaitingOn(p))
 
-	pool.AddBlock(p, &types.Block{Header: types.Header{Height: 1}}, 1)
-	require.Equal(t, []p2pTypes.ID{p}, reported(errorsCh))
+	require.ErrorContains(t, pool.AddBlock(p, &types.Block{Header: types.Header{Height: 1}}, 1), "didn't ask it for")
 }
 
 // Every report is sent under pool.mtx, so a full errors channel must not block
@@ -265,7 +260,9 @@ func TestReportDoesNotBlockOnFullErrors(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		pool.AddBlock("stranger", &types.Block{Header: types.Header{Height: 1000}}, 1)
+		pool.mtx.Lock()
+		pool.sendError(errors.New("peer did not send us anything"), "peer")
+		pool.mtx.Unlock()
 		close(done)
 	}()
 	select {

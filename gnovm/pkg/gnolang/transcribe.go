@@ -108,8 +108,9 @@ const (
 
 // Transform node `n` of `ftype`/`index` in context `ns` during `stage`.
 // Return a new node to replace the old one, or the node will be deleted (or
-// set to nil).  NOTE: Do not mutate stack or ns.  NOTE: Consider using
-// TranscribeB() which is safer.
+// set to nil).  NOTE: Do not mutate stack or ns, and do not keep ns past
+// the call: the walk writes later nodes into its backing array, so keep
+// slices.Clone(ns) instead.  NOTE: Consider using TranscribeB() which is safer.
 //
 // Returns:
 //   - TRANS_CONTINUE to visit children recursively;
@@ -130,11 +131,21 @@ func Transcribe(n Node, t Transform) (nn Node) {
 	}
 	ns := make([]Node, 0, 32)
 	var nc TransCtrl
-	nn = transcribe(t, ns, TRANS_ROOT, 0, n, &nc)
+	nn = transcribe(t, &ns, TRANS_ROOT, 0, n, &nc)
 	return
 }
 
-func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc *TransCtrl) (nn Node) {
+// transcribe visits n, then pops what it pushed onto nns, the node stack the
+// whole walk shares, so a stack grown for one child stays grown for the next.
+func transcribe(t Transform, nns *[]Node, ftype TransField, index int, n Node, nc *TransCtrl) Node {
+	depth := len(*nns)
+	nn := transcribeNode(t, nns, ftype, index, n, nc)
+	*nns = (*nns)[:depth]
+	return nn
+}
+
+func transcribeNode(t Transform, nns *[]Node, ftype TransField, index int, n Node, nc *TransCtrl) (nn Node) {
+	ns := *nns
 	// transcribe n on the way in.
 	var c TransCtrl
 	nn, c = t(ns, ftype, index, n, TRANS_ENTER)
@@ -142,8 +153,8 @@ func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc 
 		return
 	}
 
-	// push nn to node stack.
-	nns := append(ns, nn)
+	// push nn to node stack; transcribe pops it.
+	*nns = append(ns, nn)
 
 	// visit any children of n.
 	switch cnn := nn.(type) {
