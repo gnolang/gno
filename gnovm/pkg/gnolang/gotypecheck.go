@@ -455,6 +455,9 @@ func prepareGoGno0p9(f *ast.File, prep *goPrep) (err error) {
 				prep.synthetic[curName] = struct{}{}
 				prep.stripped[f] = append(prep.stripped[f], gon.Type.Params.List[0])
 				gon.Type.Params.List = nil
+				if gon.Body == nil {
+					return true // go/types reports the missing body
+				}
 				decl := &ast.DeclStmt{Decl: &ast.GenDecl{
 					Tok:    token.VAR,
 					TokPos: insert,
