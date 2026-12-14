@@ -145,6 +145,8 @@ const (
 	ATTR_REF_ELEM_TYPE         GnoAttribute = "ATTR_REF_ELEM_TYPE"    // static element type of &x, set on the RefExpr node during preprocessing.
 	// For top level declarations, a map[Name]struct{} of other dependencies
 	ATTR_DECL_DEPS GnoAttribute = "ATTR_DECL_DEPS"
+	// On an alias built while aliases it names were not: their []Name. Cleared once all are built.
+	ATTR_ALIAS_UNSETTLED GnoAttribute = "ATTR_ALIAS_UNSETTLED"
 )
 
 // Embedded in each Node.

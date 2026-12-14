@@ -215,6 +215,9 @@ func predefineTypeDeclGroup(store Store, sites []typeDeclSite, predefine func())
 	reserveTypeDecls(store, sites)
 	predefine()
 	for _, s := range sites {
+		if s.decl.HasAttribute(ATTR_ALIAS_UNSETTLED) {
+			s.decl.DelAttribute(ATTR_ALIAS_UNSETTLED) // all built now
+		}
 		if s.decl.Name != blankIdentifier {
 			checkBuiltTypeDecl(store, gm, s)
 		}

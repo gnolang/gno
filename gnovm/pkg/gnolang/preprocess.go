@@ -5207,6 +5207,13 @@ func findUndefinedT(store Store, last BlockNode, x Expr) (un Name) {
 // typeDeclForName returns the *TypeDecl that declares n, or nil if n is not
 // declared by a type declaration.
 func typeDeclForName(store Store, last BlockNode, n Name) *TypeDecl {
+	td, _ := typeDeclBlockForName(store, last, n)
+	return td
+}
+
+// typeDeclBlockForName is typeDeclForName that also returns the block
+// declaring n.
+func typeDeclBlockForName(store Store, last BlockNode, n Name) (*TypeDecl, BlockNode) {
 	for bn := last; bn != nil; bn = bn.GetParentNode(store) {
 		idx, ok := bn.GetLocalIndex(n)
 		if !ok || bn.GetStaticBlock().Types[idx] == nil {
@@ -5215,9 +5222,9 @@ func typeDeclForName(store Store, last BlockNode, n Name) *TypeDecl {
 			continue
 		}
 		td, _ := bn.GetNameSources()[idx].Origin.(*TypeDecl)
-		return td
+		return td, bn
 	}
-	return nil
+	return nil, nil
 }
 
 // unbuiltTypeDecl reports whether n names a type declaration that has a
@@ -5225,6 +5232,61 @@ func typeDeclForName(store Store, last BlockNode, n Name) *TypeDecl {
 func unbuiltTypeDecl(store Store, last BlockNode, n Name) bool {
 	td := typeDeclForName(store, last, n)
 	return td != nil && td.GetAttribute(ATTR_PREPROCESSED) != true
+}
+
+// unsettledAlias reports whether n names an alias type declaration that is
+// unbuilt, or built while an alias it names was not.
+func unsettledAlias(store Store, last BlockNode, n Name) bool {
+	td := typeDeclForName(store, last, n)
+	return td != nil && td.IsAlias && (td.GetAttribute(ATTR_PREPROCESSED) != true ||
+		td.GetAttribute(ATTR_ALIAS_UNSETTLED) != nil)
+}
+
+// unbuiltTypeFor returns n if it names an unbuilt type declaration, else an
+// unbuilt alias that n's type holds through ATTR_ALIAS_UNSETTLED, else "".
+// A value evaluated over that alias's shell would memoize a stale TypeID.
+func unbuiltTypeFor(store Store, last BlockNode, n Name) Name {
+	td, bn := typeDeclBlockForName(store, last, n)
+	if td == nil {
+		return ""
+	}
+	if td.GetAttribute(ATTR_PREPROCESSED) != true {
+		return n
+	}
+	if td.GetAttribute(ATTR_ALIAS_UNSETTLED) == nil {
+		return ""
+	}
+	var steps int64
+	visited := make(map[*TypeDecl]struct{})
+	var walk func(td *TypeDecl, bn BlockNode) Name
+	walk = func(td *TypeDecl, bn BlockNode) Name {
+		if _, ok := visited[td]; ok {
+			return ""
+		}
+		visited[td] = struct{}{}
+		deps, _ := td.GetAttribute(ATTR_ALIAS_UNSETTLED).([]Name)
+		for _, dep := range deps {
+			steps++
+			dd, dbn := typeDeclBlockForName(store, bn, dep)
+			if dd == nil {
+				continue
+			} else if dd.GetAttribute(ATTR_PREPROCESSED) != true {
+				return dep
+			}
+			if un := walk(dd, dbn); un != "" {
+				return un
+			}
+		}
+		return ""
+	}
+	un := walk(td, bn)
+	chargeCPUGas(preprocessGasMeterOf(store), OpCPUSlopeTypeDeclStep*steps)
+	if un == "" {
+		for td := range visited {
+			td.DelAttribute(ATTR_ALIAS_UNSETTLED) // all settled
+		}
+	}
+	return un
 }
 
 func findUndefinedAny(store Store, last BlockNode, x Expr, astype bool, elide Type) (un Name) {
@@ -5262,10 +5324,7 @@ func findUndefinedAny(store Store, last BlockNode, x Expr, astype bool, elide Ty
 		// walks those itself); anything walked here, a variable's type,
 		// a conversion, a composite literal, needs it built first.
 		if tv := last.GetSlot(store, cx.Name, true); tv != nil {
-			if unbuiltTypeDecl(store, last, cx.Name) {
-				return cx.Name
-			}
-			return
+			return unbuiltTypeFor(store, last, cx.Name)
 		}
 		return cx.Name
 	case *BasicLitExpr:
@@ -5834,6 +5893,7 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl) (un Nam
 		// values in array lengths go through the walk like any value.
 		var unbuilt, undefined Name
 		var lens []Expr
+		var unsettled []Name
 		nodes := collectTypeDeps(d.Type, true, func(dep Name, direct bool) {
 			if _, ok := UverseNode().GetLocalIndex(dep); ok {
 				return
@@ -5843,6 +5903,9 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl) (un Nam
 			}
 			if unbuilt == "" && direct && unbuiltTypeDecl(store, last, dep) {
 				unbuilt = dep
+			}
+			if d.IsAlias && unsettledAlias(store, last, dep) {
+				unsettled = append(unsettled, dep)
 			}
 		}, func(lx Expr) { lens = append(lens, lx) })
 		chargeCPUGas(preprocessGasMeterOf(store), OpCPUSlopeTypeDeclNode*nodes)
@@ -5857,6 +5920,9 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl) (un Nam
 				untype = true
 				return
 			}
+		}
+		if unsettled != nil {
+			d.SetAttribute(ATTR_ALIAS_UNSETTLED, unsettled)
 		}
 		// END *TypeDecl
 	case *FuncDecl:
