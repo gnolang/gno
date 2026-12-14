@@ -992,8 +992,25 @@ with these interfaces, which cannot be corrected afterwards:
 - **Amounts are canonical decimal strings** in the proxy's entry points, its `Logic` interface, every `ibcgov`
   builder and the parameters handed to the transfer app (`GovApply`). A later implementation can then count in a
   wider type, keeping its ledger in the proxy's extension store (`InitExt`).
-- **A gno.land amount in a governance decision names its unit**: it carries the shift it is stated in, taken
-  when the decision is built, so a decision approved before a change of precision means the same value after it.
+- **`ibcgov` depends on no implementation's types.** At 9a39aad it imports the controls package: it builds the
+  implementation's parameter and configuration structs, validates a configuration and decides whether a denom
+  change loosens with that package's functions, and reads live state by asserting the implementation's concrete
+  reader. Instead:
+  - it hands the transfer app an operation's parameters as named string fields, in a stable format package;
+  - it reads the route topology only (a client's route, a route's current and replaced clients) through a
+    string-typed view the proxy declares (`Routes`);
+  - it leaves to the installed implementation every check of the transfer app's own records, whether a
+    configuration is valid, and whether a denom change loosens and so waits 7 days. The implementation answers
+    the proxy's `GovCheck` when a decision is built (a refusal panics) and when it is recorded (a refusal spends
+    it), and `GovApply` re-checks everything when it executes. `ibcgov` keeps its own delay rules and the
+    syntax of what it is given: denoms, packet keys, addresses, canonical amounts.
+
+  A later implementation, with wider amounts or another state layout, then needs no new governance realm.
+- **A gno.land amount in a governance decision names its unit**: the decision carries a unit stamp, taken when
+  it is built, so a decision approved before a change of precision means the same value after it, or none. The
+  stamp is the implementation's (`GovCheck` returns it), recorded in the parameters and shown in the decision's
+  text, and the implementation computes it again when the decision is recorded and executed, refusing the
+  decision if it differs. The first build's stamp lists each denom the amounts are counted in with its shift.
 - **Entry points name the voucher, not only the denom**, and the decimals check is per voucher, so a denom can
   have a second voucher in another unit.
 - **One generic operation on each side.** `ibcgov` has a builder for a transfer-app operation it does not know:
