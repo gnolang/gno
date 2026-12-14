@@ -114,9 +114,9 @@ func TestRoutes(t *testing.T) {
 			{"/game-of-realms", found, "/contribute"},
 			{"/gor", found, "/contribute"},
 			{"/blog", found, "/r/gnoland/blog"},
-			{"/r/docs/optional_render", http.StatusOK, "gnomod.toml"},
+			{"/r/demo/disperse", http.StatusOK, "gnomod.toml"}, // no Render: falls back to the file listing
 			// Without Render, the files are the Content tab, slash or not.
-			{"/r/docs/optional_render/", http.StatusOK, "Module path and Gno version"},
+			{"/r/demo/disperse/", http.StatusOK, "Module path and Gno version"},
 			{"/r/not/found/", notFound, ""},
 			{"/z/bad/request", badRequest, ""}, // not realm or pure
 			{"/아스키문자가아닌경로", notFound, ""},
