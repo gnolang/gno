@@ -386,8 +386,8 @@ func TestMathUnclosedBacktickRunsAreLinear(t *testing.T) {
 			runtime.GC()
 			start := time.Now()
 			for range times {
-				if idx, _, _ := find(b, 0, nil, nil); idx >= 0 {
-					t.Fatal("unexpected close")
+				if idx, end, _ := find(b, 0, nil, nil); idx >= 0 || end != len(b) {
+					t.Fatalf("close at %d, search ended at %d of %d", idx, end, len(b))
 				}
 			}
 			return time.Since(start)
