@@ -14,5 +14,5 @@ func MulMod(x, y, m [4]uint64) [4]uint64 // injected
 
 // MulDiv returns floor(x*y/d) over the full 512-bit product, whether the
 // division left a remainder, and whether the quotient exceeds 256 bits.
-// When d is zero it returns a zero quotient with overflow set.
+// The quotient is zero when overflow is set. A zero d sets overflow only.
 func MulDiv(x, y, d [4]uint64) (q [4]uint64, inexact, overflow bool) // injected

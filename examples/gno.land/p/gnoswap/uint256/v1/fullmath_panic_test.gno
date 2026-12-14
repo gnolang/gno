@@ -27,11 +27,37 @@ func TestMulDivPanicMessages(t *testing.T) {
 	wantPanic(t, "overflow: denominator(1) must be greater than hi("+maxMinus1+")", func() {
 		MulDiv(max, max, NewUint(1))
 	})
+	// max*y = (y-1)*2^256 + (2^256-y), so hi is y-1: four different limbs.
+	y := &Uint{1, 2, 3, 4}
+	wantPanic(t, "overflow: denominator(1) must be greater than hi("+new(Uint).Sub(y, NewUint(1)).ToString()+")", func() {
+		MulDiv(max, y, NewUint(1))
+	})
+	wantPanic(t, "division by zero", func() {
+		new(Uint).DivMod(NewUint(1), NewUint(0), new(Uint))
+	})
 	// floor(23*b/3) == MAX_UINT256 with a remainder, so rounding up overflows.
 	b := MustFromDecimal("15103315987476025490030998044611466241730867565083551831233597914075625605209")
 	wantPanic(t, "overflow: result("+maxStr+") + 1 would exceed MAX_UINT256", func() {
 		MulDivRoundingUp(NewUint(23), b, NewUint(3))
 	})
+}
+
+// A nil operand panics even when another operand is zero: every operand is
+// read for the native call. The Gno versions returned early on the zero.
+func TestNilOperandPanics(t *testing.T) {
+	for name, f := range map[string]func(){
+		"MulMod(0, nil, 5)": func() { new(Uint).MulMod(NewUint(0), nil, NewUint(5)) },
+		"MulDiv(7, nil, 0)": func() { MulDiv(NewUint(7), nil, NewUint(0)) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s did not panic", name)
+				}
+			}()
+			f()
+		}()
+	}
 }
 
 // With z and m the same pointer, DivMod leaves the remainder there.

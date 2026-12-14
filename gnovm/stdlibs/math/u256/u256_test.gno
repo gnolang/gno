@@ -36,6 +36,12 @@ func TestKnownAnswers(t *testing.T) {
 	if z, of := Mul([4]uint64{0, 0, 0, 1 << 63}, [4]uint64{0, 0, 0, 2}); z != ([4]uint64{}) || !of {
 		t.Errorf("Mul(2^255, 2^193) = %v, %v", z, of)
 	}
+	// Only product limb 5, then only limb 6: 2^192 * 2^128 and 2^192 * 2^192.
+	for _, y := range [][4]uint64{{0, 0, 1, 0}, {0, 0, 0, 1}} {
+		if z, of := Mul([4]uint64{0, 0, 0, 1}, y); z != ([4]uint64{}) || !of {
+			t.Errorf("Mul(2^192, %v) = %v, %v", y, z, of)
+		}
+	}
 	if m := MulMod(all, all, [4]uint64{}); m != ([4]uint64{}) {
 		t.Errorf("MulMod by zero = %v", m)
 	}

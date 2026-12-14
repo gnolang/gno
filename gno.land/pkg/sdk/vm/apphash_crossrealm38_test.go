@@ -263,7 +263,7 @@ import (
 // sets of stdlib source changes.
 //
 // Re-derived on the merge of master (crypto/bls12381) into the math/u256 branch.
-const expectedCrossrealm38Hash = "70282a4975ac63f09ad070aef924b2dfb3083debb88623e04a09e5c8d8c47293"
+const expectedCrossrealm38Hash = "93d1c77436f051d26a453cd6b5b99d10fcbc155df7871d3c58fe2cae2ac0b8fa"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()

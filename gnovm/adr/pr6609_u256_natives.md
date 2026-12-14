@@ -30,6 +30,12 @@ anything is written:
   on its long-division path.
 - `z == x` with `x < y` sets `m = x`; the Gno version cleared `z` (and so `x`)
   first and set `m = 0`.
+
+A nil operand now always panics (nil-pointer error): every operand is read for
+the native call. The Gno `MulMod` returned 0 for a zero `x` with a nil `y`, and
+`MulDiv` reported a zero denominator before reading a nil `a` or `b`; keeping
+those early checks costs 33-65% more gas per call.
+
 Gas rows are flat (fixed-size operands), priced at the slowest benchmarked shape.
 
 ## Measurements
@@ -102,6 +108,7 @@ a native call already costs ~9k on its own.
 - Ships only through a new genesis or a chain upgrade, like every stdlib before
   it: stdlibs enter state at genesis, and `VMKeeper.Initialize` panics on one
   that is missing, so this binary will not start on state without `math/u256`.
-- The library's Gno `udivrem` stays (string conversion uses it); `umul` and the
+- The library's Gno `udivrem` stays (string conversion uses it) and so does
+  `umul` (it rebuilds the MulDiv overflow message); `umulHop`, `umulStep` and the
   Barrett `reduce4`/`Reciprocal` path are now unused by the library's own ops but
   kept to stay diff-aligned with upstream gnoswap.

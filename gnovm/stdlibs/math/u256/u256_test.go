@@ -27,7 +27,7 @@ func TestAgainstBig(t *testing.T) {
 			t.Fatalf("Mul(%v,%v)", x, y)
 		}
 		if bd.Sign() == 0 {
-			if q, _, of := MulDiv(x, y, d); !of || q != ([4]uint64{}) {
+			if q, inexact, of := MulDiv(x, y, d); !of || inexact || q != ([4]uint64{}) {
 				t.Fatalf("MulDiv by zero")
 			}
 			continue
@@ -41,7 +41,7 @@ func TestAgainstBig(t *testing.T) {
 		}
 		wq, wr := new(big.Int).QuoRem(prod, bd, new(big.Int))
 		q, inexact, of := MulDiv(x, y, d)
-		if of != (wq.Cmp(two256) >= 0) || inexact != (wr.Sign() != 0) || (!of && toBig(q[:]).Cmp(wq) != 0) {
+		if of != (wq.Cmp(two256) >= 0) || inexact != (wr.Sign() != 0) || (!of && toBig(q[:]).Cmp(wq) != 0) || (of && q != ([4]uint64{})) {
 			t.Fatalf("MulDiv(%v,%v,%v)", x, y, d)
 		}
 	}
