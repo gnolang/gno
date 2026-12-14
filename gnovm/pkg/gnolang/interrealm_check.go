@@ -65,6 +65,7 @@ const (
 	refuseV3WriteForeignGlobal  = "interrealm v3: cannot mutate another package's variable %s (only a crossing function of its own realm can)"
 	refuseV3ROToMut             = "interrealm v3: cannot pass or assign read-only value of type %s where %s (mut) is required"
 	refuseV3UnnamedMutInIface   = "interrealm v3: cannot use value of type %s as %s: an unnamed struct does not keep its embedded mut field in storage (give this type a package-level name)"
+	refuseV3ROValueInIface      = "interrealm v3: cannot use %s as %s through a read-only reference: its value-receiver methods expect its mut fields (use pointer receivers, or pass a mut reference)"
 	refuseV3ScopedEscape        = "interrealm v3 (R2/R4): scoped value of type %s cannot escape its lexical call frame (%s)"
 	refuseV3MutAssertOnRO       = "interrealm v3: cannot perform mutable type assertion %s on read-only interface %s (requires mut any)"
 	refuseV3MutAssertInRO       = "interrealm v3: cannot perform mutable type assertion %s in read-only mode (requires crossing RW or /p/ Poly mode)"
@@ -518,6 +519,20 @@ func (c *v3Checker) bind(name Name, t Type) {
 	c.scopes[len(c.scopes)-1][name] = v3VarBinding{typ: t, isLocal: true}
 }
 
+// define handles one left side of `:=`. A name this block already declares
+// is re-used by `:=`, so it is an assignment and keeps its first type.
+func (c *v3Checker) define(lhs Expr, rt Type) {
+	nx, ok := lhs.(*NameExpr)
+	if !ok || nx.Name == blankIdentifier {
+		return
+	}
+	if _, bound := c.scopes[len(c.scopes)-1][nx.Name]; bound {
+		c.checkAssignPair(lhs, rt)
+		return
+	}
+	c.bind(nx.Name, rt)
+}
+
 // lookupVar searches lexical scopes from innermost to outermost.
 // Returns (binding, found, defScope).
 func (c *v3Checker) lookupVar(name Name) (v3VarBinding, bool, int) {
@@ -738,19 +753,19 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 			if len(st.Rhs) == 1 && len(st.Lhs) > 1 {
 				rhsTypes := c.checkMultiExpr(st.Rhs[0])
 				for i, lx := range st.Lhs {
-					if nx, ok := lx.(*NameExpr); ok && i < len(rhsTypes) {
-						c.bind(nx.Name, rhsTypes[i])
+					if i < len(rhsTypes) {
+						c.define(lx, rhsTypes[i])
 					}
 				}
 			} else {
-				for i, lx := range st.Lhs {
-					var rt Type
+				rts := make([]Type, len(st.Lhs))
+				for i := range st.Lhs {
 					if i < len(st.Rhs) {
-						rt = c.checkExpr(st.Rhs[i], nil)
+						rts[i] = c.checkExpr(st.Rhs[i], nil)
 					}
-					if nx, ok := lx.(*NameExpr); ok {
-						c.bind(nx.Name, rt)
-					}
+				}
+				for i, lx := range st.Lhs {
+					c.define(lx, rts[i])
 				}
 			}
 			return
@@ -1328,6 +1343,7 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 		if !ok || bft == nil {
 			return ft, xt
 		}
+		c.checkValueRecvBind(xt, sx)
 		// Determine whether this method requires a mutable receiver.
 		needsMutRecv := c.methodRequiresMutReceiver(xt, sx)
 		if !isCallCallee {
@@ -1743,13 +1759,46 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 	// Check call arguments against parameter types.
 	preservesMode := c.calleePreservesMode(cx, calleeRawFT)
 	hasVarg := calleeFT.HasVarg()
-	for i, arg := range cx.Args {
-		var paramT Type
+	paramAt := func(i int) Type {
 		if hasVarg && !cx.Varg && i >= len(calleeFT.Params)-1 {
-			paramT = calleeFT.Params[len(calleeFT.Params)-1].Type.Elem()
+			return calleeFT.Params[len(calleeFT.Params)-1].Type.Elem()
 		} else if i < len(calleeFT.Params) {
-			paramT = calleeFT.Params[i].Type
+			return calleeFT.Params[i].Type
 		}
+		return nil
+	}
+	// checkArg applies the argument rules to one value bound to parameter i.
+	checkArg := func(at, paramT Type) {
+		if isDefer && !IsEscapableType(at) {
+			panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "defer argument"))
+		}
+		if paramT != nil {
+			// Non-scoped parameter cannot accept a scoped value (unless it's realm/scoped func param).
+			if !IsScopedType(paramT) && !IsEscapableType(at) {
+				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "call argument to "+cx.Func.String()))
+			}
+			// Passing a read-only value where mut is required is refused.
+			if isDefer && !cx.GetSpan().IsZero() {
+				*c.curNode = cx
+			}
+			c.checkMutCompat(at, paramT)
+		}
+	}
+	// `f(g())`: each result of g binds to its own parameter.
+	if len(cx.Args) == 1 {
+		tt, _ := evalStaticTypeOfSafe(c.store, c.curBlock(), cx.Args[0]).(*tupleType)
+		if inner, ok := cx.Args[0].(*CallExpr); ok && tt != nil && len(tt.Elts) > 1 {
+			for i, at := range c.checkCallMulti(inner) {
+				if i == 0 && calleeFT.IsCrossing() {
+					continue
+				}
+				checkArg(at, paramAt(i))
+			}
+			return calleeResults(calleeFT)
+		}
+	}
+	for i, arg := range cx.Args {
+		paramT := paramAt(i)
 		// Crossing arg 0 (`cur` or `cross(cur)`): check capture safety on `cur`, then continue.
 		if i == 0 && calleeFT.IsCrossing() {
 			at := c.checkExpr(arg, gRealmType)
@@ -1766,25 +1815,15 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 		} else {
 			at = c.checkExpr(arg, paramT)
 		}
-		if isDefer && !IsEscapableType(at) {
-			panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "defer argument"))
-		}
-		if paramT != nil {
-			// Non-scoped parameter cannot accept a scoped value (unless it's realm/scoped func param).
-			if !IsScopedType(paramT) && !IsEscapableType(at) {
-				panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "call argument to "+cx.Func.String()))
-			}
-			// Passing a read-only value where mut is required is refused.
-			if isDefer && !cx.GetSpan().IsZero() {
-				*c.curNode = cx
-			}
-			c.checkMutCompat(at, paramT)
-		}
+		checkArg(at, paramT)
 	}
+	return calleeResults(calleeFT)
+}
 
-	res := make([]Type, len(calleeFT.Results))
-	for i := range calleeFT.Results {
-		res[i] = calleeFT.Results[i].Type
+func calleeResults(ft *FuncType) []Type {
+	res := make([]Type, len(ft.Results))
+	for i := range ft.Results {
+		res[i] = ft.Results[i].Type
 	}
 	return res
 }
@@ -1844,6 +1883,11 @@ func (c *v3Checker) checkMutCompat(actual, expected Type) {
 	// Only a mut interface can call the promoted mut-receiver methods.
 	if isIface && IsMutType(expected) && unnamedMutEmbed(actual) {
 		panic(fmt.Sprintf(refuseV3UnnamedMutInIface, actual.String(), qualTypeString(expected)))
+	}
+	if isIface {
+		if _, actIface := baseOf(actual).(*InterfaceType); !actIface && valueViewLosesMut(c.store, actual) {
+			panic(fmt.Sprintf(refuseV3ROValueInIface, qualTypeString(actual), qualTypeString(expected)))
+		}
 	}
 	// Option A interface satisfaction (F-G Route 1) + method signature mut/scoped check.
 	if isIface && len(it.Methods) > 0 {
@@ -1971,6 +2015,78 @@ func (c *v3Checker) exprReceiverType(x Expr) Type {
 	// The effective type, not the declared one: a place reached through a
 	// read-only holder is read-only whatever its fields declare.
 	return c.checkExpr(x, nil)
+}
+
+// checkValueRecvBind treats a value receiver as what it is, a copy of the
+// holder handed to the method: a read-only holder cannot feed a receiver
+// type whose fields are declared `mut`.
+func (c *v3Checker) checkValueRecvBind(xt Type, sx *SelectorExpr) {
+	if sx.Path.Type != VPValMethod && sx.Path.Type != VPDerefValMethod {
+		return
+	}
+	dt := unwrapDeclaredType(xt)
+	if dt == nil {
+		return
+	}
+	idx, ok := dt.lookupMethod(sx.Sel)
+	if !ok {
+		return
+	}
+	fv := dt.Canonical().Methods[idx].V.(*FuncValue)
+	mft := v3MethodFuncType(c.store, fv)
+	if mft == nil || len(mft.Params) == 0 {
+		return
+	}
+	held := xt
+	if pt, ok := xt.(*PointerType); ok {
+		held = pt.Elt
+		if !pt.isMut {
+			held = ROProject(held)
+		}
+	}
+	c.checkMutCompat(held, mft.Params[0].Type)
+}
+
+// valueViewLosesMut reports whether t is a read-only view of a type whose
+// value-receiver methods expect its declared `mut` fields. An interface
+// forgets the view, so such a value cannot be put in one.
+func valueViewLosesMut(store Store, t Type) bool {
+	return valueViewLosesMutSeen(store, t, map[Type]bool{})
+}
+
+func valueViewLosesMutSeen(store Store, t Type, seen map[Type]bool) bool {
+	if seen[t] {
+		return false
+	}
+	switch ct := t.(type) {
+	case *PointerType:
+		elt := ct.Elt
+		if !ct.isMut {
+			elt = ROProject(elt)
+		}
+		return valueViewLosesMutSeen(store, elt, seen)
+	case *DeclaredType:
+		seen[t] = true
+		canon := ct.Canonical()
+		if canon != ct && !v3TypeMutCompat(store, ct, canon, false, nil) {
+			for i := range canon.Methods {
+				fv, _ := canon.Methods[i].V.(*FuncValue)
+				mft := v3MethodFuncType(store, fv)
+				if mft != nil && !mft.IsCrossing() && len(mft.Params) > 0 && mft.Params[0].Type.Kind() != PointerKind {
+					return true
+				}
+			}
+		}
+		// Promoted methods reach the embedded fields.
+		return valueViewLosesMutSeen(store, ct.Base, seen)
+	case *StructType:
+		for i := range ct.Fields {
+			if ct.Fields[i].Embedded && valueViewLosesMutSeen(store, ct.Fields[i].Type, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *v3Checker) methodRequiresMutReceiver(recvType Type, sx *SelectorExpr) bool {

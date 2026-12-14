@@ -231,3 +231,9 @@ cd examples && go run ../gnovm/cmd/gno test -p 4 ./...
   2. **Opted-in `0.10` realm -> Legacy `0.9` `/p/` or stdlib:** Allowed. Because `0.9` `/p/` signatures carry no `mut`/`scoped` annotations, the `0.10` caller can pass read-only or mutable references into `0.9` `/p/` functions without false-positive deploy refusals, while runtime safety is preserved because: (a) D1's `m.v3ReadOnly` propagates into `/p/` and stdlib calls and causes `IsReadonly` / `isExternalRealm` to refuse any write to a stored realm object while the `0.10` caller is in a read-only body, and (b) PR #6495's `byValueReadOnly` / `lend.go` / `directImports` guards remain active inside legacy `0.9` `/p/` frames (so a callback passed into a `0.9` `/p/` cannot smuggle ambient write authority).
   3. **Legacy `0.9` realm <-> Opted-in `0.10` realm:** Both directions cross a realm boundary via `cross(cur)` (or enter non-crossing read-only). Crossing calls stamp fresh objects (Crossing Stamp) and clear `v3ReadOnly`; non-crossing calls enter read-only (`enterReadOnly` / `v3ReadOnly`), preserving R1–R4 in both directions.
 
+
+### D3 — A Value Receiver Is a Copy; `f(g())` and `:=` Re-Use Follow the Ordinary Rules
+
+* **Value receiver:** `x.m()` with `func (s S) m()` copies `x` into `s`, so it is checked like passing that copy as an argument. Through a read-only holder the copy is a read-only view, and a view of a struct with by-value `mut` fields cannot stand in for `S`. The call, the method value `x.m`, and putting such a view (or a non-`mut` pointer to it) into an interface are refused; the remedy is a pointer receiver or a `mut` reference. This holds even for a method that only reads.
+* **`f(g())`:** each result of `g` is checked against its own parameter of `f`, variadic tail included.
+* **`a, b := x, y` re-using a name of the same block** is an assignment to that name, so it keeps the name's first type.
