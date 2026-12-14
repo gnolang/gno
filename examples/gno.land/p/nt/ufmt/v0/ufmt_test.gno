@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -62,6 +63,9 @@ func TestSprintf(t *testing.T) {
 		{"Hello, World! 😊", nil, "Hello, World! 😊"},
 		{"unicode formatting: %s", []any{"😊"}, "unicode formatting: 😊"},
 		{"invalid hex [%x]", []any{"invalid"}, "invalid hex [(unhandled)]"},
+		{"[]byte [%x]", []any{[]byte{1, 2, 255}}, "[]byte [0102ff]"},
+		{"empty []byte [%x]", []any{[]byte{}}, "empty []byte []"},
+		{"[32]byte [%x]", []any{[32]byte{0: 0xab, 31: 1}}, "[32]byte [ab" + strings.Repeat("00", 30) + "01]"},
 		{"rune as character [%c]", []any{rune('A')}, "rune as character [A]"},
 		{"int as character [%c]", []any{int('B')}, "int as character [B]"},
 		{"quoted string [%q]", []any{"hello"}, "quoted string [\"hello\"]"},
