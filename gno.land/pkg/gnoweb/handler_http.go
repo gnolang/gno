@@ -1289,7 +1289,7 @@ func (h *HTTPHandler) GetHelpView(ctx context.Context, gnourl *weburl.GnoURL) (i
 		SelectedFunc: selFn,
 		SelectedArgs: selArgs,
 		SelectedSend: selSend,
-		// Dotted, as .send is.
+		// Dotted, as .send is, so no function parameter can share its name.
 		EvalExpr:  gnourl.WebQuery.Get(".expr"),
 		RealmName: displayPackageName(gnourl.Path),
 		// TODO: get chain domain and use that.
