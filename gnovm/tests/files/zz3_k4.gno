@@ -9,9 +9,10 @@ var box = &Box{V: 1}
 func bump(b mut *Box) { b.V++ }
 
 func main(cur realm) {
-	func() {
+	f := func() {
 		defer bump(box)
-	}()
+	}
+	f()
 	println("V:", box.V)
 }
 
