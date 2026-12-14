@@ -1920,6 +1920,7 @@ func TestGetHelpView_EvalExpr(t *testing.T) {
 	body := get("&.expr=Hello(%22a%20%26%20b%22).Name()")
 	assert.Contains(t, body, `data-action-eval-target="input" value="Hello(&#34;a &amp; b&#34;).Name()"`)
 	assert.Contains(t, body, `data-action-eval-help-url-value="http://example.com/r/demo/foo$help"`)
+	assert.Contains(t, body, `data-copy-kind="eval_link"`)
 
 	body = get("&func=Hello&expr=Bye()")
 	assert.Contains(t, body, `data-action-eval-target="input" value=""`)
