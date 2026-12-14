@@ -230,8 +230,12 @@ func TestIconParseLinear(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := 2500
-			if strings.Contains(gen(1), icon) {
+			switch {
+			case strings.Contains(gen(1), icon):
 				n = MaxIconsPerConvert / 8 // keep 4n under the cap, or a per-icon walk looks linear
+			case strings.Contains(gen(1), "|---|"):
+				// 4n rows of 2 cells, counted from the delimiter row, stay a table.
+				n = (MaxTableCellsPerConvert/2 - 1) / 4
 			}
 			assertLinear(t, newProductionLikeMarkdown(), gen, n)
 		})
