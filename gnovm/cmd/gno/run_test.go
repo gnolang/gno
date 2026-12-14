@@ -1,8 +1,19 @@
 package main
 
 import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gnolang/gno/gnovm/pkg/gnoenv"
+	"github.com/gnolang/gno/tm2/pkg/commands"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRunApp(t *testing.T) {
@@ -144,4 +155,45 @@ func TestRunApp(t *testing.T) {
 		// TODO: logging
 	}
 	testMainCaseRun(t, tc)
+}
+
+func TestRunDebugAddrStdlibBreakpoint(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := l.Addr().String()
+	require.NoError(t, l.Close())
+
+	done := make(chan error, 1)
+	go func() {
+		cio := commands.NewTestIO()
+		cio.SetOut(commands.WriteNopCloser(io.Discard))
+		cmd, _ := newGnocliCmd(cio)
+		done <- cmd.ParseAndRun(context.Background(), []string{"run", "-debug-addr", addr, "../../tests/integ/debugger/sample.gno"})
+	}()
+
+	var conn net.Conn
+	require.Eventually(t, func() bool {
+		var err error
+		conn, err = net.Dial("tcp", addr)
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	defer conn.Close()
+
+	file := filepath.Join(gnoenv.RootDir(), "gnovm", "stdlibs", "strings", "strings.gno")
+	fmt.Fprintf(conn, "break %s:1\n", file)
+
+	r := bufio.NewReader(conn)
+	_, err = r.ReadString('\n')
+	require.NoError(t, err)
+	line, err := r.ReadString('\n')
+	require.NoError(t, err)
+	require.Contains(t, line, "Breakpoint 0 at strings strings/strings.gno:1")
+
+	fmt.Fprintf(conn, "continue\n")
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("gno run did not exit")
+	}
 }

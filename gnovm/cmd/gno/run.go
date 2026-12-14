@@ -229,6 +229,7 @@ func execRun(cfg *runCmd, args []string, cio commands.IO) error {
 		store = testStore.BeginTransaction(nil, nil, nil, nil)
 	}
 
+	debug := cfg.debug || cfg.debugAddr != ""
 	ctx := test.Context("", pkgPath, send)
 	m := gno.NewMachineWithOptions(gno.MachineOptions{
 		Output:        output,
@@ -236,7 +237,7 @@ func execRun(cfg *runCmd, args []string, cio commands.IO) error {
 		Store:         store,
 		MaxAllocBytes: maxAllocRun,
 		Context:       ctx,
-		Debug:         cfg.debug || cfg.debugAddr != "",
+		Debug:         debug,
 	})
 
 	defer m.Release()
@@ -250,7 +251,7 @@ func execRun(cfg *runCmd, args []string, cio commands.IO) error {
 	m.Store.SetCachePackage(pv)
 	m.SetActivePackage(pv)
 
-	if cfg.debug {
+	if debug {
 		// Provide a helper to access sources of stdlibs and examples
 		// packages, so that the debugger can list them.
 		m.Debugger.Enable(stdin, output, func(ppath, name string) string {
