@@ -5209,7 +5209,9 @@ func findUndefinedT(store Store, last BlockNode, x Expr) (un Name) {
 func typeDeclForName(store Store, last BlockNode, n Name) *TypeDecl {
 	for bn := last; bn != nil; bn = bn.GetParentNode(store) {
 		idx, ok := bn.GetLocalIndex(n)
-		if !ok {
+		if !ok || bn.GetStaticBlock().Types[idx] == nil {
+			// only reserved, e.g. a local type declared later in the
+			// block: look past it, as GetSlot(n, true) does.
 			continue
 		}
 		td, _ := bn.GetNameSources()[idx].Origin.(*TypeDecl)
