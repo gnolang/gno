@@ -2855,11 +2855,14 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 	default:
 		m.applyCallStart(cs)
 	}
-	if cs.kind == startCross {
+	// Another realm's code entered without crossing gets no write access to
+	// the caller's read-only stretch: it starts afresh under view-only rules.
+	if cs.kind == startCross || cs.kind == startReadOnly {
 		m.v3ReadOnly = false
 		m.v3Epoch = 0
 		m.Alloc.v3Epoch = 0
-	} else if !fv.IsNative() && !m.testRunnerCall() {
+	}
+	if cs.kind != startCross && !fv.IsNative() && !m.testRunnerCall() {
 		if src := fv.GetSource(m.Store); src != nil {
 			scopedBMV := false
 			if !isDefer && recv.IsDefined() && fr.NumValues >= 0 && fr.NumValues < len(m.Values) {
