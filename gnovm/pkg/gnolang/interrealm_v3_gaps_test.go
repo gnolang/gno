@@ -167,3 +167,17 @@ func TestInterrealmV3B1FuncInContainer(t *testing.T) {
 	}
 	runGapCases(t, cases)
 }
+
+// A deferred method call keeps its receiver until the function returns, so
+// a scoped receiver cannot be deferred, like a scoped argument.
+func TestInterrealmV3DeferScopedRecv(t *testing.T) {
+	const refused = "cannot escape its lexical call frame (defer"
+	d14 := func(body string) []icbPkg { return []icbPkg{{"gno.land/r/demo/d14", "0.10", "var n int\n" + body}} }
+	cases := []gapCase{
+		{"scoped receiver", d14("type H scoped func()\nfunc (h H) run() { h() }\nfunc each(h H) { defer h.run() }\nfunc Do(cur realm) int { each(func() { n++ }); return n }\n"), refused},
+		{"struct holding a scoped func", d14("type S struct{ f scoped func() }\nfunc (s S) run() { s.f() }\nfunc each(f scoped func()) { var s S; s.f = f; defer s.run() }\nfunc Do(cur realm) int { each(func() { n++ }); return n }\n"), refused},
+		{"scoped argument", d14("func rev(cb scoped func()) { cb() }\nfunc each(cb scoped func()) { defer rev(cb) }\nfunc Do(cur realm) int { each(func() { n++ }); return n }\n"), refused},
+		{"called, not deferred", d14("type H scoped func()\nfunc (h H) run() { h() }\nfunc each(h H) { h.run() }\nfunc Do(cur realm) int { each(func() { n++ }); return n }\n"), "ok: (1 int)"},
+	}
+	runGapCases(t, cases)
+}

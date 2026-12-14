@@ -1928,6 +1928,10 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 	if isDefer && !IsEscapableType(calleeRawFT) {
 		panic(fmt.Sprintf(refuseV3ScopedEscape, calleeRawFT.String(), "defer statement"))
 	}
+	// The deferred call holds its receiver as it holds its arguments.
+	if sx, ok := cx.Func.(*SelectorExpr); ok && isDefer && sx.Path.IsMethod() && !IsEscapableType(recvT) {
+		panic(fmt.Sprintf(refuseV3ScopedEscape, recvT.String(), "defer receiver"))
+	}
 
 	if calleeFT == nil {
 		for _, a := range cx.Args {
