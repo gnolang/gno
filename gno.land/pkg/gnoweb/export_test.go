@@ -1,6 +1,9 @@
 package gnoweb
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // The head's fixed wording, for the external tests to assert against.
 const (
@@ -40,3 +43,7 @@ var (
 func NewStoreClient(mock *MockClient, reads map[string]string) ClientAdapter {
 	return storeClient{MockClient: mock, reads: reads}
 }
+
+// SetOverviewRenderBudget sets how long h's overview pages spend rendering
+// signatures and doc comments.
+func (h *HTTPHandler) SetOverviewRenderBudget(d time.Duration) { h.overviewRenderBudget = d }

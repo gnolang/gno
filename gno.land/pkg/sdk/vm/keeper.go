@@ -9,12 +9,12 @@ import (
 	goerrors "errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"iter"
 	"log/slog"
 	"maps"
 	"math/big"
 	"path"
-	"path/filepath"
 	"regexp"
 	"runtime/debug"
 	"slices"
@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoland/ugnot"
+	"github.com/gnolang/gno/gnovm"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/gnovm/pkg/gnomod"
@@ -32,7 +33,6 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/db/memdb"
 	"github.com/gnolang/gno/tm2/pkg/errors"
-	osm "github.com/gnolang/gno/tm2/pkg/os"
 	"github.com/gnolang/gno/tm2/pkg/overflow"
 	"github.com/gnolang/gno/tm2/pkg/sdk"
 	"github.com/gnolang/gno/tm2/pkg/sdk/auth"
@@ -195,8 +195,8 @@ type VMKeeperI interface {
 	QueryObjectJSON(ctx sdk.Context, oidStr string) (res string, err error)
 	QueryObjectBinary(ctx sdk.Context, oidStr string) (res []byte, err error)
 	Run(ctx sdk.Context, msg MsgRun) (res string, err error)
-	LoadStdlib(ctx sdk.Context, stdlibDir string)
-	LoadStdlibCached(ctx sdk.Context, stdlibDir string)
+	LoadStdlib(ctx sdk.Context, fsys fs.FS)
+	LoadStdlibCached(ctx sdk.Context, fsys fs.FS)
 	MakeGnoTransactionStore(ctx sdk.Context) sdk.Context
 	CommitGnoTransactionStore(ctx sdk.Context)
 	PopulateStdlibCache()
@@ -228,6 +228,12 @@ func getSessionAccount(ctx sdk.Context, caller crypto.Address) std.DelegatedAcco
 type VMKeeper struct {
 	// Needs to be explicitly set, like in the case of gnodev.
 	Output io.Writer
+
+	// AtUpgradeHalt says the node is booting at a governance halt that names
+	// a version: the last committed block is halt_height and
+	// halt_min_version is set. Only then may Initialize load a missing
+	// stdlib; see loadMissingStdlibs.
+	AtUpgradeHalt bool
 
 	// Gas and allocation budget of one query. Set per node, not consensus state.
 	QueryMaxGas   int64
@@ -301,6 +307,8 @@ func (vm *VMKeeper) Initialize(
 		m2.PreprocessAllFilesAndSaveBlockNodes()
 		gno.EnableDebug()
 
+		vm.loadMissingStdlibs(logger)
+
 		opts := gno.TypeCheckOptions{
 			Getter: vm.gnoStore,
 			Mode:   gno.TCLatestStrict,
@@ -331,6 +339,33 @@ func (vm *VMKeeper) Initialize(
 	}
 }
 
+// loadMissingStdlibs stores every stdlib this binary lists that the store
+// lacks, read from the sources embedded in the binary (gnovm.Stdlibs). Stdlibs are written once, at genesis, so a chain upgraded in place
+// (halted, then restarted on a new binary) has none of the ones the new binary
+// adds, and type-checking them would dereference a nil package.
+//
+// The write goes to the multistore Initialize was given, which the app
+// writes through, so it lands in the next block's app hash. It is allowed
+// only when AtUpgradeHalt is set, so it lands on the halt boundary on every
+// node: a node booting the new binary anywhere else (a halt with no
+// halt_min_version, skip_upgrade_height, a release rolled out without a
+// halt) refuses to start instead of writing at its own height and forking.
+// On any later boot the package is present and nothing is written.
+func (vm *VMKeeper) loadMissingStdlibs(logger *slog.Logger) {
+	for _, stdlib := range stdlibs.InitOrder() {
+		if vm.gnoStore.GetMemPackage(stdlib) != nil {
+			continue
+		}
+		if !vm.AtUpgradeHalt {
+			panic(fmt.Errorf("stdlib %q is missing from the store; it can only be added when booting at a governance halt that names a version", stdlib))
+		}
+		logger.Info("Loading a stdlib missing from the store", "pkgpath", stdlib)
+		tx := vm.gnoStore.BeginTransaction(nil, nil, nil, nil)
+		loadStdlibPackage(stdlib, gnovm.Stdlibs(), tx)
+		tx.Write()
+	}
+}
+
 // PopulateStdlibCache populates the stdlib byte cache on the gno store.
 func (vm *VMKeeper) PopulateStdlibCache() {
 	vm.gnoStore.PopulateStdlibCache(stdlibs.InitOrder())
@@ -345,7 +380,6 @@ func (vm *VMKeeper) PopulateStdlibCacheFrom(ms store.MultiStore) {
 }
 
 type stdlibCache struct {
-	dir  string
 	base store.Store
 	iavl store.Store
 	gno  gno.Store
@@ -366,17 +400,19 @@ var (
 // keeper many times (including tests and gnodev). For normal node execution,
 // LoadStdlib should be used instead, for lower memory consumption and faster
 // cold start.
-func (vm *VMKeeper) LoadStdlibCached(ctx sdk.Context, stdlibDir string) {
+//
+// The first call loads the stdlibs from its fsys; every later call copies that
+// load, whatever fsys it is given.
+func (vm *VMKeeper) LoadStdlibCached(ctx sdk.Context, fsys fs.FS) {
 	cachedStdlibOnce.Do(func() {
 		cachedStdlib = stdlibCache{
-			dir:  stdlibDir,
 			base: dbadapter.StoreConstructor(memdb.NewMemDB(), stypes.StoreOptions{}),
 			iavl: dbadapter.StoreConstructor(memdb.NewMemDB(), stypes.StoreOptions{}),
 		}
 
 		gs := gno.NewStore(nil, cachedStdlib.base, cachedStdlib.iavl)
 		gs.SetNativeResolver(stdlibs.NativeResolver)
-		loadStdlib(gs, stdlibDir)
+		loadStdlib(gs, fsys)
 		cachedInitTypeCheckCache = make(gno.TypeCheckCache)
 		opts := gno.TypeCheckOptions{
 			Getter:   gs,
@@ -394,24 +430,17 @@ func (vm *VMKeeper) LoadStdlibCached(ctx sdk.Context, stdlibDir string) {
 		cachedStdlib.gno = gs
 	})
 
-	if stdlibDir != cachedStdlib.dir {
-		panic(fmt.Sprintf(
-			"cannot load cached stdlib: cached stdlib is in dir %q; wanted to load stdlib in dir %q",
-			cachedStdlib.dir, stdlibDir,
-		))
-	}
-
 	gs := vm.getGnoTransactionStore(ctx)
 	gno.CopyFromCachedStore(gs, cachedStdlib.gno, cachedStdlib.base, cachedStdlib.iavl)
 	vm.typeCheckCache = maps.Clone(cachedInitTypeCheckCache)
 }
 
-// LoadStdlib loads the Gno standard library into the given store. It will
-// additionally execute type checking on the mempackages in the standard
-// library.
-func (vm *VMKeeper) LoadStdlib(ctx sdk.Context, stdlibDir string) {
+// LoadStdlib loads the Gno standard library from fsys, in which each package's
+// files are under its import path, into the given store. It will additionally
+// execute type checking on the mempackages in the standard library.
+func (vm *VMKeeper) LoadStdlib(ctx sdk.Context, fsys fs.FS) {
 	gs := vm.getGnoTransactionStore(ctx)
-	loadStdlib(gs, stdlibDir)
+	loadStdlib(gs, fsys)
 	opts := gno.TypeCheckOptions{
 		Getter:   gs,
 		Mode:     gno.TCLatestStrict,
@@ -427,20 +456,19 @@ func (vm *VMKeeper) LoadStdlib(ctx sdk.Context, stdlibDir string) {
 	}
 }
 
-func loadStdlib(store gno.Store, stdlibDir string) {
+func loadStdlib(store gno.Store, fsys fs.FS) {
 	stdlibInitList := stdlibs.InitOrder()
 	for _, lib := range stdlibInitList {
-		loadStdlibPackage(lib, stdlibDir, store)
+		loadStdlibPackage(lib, fsys, store)
 	}
 }
 
-func loadStdlibPackage(pkgPath, stdlibDir string, store gno.Store) {
-	stdlibPath := filepath.Join(stdlibDir, pkgPath)
-	if !osm.DirExists(stdlibPath) {
+func loadStdlibPackage(pkgPath string, fsys fs.FS, store gno.Store) {
+	if fi, err := fs.Stat(fsys, pkgPath); err != nil || !fi.IsDir() {
 		// does not exist.
 		panic(fmt.Errorf("failed loading stdlib %q: does not exist", pkgPath))
 	}
-	memPkg, err := gno.ReadMemPackage(stdlibPath, pkgPath, gno.MPStdlibAll)
+	memPkg, err := gno.ReadMemPackageFS(fsys, pkgPath, pkgPath, gno.MPStdlibAll)
 	if err != nil {
 		// no gno files are present
 		panic(fmt.Errorf("failed loading stdlib %q: %w", pkgPath, err))
