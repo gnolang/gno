@@ -1533,7 +1533,13 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 						// If either is interface type no conversion is required.
 						if (lt == nil || lt.Kind() != InterfaceKind) &&
 							(rt == nil || rt.Kind() != InterfaceKind) {
-							if !shouldSwapOnSpecificity(lcx.T, rcx.T) {
+							if isBigRuneConst(lcx) && rcx.T == UntypedBigintType {
+								// A rune past int32 stays a rune (as Go), so
+								// the result is range checked at its default.
+								checkOrConvertType(store, last, n, &n.Right, lt)
+							} else if isBigRuneConst(rcx) && lcx.T == UntypedBigintType {
+								checkOrConvertType(store, last, n, &n.Left, rt)
+							} else if !shouldSwapOnSpecificity(lcx.T, rcx.T) {
 								// convert n.Left to right type.
 								checkOrConvertType(store, last, n, &n.Left, rt)
 							} else {
@@ -5037,6 +5043,13 @@ func checkOrConvertType(store Store, last BlockNode, n Node, x *Expr, t Type) {
 						checkOrConvertType(store, last, n, &bx.Right, t)
 						return
 					} else { // t is nil, and bx is untyped binary expr.
+						// A rune past int32 takes its default type, rune,
+						// and overflows (as Go), not the other operand's.
+						for _, ox := range []*Expr{&bx.Left, &bx.Right} {
+							if cx, ok := (*ox).(*ConstExpr); ok && isBigRuneConst(cx) {
+								checkOrConvertType(store, last, n, ox, Int32Type)
+							}
+						}
 						if shouldSwapOnSpecificity(lt, rt) {
 							// e.g. 1.0<<s + 1
 							// The expression '1.0<<s' does not trigger assertions of

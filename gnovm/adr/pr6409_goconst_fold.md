@@ -81,6 +81,7 @@ bits (`ratOverflowBits`); a float result past big.Float's range is
 - Untyped rune arithmetic, shifts and unary operators are exact (master
   wrapped; `-'a'`, `'a' << 40`, `var f float64 = 'a'` were rejected); an
   untyped rune out of its target's range is rejected (master wrapped).
+  One past int32 stays a rune beside an untyped integer: `C + 1` overflows.
 - A typed integer operation whose result does not fit the type, and a
   typed float one whose result is infinite, are rejected as gc does.
 - `int64(float32(1<<54 + 1<<30 + 1))` is 18014400656965632.

@@ -444,6 +444,16 @@ func setRuneConst(tv *TypedValue, bi *big.Int) {
 	tv.V = BigintValue{V: bi}
 }
 
+// isBigRuneConst reports whether cx is an untyped rune constant past int32,
+// which master rejected at its declaration.
+func isBigRuneConst(cx *ConstExpr) bool {
+	if cx.T != UntypedRuneType {
+		return false
+	}
+	_, ok := cx.bigRune()
+	return ok
+}
+
 func fitsInt32(bi *big.Int) bool {
 	return bi.IsInt64() && bi.Int64() >= math.MinInt32 && bi.Int64() <= math.MaxInt32
 }

@@ -1249,6 +1249,13 @@ func ConvertUntypedBigintTo(m goconst.Meter, dst *TypedValue, biv BigintValue, t
 	bi := biv.V
 	var sv int64 = 0  // if signed.
 	var uv uint64 = 0 // if unsigned.
+
+	// An operand of a rune past int32 becomes a rune, exactly.
+	if t == UntypedRuneType {
+		dst.T = t
+		setRuneConst(dst, bi)
+		return
+	}
 	switch k {
 	case BigintKind:
 		dst.T = t
