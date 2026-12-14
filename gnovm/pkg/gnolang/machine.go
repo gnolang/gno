@@ -3442,7 +3442,7 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
 		if rv, ok := tv.V.(RefValue); ok && rv.PkgPath != "" {
 			return ownPkgID.IsZero()
 		}
-		obj := scratchObject(tv)
+		obj := scratchObject(m.Store, tv)
 		if obj == nil {
 			return false
 		}
@@ -3455,7 +3455,7 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
 		return true
 	}
 	//  - tv is scratch of the active read-only entry
-	if m.viewOnly && m.scratchOwn(scratchObject(tv)) {
+	if m.viewOnly && m.scratchOwn(scratchObject(m.Store, tv)) {
 		return false
 	}
 	//  - tv is a ref to package path
@@ -3467,7 +3467,7 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
 		}
 	}
 	//  - by-value stretch: the read-only realm's own object, not finalized yet
-	if m.viewOnly && m.viewS3 && m.unstoredWrite(scratchObject(tv)) {
+	if m.viewOnly && m.viewS3 && m.unstoredWrite(scratchObject(m.Store, tv)) {
 		m.recordS3Wrapper(tv)
 		return false
 	}
@@ -3902,7 +3902,7 @@ func (m *Machine) unstoredWrite(obj Object) bool {
 	}
 	oi.s3Written, m.s3Written = true, true
 	if hiv, ok := obj.(*HeapItemValue); ok {
-		m.unstoredWrite(scratchObject(&hiv.Value))
+		m.unstoredWrite(scratchObject(m.Store, &hiv.Value))
 	}
 	return true
 }
@@ -3936,22 +3936,15 @@ func (m *Machine) viewOwns(tv *TypedValue) bool {
 	return !tv.IsReadonlyBy(m.viewRealm.ID, PkgID{})
 }
 
-// scratchObject returns the object a write through tv lands in, if any.
-func scratchObject(tv *TypedValue) Object {
-	switch cv := tv.V.(type) {
-	case PointerValue:
-		if hiv, ok := cv.Base.(*HeapItemValue); ok {
-			return scratchObject(&hiv.Value)
+// scratchObject returns the object a write through tv lands in, if any,
+// loading it from store when only its RefValue is in memory.
+func scratchObject(store Store, tv *TypedValue) Object {
+	if pv, ok := tv.V.(PointerValue); ok {
+		if hiv, ok := pv.Base.(*HeapItemValue); ok {
+			return scratchObject(store, &hiv.Value)
 		}
-		obj, _ := cv.Base.(Object)
-		return obj
-	case *SliceValue:
-		obj, _ := cv.Base.(Object)
-		return obj
-	case Object:
-		return cv
 	}
-	return nil
+	return baseObjectOfValue(store, tv.V)
 }
 
 // scratchSeq numbers read-only stretches across machines (package init and

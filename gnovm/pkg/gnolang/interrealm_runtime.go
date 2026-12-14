@@ -116,6 +116,7 @@ func (m *Machine) stampCrossingValues(owner PkgID, tvs ...TypedValue) {
 		work = work[:len(work)-1]
 		switch cv := v.(type) {
 		case PointerValue:
+			// A RefValue base is stored, so never fresh: nothing to stamp.
 			if obj, ok := cv.Base.(Object); ok {
 				pushObj(obj)
 			}
@@ -185,22 +186,26 @@ func (m *Machine) objectEffectiveOwner(obj Object) (PkgID, bool) {
 	return PkgID{}, false
 }
 
-// baseObjectOfValue extracts the underlying heap Object backing a mutable
-// reference value (pointer, slice, map, etc.) for Bucket B v.(mut *T) checks.
-func baseObjectOfValue(v Value) Object {
-	if v == nil {
-		return nil
-	}
+// baseObjectOfValue returns the heap Object backing a reference value
+// (pointer, slice, map, etc.), loading it from store when only its RefValue
+// is in memory: an owner check must not depend on what the cache holds.
+func baseObjectOfValue(store Store, v Value) Object {
 	switch cv := v.(type) {
 	case PointerValue:
-		obj, _ := cv.Base.(Object)
-		return obj
+		return cv.GetBase(store)
 	case *SliceValue:
 		if cv == nil {
 			return nil
 		}
-		obj, _ := cv.Base.(Object)
-		return obj
+		if av := cv.GetBase(store); av != nil {
+			return av
+		}
+		return nil
+	case RefValue:
+		if cv.PkgPath != "" {
+			return nil // a package, never a writable value
+		}
+		return store.GetObject(cv.ObjectID)
 	case Object:
 		return cv
 	default:
@@ -216,9 +221,9 @@ func checkMutAssertOwner(m *Machine, xv *TypedValue) bool {
 	if xv == nil || xv.V == nil {
 		return true
 	}
-	obj := baseObjectOfValue(xv.V)
+	obj := baseObjectOfValue(m.Store, xv.V)
 	owner, owned := m.objectEffectiveOwner(obj)
-	if m != nil && m.v3ReadOnly {
+	if m.v3ReadOnly {
 		// D1 (ADR §7.1): while read-only v3 code runs, no realm is writable;
 		// only fresh objects allocated within the active v3ReadOnly stretch pass.
 		_, crossed := m.crossOwners[obj]
