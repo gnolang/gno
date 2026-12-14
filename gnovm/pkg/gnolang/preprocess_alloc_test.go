@@ -472,8 +472,8 @@ func TestEllipsisArrayIndexOverflow(t *testing.T) {
 // shift-amount gas charge runs before shlAssign enforces maxBigintShift, so an
 // unvalidated amount above ~2.4e17 used to wrap int64 negative and surface as
 // "gas must not be negative" from ConsumeGas instead of the real
-// "shift amount exceeds maximum" error. Every over-cap amount must report the
-// cap, whatever its magnitude.
+// shift-cap error. Every over-cap amount must report the cap (go/types' wording,
+// "invalid shift count"), whatever its magnitude.
 func TestShiftAmountGasOverflow(t *testing.T) {
 	for _, shift := range []string{
 		"10001",                // just over maxBigintShift
@@ -500,7 +500,7 @@ func TestShiftAmountGasOverflow(t *testing.T) {
 			})
 			require.True(t, panicked, "over-cap shift must be rejected")
 			got := fmt.Sprint(val)
-			require.Contains(t, got, "exceeds maximum",
+			require.Contains(t, got, "invalid shift count",
 				"must report the shift cap, got: %v", got)
 			require.NotContains(t, got, "gas must not be negative",
 				"gas charge overflowed instead of reporting the cap: %v", got)
