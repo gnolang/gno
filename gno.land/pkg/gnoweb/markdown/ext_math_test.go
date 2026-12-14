@@ -365,8 +365,8 @@ func TestMathPointyDestinationsAcrossSearchesAreLinear(t *testing.T) {
 // each one's closing run used to read the rest of the line every time,
 // O(n^1.5): searching 64 times the input once took about 6 times as long as
 // searching the input 64 times. It must now take about half as long, under 2x.
-// Both sides do the same amount of work and are timed in turn, so CI load
-// slows both alike; a noisy pair only buys more pairs.
+// Both sides read the same number of bytes and are timed in turn, so load
+// has little room to skew the ratio; a noisy pair only buys more pairs.
 func TestMathUnclosedBacktickRunsAreLinear(t *testing.T) {
 	line := func(n int) []byte {
 		var b strings.Builder
