@@ -1399,10 +1399,11 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 		c.checkValueRecvBind(xt, sx, mft)
 		// A receiver that holds a scoped value is lent to the method: only
 		// checked code may take it, and the bound method value keeps it.
-		lentRecv := mft != nil && !IsEscapableType(xt)
+		isIface := sx.Path.Type == VPInterface || sx.Path.Type == VPDerefInterface
+		lentRecv := !isIface && !IsEscapableType(xt)
 		if lentRecv {
-			if pkg := unwrapDeclaredType(xt).PkgPath; !isPackageV3(c.store, pkg) {
-				panic(fmt.Sprintf(refuseV3LentRecvUnchecked, pkg, sx.Sel))
+			if dt := unwrapDeclaredType(xt); dt == nil || !isPackageV3(c.store, dt.PkgPath) {
+				panic(fmt.Sprintf(refuseV3LentRecvUnchecked, xt.String(), sx.Sel))
 			}
 		}
 		// Determine whether this method requires a mutable receiver.
