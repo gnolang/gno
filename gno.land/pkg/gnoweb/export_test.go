@@ -1,6 +1,9 @@
 package gnoweb
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // The head's fixed wording, for the external tests to assert against.
 const (
@@ -24,3 +27,7 @@ func (h *HTTPHandler) SitemapLocs(ctx context.Context) []string {
 	locs, _ := h.sitemapLocs(ctx, func(string) bool { return true })
 	return locs
 }
+
+// SetOverviewRenderBudget sets how long h's overview pages spend rendering
+// signatures and doc comments.
+func (h *HTTPHandler) SetOverviewRenderBudget(d time.Duration) { h.overviewRenderBudget = d }
