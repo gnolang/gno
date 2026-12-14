@@ -465,7 +465,7 @@ oversize governance envelope within the window and spends it (§5.4).
 | E7 | **Guardians, flags and holds** on Ethereum (4 guardian + 2 watch seats; hold = two guardian flags; unpause after 24 h clears only earlier flags; replacement under a hold no sooner than day 21) | ✅ (`lib/Guardians.sol`, with seat generations; vacancies refused, §8.5) | bridges: [`lib/Guardians.sol`](https://github.com/gnolang/bridges/blob/ethereum-draft/ethereum/bridge/contracts/src/lib/Guardians.sol) | Reuse nearly as is, in E6/E3 (deliveries) and E8 (decisions). |
 | E8 | **`IBCAdmin`** (permanent) + **`IBCAdminExec`** (replaceable executor). `IBCAdmin` is a small immutable IBC app on port `ibcgov` (accepting only source port `gov`) (router ports can never be re-registered, [`ICS26Router._addIBCApp`](https://github.com/cosmos/solidity-ibc-eureka/blob/solidity-v3.0.2/contracts/ICS26Router.sol)) that owns the ledger state (sequence, buffer, decision hashes, cancellations, maturity times, flags, hold history, recovery proposals) and **holds every authority** (`ADMIN_ROLE`, every proxy, `migrateClient`). It accepts packets only from the router, from `ibcgov` over the paired client, and delegatecalls an executor whose code hash it pins; decision kinds with delays, deferred by flags and holds; code-hash-pinned upgrades with after-checks. A hand-over (kind 9) only moves the executor pin, atomically, on a path `IBCAdmin` records and executes itself, never through the installed executor (gno-eth-ibc af6259d); no migration call, and no state or authority moves | ✅ (`IBCAdmin`, `IBCAdminExec`; `IBCAdminNative`, an immutable helper `IBCAdmin` deploys in its constructor (after the launch check) and exposes as `native()`, holding the recording verdict (`atRecording`: kind 9's parameter check, pin check, starvation floor, executor call, bounded canonical answer check, a refused answer reverting its frame with `Halted()` so the executor's own effects are undone), kind 3's and kind 9's deferral (`due(ep, seq, matureAt, flags)`, flags off for kind 3) and kind 9's execution, the guardians' recovery cancellation, `clearRecoveryBlock`, and kind 14's recording check and execution (the permanent disable of the emergency recovery); the executor itself handles kinds 2–8 and 10–13 (kinds 1, 9 and 14 are `IBCAdmin`'s own); a starved delivered decision reverts empty and is relayed again; `IBCAdminRecovery`, `IBCAdminChecks` and `IBCAdminSetupCheck` deployed by the executor and pinned with it; `FrozenLightClient` for retired ids) | pattern: bridges [`HlAdmin.sol`](https://github.com/gnolang/bridges/blob/ethereum-draft/ethereum/bridge/contracts/src/HlAdmin.sol), [`admin/HlAdminExec.sol`](https://github.com/gnolang/bridges/blob/ethereum-draft/ethereum/bridge/contracts/src/admin/HlAdminExec.sol) (there the executor is fixed and hand-over moves authorities to a successor) | Replace Hyperlane's `handle`/ISM plumbing with `IIBCApp` callbacks and implement the delivery protocol of §5.4 (refuse with non-empty errors (busy-hook deliveries and recording starvation of the delivered decision revert empty, so the packet stays relayable); expected refusals revert with custom errors; out-of-window packets error-ack for redispatch). Kinds remapped (§7.6). Keep each contract under EIP-170. |
 | E9 | **Quarantine** after a validator-set transition | ✅ (`GnoLightClient._isLiveTransition`; durations per route, §7.10) | bridges: [`GnoLightClient.sol`](https://github.com/gnolang/bridges/blob/ethereum-draft/ethereum/bridge/contracts/src/GnoLightClient.sol) (`quarantineEnd`) | The client keeps a **live epoch**: the `(validatorsHash, nextValidatorsHash)` pair of its latest accepted header. A newly accepted update (not a no-op, not misbehaviour checking) starts a quarantine only for a **live transition**: its `nextValidatorsHash` differs from the live epoch's (a new set announced), or its `validatorsHash` is neither the live set nor the live announced next set (a set the chain never announced: the > 1/3 skip). The verification anchor the relayer chooses plays no part, so an older anchor cannot restart it. Each transition sets its own deadline once (`quarantineEnd = max(quarantineEnd, transitionTime + duration)`); later headers of the established epoch do not extend it. `_verifyHeader` is `view`: it returns the transition data and `update` applies it (`contracts/src/GnoLightClient.sol`). E6 refuses token receives until `quarantineEnd`; `IBCAdmin` ignores it. |
-| E10 | 6-decimal wrapper for 18-decimal Ethereum tokens | n/a (superseded) | — | Not needed: gno.land counts in `uint256` (R15). The Ethereum side changes nothing; its 2^96 − 1 amount bound (E6) stands and gno.land mirrors it. A chain without `uint256` limits the precision on gno.land instead (§5.5, R20), which also needs no contract here. |
+| E10 | 6-decimal wrapper for 18-decimal Ethereum tokens | n/a (superseded) | — | Not needed: gno.land counts in `uint256` (R15). The Ethereum side changes nothing for it; its 2^96 − 1 amount bound (E6) stands and gno.land mirrors it. A chain without `uint256` limits the precision on gno.land instead (§5.5, R20): no wrapper either, only the token's unit in its limits (kind 4's `shift`), with which Ethereum's transfer app refuses a send that is not a whole unit. |
 | E11 | **Bootstrap role cleanup**: *before the controls* the deployment granted the deployer `ID_CUSTOMIZER_ROLE` and `ERC20_CUSTOMIZER_ROLE` besides the AccessManager admin; as built it grants neither ([`contracts/script/DeployGnoIBC.s.sol`](https://github.com/allinbits/gno-eth-ibc/blob/main/contracts/script/DeployGnoIBC.s.sol)) | ✅ (the deployer never holds the customizer roles; `ADMIN_ROLE` renounced; `IBCAdminSetupCheck`) | gno-eth-ibc [`contracts/script/DeployGnoIBC.s.sol`](https://github.com/allinbits/gno-eth-ibc/blob/main/contracts/script/DeployGnoIBC.s.sol) | `finishSetup` must enumerate and revoke every bootstrap role and admin, renounce the deployer, and check the result on chain (♻️ bridges `finishSetup`'s check list). **Built, with one limit:** `finishSetup` checks `IBCAdmin`'s and the deployer's roles only, since the AccessManager cannot list a role's members, so exclusive ownership needs an external audit of its `RoleGranted` log; its function list also omits the roles of `settleRecords`, `reopenRoute`, `checkpointForReplacement` (unassigned, so `ADMIN_ROLE` by default) and `sendTransferWithSender` (`DELEGATE_SENDER_ROLE`, granted to nobody), which the audit must confirm (§8.4). |
 | E12 | **Route replacement** (§7.12): retire and freeze an old client id, add a new one, open a new governance epoch (§5.4 envelope) dropping the old epoch's unexecuted state, `migrateRoute` re-pointing the route alias (constant work); the guardian-attested emergency path, enabled at launch until a kind 14 disables it for good | ✅ | `IBCAdminExec._route`, `IBCAdminRecovery`, `GnoICS20Controls.migrateRoute`, the reconciliation state machine of `docs/controls.md` | New, in `IBCAdmin`/`IBCAdminExec` and the ICS20 fork (E6), whose registries and escrows are keyed by route key with a client-id alias. |
 
@@ -694,7 +694,7 @@ duplicate of a recorded decision (pending, executed or spent: its number is at o
   | 1 cancel | `(uint64 from, uint64 to)[] ranges` (inclusive). 1 to 16 ranges by the grammar; the 1024-byte envelope makes 14 the effective maximum, which `ibcgov`'s builder enforces together with a source-side check that each range lies within the numbers already dispatched in the current epoch. `IBCAdmin` itself accepts any ordered uint64 range, future numbers included (tombstoning them ahead), and normalizes a zero start to 1 | at recording |
   | 2 unpause | `(uint8 object, string clientId)`; object 1 = the transfer route of `clientId` (it clears the route's pause flags **and** its `refunds` flags set before the decision, and is spent while either flag set holds), 2 = `IBCAdmin` (`clientId` empty; it clears `IBCAdmin`'s conflict flag only when the latest conflict came strictly before the unpause was recorded) | 24 h |
   | 3 seats | `(uint8 seat, address key)[]`; seats 0–3 guardians, 4–5 watch keys; at most 2 guardian seats per decision; never a seat's current key; at execution Ethereum refuses any key that already holds **any** seat, including one being moved within the same decision (gno.land checks only the final arrangement, so a swap passes there; §8.5); **never no key** (Ethereum refuses vacancies: such a decision is spent at recording, §8.5); a replaced seat loses its recovery approval | 7 d; through a hold at ≥ day 21 |
-  | 4 limits | `(string clientId, address token, uint256 maxPerMessage, uint256 dayCap, uint256 refundCap, uint256 sendMax, uint256 sendMin)`; `sendMax`/`sendMin` apply to Ethereum-native tokens only (0 = unset). Spent unless: the token is non-zero, `dayCap` and `refundCap` are at most 2^128 − 1, `sendMin ≤ sendMax` when `sendMax` is set. A zero `dayCap` or `maxPerMessage` refuses every receive, a zero `refundCap` queues every refund. A token's first limits always wait 7 days, escrowed sends of a token need them, and receive limits are refused until the route's quarantine is armed (§7.10). A limits change settles both buckets at the old caps first. An older decision maturing later never overwrites a newer setting | at recording if no field loosens, else 7 d |
+  | 4 limits | `(string clientId, address token, uint256 maxPerMessage, uint256 dayCap, uint256 refundCap, uint256 sendMax, uint256 sendMin, uint8 shift)`; `sendMax`/`sendMin` apply to Ethereum-native tokens only (0 = unset); `shift` is the token's unit on gno.land (§5.5), filled in by `ibcgov` from the route's denom for the token, never given by hand, and an Ethereum-native token's sends must be whole multiples of 10^`shift`. Spent unless: the token is non-zero, `dayCap` and `refundCap` are at most 2^128 − 1, `sendMin ≤ sendMax` when `sendMax` is set, `shift` is at most 28, `maxPerMessage` and `dayCap` are 0 or at least one unit, and the send interval (no maximum: 2^96 − 1) holds a whole unit (`TokenLimits.valid`). A zero `dayCap` or `maxPerMessage` refuses every receive, a zero `refundCap` queues every refund. A token's first limits always wait 7 days, escrowed sends of a token need them, and receive limits are refused until the route's quarantine is armed (§7.10). A limits change settles both buckets at the old caps first. An older decision maturing later never overwrites a newer setting | at recording if no field loosens (a higher `shift`, a coarser unit, tightens; a lower one loosens), else 7 d |
   | 5 voucher | `(string clientId, string baseDenom, address voucher, bytes32 codeHash)`; `baseDenom` only in the transfer app's wire grammar, shared byte for byte with `ibcgov`'s builder: a native denom `[a-z][a-z0-9]{2,15}`, or `gno.land:r` then at least two `:`-separated gno package names, optionally `.` and a slug of 1 to 32 `[A-Za-z0-9_-]`, at most 128 bytes; a realm-issued coin (`/gno.land/r/...:denom`) is refused; a denom registers once; at execution the voucher's `ics20()` must be this transfer app, and the voucher must not already represent another denom (a matching code hash alone is not enough) | 7 d |
   | 6 client | `(uint8 op, string clientId, string counterpartyClientId, bytes[] merklePrefix, address lightClient, bytes32 codeHash)`; op 1 add (a custom id, thereby **enrolled** as a target kind 10 may move a route to), 2 migrate `clientId` to `lightClient` (quarantine checkpointed and the route's verifier generation bumped first, which voids outcomes proven through the old verifier; **not atomic**: a router refusal spends the decision without undoing them). The verifier must be usable (code with the pinned hash, not an EIP-7702 designator, gno.land's chain id, neither frozen nor expired); the counterparty only in canonical form (gno.land's exact prefix `["main", "/pv/vm:gno.land/r/aib/ibc/core:"]`, a client id of 1 to 64 `[a-z0-9-]`); a migration keeps the counterparty id; a retired id is never migrated | 7 d |
   | 7 upgrade | `(address proxy, address implementation, bytes32 codeHash, bytes call)`: the router, the transfer app or one of its two beacons; fixed call gas, after-checks (authority, bindings, every beacon the decision does not name unchanged), rolled back whole on failure. On the transfer proxy only code that keeps the controls: the candidate fork's `gnoControlsVersion()` at least the running one's; each of its three modules (controls, reconciliation, evidence) code answering **exactly** the fork's version, recording its own address as its `gnoSelf()` and with the code hash its holder recorded (so an ordinary proxy-backed module, whose `gnoSelf()` answers its implementation's address, is refused); and the proxy answering that version for all four after the upgrade. The call is empty or a selector on the executor's pinned allow-list (empty in the launch executor; only a later executor installed by kind 9 can carry a longer list), and never an upgrade-setting selector (`upgradeToAndCall`, `multicall`, `upgradeEscrowTo`, `upgradeIBCERC20To`) | 7 d |
@@ -920,8 +920,8 @@ denom.
 - An escrowed (gno-native) denom has no shift: its token already counts in `int64`. Arc's tokens are configured
   the same way as Ethereum's, per route and denom.
 
-**Rules at the packet boundary.** The packet format, Ethereum's contracts and Ethereum's escrow do not change:
-every packet carries the token's full base units. With `k` the denom's shift:
+**Rules at the packet boundary.** The packet format and Ethereum's escrow do not change: every packet carries the
+token's full base units. Ethereum's transfer app gains one check, below. With `k` the denom's shift:
 
 | Event on gno.land | Rule |
 |---|---|
@@ -940,11 +940,15 @@ every packet carries the token's full base units. With `k` the denom's shift:
   32 bytes in the ABI payload; stripping and appending zeros is string work, as the codec's decimal conversion was
   before R15 (`abienc.Uint256Decimal`, gno-realms 9a39aad). The packet's validation reads it once with a library
   int256 to check it is positive and in range, as before; only the units it converts to are held as `int64`.
-- **A sender who does not round pays for a round trip.** The bridge interface rounds the amount down to a whole
-  unit before sending. A direct call to Ethereum's transfer app with another amount costs its sender gas and a wait
-  for the refund, and costs relayers a receive and an acknowledgement, as any refused receive does (an unknown
-  denom, an amount over a limit). Governance should set Ethereum's `sendMin` for the token (kind 4) to at least
-  one unit, which refuses the smallest such sends at the source.
+- **A send that is not a whole unit is refused at the source.** Ethereum's transfer app holds each token's unit
+  on gno.land as the `shift` of its limits (kind 4), and refuses a send of an Ethereum-native token that is not a
+  whole multiple of 10^`shift` (`GnoSendNotWholeUnit`), before anything is escrowed: the sender loses only a
+  failed call's gas, and no packet, receive or refund follows. `ibcgov` fills the shift in from the route's denom
+  for the token (`transfer.Routes().TokenShift`), so the two chains' units are the same; a kind 4 for a token
+  gno.land does not configure is refused when built, so the denom is configured on gno.land first, and Ethereum,
+  whose limits start unset, refuses every send of the token until its kind 4 executes. gno.land's own refusal
+  stays, for a verifier compromise or a receive Ethereum's check did not cover. The bridge interface rounds the
+  amount down to a whole unit before sending.
 
 **What is counted in units.** Every gno.land amount of the denom on the route: the day cap, the supply cap, the
 fee and its floor, the refund cap, the meters, claims, send records, refund queue, losses, voids, settlements and
@@ -975,12 +979,12 @@ number of units, leaves the units, and before the denom is known the shift, empt
   of denoms left unresolved).
 
 **One unit must pass Ethereum's limits, in both directions.** Ethereum's limits are in base units. For a return
-it applies the token's `maxPerMessage` and `dayCap`: one unit must be at most each of them, or no voucher could
-return. For a deposit it requires `sendMin ≤ amount`, and `amount ≤ sendMax` unless `sendMax` is 0, which means
-no maximum: that interval, cut at the route's 2^96 − 1 and at 2^63 − 1 units, must contain a whole multiple of
-the unit, or nothing could be deposited. gno.land cannot read Ethereum's settings, so governance checks this
-when it configures the denom and the monitors watch it: the kind 4 limits execute on Ethereum before the denom
-is enabled, and a later kind 4 never breaks either condition.
+it applies the token's `maxPerMessage` and `dayCap`: one unit must be at most each of them when they are not 0
+(0 refuses every receive), or no voucher could return. For a deposit it requires `sendMin ≤ amount`, and
+`amount ≤ sendMax` unless `sendMax` is 0, which means no maximum (the route's 2^96 − 1): that interval must
+contain a whole multiple of the unit, or nothing could be deposited. Since the kind 4 carries the unit, Ethereum
+refuses limits that break either condition (`TokenLimits.valid`): a kind 4 that would is spent. The 2^63 − 1
+units gno.land holds per denom are gno.land's cap, which its supply cap enforces.
 
 **The implementation.** It is the controls as built on `int64` amounts before R15 (gno-realms 9a39aad, ADR 0004),
 with the shift added and the later work ported onto it: the voucher's configurable decimals and their checks
@@ -1073,8 +1077,12 @@ with these interfaces, which cannot be corrected afterwards:
 
 **The precision is a governed setting, not a property of the protocol.** The wire and Ethereum carry full precision
 from the first packet. So governance can move a denom to more precision, or to less, by a decision on gno.land
-alone, as soon as gno.land's side supports the new precision. Ethereum's contracts, the relayers and the escrow
-need no change; Ethereum's configured limits must still pass one unit, as above.
+alone, as soon as gno.land's side supports the new precision, and a kind 4 that carries the new unit to
+Ethereum's limits. Ethereum's contracts, the relayers and the escrow need no change. While the two chains change
+over, Ethereum's unit must never be finer than gno.land's (a finer one lets through sends gno.land refuses, a
+coarser one only refuses some it would take): to a coarser unit, Ethereum's kind 4 first (a higher shift
+tightens, so it applies at recording); to a finer one, gno.land first, then the kind 4 (a lower shift loosens and
+waits 7 days). The decision a later implementation adds orders the two (open question 15).
 
 - **What "supports" means.** Two things, either of which may be missing:
   1. An amount type wide enough for the new unit. An `int64` holds a 6-decimal unit of a typical token; a much
@@ -2867,8 +2875,8 @@ Further trust assumptions of the built controls, each stated where its rule is:
   bridges whole; native coins stay `int64`, so a native send (amount plus route fee) or release must fit 2^63 − 1.
   On an Ethereum route every amount is at most 2^96 − 1, Ethereum's transfer app's bound (E6), applied on both chains.
 - Under §5.5 (built, not merged) a minted denom on gno.land has fewer decimals than its token: an amount that is not a
-  whole unit cannot be bridged in, the sender who tries is refunded after a round trip, and each denom holds at
-  most 2^63 − 1 units.
+  whole unit cannot be bridged in (Ethereum's transfer app refuses the send, the sender loses a failed call's
+  gas), and each denom holds at most 2^63 − 1 units.
 - Each gno-side Ethereum client update stores about 6 KB; each update also prunes the oldest state past the trust
   window, refunding its deposit, so a client holds about one trust window of states (R3). A retired verifier's
   states are kept.
@@ -3239,7 +3247,8 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
     units of the voucher they pay; rescaling every stored amount, a meter's rate, ceiling and fractional carry
     included, in bounded steps over collections that grow without limit; repeated changes, a return to an earlier
     unit included; decisions approved before the change and executed after it; Ethereum's limits against a
-    coarser unit; and what happens to liquidity pooled on the earlier voucher.
+    coarser unit, and the order of the two chains' changes, Ethereum's unit never finer than gno.land's (§5.5);
+    and what happens to liquidity pooled on the earlier voucher.
 
 ## 14. Review log
 
@@ -3864,8 +3873,12 @@ For comparison, the Hyperlane draft verifying ed25519 in Solidity costs 1.38M ga
   implementation's records and the delay of a denom change answered by its `GovCheck`); every gno.land amount
   in a decision carries the implementation's unit stamp; the proxy's amount entry points are named; a
   voucher's key and the two generic operations (`NewTransferOpRequest`, `HolderOp`) are given as built; and
-  mirrored losses are recorded as built (bounds, stamps, renders, the reopening's count). Touched: the
-  status, the overview, §4.1 C2, §4.3 R20, §5.5, §8.4, §9.
+  mirrored losses are recorded as built (bounds, stamps, renders, the reopening's count). Ethereum's transfer
+  app gains the token's unit on gno.land as kind 4's `shift` (filled in by `ibcgov` from the denom's
+  configuration, so the two chains' units are the same): it refuses a send that is not a whole unit, and limits
+  that cannot pass one, so the round trip such a send cost before is gone; the order of the two chains' changes
+  of a later precision change is stated. Touched: the status, the overview, §4.1 C2, §4.3 R20, §4.4 E10, §5.4
+  kind 4, §5.5, §8.4, §9, §13 open question 15.
 
 ## 15. References
 
