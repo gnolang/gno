@@ -121,6 +121,7 @@ Because Gno is garbage-collected and permits aliasing within a single realm, Rus
 3. **Fresh Allocation:**
    * `new(S)` / `&S{...}` produces `ref mut S` even in `w = RO` (provided `S` is not a foreign realm-pinned type).
    * `T(x)` to a slice, pointer or map type is `mut` when it allocates (string to slice, untyped `nil`), or when `x` is `mut` and neither type has `mut` below its top level; otherwise it is read-only.
+   * A local `var s []T`, with or without `= nil`, is `mut`: it holds no array until `append` allocates one. A package variable follows rule 1 either way.
 4. **Closures & Method Values:**
    * `fn_esc` (storable read-only): cannot take `mut` or `scoped` parameters; body checked in `w = RO` with `Esc` captures projected via `ro(·)`.
    * `fn_scoped` (lent callback): body checked in current `w` and full `Γ`; return type must satisfy `Esc`.

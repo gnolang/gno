@@ -324,3 +324,18 @@ func TestInterrealmV3AssertNamedMut(t *testing.T) {
 		{"needs a writable frame", app("func peek(ma mut any) int { p := ma.(MutPtr); return p.F }\nfunc Do(cur realm) int { return 1 }\n"), "in read-only mode"},
 	})
 }
+
+// `var s []T = nil` is `var s []T`: a local one is mut, a package one is not.
+func TestInterrealmV3VarSliceNil(t *testing.T) {
+	const roWrite = "cannot mutate read-only reference"
+	const roAssign = "cannot pass or assign read-only value"
+	app := func(src string) []icbPkg { return []icbPkg{{"gno.land/r/demo/vic", "0.10", src}} }
+	runGapCases(t, []gapCase{
+		{"local zero", app("func Do(cur realm) int { var s []int; s = append(s, 1); return len(s) }\n"), "ok: (1 int)"},
+		{"local nil", app("func Do(cur realm) int { var s []int = nil; s = append(s, 1); return len(s) }\n"), "ok: (1 int)"},
+		{"local nil in a read-only function", app("func peek() int { var s []int = nil; s = append(s, 1); s[0] = 3; return s[0] }\nfunc Do(cur realm) int { return peek() }\n"), "ok: (3 int)"},
+		{"local nil takes no read-only slice", app("func peek(x []int) { var s []int = nil; s = x; s[0] = 2 }\nfunc Do(cur realm) int { return 1 }\n"), roAssign},
+		{"package zero", app("var s []int\nfunc Do(cur realm) int { s = append(s, 1); return len(s) }\n"), roWrite},
+		{"package nil", app("var s []int = nil\nfunc Do(cur realm) int { s = append(s, 1); return len(s) }\n"), roWrite},
+	})
+}

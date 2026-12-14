@@ -770,6 +770,9 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 						}
 						c.checkMutCompat(rt, declType)
 						eff = declType
+						if _, isSlice := baseOf(declType).(*SliceType); isSlice && isNilLit(st.Values[i]) {
+							eff = WithMut(declType) // `var s []T = nil` is `var s []T`
+						}
 					} else if _, isSlice := baseOf(declType).(*SliceType); isSlice {
 						// A zero-initialized local `var s []T` starts as nil (cap == 0,
 						// no backing array), so appending allocates freshly unless a
@@ -2069,6 +2072,15 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 
 // nilIfaceConvType returns I for x the constant `I(nil)`, a nil interface
 // value: its value carries no type, so take the conversion's.
+// isNilLit reports whether x is the untyped nil, as written.
+func isNilLit(x Expr) bool {
+	if cx, ok := x.(*ConstExpr); ok {
+		x = cx.Source
+	}
+	nx, ok := x.(*NameExpr)
+	return ok && nx.Name == "nil"
+}
+
 func nilIfaceConvType(x Expr) Type {
 	cx, ok := x.(*ConstExpr)
 	if !ok || cx.T != nil {
