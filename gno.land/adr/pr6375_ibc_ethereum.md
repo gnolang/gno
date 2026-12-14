@@ -915,7 +915,8 @@ denom.
   Ethereum token, whose own decimals are `Decimals + Shift`.
 - Launch rule: `Decimals = min(the token's decimals, 6)`. An 18-decimal token takes `Decimals` 6 and `Shift` 12. A
   6-decimal token takes `Shift` 0 and bridges exactly. A token whose whole supply would not fit 2^63 − 1 at 6
-  decimals takes fewer.
+  decimals takes fewer. A token of more than 34 decimals takes `Decimals` = its decimals − 28, so the shift stays
+  within 28.
 - An escrowed (gno-native) denom has no shift: its token already counts in `int64`. Arc's tokens are configured
   the same way as Ethereum's, per route and denom.
 
