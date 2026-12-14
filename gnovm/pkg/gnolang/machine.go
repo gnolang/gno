@@ -1702,6 +1702,9 @@ const (
 	// the conversions on either side; a division costs the same again.
 	OpCPUSlopeConstFloat    = 600
 	OpCPUSlopeConstFloatQuo = 600
+	// Per 1024 bits of exponent gap in a float + or -: big.Float shifts one
+	// mantissa by the gap (~14 ns per 1024 bits at 1e5 bits, reference-scaled).
+	OpCPUSlopeConstFloatGap = 36
 	// TODO: OpCPUSlopeBytesCmp is an arbitrary number; needs benchmarking.
 	OpCPUSlopeBytesCmp = 1 // per-byte cost for string and []byte comparisons (hardware-optimized memcmp)
 

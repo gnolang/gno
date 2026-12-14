@@ -59,12 +59,11 @@ rationals a base plus linear and quadratic terms in their digits
 (`big.Rat` cross-multiplies and normalizes by a gcd; `OpCPUSlopeConstRat*`,
 fitted at 2.5x the M-series times up to 4095-bit components; a typed
 float is a rational in go/constant); 512-bit floats a fixed term, doubled
-for a division; a string comparison per byte. `TestConstFoldGasCoversTime`
-measures
-every operation at every size the limits allow and requires the charge
-to cover the time, scaled by a reference operation so it holds on any
-machine. The four addpkg gas pins and the stdlib `EXACT_GAS` pins do not
-move, since those packages fold no constant operation under the tx meter.
+for a division, plus the exponent gap of a `+` `-` (`big.Float` aligns the
+mantissas); a string comparison per byte. `TestConstFoldGasCoversTime`
+requires the charge to cover the time of every operation at every size,
+scaled by a reference operation so it holds on any machine. Addpkg and
+stdlib `EXACT_GAS` pins do not move (no fold under the tx meter).
 
 ## Limits
 

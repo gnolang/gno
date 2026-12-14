@@ -273,6 +273,9 @@ func TestFoldConstGas(t *testing.T) {
 	bigFloat := &ConstExpr{TypedValue: TypedValue{T: UntypedBigdecType, V: BigdecValue{F: new(big.Float).SetPrec(BigdecFloatPrec).SetMantExp(big.NewFloat(1), 100000)}}}
 	require.Equal(t, flat+OpCPUSlopeConstFloat, gas(bin(bigFloat, MUL, bigFloat)))
 	require.Equal(t, flat+OpCPUSlopeConstFloat+OpCPUSlopeConstFloatQuo, gas(bin(bigFloat, QUO, bigFloat)))
+	// A + or - also pays the exponent gap the mantissas are aligned across.
+	require.Equal(t, flat+OpCPUSlopeConstFloat, gas(bin(bigFloat, ADD, bigFloat)))
+	require.Equal(t, flat+OpCPUSlopeConstFloat+100000*OpCPUSlopeConstFloatGap/1024, gas(bin(bigFloat, SUB, cBigint("1"))))
 	// Strings: a comparison per byte of the longer; a concatenation is paid
 	// by its allocation.
 	require.Equal(t, flat+3*OpCPUSlopeBytesCmp, gas(bin(cStr("foo"), LSS, cStr("bar"))))
@@ -309,10 +312,11 @@ func TestConstFoldGasCoversTime(t *testing.T) {
 		d := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits/2)), nil)
 		return &ConstExpr{TypedValue: TypedValue{T: UntypedBigdecType, V: BigdecValue{V: new(big.Rat).SetFrac(n, d)}}}
 	}
-	float := func() *ConstExpr {
+	floatExp := func(exp int) *ConstExpr {
 		f := new(big.Float).SetPrec(BigdecFloatPrec).SetInt(randInt(512))
-		return &ConstExpr{TypedValue: TypedValue{T: UntypedBigdecType, V: BigdecValue{F: f.SetMantExp(f, 3000)}}}
+		return &ConstExpr{TypedValue: TypedValue{T: UntypedBigdecType, V: BigdecValue{F: f.SetMantExp(f, exp)}}}
 	}
+	float := func() *ConstExpr { return floatExp(3000) }
 	str := func(n int) *ConstExpr { return cStr(strings.Repeat("a", n)) }
 	ns := func(x Expr) float64 { // the best of five runs: robust to pauses
 		best := math.MaxFloat64
@@ -356,6 +360,12 @@ func TestConstFoldGasCoversTime(t *testing.T) {
 	}
 	for _, op := range []Word{ADD, MUL, QUO, LSS} {
 		cases = append(cases, tc{"float512 " + op.TokenString(), bin(float(), op, float())})
+	}
+	// A float + or - aligns mantissas across the exponent gap
+	// (1e100000 + 1e-100000 is a gap of 664386 bits).
+	for _, gap := range []int{1e4, 1e5, 664386, 1e7, 1e8} {
+		cases = append(cases, tc{fmt.Sprintf("float gap%d +", gap), bin(floatExp(gap), ADD, floatExp(0))},
+			tc{fmt.Sprintf("float gap%d -", gap), bin(floatExp(-gap/2), SUB, floatExp(gap/2))})
 	}
 	for _, bits := range []int{64, 512} {
 		for _, op := range []Word{ADD, SUB, MUL, QUO, REM, BAND, XOR, LSS} {

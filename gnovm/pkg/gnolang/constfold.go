@@ -127,7 +127,7 @@ func (m constMeter) Charge(w goconst.Work) {
 			gas = OpCPUSlopeConstRatBase + d*OpCPUSlopeConstRat/100 + overflow.Mulp(q, OpCPUSlopeConstRatQ)/10
 		}
 	case goconst.RepFloat:
-		gas = OpCPUSlopeConstFloat
+		gas = OpCPUSlopeConstFloat + int64(w.Bits)*OpCPUSlopeConstFloatGap/1024
 		if w.Op == token.QUO {
 			gas += OpCPUSlopeConstFloatQuo
 		}

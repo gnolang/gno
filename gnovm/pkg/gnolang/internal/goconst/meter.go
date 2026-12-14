@@ -6,7 +6,9 @@ package goconst
 
 import (
 	"go/token"
+	"math"
 	"math/big"
+	"math/bits"
 )
 
 // A Meter is told each unit of work an operation is about to do, before
@@ -22,7 +24,7 @@ type Work struct {
 	Op    token.Token // the operator, or token.ILLEGAL for a conversion
 	Conv  Conv        // the conversion, when Op is token.ILLEGAL
 	Rep   Rep         // the representation the operands are matched to
-	Bits  int         // the wider operand: bit length (a rational: numerator plus denominator), or bytes of a string
+	Bits  int         // the wider operand: bit length (a rational: numerator plus denominator), or bytes of a string; a float + or -: the operands' exponent gap
 	Shift uint        // the count of a shift
 	Unary bool        // a unary operation (Op is token.SUB, ADD, XOR or NOT)
 }
@@ -82,7 +84,49 @@ func chargeBinary(m Meter, op token.Token, x, y Value) {
 	}
 	xr, xb := repOf(x)
 	yr, yb := repOf(y)
-	m.Charge(Work{Op: op, Rep: max(xr, yr), Bits: max(xb, yb)})
+	r, b := max(xr, yr), max(xb, yb)
+	if r == RepFloat && (op == token.ADD || op == token.SUB) {
+		// big.Float aligns the mantissas: work and memory grow with the gap.
+		b = expGap(x, y)
+	}
+	m.Charge(Work{Op: op, Rep: r, Bits: b})
+}
+
+// expGap is the distance in bits between the binary exponents of two
+// non-zero numeric values, 0 when either is zero.
+func expGap(x, y Value) int {
+	ex, okx := binExp(x)
+	ey, oky := binExp(y)
+	if !okx || !oky {
+		return 0
+	}
+	if ex < ey {
+		ex, ey = ey, ex
+	}
+	return int(min(ex-ey, int64(math.MaxInt32)))
+}
+
+// binExp is the binary exponent of a non-zero numeric value (its bit
+// length for an integer), false for zero.
+func binExp(x Value) (int64, bool) {
+	switch x := x.(type) {
+	case int64Val:
+		if x == 0 {
+			return 0, false
+		}
+		v := int64(x)
+		if v < 0 {
+			v = -v // MinInt64 wraps; its length is still 64
+		}
+		return int64(bits.Len64(uint64(v))), true
+	case intVal:
+		return int64(x.val.BitLen()), x.val.Sign() != 0
+	case ratVal:
+		return int64(x.val.Num().BitLen()) - int64(x.val.Denom().BitLen()), x.val.Sign() != 0
+	case floatVal:
+		return int64(x.val.MantExp(nil)), x.val.Sign() != 0
+	}
+	return 0, false
 }
 
 func chargeUnary(m Meter, op token.Token, x Value) {
