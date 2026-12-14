@@ -367,9 +367,9 @@ func boundedSprintPrimitiveTV(w *boundedBuf, tv TypedValue) {
 	case Int32Type, UntypedRuneType:
 		if bi, ok := tv.bigRune(); ok {
 			boundedSprintBigInt(w, bi)
-		} else {
-			fmt.Fprintf(w, "%d", tv.GetInt32())
+			break
 		}
+		fmt.Fprintf(w, "%d", tv.GetInt32())
 	case Int64Type:
 		fmt.Fprintf(w, "%d", tv.GetInt64())
 	case UintType:
