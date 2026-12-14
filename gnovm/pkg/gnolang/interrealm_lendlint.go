@@ -78,7 +78,8 @@ type lendLint struct {
 	named, helper map[helperKey]bool
 	defs          map[helperKey]Expr
 	ws            []LendWarning
-	at            Node // where to report the node place is looking at
+	libWrites     map[*FuncDecl]bool // libRecvWrites' answers
+	at            Node               // where to report the node place is looking at
 }
 
 func (c *lendLint) body(b BlockNode) *llBody {
@@ -167,11 +168,18 @@ func (c *lendLint) summarize(fn *FileNode, d Decl) {
 		if stage != TRANS_ENTER {
 			return n, TRANS_CONTINUE
 		}
+		// A crossing literal's writes are its own: called with cross, it may write.
 		var encl []BlockNode
-		for _, b := range stack {
-			switch b.(type) {
-			case *FuncDecl, *FuncLitExpr:
+	outer:
+		for i := len(stack) - 1; i >= 0; i-- {
+			switch b := stack[i].(type) {
+			case *FuncDecl:
 				encl = append(encl, b)
+			case *FuncLitExpr:
+				encl = append(encl, b)
+				if ft, _ := b.Type.GetAttribute(ATTR_TYPE_VALUE).(*FuncType); ft != nil && ft.IsCrossing() {
+					break outer
+				}
 			}
 		}
 		switch n.(type) {
@@ -199,13 +207,19 @@ func (c *lendLint) summarize(fn *FileNode, d Decl) {
 			if n.WithCross {
 				break
 			}
-			if fd, path := c.calleeDecl(last, n); fd != nil && path == c.pn.PkgPath && !fd.isCrossing() {
+			fd, path := c.calleeDecl(last, n)
+			if fd != nil && path == c.pn.PkgPath && !fd.isCrossing() {
 				root := c.recvRoot(last, n.Func)
 				for _, b := range encl {
 					c.body(b).callees = append(c.body(b).callees, fd)
 					if root != "" {
 						c.body(b).onVars = append(c.body(b).onVars, llRecvUse{fd, root})
 					}
+				}
+			} else if fd != nil && !IsRealmPath(path) && c.libRecvWrites(fd) {
+				// A library method writing its receiver, called on this realm's state.
+				if sx, ok := n.Func.(*SelectorExpr); ok && methodExprType(sx) == nil {
+					targets = append(targets, sx.X)
 				}
 			}
 		}
@@ -221,6 +235,82 @@ func (c *lendLint) summarize(fn *FileNode, d Decl) {
 		}
 		return n, TRANS_CONTINUE
 	})
+}
+
+// libRecvWrites reports whether fd, a library method with a pointer
+// receiver, writes through it: directly, or by such a method called on it.
+func (c *lendLint) libRecvWrites(fd *FuncDecl) (w bool) {
+	if !fd.IsMethod || fd.Body == nil {
+		return false
+	}
+	if _, ptr := fd.Recv.Type.(*StarExpr); !ptr || fd.Recv.Name == "" || fd.Recv.Name == blankIdentifier {
+		return false
+	}
+	if v, ok := c.libWrites[fd]; ok {
+		return v
+	}
+	if c.libWrites == nil {
+		c.libWrites = map[*FuncDecl]bool{}
+	}
+	c.libWrites[fd] = false // a recursive call adds nothing
+	defer func() {
+		if recover() != nil {
+			w = false // a library this check cannot read: no warning
+		}
+		c.libWrites[fd] = w
+	}()
+	onRecv := func(last BlockNode, x Expr) bool {
+		for {
+			switch e := x.(type) {
+			case *SelectorExpr:
+				x = e.X
+			case *IndexExpr:
+				x = e.X
+			case *StarExpr:
+				x = e.X
+			case *RefExpr:
+				x = e.X
+			case *NameExpr:
+				k, ok := localKey(last, e)
+				return ok && k.bn == fd && k.name == fd.Recv.Name
+			default:
+				return false
+			}
+		}
+	}
+	TranscribeB(fd.GetParentNode(c.store), fd, func(ns []Node, stack []BlockNode, last BlockNode, ftype TransField, index int, n Node, stage TransStage) (Node, TransCtrl) {
+		if stage != TRANS_ENTER || w {
+			return n, TRANS_CONTINUE
+		}
+		var targets []Expr
+		switch n := n.(type) {
+		case *AssignStmt:
+			if n.Op != DEFINE {
+				targets = n.Lhs
+			}
+		case *IncDecStmt:
+			targets = []Expr{n.X}
+		case *CallExpr:
+			if len(n.Args) > 0 {
+				switch uverseName(n.Func) {
+				case "delete", "clear", "copy":
+					targets = []Expr{n.Args[0]}
+				}
+			}
+			if sx, ok := n.Func.(*SelectorExpr); ok && sx.Path.IsMethod() && methodExprType(sx) == nil {
+				if cfd, _ := c.declOf(last, sx); cfd != nil && cfd != fd && c.libRecvWrites(cfd) {
+					targets = append(targets, sx.X)
+				}
+			}
+		}
+		for _, t := range targets {
+			if onRecv(last, t) {
+				w = true
+			}
+		}
+		return n, TRANS_CONTINUE
+	})
+	return w
 }
 
 func (x *FuncDecl) isCrossing() bool {
@@ -281,6 +371,8 @@ func (c *lendLint) markRecvWrite(stack []BlockNode, last BlockNode, t Expr) {
 		case *IndexExpr:
 			t = e.X
 		case *StarExpr:
+			t = e.X
+		case *RefExpr: // &r.f, as preprocess writes a pointer-method receiver
 			t = e.X
 		case *NameExpr:
 			if k, ok := localKey(last, e); ok && k.bn == md && k.name == md.Recv.Name {
@@ -494,6 +586,7 @@ const (
 	llVariadic  = "it goes in a variadic list, so it runs read-only (pass it as a plain parameter, or make it func(cur realm))"
 	llNotNamed  = "the function it is passed to is not called by name, so it runs read-only (call a declared function by name, or make it func(cur realm))"
 	llOther     = "it is passed to another realm, so it runs read-only (make it func(cur realm) and call it with cross)"
+	llCrossing  = "it is passed to a crossing call, so it runs read-only (pass it to a plain function, or make it func(cur realm) and call it with cross)"
 	llEscaping  = "the function it is passed to keeps it or hands it on, so it runs read-only (pass it to a function that only calls it, or make it func(cur realm))"
 	llValue     = "it is used as a value, so it runs read-only (call it by name, or make it func(cur realm) and call it with cross)"
 	llOtherSpot = "it is not passed in place to a function called by name, so it runs read-only (call it where it is written, or make it func(cur realm))"
@@ -671,7 +764,10 @@ func (c *lendLint) litPlace(ns []Node, last BlockNode, ftype TransField, index i
 		return llNotNamed
 	}
 	if cx.WithCross {
-		return "" // a crossing call: decided at run time
+		if fd, cpath := c.calleeDecl(last, cx); fd != nil && cpath != c.pn.PkgPath && IsRealmPath(cpath) {
+			return llOther
+		}
+		return llCrossing // a new crossing call: the loan does not reach it
 	}
 	if sx, ok := cx.Func.(*SelectorExpr); ok && (sx.Path.Type == VPInterface || sx.Path.Type == VPDerefInterface) {
 		return "" // interface method: decided at run time

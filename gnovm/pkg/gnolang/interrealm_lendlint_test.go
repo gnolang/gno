@@ -348,3 +348,41 @@ func TestLendLintRows(t *testing.T) {
 		}
 	}
 }
+
+// The check agrees with the run: a literal crossed into another realm, a
+// kept literal calling a library mutator on the realm's state, and a crossing
+// literal a factory returns.
+func TestLendLintAgreesWithRun(t *testing.T) {
+	const head = `package ll
+import (
+	"gno.land/p/nt/avl/v0"
+	"gno.land/r/tests/vm/fvshare"
+)
+var count int
+var tree avl.Tree
+var stored func()
+var factory func() func(realm)
+`
+	for _, tc := range []struct{ name, body, want string }{
+		{"cross into other realm", `func A(cur realm) { fvshare.Call(cross(cur), func() { count++ }) }`, "passed to another realm"},
+		{"cross into own realm", `func run(cur realm, f func()) { f() }
+func A(cur realm) { run(cross(cur), func() { count++ }) }`, "passed to a crossing call"},
+		{"kept lib mutator", `func B(cur realm) { stored = func() { tree.Set("a", 1) } }`, "writes tree"},
+		{"kept lib mutator via pointer", `func B(cur realm) { p := &tree; _ = p; stored = func() { (&tree).Remove("a") } }`, "writes tree"},
+		{"kept lib reader", `func B(cur realm) { stored = func() { _ = tree.Get("a") } }`, ""},
+		{"lent lib mutator", `func B(cur realm) { tree.Iterate("", "", func(k string, v any) bool { tree.Set("b", 1); return true }) }`, ""},
+		{"crossing literal from factory", `func C(cur realm) { factory = func() func(realm) { return func(cur realm) { count++ } } }`, ""},
+		{"plain literal from factory", `var f2 func() func()
+func C(cur realm) { f2 = func() func() { return func() { count++ } } }`, "writes count"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := newLendLinter(t).warnings(t, head+tc.body+"\n", 1)[0]
+			switch {
+			case tc.want == "" && len(ws) != 0:
+				t.Fatalf("want none, got %+v", ws)
+			case tc.want != "" && (len(ws) == 0 || !strings.Contains(ws[0].Msg, tc.want)):
+				t.Fatalf("want %q, got %+v", tc.want, ws)
+			}
+		})
+	}
+}
