@@ -3,6 +3,7 @@
 package v3ta1
 
 type T struct{ F int }
+
 func g(a, b *T) (*T, *T) { return a, b }
 
 func f(a *T, b mut *T) { b.F = 9 }
@@ -16,4 +17,4 @@ func main() {
 }
 
 // Error:
-// gno.land/p/demo/v3ta1/v3_call_tuple_arg_refused.gno:10:22-32: interrealm v3: cannot pass or assign read-only value of type *gno.land/p/demo/v3ta1.T where *gno.land/p/demo/v3ta1.T (mut) is required
+// gno.land/p/demo/v3ta1/v3_call_tuple_arg_refused.gno:11:22-32: interrealm v3: cannot pass or assign read-only value of type *gno.land/p/demo/v3ta1.T where *gno.land/p/demo/v3ta1.T (mut) is required

@@ -3,6 +3,7 @@
 package v3ta3
 
 type T struct{ F int }
+
 func g(a, b mut *T) (mut *T, mut *T) { return a, b }
 
 func f(a *T, b mut *T) { b.F = 9 }

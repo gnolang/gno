@@ -2,7 +2,9 @@
 // GNO: 0.10
 package v3icb8
 
-type It interface{ Each(cb scoped func(int)) }
+type It interface {
+	Each(cb scoped func(int))
+}
 
 type K struct{}
 
@@ -15,4 +17,4 @@ func main(cur realm) {
 }
 
 // Error:
-// gno.land/r/demo/v3icb8/v3_iface_cb_plain_func_concrete_refused.gno:13:6-16: interrealm v3: cannot satisfy interface gno.land/r/demo/v3icb8.It with gno.land/r/demo/v3icb8.K because method Each has incompatible mut/scoped parameter qualifier
+// gno.land/r/demo/v3icb8/v3_iface_cb_plain_func_concrete_refused.gno:15:6-16: interrealm v3: cannot satisfy interface gno.land/r/demo/v3icb8.It with gno.land/r/demo/v3icb8.K because method Each has incompatible mut/scoped parameter qualifier

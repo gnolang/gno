@@ -2,7 +2,9 @@
 // GNO: 0.10
 package v3icb2
 
-type It interface{ Each(cb scoped func(int)) }
+type It interface {
+	Each(cb scoped func(int))
+}
 
 var n int
 
@@ -14,4 +16,4 @@ func Use(t It) {
 func main(cur realm) {}
 
 // Error:
-// gno.land/r/demo/v3icb2/v3_iface_cb_ro_func_refused.gno:11:23-24: interrealm v3: cannot mutate package global n in read-only or post-init /p/ mode
+// gno.land/r/demo/v3icb2/v3_iface_cb_ro_func_refused.gno:13:23-24: interrealm v3: cannot mutate package global n in read-only or post-init /p/ mode

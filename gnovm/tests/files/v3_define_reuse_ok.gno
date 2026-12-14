@@ -3,6 +3,7 @@
 package v3dr3
 
 type T struct{ F int }
+
 func main() {
 	p := &T{F: 1}
 	p, j := &T{F: 2}, 1
