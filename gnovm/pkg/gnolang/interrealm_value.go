@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 )
 
 // Realm value rule: outside realm a, no value of a's struct or array types
@@ -164,17 +165,17 @@ type realmSelf struct {
 // foreignRealmValue returns the first realm-declared struct/array type that
 // t holds by value and that is not declared in self.
 func foreignRealmValue(t types.Type, self realmSelf) types.Type {
-	return foreignHeld(t, self, false)
+	return foreignHeld(t, self, false, nil)
 }
 
 // foreignHeld is foreignRealmValue; behindPtr means t is a pointer's target,
 // whose own struct or array value is not held (only what its maps, slices and
-// channels hold is).
-func foreignHeld(t types.Type, self realmSelf, behindPtr bool) types.Type {
+// channels hold is); seen stops a named type that contains itself.
+func foreignHeld(t types.Type, self realmSelf, behindPtr bool, seen []*types.Named) types.Type {
 	switch u := types.Unalias(t).(type) { // aliases: same verdict whatever gotypesalias says
 	case *types.Named:
 		pkg := u.Obj().Pkg()
-		if pkg == nil || pkg == self.pkg || pkg.Path() == self.path || !IsRealmPath(pkg.Path()) {
+		if pkg == nil || pkg == self.pkg || pkg.Path() == self.path || !IsRealmPath(pkg.Path()) || slices.Contains(seen, u) {
 			return nil // own or library named types: checked where declared
 		}
 		switch u.Underlying().(type) {
@@ -182,30 +183,32 @@ func foreignHeld(t types.Type, self realmSelf, behindPtr bool) types.Type {
 			if !behindPtr {
 				return u
 			}
+			return nil
 		}
-		return nil
+		// a named slice, map, chan or pointer holds what its elements hold
+		return foreignHeld(u.Underlying(), self, false, append(seen, u))
 	case *types.Pointer:
-		return foreignHeld(u.Elem(), self, true)
+		return foreignHeld(u.Elem(), self, true, seen)
 	case *types.Array:
-		return foreignHeld(u.Elem(), self, behindPtr)
+		return foreignHeld(u.Elem(), self, behindPtr, seen)
 	case *types.Slice:
-		return foreignHeld(u.Elem(), self, false)
+		return foreignHeld(u.Elem(), self, false, seen)
 	case *types.Map:
-		if t := foreignHeld(u.Key(), self, false); t != nil {
+		if t := foreignHeld(u.Key(), self, false, seen); t != nil {
 			return t
 		}
-		return foreignHeld(u.Elem(), self, false)
+		return foreignHeld(u.Elem(), self, false, seen)
 	case *types.Chan:
-		return foreignHeld(u.Elem(), self, false)
+		return foreignHeld(u.Elem(), self, false, seen)
 	case *types.Struct:
 		for field := range u.Fields() {
-			if ft := foreignHeld(field.Type(), self, behindPtr); ft != nil {
+			if ft := foreignHeld(field.Type(), self, behindPtr, seen); ft != nil {
 				return ft
 			}
 		}
 	case *types.Tuple: // multi-value results and comma-ok forms
 		for v := range u.Variables() {
-			if ft := foreignHeld(v.Type(), self, false); ft != nil {
+			if ft := foreignHeld(v.Type(), self, false, seen); ft != nil {
 				return ft
 			}
 		}

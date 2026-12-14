@@ -16,6 +16,10 @@ const realmValueSrcA = `package a
 type T struct{ N int }
 type A [2]T
 type PE struct{}
+type L []T
+type D map[string]T
+type R []R
+type P *T
 
 func (t T) Val() int      { return t.N }
 func (*PE) Error() string { return "" }
@@ -72,6 +76,13 @@ func TestRealmValue(t *testing.T) {
 		{"ptr_array", "var v *[2]a.T", "", nil},
 		{"ptr_named_array", "var v *a.A", "", nil},
 		{"ptr_struct", "var v *struct{ F a.T }", "", []string{"5:16"}}, // the field
+		// a named slice or map holds what its elements hold
+		{"named_slice", "var v a.L", "", []string{"5:5"}},
+		{"named_map", "var v a.D", "", []string{"5:5"}},
+		{"named_map_ptr", "var v *a.D", "", []string{"5:5"}},
+		{"named_map_own", "type M a.D", "", []string{"5:6"}},
+		{"named_self_ref", "var v a.R", "", nil},
+		{"named_ptr", "var v a.P", "", nil},
 		{"new_map", "func f() { p := new(map[int]a.T); _ = p }", "", []string{"5:12", "5:17", "5:39"}},
 		{"ref_map_lit", "func f() { p := &map[int]a.T{}; _ = p }", "", []string{"5:12", "5:17", "5:37"}},
 		{"ref_map_lit_index", "func f() { _ = (*&map[int][2]a.T{})[0] }", "", []string{"5:16", "5:18"}},
