@@ -1274,7 +1274,7 @@ func Run(cur realm) {
 	x := Call(X("Run"))
 	m.MaybeInjectCurForEval(x)
 	assert.PanicsWithValue(t,
-		"interrealm v3: gno.land/r/demo/f1bridge.Hop cannot be lent a callback: it is gno 0.9 code or declares that parameter without scoped",
+		UnhandledPanicError{Descriptor: "interrealm v3: gno.land/r/demo/f1bridge.Hop cannot be lent a callback: it is gno 0.9 code or declares that parameter without scoped"},
 		func() { m.Eval(x) })
 }
 

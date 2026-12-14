@@ -2723,6 +2723,9 @@ func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, is
 // recvUncopied: recv is a value receiver the caller copies after this call
 // (copyCallRecv); it is looked at as that fresh copy would be.
 func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bindPID PkgID, isDefer, recvUncopied bool) {
+	if cx.lentParams != nil {
+		m.assertLentParams(cx.lentParams, fv, recv.IsDefined()) // before the callee's frame
+	}
 	withCross := cx.IsWithCross()
 	numValues := 0
 	if isDefer {
@@ -2788,9 +2791,6 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 	}
 	m.Package = pv
 
-	if cx.lentParams != nil {
-		m.assertLentParams(cx.lentParams, fv, recv.IsDefined())
-	}
 	f := callFacts{cx: cx, fv: fv, pv: pv, withCross: withCross,
 		realmPkg: IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath),
 		last:     fr.LastPackage, recvSet: recv.IsDefined(), bindPID: bindPID,

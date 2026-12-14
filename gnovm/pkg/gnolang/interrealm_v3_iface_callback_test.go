@@ -130,6 +130,7 @@ func N() int { return n }
 		{"caller passes an object of a library vic does not import", []icbPkg{lib, vic, far("0.10", "scoped func(int)"), {evilP, "0.10", useFar}}, "run: " + roVic},
 		{"the same, vic only fills a local", []icbPkg{lib, vicLocal, far("0.10", "scoped func(int)"), {evilP, "0.10", useFar}}, "ok: (1001 int)"},
 		{"the same, library not checked (0.9)", []icbPkg{lib, vic, far("0.9", "func(int)"), {evilP, "0.9", useFar}}, notLent},
+		{"the refusal is a panic the callee can recover", []icbPkg{lib, {vicP, "0.10", impLib + "func Prime(cur realm, t lib.It) string {\n\tdefer func() { recover() }()\n\tt.Each(func(i int) {})\n\treturn \"done\"\n}\n"}, far("0.9", "func(int)"), {evilP, "0.9", impVic + impFar + "func Do(cur realm) string { return vic.Prime(cross(cur), far.NewQ()) }\n"}}, "ok: ( string)"},
 		{"checked code cannot pass off a keeping method as lent", []icbPkg{lib, vic, far("0.9", "func(int)"), {evilP, "0.10", useFar}}, "has incompatible mut/scoped parameter qualifier"},
 		{"a realm cannot offer the method", []icbPkg{lib, vic, {evilP, "0.10", impLib + impVic + "type E struct{}\nfunc (e *E) Each(cb scoped func(int)) { cb(1) }\nfunc Do(cur realm) int { vic.Prime(cross(cur), &E{}); return vic.N() }\n"}}, "Law B2"},
 		{"an unchecked realm's method is not lent the callback", []icbPkg{lib, vic, {evilP, "0.9", impLib + impVic + "type E struct{}\nfunc (e *E) Each(cb func(int)) { cb(1) }\nfunc Do(cur realm) int { vic.Prime(cross(cur), &E{}); return vic.N() }\n"}}, notLent},
