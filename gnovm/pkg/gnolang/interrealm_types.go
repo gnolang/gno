@@ -186,7 +186,10 @@ func roProject(t Type, seen map[Type]Type) Type {
 		}
 		return &cp
 	case *DeclaredType:
-		if ct.orig != nil {
+		// A read-only view of a named mut interface stays marked (roFromMut on
+		// its base), as an unnamed one does: its value may need a mut receiver.
+		it, _ := ct.Base.(*InterfaceType)
+		if ct.orig != nil && !(it != nil && it.Mut && len(it.Methods) > 0) {
 			// A `mut`-cloned DeclaredType projects back to its canonical
 			// read-only DeclaredType (unless the canonical Base itself
 			// contains mut fields).
