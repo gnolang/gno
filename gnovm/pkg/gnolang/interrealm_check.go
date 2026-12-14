@@ -536,6 +536,10 @@ func (c *v3Checker) define(lhs Expr, rt Type) {
 		c.checkAssignPair(lhs, rt)
 		return
 	}
+	if rt == nil {
+		// No checker type: bind the declared one, which carries no mut.
+		rt = evalStaticTypeOfSafe(c.store, c.curBlock(), nx)
+	}
 	c.bind(nx.Name, rt)
 }
 
@@ -738,6 +742,13 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 					} else {
 						eff = declType
 					}
+				} else if i < len(st.Values) {
+					if it := nilIfaceConvType(st.Values[i]); it != nil {
+						eff = it
+					}
+				}
+				if eff == nil {
+					eff = evalStaticTypeOfSafe(c.store, c.curBlock(), &st.NameExprs[i])
 				}
 				c.bind(nx.Name, eff)
 			}
@@ -768,6 +779,10 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 				for i := range st.Lhs {
 					if i < len(st.Rhs) {
 						rts[i] = c.checkExpr(st.Rhs[i], nil)
+						// `x := I(nil)` declares x as I, like `var x I`.
+						if it := nilIfaceConvType(st.Rhs[i]); it != nil {
+							rts[i] = it
+						}
 					}
 				}
 				for i, lx := range st.Lhs {
@@ -911,6 +926,9 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 		var tagType Type
 		if st.X != nil {
 			tagType = c.checkExpr(st.X, nil)
+			if it := nilIfaceConvType(st.X); it != nil {
+				tagType = it
+			}
 		}
 		for i := range st.Clauses {
 			cl := &st.Clauses[i]
@@ -1061,10 +1079,11 @@ func (c *v3Checker) lhsExpectedType(lhs Expr) Type {
 		if lx.Name == blankIdentifier {
 			return nil
 		}
-		if b, found, _ := c.lookupVar(lx.Name); found {
+		if b, found, _ := c.lookupVar(lx.Name); found && b.typ != nil {
 			return b.typ
+		} else if !found {
+			return c.pn.GetStaticTypeOf(c.store, lx.Name)
 		}
-		return c.pn.GetStaticTypeOf(c.store, lx.Name)
 	case *IndexExpr:
 		if xt := c.checkExpr(lx.X, nil); xt != nil {
 			return indexElemType(xt)
@@ -1158,9 +1177,13 @@ func mutCurFuncAt(t Type, at int) bool {
 func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 	switch ex := x.(type) {
 	case *ConstExpr:
+		if it := nilIfaceConvType(ex); it != nil {
+			// Holding nothing, `I(nil)` fits a mut I too.
+			return WithMut(it)
+		}
 		if ex.V == nil && ex.T != nil {
 			switch baseOf(ex.T).(type) {
-			case *PointerType, *SliceType, *MapType, *InterfaceType:
+			case *PointerType, *SliceType, *MapType:
 				return WithMut(ex.T)
 			}
 		}
@@ -1906,6 +1929,19 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 	}
 	setLent()
 	return FieldTypeList(calleeFT.Results).Types()
+}
+
+// nilIfaceConvType returns I for x the constant `I(nil)`, a nil interface
+// value: its value carries no type, so take the conversion's.
+func nilIfaceConvType(x Expr) Type {
+	cx, ok := x.(*ConstExpr)
+	if !ok || cx.T != nil {
+		return nil
+	}
+	if _, isConv := cx.Source.(*CallExpr); !isConv {
+		return nil
+	}
+	return cachedStaticTypeOf(cx)
 }
 
 // checkArgTypes checks cx's arguments and returns their types, spreading a
