@@ -145,3 +145,25 @@ func TestInterrealmV3ScopedRecvB2(t *testing.T) {
 	}
 	runGapCases(t, cases)
 }
+
+// Law B1 looks into func types held by a read-only container: a read-only
+// view strips mut from data, not from the signature of a func it holds.
+func TestInterrealmV3B1FuncInContainer(t *testing.T) {
+	const param, result = "cannot take mut parameter", "cannot return mut type"
+	vtw := func(sig string) []icbPkg {
+		return []icbPkg{{"gno.land/r/demo/vtw", "0.10", "type T struct{ F int }\n" + sig + "\n"}}
+	}
+	cases := []gapCase{
+		{"slice of func param", vtw("func Register(cur realm, fs []func(mut *T)) {}"), param},
+		{"pointer to func param", vtw("func Run(cur realm, f *func(mut *T)) {}"), param},
+		{"map of func param", vtw("func Register(cur realm, fs map[string]func(mut *T)) {}"), param},
+		{"struct of func param", vtw("func Register(cur realm, s *struct{ F func(mut *T) }) {}"), param},
+		{"slice of func returning mut", vtw("func Hooks() []func() mut *T { return nil }"), result},
+		{"pointer to func returning mut", vtw("func Hook() *func() mut *T { return nil }"), result},
+		{"crossing func type field", vtw("var hooks []func(cur realm, fs []func(mut *T))"), param},
+		{"slice of interface returning mut", vtw("type G interface{ Get() mut *T }\nfunc Register(cur realm, gs []G) {}"), param},
+		{"read-only data stays allowed", vtw("func Register(cur realm, fs []func(*T), m map[string][]*T) {}"), "ok: deployed"},
+		{"library may take them", []icbPkg{{"gno.land/p/demo/lib", "0.10", "type T struct{ F int }\nfunc Each(fs []func(mut *T), t mut *T) { for _, f := range fs { f(t) } }\n"}}, "ok: deployed"},
+	}
+	runGapCases(t, cases)
+}

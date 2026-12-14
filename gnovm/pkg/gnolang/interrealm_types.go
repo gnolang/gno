@@ -268,58 +268,72 @@ func containsMutType(t Type, seen map[Type]bool) bool {
 
 // ContainsBoundaryMutType reports whether a value of type t exposes any
 // writable (`mut`) capability across a realm boundary (Law B1). Unlike
-// ContainsMutType, it does not recurse past a read-only pointer, slice, or
-// map (*T, []T, map[K]V), because deep ROProject strips `mut` on every field
-// or element accessed through a read-only reference.
+// ContainsMutType, it ignores `mut` on data reached through a read-only
+// pointer, slice, or map (*T, []T, map[K]V), because deep ROProject strips
+// it there; a func type keeps its signature, so its marks count anywhere.
 func ContainsBoundaryMutType(t Type) bool {
-	return containsBoundaryMutType(t, map[Type]bool{})
+	return containsBoundaryMutType(t, false, map[boundaryMutKey]bool{})
 }
 
-func containsBoundaryMutType(t Type, seen map[Type]bool) bool {
-	if t == nil || seen[t] {
+type boundaryMutKey struct {
+	t      Type
+	viewed bool
+}
+
+// containsBoundaryMutType walks t; viewed says t is read through a read-only
+// reference, where only func signatures still carry mut.
+func containsBoundaryMutType(t Type, viewed bool, seen map[boundaryMutKey]bool) bool {
+	k := boundaryMutKey{t, viewed}
+	if t == nil || seen[k] {
 		return false
 	}
-	seen[t] = true
+	seen[k] = true
 	switch ct := t.(type) {
 	case *PointerType:
-		return ct.Mut
+		return (ct.Mut && !viewed) || containsBoundaryMutType(ct.Elt, true, seen)
 	case *SliceType:
-		return ct.Mut
+		return (ct.Mut && !viewed) || containsBoundaryMutType(ct.Elt, true, seen)
 	case *MapType:
-		return ct.Mut
+		return (ct.Mut && !viewed) || containsBoundaryMutType(ct.Key, true, seen) ||
+			containsBoundaryMutType(ct.Value, true, seen)
 	case *ArrayType:
-		return containsBoundaryMutType(ct.Elt, seen)
+		return containsBoundaryMutType(ct.Elt, viewed, seen)
 	case *InterfaceType:
 		if ct.Mut {
-			return true
+			return !viewed // a view of a mut interface calls none of its methods
 		}
 		for i := range ct.Methods {
-			if containsBoundaryMutType(ct.Methods[i].Type, seen) {
+			mt := ct.Methods[i].Type
+			if mft, ok := mt.(*FuncType); ok && viewed {
+				// A method taking mut needs a mut receiver; one returning it does not.
+				mt = &FuncType{Results: mft.Results}
+			}
+			if containsBoundaryMutType(mt, false, seen) {
 				return true
 			}
 		}
 		return false
 	case *StructType:
 		for i := range ct.Fields {
-			if containsBoundaryMutType(ct.Fields[i].Type, seen) {
+			if containsBoundaryMutType(ct.Fields[i].Type, viewed, seen) {
 				return true
 			}
 		}
 		return false
 	case *FuncType:
 		for i := range ct.Params {
-			if containsBoundaryMutType(ct.Params[i].Type, seen) {
+			if containsBoundaryMutType(ct.Params[i].Type, false, seen) {
 				return true
 			}
 		}
 		for i := range ct.Results {
-			if containsBoundaryMutType(ct.Results[i].Type, seen) {
+			if containsBoundaryMutType(ct.Results[i].Type, false, seen) {
 				return true
 			}
 		}
 		return false
 	case *DeclaredType:
-		return ct.isMut || containsBoundaryMutType(ct.Base, seen)
+		return (ct.isMut && !viewed) || containsBoundaryMutType(ct.Base, viewed, seen)
 	default:
 		return false
 	}
