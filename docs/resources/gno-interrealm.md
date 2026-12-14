@@ -888,9 +888,11 @@ must not survive past the transaction:
     to the *value*, not the *type*. A function `func F(r realm) realm { ... }`
     is persistable; assigning its result into a persistent slot is not.
   - A function literal whose result type holds a realm value (`realm`, a type
-    built on it, or a slice, map, struct or pointer holding one) is refused
-    when the package is deployed: `a function literal's result cannot hold a
-    realm value`.
+    built on it, a slice, map, struct or pointer holding one, or a function or
+    interface method returning one) is refused when the package is deployed:
+    `a function literal's result cannot hold a realm value`. Parameters are
+    not checked there; a realm written out through one is stale once its call
+    ends (`zrealm_cur_escape_r_outparam.gno`).
 
 Code that needs to remember a caller realm across transactions should
 store its `Address()` or `PkgPath()` (plain strings) — not the realm value

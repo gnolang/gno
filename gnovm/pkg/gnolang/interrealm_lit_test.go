@@ -19,11 +19,6 @@ func TestCheckLitRealmResults(t *testing.T) {
 			{Name: "dep.gno", Body: `package dep
 
 type Opaque struct { r realm }
-type Exposed struct { R realm }
-type innerExposed struct { R realm }
-type OuterExposed struct { innerExposed }
-type innerOpaque struct { r realm }
-type OuterOpaque struct { innerOpaque }
 `},
 		},
 	}
@@ -39,8 +34,33 @@ type OuterOpaque struct { innerOpaque }
 		want string
 	}{
 		{
+			name: "array_of_realm",
+			body: "func F(cur realm) { g := func() [1]realm { return [1]realm{cur} }; _ = g }",
+			want: "result cannot hold a realm value: [1]realm",
+		},
+		{
+			name: "map_key_realm",
+			body: "func F() { g := func() map[realm]int { return nil }; _ = g }",
+			want: "result cannot hold a realm value: map[realm]int",
+		},
+		{
+			name: "nested_func_result",
+			body: "func F() { g := func() func() func() realm { return nil }; _ = g }",
+			want: "result cannot hold a realm value: func() func() realm",
+		},
+		{
+			name: "nested_func_second_result",
+			body: "func F() { g := func() func() (int, realm) { return nil }; _ = g }",
+			want: "result cannot hold a realm value: func() (int, realm)",
+		},
+		{
 			name: "iface_method_returns_realm",
 			body: "type box struct{ r realm }\nfunc (b box) Get() realm { return b.r }\ntype G interface{ Get() realm }\nfunc F(cur realm) { g := func() G { return box{cur} }; _ = g }",
+			want: "result cannot hold a realm value: G",
+		},
+		{
+			name: "iface_method_returns_func_realm",
+			body: "type G interface{ Get() func() realm }\nfunc F() { g := func() G { return nil }; _ = g }",
 			want: "result cannot hold a realm value: G",
 		},
 		{
@@ -54,64 +74,9 @@ type OuterOpaque struct { innerOpaque }
 			want: "result cannot hold a realm value: interface{Previous() realm}",
 		},
 		{
-			name: "iface_method_outparam",
-			body: "type W interface{ WriteTo(*realm) }\nfunc F() { g := func() W { return nil }; _ = g }",
-			want: "result cannot hold a realm value: W",
-		},
-		{
-			name: "sig_result_out_ptr",
-			body: "var f func(*realm)\nfunc F() { g := func() func(*realm) { return f }; _ = g }",
-			want: "result cannot hold a realm value: func(*realm)",
-		},
-		{
-			name: "sig_result_out_slice",
-			body: "var f func([]realm)\nfunc F() { g := func() func([]realm) { return f }; _ = g }",
-			want: "result cannot hold a realm value: func([]realm)",
-		},
-		{
-			name: "sig_result_out_map_val",
-			body: "var f func(map[int]realm)\nfunc F() { g := func() func(map[int]realm) { return f }; _ = g }",
-			want: "result cannot hold a realm value: func(map[int]realm)",
-		},
-		{
-			name: "sig_result_out_map_key",
-			body: "var f func(map[realm]struct{})\nfunc F() { g := func() func(map[realm]struct{}) { return f }; _ = g }",
-			want: "result cannot hold a realm value: func(map[realm]struct{})",
-		},
-		{
-			name: "sig_result_out_struct_ptr",
-			body: "type S struct{ Out *realm }\nvar f func(S)\nfunc F() { g := func() func(S) { return f }; _ = g }",
-			want: "result cannot hold a realm value: func(S)",
-		},
-		{
-			name: "sig_result_out_variadic_realm",
-			body: "var f func(...realm)\nfunc F() { g := func() func(...realm) { return f }; _ = g }",
-			want: "result cannot hold a realm value: func(...realm)",
-		},
-		{
-			name: "sig_result_out_own_unexported_struct",
-			body: "type box struct{ r realm }\nvar f func(*box)\nfunc F() { g := func() func(*box) { return f }; _ = g }",
-			want: "result cannot hold a realm value: func(*box)",
-		},
-		{
-			name: "sig_result_out_foreign_exported_field",
-			body: "import \"gno.land/p/demo/dep\"\nvar f func(*dep.Exposed)\nfunc F() { g := func() func(*dep.Exposed) { return f }; _ = g }",
-			want: "result cannot hold a realm value: func(*gno.land/p/demo/dep.Exposed)",
-		},
-		{
-			name: "sig_result_out_foreign_promoted_exported_field",
-			body: "import \"gno.land/p/demo/dep\"\nvar f func(*dep.OuterExposed)\nfunc F() { g := func() func(*dep.OuterExposed) { return f }; _ = g }",
-			want: "result cannot hold a realm value: func(*gno.land/p/demo/dep.OuterExposed)",
-		},
-		{
 			name: "result_foreign_opaque_struct_still_refused",
 			body: "import \"gno.land/p/demo/dep\"\nfunc F() { g := func() *dep.Opaque { return nil }; _ = g }",
 			want: "result cannot hold a realm value: *gno.land/p/demo/dep.Opaque",
-		},
-		{
-			name: "named_box_with_out_ptr_field",
-			body: "type Box struct{ fill func(*realm) }\nfunc (b Box) Get() realm { var r realm; b.fill(&r); return r }\nfunc F() { g := func() Box { return Box{} }; _ = g }",
-			want: "result cannot hold a realm value: Box",
 		},
 	}
 
@@ -149,16 +114,21 @@ type OuterOpaque struct { innerOpaque }
 			body: "func F() { g := func(_ int, r realm) string { return r.PkgPath() }; _ = g }",
 		},
 		{
-			name: "byval_struct_realm_param",
-			body: "type S struct{ R realm }\nfunc F() { g := func() func(s S) string { return nil }; _ = g }",
+			// Parameters are left to run time (zrealm_cur_escape_r_outparam).
+			name: "out_param_ptr",
+			body: "func F() { g := func() func(*realm) { return nil }; _ = g }",
 		},
 		{
-			name: "foreign_opaque_struct_param_like_testing_T",
-			body: "import \"gno.land/p/demo/dep\"\nfunc F() { g := func() func(*dep.Opaque) { return nil }; _ = g }",
+			name: "middleware_over_ctx_holding_realm",
+			body: "type Ctx struct{ cur realm; out string }\nfunc F() { wrap := func(next func(c *Ctx)) func(c *Ctx) { return next }; _ = wrap }",
 		},
 		{
-			name: "foreign_embedded_opaque_struct_param",
-			body: "import \"gno.land/p/demo/dep\"\nfunc F() { g := func() func(*dep.OuterOpaque) { return nil }; _ = g }",
+			name: "option_iface_over_config_holding_realm",
+			body: "type config struct{ caller realm; limit int }\ntype Option interface{ apply(*config) }\nfunc F() { g := func(n int) Option { return nil }; _ = g }",
+		},
+		{
+			name: "helper_over_env_holding_foreign_opaque",
+			body: "import \"gno.land/p/demo/dep\"\ntype env struct{ t *dep.Opaque; seen []string }\nfunc F() { g := func(name string) func(e *env) { return nil }; _ = g }",
 		},
 		{
 			name: "concrete_struct_with_crossing_sub_method",
@@ -167,6 +137,11 @@ type OuterOpaque struct { innerOpaque }
 		{
 			name: "self_ref_clean_interface",
 			body: "type I interface{ Next() I; Handle(cur realm) }\nfunc F() { g := func() I { return nil }; _ = g }",
+		},
+		{
+			// Only gno0p9's seal marks realm.
+			name: "own_seal_method_is_not_realm",
+			body: "type fake interface{ seal() }\nfunc F() { g := func() fake { return nil }; _ = g }",
 		},
 	}
 
@@ -187,27 +162,11 @@ func TestTypeHoldsRealmGoTypesNodes(t *testing.T) {
 	sealedIface := types.NewInterfaceType([]*types.Func{seal}, nil).Complete()
 	sealed := types.NewNamed(types.NewTypeName(token.NoPos, gnoPkg, "realm", nil), sealedIface, nil)
 
-	// Channels
-	if !typeHoldsRealm(types.NewChan(types.SendRecv, sealed), newRealmWalk(nil)) {
-		t.Fatal("expected chan realm to be refused")
-	}
-	if !typeHoldsRealm(types.NewChan(types.RecvOnly, sealed), newRealmWalk(nil)) {
-		t.Fatal("expected <-chan realm to be refused")
-	}
-	if typeHoldsRealm(types.NewChan(types.SendOnly, sealed), newRealmWalk(nil)) {
-		t.Fatal("expected chan<- realm to be allowed")
-	}
-	if !typeHoldsRealm(types.NewChan(types.SendOnly, types.NewPointer(sealed)), newRealmWalk(nil)) {
-		t.Fatal("expected chan<- *realm to be refused")
-	}
-	// Channel as a function parameter
-	sendCh := types.NewSignatureType(nil, nil, nil, types.NewTuple(types.NewVar(token.NoPos, nil, "", types.NewChan(types.SendOnly, sealed))), nil, false)
-	if !typeHoldsRealm(sendCh, newRealmWalk(nil)) {
-		t.Fatal("expected func(chan<- realm) to be refused")
-	}
-	recvCh := types.NewSignatureType(nil, nil, nil, types.NewTuple(types.NewVar(token.NoPos, nil, "", types.NewChan(types.RecvOnly, sealed))), nil, false)
-	if typeHoldsRealm(recvCh, newRealmWalk(nil)) {
-		t.Fatal("expected func(<-chan realm) to be allowed")
+	// Channels, in every direction: whoever holds one may receive or send it on.
+	for _, dir := range []types.ChanDir{types.SendRecv, types.RecvOnly, types.SendOnly} {
+		if !typeHoldsRealm(types.NewChan(dir, sealed), map[types.Type]bool{}) {
+			t.Fatalf("expected chan (dir %d) of realm to be refused", dir)
+		}
 	}
 
 	// Tuple
@@ -215,7 +174,7 @@ func TestTypeHoldsRealmGoTypesNodes(t *testing.T) {
 		types.NewVar(token.NoPos, nil, "", types.Typ[types.Int]),
 		types.NewVar(token.NoPos, nil, "", sealed),
 	)
-	if !typeHoldsRealm(tup, newRealmWalk(nil)) {
+	if !typeHoldsRealm(tup, map[types.Type]bool{}) {
 		t.Fatal("expected (int, realm) tuple to be refused")
 	}
 
@@ -244,7 +203,7 @@ func f4[T int | string](x T) T { return x }
 		want bool
 	}{{"f1", true}, {"f2", true}, {"f3", true}, {"f4", false}} {
 		tp := pkg.Scope().Lookup(tc.fn).Type().(*types.Signature).TypeParams().At(0)
-		if got := typeHoldsRealm(tp, newRealmWalk(pkg)); got != tc.want {
+		if got := typeHoldsRealm(tp, map[types.Type]bool{}); got != tc.want {
 			t.Errorf("%s (%s): got %v, want %v", tc.fn, tp.Constraint(), got, tc.want)
 		}
 	}
