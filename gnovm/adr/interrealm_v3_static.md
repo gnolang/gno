@@ -36,6 +36,7 @@ Gno shall meet the **Rust / Swift static-safety standard** for interrealm isolat
 
 * Reference types (`*T`, `[]T`, `map[K]V`), interfaces (`I`), and `any` are **read-only by default**.
 * `mut *T`, `mut []T`, `mut map[K]V`, `mut I`, and `mut any` grant write access.
+* `mut` on any other type, such as `mut int` or `mut T` for a struct `T`, is a compile error, not a no-op.
 * **Coercion:** `mut *T` implicitly coerces to `*T` (and similarly for slices, maps, interfaces, and `mut any -> any`).
 * **Deep (Transitive) Read-Only Projection (`ro(τ)`):** Reading any field, slice element, or map entry through a read-only reference strips `mut` recursively. Copying a read-only struct cannot produce a mutable slice or map (closing the shallow-copy aliasing hazard).
 * **Option A Interfaces:** Interface methods are read-only by default unless declared crossing (`cur realm`) or taking a `mut` receiver (`mut I`); methods on a non-`mut` interface cannot take `mut` or `scoped` parameters, except a lent callback (D5). This completely eliminates PR #6495's runtime direct-import trust heuristic.

@@ -285,3 +285,17 @@ type Tree interface{ Inc(); Size() int; Put(v mut any) }
 	}
 	runGapCases(t, cases)
 }
+
+// `mut` qualifies only a pointer, slice, map or interface type.
+func TestInterrealmV3MutOnValueType(t *testing.T) {
+	const notType = "is not a type: mut applies only to a pointer, slice, map or interface type"
+	app := func(src string) []icbPkg { return []icbPkg{{"gno.land/r/demo/vic", "0.10", src}} }
+	runGapCases(t, []gapCase{
+		{"mut int parameter", app("func F(x mut int) int { return x }\nfunc Do(cur realm) int { return F(1) }\n"), "mut int " + notType},
+		{"mut named int", app("type N int\nvar n mut N\nfunc Do(cur realm) int { return 1 }\n"), notType},
+		{"mut struct field", app("type T struct{ F int }\ntype W struct{ t mut T }\nfunc Do(cur realm) int { return 1 }\n"), notType},
+		{"mut array", app("type A [2]*int\nfunc Do(cur realm) int { var a mut A; return len(a) }\n"), notType},
+		{"mut named pointer is fine", app("type T struct{ F int }\ntype P *T\nfunc Do(cur realm) int { var p mut P = &T{}; p.F = 2; return p.F }\n"), "ok: (2 int)"},
+		{"mut named interface is fine", app("type I interface{ M() }\nfunc Do(cur realm) int { var i mut I; if i == nil { return 1 }; return 0 }\n"), "ok: (1 int)"},
+	})
+}

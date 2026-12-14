@@ -4516,7 +4516,11 @@ func staticTypeFromAST(store Store, last BlockNode, x Expr) (Type, bool) {
 		validateInterfaceMethods(it, "<anonymous interface>")
 		return it, true
 	case *MutTypeExpr:
-		return WithMut(evalStaticType(store, last, x.X)), true
+		t := evalStaticType(store, last, x.X)
+		if !canBeMut(t) {
+			panic(fmt.Sprintf("mut %s is not a type: mut applies only to a pointer, slice, map or interface type", t.String()))
+		}
+		return WithMut(t), true
 	case *FieldTypeExpr:
 		ft := FieldType{
 			Name: x.Name,

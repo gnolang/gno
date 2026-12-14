@@ -57,6 +57,22 @@ func IsScopedType(t Type) bool {
 	}
 }
 
+// canBeMut reports whether `mut` can qualify t; a declared type still being
+// declared is let through, and its use is checked once it is complete.
+func canBeMut(t Type) bool {
+	if dt, ok := t.(*DeclaredType); ok {
+		if dt.Base == nil || dt.Canonical().declaring {
+			return true
+		}
+		t = dt.Base
+	}
+	switch t.(type) {
+	case *PointerType, *SliceType, *MapType, *InterfaceType:
+		return true
+	}
+	return false
+}
+
 // WithMut returns a shallow clone of t marked with isMut = true.
 // It never mutates the input type in place (protecting shared singletons like
 // uverse `any` and canonical `*DeclaredType`s).
