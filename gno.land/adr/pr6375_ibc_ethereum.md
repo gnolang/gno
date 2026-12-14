@@ -991,7 +991,10 @@ with these interfaces, which cannot be corrected afterwards:
 
 - **Amounts are canonical decimal strings** in the proxy's entry points, its `Logic` interface, every `ibcgov`
   builder and the parameters handed to the transfer app (`GovApply`). A later implementation can then count in a
-  wider type, keeping its ledger in the proxy's extension store (`InitExt`).
+  wider type, keeping its ledger in the proxy's extension store (`InitExt`). The proxy's entry points that take or
+  give an amount are `Transfer`, `VoucherSend`, `VoucherApprove` and `VoucherBalanceOf`; the implementation reads
+  `Transfer`'s amount into its own type, and the proxy reads the others for its own grc20 v0 vouchers. The
+  proxy's store keeps `int64`: it is the ledger of the coins and grc20 v0 tokens it holds.
 - **`ibcgov` depends on no implementation's types.** At 9a39aad it imports the controls package: it builds the
   implementation's parameter and configuration structs, validates a configuration and decides whether a denom
   change loosens with that package's functions, and reads live state by asserting the implementation's concrete
@@ -1028,12 +1031,22 @@ with these interfaces, which cannot be corrected afterwards:
   other decision with amounts must refer to a denom the route configures, or to a claim, sweep entry, send
   record or booked receive that exists, and is refused before a stamp is given otherwise.
 - **Entry points name the voucher, not only the denom**, and the decimals check is per voucher, so a denom can
-  have a second voucher in another unit.
-- **One generic operation on each side.** `ibcgov` has a builder for a transfer-app operation it does not know:
-  the operation's name and opaque parameters, passed to `GovApply`, always with the 7-day delay, and validated by
-  the installed implementation when the decision is recorded and when it executes. The proxy has the matching
-  entry point for a holder: a named operation with opaque parameters, run by the installed implementation with
-  the caller as the holder, and refused by an implementation that does not know it. A later implementation can
+  have a second voucher in another unit. A voucher is keyed apart from its denom: the first voucher of a denom by
+  the denom's IBC denom, a later one by the IBC denom, `-` and a suffix of 1 to 16 characters of a-z and 0-9,
+  which is also a valid grc20 registry slug. The proxy records each voucher's denom (`VoucherDenom`), checks a
+  voucher's decimals against those it was created with, and every voucher entry point (`Transfer` for a
+  voucher, `VoucherSend`, `VoucherApprove`, `VoucherBalanceOf`, minting and burning) names the voucher by its
+  key. The first build creates first vouchers only.
+- **One generic operation on each side.** `ibcgov` has a builder for a transfer-app operation it does not know
+  (`NewTransferOpRequest`): the operation's name and its parameters as named string fields, optionally for a
+  route. It refuses the names of the operations that have builders of their own, whose checks it would
+  bypass. The decision always waits 7 days, and the installed implementation validates it and stamps its unit
+  when it is built and recorded (`GovCheck`), and applies it with `GovApply`, refusing an operation it does not
+  know. Any guardian flag that should defer it is the implementation's to read. The proxy has the matching
+  entry point for a holder (`HolderOp`): a named operation with opaque parameters, run by an implementation
+  that offers holder operations, with the caller (a user, or a realm acting on its own holdings) as the holder.
+  The proxy refuses it for a blocked holder or an implementation without holder operations, and the
+  implementation refuses an operation it does not know; the first build has none. A later implementation can
   then add a precision decision and a holder's conversion between vouchers.
 
 **The precision is a governed setting, not a property of the protocol.** The wire and Ethereum carry full precision
