@@ -930,13 +930,15 @@ every packet carries the token's full base units. With `k` the denom's shift:
 | Error ack or timeout of that send | The send record holds `a`, and `a` is minted back. No scaling is involved |
 | Receive of an escrowed denom (a return of a gno-native token) | Unchanged, except that an amount above 2^63 − 1 is refused with an error ack: no coin or v0 token holds it |
 
-- **Conservation.** A wire amount is always a gno.land amount times 10^`k`, exactly, in both directions: gno.land
-  never books a fraction of a unit, and never sends one. The backing identity of §7.11 is unchanged and is
+- **Conservation.** The wire amount of every receive gno.land accepts and of every send it makes is a gno.land
+  amount times 10^`k`, exactly: gno.land never books a fraction of a unit, and never sends one. A refused receive
+  books nothing (its refusal events give no amount in units when the wire amount is not a whole number of them). The backing identity of §7.11 is unchanged and is
   checked in Ethereum's base units: Ethereum's quantities as they are (escrow, packets in flight, refunds owed,
   losses, unsolicited surplus), and each gno.land quantity multiplied by 10 to its own shift.
-- **The wire amount is never held as a number on gno.land.** It is a decimal string in the ICS20 data and 32 bytes
-  in the ABI payload; stripping and appending zeros is string work, as the codec's decimal conversion was before
-  R15 (`abienc.Uint256Decimal`, gno-realms 9a39aad).
+- **The unit conversion needs no native wide integer.** The wire amount is a decimal string in the ICS20 data and
+  32 bytes in the ABI payload; stripping and appending zeros is string work, as the codec's decimal conversion was
+  before R15 (`abienc.Uint256Decimal`, gno-realms 9a39aad). The packet's validation reads it once with a library
+  int256 to check it is positive and in range, as before; only the units it converts to are held as `int64`.
 - **A sender who does not round pays for a round trip.** The bridge interface rounds the amount down to a whole
   unit before sending. A direct call to Ethereum's transfer app with another amount costs its sender gas and a wait
   for the refund, and costs relayers a receive and an acknowledgement, as any refused receive does (an unknown
@@ -945,8 +947,10 @@ every packet carries the token's full base units. With `k` the denom's shift:
 
 **What is counted in units.** Every gno.land amount of the denom on the route: the day cap, the supply cap, the
 fee and its floor, the refund cap, the meters, claims, send records, refund queue, losses, voids, settlements and
-recapitalizations, and every render and event, which also show the shift. Three things stay in Ethereum's base
-units:
+recapitalizations, and the renders and the transfer app's packet and route events, which also show the shift (a
+packet event also gives the wire amount; a refusal before the amount is read, or of an amount that is not a whole
+number of units, leaves the units, and before the denom is known the shift, empty). The voucher's own grc20
+`Transfer` events are in its base units, which are the units. Three things stay in Ethereum's base units:
 
 - **Amounts in governance packets to Ethereum** (the limits of kind 4, the settlement items of kind 12, §5.4).
   `ibcgov`'s builders take them as decimal strings and encode them as 32 bytes, with no wide integer.
@@ -965,8 +969,9 @@ units:
   built: a mirror is at most 2^96 − 1 base units, the route's bound on one packet, and an acceptance on mirrors
   at most 36 digits; a mirror's decision carries a unit stamp of shift 0, whatever the denom's; the renders give
   a mirror's amount as a decimal string with shift 0, and each denom's mirrored balance (lost, accepted,
-  unresolved) beside its owned one; and a reopening reports how many incidents it accepted a deficit on, never
-  a sum across denoms.
+  unresolved) beside its owned one; and no sum across denoms is formed: the reopening's batches return how many
+  incidents they accepted a deficit on (internally; the decision's note and the route event give the number
+  of denoms left unresolved).
 - **One unit must pass Ethereum's limits, in both directions.** Ethereum's limits are in base units. For a return
   it applies the token's `maxPerMessage` and `dayCap`: one unit must be at most each of them, or no voucher could
   return. For a deposit it requires `sendMin ≤ amount`, and `amount ≤ sendMax` unless `sendMax` is 0, which means
@@ -1009,7 +1014,9 @@ with these interfaces, which cannot be corrected afterwards:
     implementation: field names strictly ascending and never repeated, one encoding per parameters (a length
     written in more bytes than it needs is refused), at most 32 fields and 16,384 encoded bytes, lists
     comma-separated with at most 64 entries, and amounts as canonical decimals of at most 78 digits, which holds
-    2^256 − 1. An implementation may accept less: the first build refuses an amount above 2^63 − 1;
+    2^256 − 1. An implementation may accept less: the first build refuses an amount in a denom's units above
+    2^63 − 1, and takes a mirrored loss of up to 2^96 − 1 base units and an acceptance of mirrored losses of up
+    to 36 digits;
   - it reads the route topology only (a client's route, a route's current and replaced clients, whether any
     route exists, whether an address is a route's fee collector) through a string-typed view the proxy
     declares, `Routes`, which the proxy asks the installed implementation for, never an extension store of its
@@ -1020,7 +1027,13 @@ with these interfaces, which cannot be corrected afterwards:
     entries, send records, losses, recapitalizations, denom configurations), whether a configuration is valid,
     and whether a denom change loosens and so waits 7 days. The implementation answers the proxy's `GovCheck`
     when a decision is built (a refusal panics) and when it is recorded (a refusal spends it), and `GovApply`
-    re-checks everything when it executes. `ibcgov` keeps its own delay rules, the syntax of what it is given
+    re-checks everything when it executes. `GovCheck` is a preflight of what the decision states: the first
+    build checks there the configuration and its unit, the accounting, the references a decision's amounts
+    are in, a loss or an acceptance against the records as `GovApply` would, and whether a void, restore,
+    revocation, reopening or settlement names what it may act on. What can change during the delay or
+    depends on other state, a credit's receipt and acknowledgement, payability, the route's closure, a
+    settlement's proven outcomes, the reopening's blockers and a cap's launch floor, is checked only when the
+    decision executes, where a refusal spends it. `ibcgov` keeps its own delay rules, the syntax of what it is given
     (denoms, packet keys, addresses, canonical amounts), and the checks it makes against the proxy's own denom
     registry, which is frozen with the proxy and shared by every implementation: a voucher named by its hash
     must be one the route allocated, and no route takes another's voucher, or a key of the voucher namespace,
@@ -1045,7 +1058,9 @@ with these interfaces, which cannot be corrected afterwards:
 - **One generic operation on each side.** `ibcgov` has a builder for a transfer-app operation it does not know
   (`NewTransferOpRequest`): the operation's name and its parameters as named string fields, optionally for a
   route. It refuses the names of the operations that have builders of their own, whose checks it would
-  bypass. The decision always waits 7 days, and the installed implementation validates it and stamps its unit
+  bypass. Its input grammar is permanent with `ibcgov`: a name is 1 to 32 of a-z, 0-9, space, `-` and `_`; the
+  fields are `name=value` lines, a name 1 to 32 of a-z, A-Z and 0-9, each named once; `route` and `unit` are
+  the builder's own, and count, with the fields, within the format's 32 fields and 16,384 bytes. The decision always waits 7 days, and the installed implementation validates it and stamps its unit
   when it is built and recorded (`GovCheck`), and applies it with `GovApply`, refusing an operation it does not
   know. Any guardian flag that should defer it is the implementation's to read. The proxy has the matching
   entry point for a holder (`HolderOp`): a named operation with opaque parameters, run by an implementation
