@@ -54,26 +54,27 @@ func isV3Call(store Store, caller *PackageValue, fv *FuncValue) bool {
 
 // Interrealm v3 static & Bucket B diagnostic messages.
 const (
-	refuseV3BoundaryMutParam    = "interrealm v3 (Law B1): exported realm function/crossing signature %s cannot take mut parameter %s of type %s"
-	refuseV3BoundaryMutResult   = "interrealm v3 (Law B1): exported realm function/crossing signature %s cannot return mut type %s"
-	refuseV3BoundaryMutRecv     = "interrealm v3 (Law B1): exported non-crossing realm method %s cannot have mut receiver %s (add cur realm to make it crossing)"
-	refuseV3BoundaryScopedParam = "interrealm v3 (Law B2): exported realm function/crossing signature %s cannot take scoped parameter %s of type %s"
-	refuseV3BoundaryScopedRes   = "interrealm v3 (Law B2): function/crossing signature %s cannot return scoped type %s"
-	refuseV3ForeignRealmValue   = "interrealm v3 (R3): cannot construct, embed, or hold foreign realm %q value type %s outside its defining realm (use pointer *T instead)"
-	refuseV3WriteReadOnly       = "interrealm v3: cannot mutate read-only reference %s (requires mut qualifier)"
-	refuseV3WriteGlobalRO       = "interrealm v3: cannot mutate package global %s in read-only or post-init /p/ mode"
-	refuseV3WriteForeignGlobal  = "interrealm v3: cannot mutate another package's variable %s (only a crossing function of its own realm can)"
-	refuseV3ROToMut             = "interrealm v3: cannot pass or assign read-only value of type %s where %s (mut) is required"
-	refuseV3ROValueInIface      = "interrealm v3: cannot use %s as %s through a read-only reference: its value-receiver methods expect its mut fields (use pointer receivers, or pass a mut reference)"
-	refuseV3LentToUnchecked     = "interrealm v3: %s.%s cannot be lent a callback: it is gno 0.9 code or declares that parameter without scoped"
-	refuseV3HelperValue         = "interrealm v3 (Law B1): %s takes cur and takes or returns mut; it can only be called by name with cur, not with cross or as a value"
-	refuseV3LentRecvUnchecked   = "interrealm v3: %s.%s cannot take a scoped receiver: it is gno 0.9 code"
-	refuseV3ScopedEscape        = "interrealm v3 (R2/R4): scoped value of type %s cannot escape its lexical call frame (%s)"
-	refuseV3MutAssertOnRO       = "interrealm v3: cannot perform mutable type assertion %s on read-only interface %s (requires mut any)"
-	refuseV3MutAssertInRO       = "interrealm v3: cannot perform mutable type assertion %s in read-only mode (requires crossing RW or /p/ Poly mode)"
-	refuseV3NonMutIfaceParam    = "interrealm v3: non-mut interface method %s cannot take mut or scoped parameter %s of type %s (use mut interface)"
-	refuseV3ROLitParam          = "interrealm v3: read-only func literal cannot take mut or scoped parameter %s of type %s (use scoped func)"
-	v3ErrMutAssertOwner         = "interrealm v3: cannot assert mut %s: object is owned by another realm"
+	refuseV3BoundaryMutParam     = "interrealm v3 (Law B1): exported realm function/crossing signature %s cannot take mut parameter %s of type %s"
+	refuseV3BoundaryMutResult    = "interrealm v3 (Law B1): exported realm function/crossing signature %s cannot return mut type %s"
+	refuseV3BoundaryMutRecv      = "interrealm v3 (Law B1): exported non-crossing realm method %s cannot have mut receiver %s (add cur realm to make it crossing)"
+	refuseV3CrossMutRecvUnpinned = "interrealm v3 (Law B1): crossing method %s can have a mut receiver only when its type is a struct or array of this realm, not %s"
+	refuseV3BoundaryScopedParam  = "interrealm v3 (Law B2): exported realm function/crossing signature %s cannot take scoped parameter %s of type %s"
+	refuseV3BoundaryScopedRes    = "interrealm v3 (Law B2): function/crossing signature %s cannot return scoped type %s"
+	refuseV3ForeignRealmValue    = "interrealm v3 (R3): cannot construct, embed, or hold foreign realm %q value type %s outside its defining realm (use pointer *T instead)"
+	refuseV3WriteReadOnly        = "interrealm v3: cannot mutate read-only reference %s (requires mut qualifier)"
+	refuseV3WriteGlobalRO        = "interrealm v3: cannot mutate package global %s in read-only or post-init /p/ mode"
+	refuseV3WriteForeignGlobal   = "interrealm v3: cannot mutate another package's variable %s (only a crossing function of its own realm can)"
+	refuseV3ROToMut              = "interrealm v3: cannot pass or assign read-only value of type %s where %s (mut) is required"
+	refuseV3ROValueInIface       = "interrealm v3: cannot use %s as %s through a read-only reference: its value-receiver methods expect its mut fields (use pointer receivers, or pass a mut reference)"
+	refuseV3LentToUnchecked      = "interrealm v3: %s.%s cannot be lent a callback: it is gno 0.9 code or declares that parameter without scoped"
+	refuseV3HelperValue          = "interrealm v3 (Law B1): %s takes cur and takes or returns mut; it can only be called by name with cur, not with cross or as a value"
+	refuseV3LentRecvUnchecked    = "interrealm v3: %s.%s cannot take a scoped receiver: it is gno 0.9 code"
+	refuseV3ScopedEscape         = "interrealm v3 (R2/R4): scoped value of type %s cannot escape its lexical call frame (%s)"
+	refuseV3MutAssertOnRO        = "interrealm v3: cannot perform mutable type assertion %s on read-only interface %s (requires mut any)"
+	refuseV3MutAssertInRO        = "interrealm v3: cannot perform mutable type assertion %s in read-only mode (requires crossing RW or /p/ Poly mode)"
+	refuseV3NonMutIfaceParam     = "interrealm v3: non-mut interface method %s cannot take mut or scoped parameter %s of type %s (use mut interface)"
+	refuseV3ROLitParam           = "interrealm v3: read-only func literal cannot take mut or scoped parameter %s of type %s (use scoped func)"
+	v3ErrMutAssertOwner          = "interrealm v3: cannot assert mut %s: object is owned by another realm"
 )
 
 type v3WriteMode uint8
@@ -279,6 +280,11 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 						if !ft.IsCrossing() || recvNamedPkgPath(rt) != pkgPath {
 							panic(fmt.Sprintf(refuseV3BoundaryMutRecv, decl.Name, rt.String()))
 						}
+						// Only R3 keeps other realms from holding a value of the
+						// type, which the caller's crossing call would then write.
+						if pt, ok := rt.(*PointerType); !ok || !isOwnRealmPinned(pt.Elt, pkgPath) {
+							panic(fmt.Sprintf(refuseV3CrossMutRecvUnpinned, decl.Name, rt.String()))
+						}
 					}
 					checkNonMutInterfaceTypes(rt, map[Type]bool{})
 				}
@@ -472,6 +478,12 @@ func recvNamedPkgPath(rt Type) string {
 		return dt.PkgPath
 	}
 	return ""
+}
+
+// isOwnRealmPinned reports whether R3 pins values of t to realm pkgPath.
+func isOwnRealmPinned(t Type, pkgPath string) bool {
+	pinned, rpath := IsRealmPinned(t)
+	return pinned && rpath == pkgPath
 }
 
 // ---------------------------------------------------------------------------

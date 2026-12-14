@@ -67,7 +67,7 @@ Gno shall meet the **Rust / Swift static-safety standard** for interrealm isolat
 
 Because Gno is garbage-collected and permits aliasing within a single realm, Rust-style lifetimes and borrow checking are avoided completely by enforcing two boundary laws:
 
-* **Law B1 (No `mut` Across Realms):** Exported functions/methods of a realm `/r/R` and crossing function types `func(cur realm, ...)` **cannot** have `mut` parameters or `mut` return types (except `mut` on a crossing method's receiver when the receiver type is defined by `/r/R` itself). Exported realm globals project to `ro(τ)` outside `/r/R`.
+* **Law B1 (No `mut` Across Realms):** Exported functions/methods of a realm `/r/R` and crossing function types `func(cur realm, ...)` **cannot** have `mut` parameters or `mut` return types (except a crossing method's `mut *T` receiver when `T` is a struct or array type of `/r/R`, which R3 keeps other realms from holding by value; a `mut` receiver of another type would let `R` write a caller's own variable). Exported realm globals project to `ro(τ)` outside `/r/R`.
 * **Law B2 (No `scoped` Across Realms):** Exported functions/methods of `/r/R` and crossing function types **cannot** take `scoped` parameters (other than their own `cur realm` first parameter). Only `/p/` packages and same-realm unexported functions accept `scoped func(...)` callbacks.
 
 **Isolation Invariant:** Every `mut` reference reachable inside realm `/r/R` (or inside a `/p/` call made by `/r/R`) points exclusively to either a fresh object or an object owned by `/r/R`.

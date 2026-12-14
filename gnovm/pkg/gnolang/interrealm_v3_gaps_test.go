@@ -61,3 +61,24 @@ func Do(cur realm) int { g.F = 1; s[0] = 2; m["a"] = 3; mk["b"] = 4; n.F = 5; c.
 	runGapCases(t, cases)
 }
 
+// A crossing method may write through its receiver only when no other realm
+// can hold a value of the receiver's type: a struct or array of its realm.
+func TestInterrealmV3CrossingMutRecvPinned(t *testing.T) {
+	const recvRefused = "can have a mut receiver only when its type is a struct or array of this realm"
+	vtag := func(decl string) icbPkg { return icbPkg{"gno.land/r/demo/vtag", "0.10", decl} }
+	caller := icbPkg{"gno.land/r/demo/ctag", "0.10", "import \"gno.land/r/demo/vtag\"\nfunc Do(cur realm) int { x := vtag.Tag(1); x.Set(cross(cur), 999); return int(x) }\n"}
+	cases := []gapCase{
+		{"named int", []icbPkg{vtag("type Tag int\nfunc (t mut *Tag) Set(cur realm, v int) { *t = Tag(v) }\n"), caller}, recvRefused},
+		{"named slice", []icbPkg{vtag("type L []int\nfunc (l mut *L) Set(cur realm) { *l = append(*l, 5) }\n")}, recvRefused},
+		{"mut slice value", []icbPkg{vtag("type L []int\nfunc (l mut L) Set(cur realm) { l[0] = 5 }\n")}, recvRefused},
+		{"unexported crossing method", []icbPkg{vtag("type Tag int\nfunc (t mut *Tag) set(cur realm, v int) { *t = Tag(v) }\n")}, recvRefused},
+		{"struct of the realm", []icbPkg{
+			{"gno.land/r/demo/vtag", "0.10", "type C struct{ N int }\nvar g = &C{}\nfunc Get() *C { return g }\nfunc (c mut *C) Inc(cur realm) { c.N++ }\n"},
+			{"gno.land/r/demo/ctag", "0.10", "import \"gno.land/r/demo/vtag\"\nfunc Do(cur realm) int { c := vtag.Get(); c.Inc(cross(cur)); return c.N }\n"},
+		}, "ok: (1 int)"},
+		{"array of the realm", []icbPkg{vtag("type A [2]int\nfunc (a mut *A) Set(cur realm) { a[0] = 1 }\n")}, "ok: deployed"},
+		{"read-only receiver of a named int", []icbPkg{vtag("type Tag int\nfunc (t *Tag) Get(cur realm) int { return int(*t) }\n")}, "ok: deployed"},
+	}
+	runGapCases(t, cases)
+}
+
