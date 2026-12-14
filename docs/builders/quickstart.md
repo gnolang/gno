@@ -84,4 +84,4 @@ to run the executable checks.
 
 ## Next
 
-[r/docs](https://github.com/gnolang/gno/tree/master/examples/quarantined/gno.land/r/docs): example realms, one per Gno.land concept.
+[r/docs](https://github.com/gnolang/gno/tree/master/examples/gno.land/r/docs): example realms, one per Gno.land concept.
