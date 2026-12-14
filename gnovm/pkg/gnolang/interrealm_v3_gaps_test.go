@@ -299,3 +299,15 @@ func TestInterrealmV3MutOnValueType(t *testing.T) {
 		{"mut named interface is fine", app("type I interface{ M() }\nfunc Do(cur realm) int { var i mut I; if i == nil { return 1 }; return 0 }\n"), "ok: (1 int)"},
 	})
 }
+
+// An embedded `mut I` field is named I and keeps its mark.
+func TestInterrealmV3EmbedMutIface(t *testing.T) {
+	const hdr = "type Mutator interface{ Mutate() }\ntype c struct{ n int }\nfunc (x mut *c) Mutate() { x.n++ }\n"
+	app := func(src string) []icbPkg { return []icbPkg{{"gno.land/r/demo/vic", "0.10", hdr + src}} }
+	runGapCases(t, []gapCase{
+		{"promoted mut method", app("type Wrap struct{ mut Mutator }\nfunc Do(cur realm) int { x := &c{}; w := &Wrap{Mutator: x}; w.Mutate(); w.Mutator.Mutate(); return x.n }\n"), "ok: (2 int)"},
+		{"qualified name", []icbPkg{{"gno.land/p/demo/lib", "0.10", "type Mutator interface{ Mutate() }\n"},
+			{"gno.land/r/demo/vic", "0.10", "import \"gno.land/p/demo/lib\"\ntype Wrap struct{ mut lib.Mutator }\nfunc Do(cur realm) bool { var w Wrap; return w.Mutator == nil }\n"}}, "ok: (true bool)"},
+		{"read-only view writes nothing", app("type Wrap struct{ mut Mutator }\nvar g = &Wrap{Mutator: &c{}}\nfunc poke(w *Wrap) { w.Mutator.Mutate() }\nfunc Do(cur realm) int { poke(g); return 1 }\n"), "run: cannot directly modify readonly tainted object"},
+	})
+}

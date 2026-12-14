@@ -2571,6 +2571,9 @@ func fillEmbeddedName(ft *FieldType, nameSrc Expr) {
 		case *StarExpr:
 			x = e.X
 			continue
+		case *MutTypeExpr:
+			x = e.X
+			continue
 		case *NameExpr:
 			ft.Name = e.Name
 		case *SelectorExpr:
