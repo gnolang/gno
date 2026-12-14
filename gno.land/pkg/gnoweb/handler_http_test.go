@@ -67,6 +67,10 @@ func (s *stubClient) EvalJSON(ctx context.Context, pkgPath, expr string) ([]byte
 	return s.Eval(ctx, pkgPath, expr)
 }
 
+func (s *stubClient) LatestHeight(context.Context) (int64, error) {
+	return 0, errors.New("stubClient: LatestHeight not implemented")
+}
+
 func (s *stubClient) Realm(ctx context.Context, path, args string) ([]byte, error) {
 	if s.realmFunc != nil {
 		return s.realmFunc(ctx, path, args)
