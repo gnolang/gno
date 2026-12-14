@@ -67,6 +67,7 @@ const (
 	refuseV3ROValueInIface      = "interrealm v3: cannot use %s as %s through a read-only reference: its value-receiver methods expect its mut fields (use pointer receivers, or pass a mut reference)"
 	refuseV3LentToUnchecked     = "interrealm v3: %s.%s cannot be lent a callback: it is gno 0.9 code or declares that parameter without scoped"
 	refuseV3HelperValue         = "interrealm v3 (Law B1): %s takes cur and takes or returns mut; it can only be called by name with cur, not with cross or as a value"
+	refuseV3LentRecvUnchecked   = "interrealm v3: %s.%s cannot take a scoped receiver: it is gno 0.9 code"
 	refuseV3ScopedEscape        = "interrealm v3 (R2/R4): scoped value of type %s cannot escape its lexical call frame (%s)"
 	refuseV3MutAssertOnRO       = "interrealm v3: cannot perform mutable type assertion %s on read-only interface %s (requires mut any)"
 	refuseV3MutAssertInRO       = "interrealm v3: cannot perform mutable type assertion %s in read-only mode (requires crossing RW or /p/ Poly mode)"
@@ -1396,9 +1397,22 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 			return ft, xt
 		}
 		c.checkValueRecvBind(xt, sx, mft)
+		// A receiver that holds a scoped value is lent to the method: only
+		// checked code may take it, and the bound method value keeps it.
+		lentRecv := mft != nil && !IsEscapableType(xt)
+		if lentRecv {
+			if pkg := unwrapDeclaredType(xt).PkgPath; !isPackageV3(c.store, pkg) {
+				panic(fmt.Sprintf(refuseV3LentRecvUnchecked, pkg, sx.Sel))
+			}
+		}
 		// Determine whether this method requires a mutable receiver.
 		needsMutRecv := c.methodRequiresMutReceiver(xt, sx)
 		if !isCallCallee {
+			if lentRecv {
+				cp := *bft
+				cp.Scoped = true
+				return &cp, xt
+			}
 			// Method value `x.M` (ADR §6.2 rule 4):
 			// - Crossing method -> xfn (escapable)
 			// - Mut-receiver method -> scoped func (non-escaping! Solves PR #6495 Limit #4)

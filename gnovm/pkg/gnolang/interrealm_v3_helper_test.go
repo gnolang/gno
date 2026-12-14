@@ -27,6 +27,10 @@ func TestInterrealmV3PrivateCurHelper(t *testing.T) {
 		// Refused: any other use of the helper.
 		{"cross_call", get + do("get(cross(cur)).F = 7"), val},
 		{"local_value", get + do("f := get; f(cur).F = 7"), val},
+		{"method_cross_call", reg + do("r.get(cross(cur)).F = 7"), val},
+		{"takes_mut_cross_call", "func set(cur realm, u mut *U, v int) { u.F = v }\n" + do("set(cross(cur), one, 7)"), val},
+		{"takes_mut_local_value", "func set(cur realm, u mut *U, v int) { u.F = v }\n" + do("f := set; _ = f"), val},
+		{"takes_mut_package_value", "func set(cur realm, u mut *U, v int) { u.F = v }\nvar G any = set\n" + do("_ = G"), val},
 		{"package_value", get + "var G any = get\n" + do("_ = G"), val},
 		{"argument", get + "func take(f any) {}\n" + do("take(get)"), val},
 		{"result", get + "func Leak() any { return get }\n" + do("_ = 1"), val},
