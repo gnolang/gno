@@ -226,3 +226,27 @@ func TestInterrealmV3InPlaceLit(t *testing.T) {
 	}
 	runGapCases(t, cases)
 }
+
+// An exported non-crossing method of an unexported realm type may take a mut
+// receiver (sort.Interface's Swap, io.Writer's Write): another realm reaching
+// it runs it read-only, and a plain interface still refuses the value.
+func TestInterrealmV3UnexportedMutRecv(t *testing.T) {
+	const buf = "type buf struct{ n int }\nfunc (b mut *buf) Write(p []byte) (int, error) { b.n += len(p); return len(p), nil }\n"
+	const byN = "type byN []int\nfunc (s byN) Len() int { return len(s) }\nfunc (s mut byN) Swap(i, j int) { s[i], s[j] = s[j], s[i] }\n"
+	const writer = "type Writer interface{ Write(p []byte) (int, error) }\n"
+	vic := func(body string) icbPkg { return icbPkg{"gno.land/r/demo/vic", "0.10", body} }
+	att := func(ver string) icbPkg {
+		return icbPkg{"gno.land/r/demo/att", ver, "import \"gno.land/r/demo/vic\"\nfunc Do(cur realm) int { vic.W().Write([]byte(\"abc\")); return vic.N() }\n"}
+	}
+	cases := []gapCase{
+		{"pointer receiver", []icbPkg{vic(buf + "var g = &buf{}\nfunc Do(cur realm) int { g.Write([]byte(\"ab\")); return g.n }\n")}, "ok: (2 int)"},
+		{"through a mut interface", []icbPkg{vic(writer + buf + "var g = &buf{}\nfunc Do(cur realm) int { var w mut Writer = g; w.Write([]byte(\"ab\")); return g.n }\n")}, "ok: (2 int)"},
+		{"slice receiver", []icbPkg{vic(byN + "var g = []int{1, 2}\nfunc Do(cur realm) int { byN(g).Swap(0, 1); return g[0] }\n")}, "ok: (2 int)"},
+		{"exported type stays refused", []icbPkg{vic("type Buf struct{ n int }\nfunc (b mut *Buf) Write(p []byte) (int, error) { return 0, nil }\n")}, "cannot have mut receiver"},
+		{"crossing method stays refused", []icbPkg{vic("type tag int\nfunc (t mut *tag) Set(cur realm, v int) { *t = tag(v) }\n")}, "can have a mut receiver only when"},
+		{"plain interface refuses the value", []icbPkg{vic(writer + buf + "var g = &buf{}\nfunc W() Writer { return g }\n")}, "cannot satisfy non-mut interface"},
+		{"another realm cannot call it", []icbPkg{vic(buf + "var g = &buf{}\nfunc W() *buf { return g }\nfunc N() int { return g.n }\n"), att("0.10")}, "cannot mutate read-only reference"},
+		{"0.9 realm runs it read-only", []icbPkg{vic(buf + "var g = &buf{}\nfunc W() *buf { return g }\nfunc N() int { return g.n }\n"), att("0.9")}, "entered without crossing and is read-only"},
+	}
+	runGapCases(t, cases)
+}

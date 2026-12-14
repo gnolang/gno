@@ -277,7 +277,9 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 					if bad, rpath := ForeignRealmPinnedType(rt, pkgPath); bad {
 						panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, rt.String()))
 					}
-					if isBoundary && IsMutType(rt) {
+					// A non-crossing method of an unexported type (sort.Interface's
+					// Swap) runs read-only when another realm reaches it (D1).
+					if isBoundary && IsMutType(rt) && (ft.IsCrossing() || !isUnexportedRecv(rt)) {
 						// Law B1 exception: crossing method on own realm's receiver type may have mut receiver.
 						if !ft.IsCrossing() || recvNamedPkgPath(rt) != pkgPath {
 							panic(fmt.Sprintf(refuseV3BoundaryMutRecv, decl.Name, rt.String()))
@@ -483,6 +485,15 @@ func recvNamedPkgPath(rt Type) string {
 		return dt.PkgPath
 	}
 	return ""
+}
+
+// isUnexportedRecv reports whether receiver type rt names an unexported type.
+func isUnexportedRecv(rt Type) bool {
+	if pt, ok := rt.(*PointerType); ok {
+		rt = pt.Elt
+	}
+	dt, ok := rt.(*DeclaredType)
+	return ok && !isUpper(string(dt.Name))
 }
 
 // isOwnRealmPinned reports whether R3 pins values of t to realm pkgPath.
