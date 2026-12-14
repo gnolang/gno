@@ -64,7 +64,6 @@ const (
 	refuseV3WriteGlobalRO       = "interrealm v3: cannot mutate package global %s in read-only or post-init /p/ mode"
 	refuseV3WriteForeignGlobal  = "interrealm v3: cannot mutate another package's variable %s (only a crossing function of its own realm can)"
 	refuseV3ROToMut             = "interrealm v3: cannot pass or assign read-only value of type %s where %s (mut) is required"
-	refuseV3UnnamedMutInIface   = "interrealm v3: cannot use value of type %s as %s: an unnamed struct does not keep its embedded mut field in storage (give this type a package-level name)"
 	refuseV3ROValueInIface      = "interrealm v3: cannot use %s as %s through a read-only reference: its value-receiver methods expect its mut fields (use pointer receivers, or pass a mut reference)"
 	refuseV3ScopedEscape        = "interrealm v3 (R2/R4): scoped value of type %s cannot escape its lexical call frame (%s)"
 	refuseV3MutAssertOnRO       = "interrealm v3: cannot perform mutable type assertion %s on read-only interface %s (requires mut any)"
@@ -407,7 +406,7 @@ func checkNonMutInterfaceTypes(t Type, seen map[Type]bool) {
 	seen[t] = true
 	switch ct := t.(type) {
 	case *InterfaceType:
-		if !ct.isMut && !ct.roFromMut {
+		if !ct.Mut && !ct.roFromMut {
 			for i := range ct.Methods {
 				m := &ct.Methods[i]
 				if mft, ok := baseOf(m.Type).(*FuncType); ok && !mft.IsCrossing() {
@@ -1156,14 +1155,14 @@ func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 		}
 		// Fresh composite literal `&T{...}` is always `mut *T` (even in RO mode).
 		if _, isComp := ex.X.(*CompositeLitExpr); isComp {
-			return &PointerType{Elt: xt, isMut: true}
+			return &PointerType{Elt: xt, Mut: true}
 		}
 		// Taking address of a local variable or writable place yields `mut *T`;
 		// taking address of a read-only place yields read-only `*T`.
 		if c.isPlaceMutable(ex.X) {
-			return &PointerType{Elt: xt, isMut: true}
+			return &PointerType{Elt: xt, Mut: true}
 		}
-		return &PointerType{Elt: ROProject(xt), isMut: false}
+		return &PointerType{Elt: ROProject(xt), Mut: false}
 
 	case *CompositeLitExpr:
 		clt := evalStaticTypeSafe(c.store, c.curBlock(), ex.Type)
@@ -1270,10 +1269,10 @@ func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 			return xt
 		}
 		if xt.Kind() == ArrayKind {
-			return &SliceType{Elt: xt.Elem(), isMut: c.isPlaceMutable(ex.X)}
+			return &SliceType{Elt: xt.Elem(), Mut: c.isPlaceMutable(ex.X)}
 		}
 		if xt.Kind() == PointerKind && xt.Elem().Kind() == ArrayKind {
-			return &SliceType{Elt: xt.Elem().Elem(), isMut: IsMutType(xt)}
+			return &SliceType{Elt: xt.Elem().Elem(), Mut: IsMutType(xt)}
 		}
 		return xt
 
@@ -1360,7 +1359,7 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 				}
 				sx.SetAttribute(ATTR_V3_SCOPED_BMV, true)
 				cp := *bft
-				cp.isScoped = true
+				cp.Scoped = true
 				return &cp, xt
 			}
 			return bft, xt
@@ -1507,9 +1506,9 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 	c.popScope()
 	c.blocks = c.blocks[:len(c.blocks)-1]
 
-	if isScoped && !ft.isScoped {
+	if isScoped && !ft.Scoped {
 		cp := *ft
-		cp.isScoped = true
+		cp.Scoped = true
 		return &cp
 	}
 	return ft
@@ -1620,7 +1619,7 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 						panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, et.String()))
 					}
 					checkNonMutInterfaceTypes(et, map[Type]bool{})
-					return []Type{&PointerType{Elt: et, isMut: true}}
+					return []Type{&PointerType{Elt: et, Mut: true}}
 				}
 			case "make":
 				if len(cx.Args) >= 1 {
@@ -1712,7 +1711,7 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 			case "revive":
 				// `revive(fn)` invokes `fn` synchronously and never stores it.
 				if len(cx.Args) == 1 {
-					c.checkExpr(cx.Args[0], &FuncType{isScoped: true})
+					c.checkExpr(cx.Args[0], &FuncType{Scoped: true})
 				}
 				return []Type{&InterfaceType{}}
 			}
@@ -1880,10 +1879,6 @@ func (c *v3Checker) checkMutCompat(actual, expected Type) {
 		return
 	}
 	it, isIface := baseOf(expected).(*InterfaceType)
-	// Only a mut interface can call the promoted mut-receiver methods.
-	if isIface && IsMutType(expected) && unnamedMutEmbed(actual) {
-		panic(fmt.Sprintf(refuseV3UnnamedMutInIface, actual.String(), qualTypeString(expected)))
-	}
 	if isIface {
 		if _, actIface := baseOf(actual).(*InterfaceType); !actIface && valueViewLosesMut(c.store, actual) {
 			panic(fmt.Sprintf(refuseV3ROValueInIface, qualTypeString(actual), qualTypeString(expected)))
@@ -2010,7 +2005,7 @@ func (c *v3Checker) exprReceiverType(x Expr) Type {
 	}
 	if rx, ok := x.(*RefExpr); ok {
 		et := c.exprReceiverType(rx.X)
-		return &PointerType{Elt: et, isMut: c.isPlaceMutable(rx.X)}
+		return &PointerType{Elt: et, Mut: c.isPlaceMutable(rx.X)}
 	}
 	// The effective type, not the declared one: a place reached through a
 	// read-only holder is read-only whatever its fields declare.
@@ -2040,7 +2035,7 @@ func (c *v3Checker) checkValueRecvBind(xt Type, sx *SelectorExpr) {
 	held := xt
 	if pt, ok := xt.(*PointerType); ok {
 		held = pt.Elt
-		if !pt.isMut {
+		if !pt.Mut {
 			held = ROProject(held)
 		}
 	}
@@ -2061,7 +2056,7 @@ func valueViewLosesMutSeen(store Store, t Type, seen map[Type]bool) bool {
 	switch ct := t.(type) {
 	case *PointerType:
 		elt := ct.Elt
-		if !ct.isMut {
+		if !ct.Mut {
 			elt = ROProject(elt)
 		}
 		return valueViewLosesMutSeen(store, elt, seen)

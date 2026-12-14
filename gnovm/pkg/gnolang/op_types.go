@@ -61,9 +61,9 @@ func (m *Machine) doOpSliceType() {
 	x := m.PopExpr().(*SliceTypeExpr)
 	tv := m.PeekValue(1) // re-use as result.
 	t := &SliceType{
-		Elt:   tv.GetType(),
-		Vrd:   x.Vrd,
-		isMut: x.isMut,
+		Elt: tv.GetType(),
+		Vrd: x.Vrd,
+		Mut: x.isMut,
 	}
 	*tv = TypedValue{
 		T: gTypeType,
@@ -87,9 +87,9 @@ func (m *Machine) doOpFuncType() {
 	}
 	// Push func type.
 	ft := &FuncType{
-		Params:   params,
-		Results:  results,
-		isScoped: x.isScoped,
+		Params:  params,
+		Results: results,
+		Scoped:  x.isScoped,
 	}
 	m.PushValue(TypedValue{
 		T: gTypeType,
@@ -97,12 +97,33 @@ func (m *Machine) doOpFuncType() {
 	})
 }
 
+// doOpMutType builds the 0.10 `mut` type forms that have no builder of
+// their own: `mut *T` and `mut Named`.
+func (m *Machine) doOpMutType() {
+	tv := m.PeekValue(1) // re-use as result.
+	var t Type
+	switch m.PopExpr().(type) {
+	case *StarExpr:
+		t = &PointerType{Elt: tv.GetType(), Mut: true}
+	case *MutTypeExpr:
+		t = WithMut(tv.GetType())
+	default:
+		panic("unexpected mut type expression")
+	}
+	*tv = TypedValue{
+		T: gTypeType,
+		V: toTypeValue(t),
+	}
+}
+
 func (m *Machine) doOpMapType() {
+	x := m.PopExpr().(*MapTypeExpr)
 	vtv := m.PopValue()
 	tv := m.PeekValue(1) // re-use as result.
 	mt := &MapType{
 		Key:   tv.GetType(),
 		Value: vtv.GetType(),
+		Mut:   x.isMut,
 	}
 	*tv = TypedValue{
 		T: gTypeType,
@@ -154,7 +175,7 @@ func (m *Machine) doOpInterfaceType() {
 		PkgPath: m.Package.PkgPath,
 		Methods: methods,
 		Generic: x.Generic,
-		isMut:   x.isMut,
+		Mut:     x.isMut,
 	}
 	validateEmbedDepth(it, "<anonymous interface>")
 	validateInterfaceMethods(it, "<anonymous interface>")

@@ -2,8 +2,8 @@ package gnolang
 
 // Interrealm v3 static type predicates and projections.
 //
-// All qualifier flags (isMut, isScoped) are unexported on the runtime Type
-// structs so they have zero impact on Amino/pb3 persistence or runtime TypeID.
+// The marks (Mut, Scoped) are saved with a stored value's type, left out when
+// false, and are not part of the TypeID.
 
 // IsMutType reports whether t is directly qualified as mutable (`mut *T`,
 // `mut []T`, `mut map[K]V`, `mut I`, `mut any`, or a `mut`-qualified named
@@ -14,13 +14,13 @@ func IsMutType(t Type) bool {
 	}
 	switch ct := t.(type) {
 	case *PointerType:
-		return ct.isMut
+		return ct.Mut
 	case *SliceType:
-		return ct.isMut
+		return ct.Mut
 	case *MapType:
-		return ct.isMut
+		return ct.Mut
 	case *InterfaceType:
-		return ct.isMut
+		return ct.Mut
 	case *DeclaredType:
 		if ct.isMut {
 			return true
@@ -42,7 +42,7 @@ func IsScopedType(t Type) bool {
 	}
 	switch ct := t.(type) {
 	case *FuncType:
-		return ct.isScoped
+		return ct.Scoped
 	case *InterfaceType:
 		for i := range ct.Methods {
 			if ct.Methods[i].Name == ".seal" {
@@ -66,32 +66,32 @@ func WithMut(t Type) Type {
 	}
 	switch ct := t.(type) {
 	case *PointerType:
-		if ct.isMut {
+		if ct.Mut {
 			return ct
 		}
 		cp := *ct
-		cp.isMut = true
+		cp.Mut = true
 		return &cp
 	case *SliceType:
-		if ct.isMut {
+		if ct.Mut {
 			return ct
 		}
 		cp := *ct
-		cp.isMut = true
+		cp.Mut = true
 		return &cp
 	case *MapType:
-		if ct.isMut {
+		if ct.Mut {
 			return ct
 		}
 		cp := *ct
-		cp.isMut = true
+		cp.Mut = true
 		return &cp
 	case *InterfaceType:
-		if ct.isMut {
+		if ct.Mut {
 			return ct
 		}
 		cp := *ct
-		cp.isMut = true
+		cp.Mut = true
 		return &cp
 	case *DeclaredType:
 		if ct.isMut {
@@ -146,13 +146,13 @@ func roProject(t Type, seen map[Type]Type) Type {
 	switch ct := t.(type) {
 	case *PointerType:
 		cp := *ct
-		cp.isMut = false
+		cp.Mut = false
 		seen[t] = &cp
 		cp.Elt = roProject(ct.Elt, seen)
 		return &cp
 	case *SliceType:
 		cp := *ct
-		cp.isMut = false
+		cp.Mut = false
 		seen[t] = &cp
 		cp.Elt = roProject(ct.Elt, seen)
 		return &cp
@@ -163,17 +163,17 @@ func roProject(t Type, seen map[Type]Type) Type {
 		return &cp
 	case *MapType:
 		cp := *ct
-		cp.isMut = false
+		cp.Mut = false
 		seen[t] = &cp
 		cp.Key = roProject(ct.Key, seen)
 		cp.Value = roProject(ct.Value, seen)
 		return &cp
 	case *InterfaceType:
 		cp := *ct
-		if ct.isMut && len(ct.Methods) > 0 {
+		if ct.Mut && len(ct.Methods) > 0 {
 			cp.roFromMut = true
 		}
-		cp.isMut = false
+		cp.Mut = false
 		seen[t] = &cp
 		return &cp
 	case *StructType:
@@ -220,15 +220,15 @@ func containsMutType(t Type, seen map[Type]bool) bool {
 	seen[t] = true
 	switch ct := t.(type) {
 	case *PointerType:
-		return ct.isMut || containsMutType(ct.Elt, seen)
+		return ct.Mut || containsMutType(ct.Elt, seen)
 	case *SliceType:
-		return ct.isMut || containsMutType(ct.Elt, seen)
+		return ct.Mut || containsMutType(ct.Elt, seen)
 	case *ArrayType:
 		return containsMutType(ct.Elt, seen)
 	case *MapType:
-		return ct.isMut || containsMutType(ct.Key, seen) || containsMutType(ct.Value, seen)
+		return ct.Mut || containsMutType(ct.Key, seen) || containsMutType(ct.Value, seen)
 	case *InterfaceType:
-		if ct.isMut {
+		if ct.Mut {
 			return true
 		}
 		for i := range ct.Methods {
@@ -263,25 +263,6 @@ func containsMutType(t Type, seen map[Type]bool) bool {
 	}
 }
 
-// unnamedMutEmbed reports whether t is an unnamed struct, or a pointer to one,
-// that embeds a mut field. A stored value's type does not keep that mut, so
-// the methods it promotes stop matching a mut interface once read back.
-func unnamedMutEmbed(t Type) bool {
-	if pt, ok := t.(*PointerType); ok {
-		t = pt.Elt
-	}
-	st, ok := t.(*StructType)
-	if !ok {
-		return false
-	}
-	for i := range st.Fields {
-		if st.Fields[i].Embedded && IsMutType(st.Fields[i].Type) {
-			return true
-		}
-	}
-	return false
-}
-
 // ContainsBoundaryMutType reports whether a value of type t exposes any
 // writable (`mut`) capability across a realm boundary (Law B1). Unlike
 // ContainsMutType, it does not recurse past a read-only pointer, slice, or
@@ -298,15 +279,15 @@ func containsBoundaryMutType(t Type, seen map[Type]bool) bool {
 	seen[t] = true
 	switch ct := t.(type) {
 	case *PointerType:
-		return ct.isMut
+		return ct.Mut
 	case *SliceType:
-		return ct.isMut
+		return ct.Mut
 	case *MapType:
-		return ct.isMut
+		return ct.Mut
 	case *ArrayType:
 		return containsBoundaryMutType(ct.Elt, seen)
 	case *InterfaceType:
-		if ct.isMut {
+		if ct.Mut {
 			return true
 		}
 		for i := range ct.Methods {
@@ -378,7 +359,7 @@ func containsNonEscapable(t Type, seen map[Type]bool) bool {
 		}
 		return false
 	case *FuncType:
-		if ct.isScoped {
+		if ct.Scoped {
 			return true
 		}
 		// Parameters are contravariant inputs (not stored inside the function
@@ -542,7 +523,7 @@ func writeTypeQual(w *meteredWriter, t Type) {
 			w.WriteString("read-only ") // ROProject clone: same name, fields lose mut
 		}
 	case *FuncType:
-		if ct.isScoped {
+		if ct.Scoped {
 			w.WriteString("scoped ")
 		}
 	}

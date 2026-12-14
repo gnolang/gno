@@ -1525,7 +1525,7 @@ func copyMethods(methods []TypedValue) []TypedValue {
 
 func refOrCopyType(typ Type) Type {
 	if dt, ok := typ.(*DeclaredType); ok {
-		return RefType{ID: dt.TypeID()}
+		return RefType{ID: dt.TypeID(), Mut: dt.isMut}
 	} else {
 		return copyTypeWithRefs(typ)
 	}
@@ -1568,6 +1568,7 @@ func copyTypeWithRefs(typ Type) Type {
 	case *PointerType:
 		return &PointerType{
 			Elt: refOrCopyType(ct.Elt),
+			Mut: ct.Mut,
 		}
 	case FieldType:
 		panic("cannot copy field types")
@@ -1581,6 +1582,7 @@ func copyTypeWithRefs(typ Type) Type {
 		return &SliceType{
 			Elt: refOrCopyType(ct.Elt),
 			Vrd: ct.Vrd,
+			Mut: ct.Mut,
 		}
 	case *StructType:
 		return &StructType{
@@ -1591,17 +1593,20 @@ func copyTypeWithRefs(typ Type) Type {
 		return &FuncType{
 			Params:  copyFieldsWithRefs(ct.Params),
 			Results: copyFieldsWithRefs(ct.Results),
+			Scoped:  ct.Scoped,
 		}
 	case *MapType:
 		return &MapType{
 			Key:   refOrCopyType(ct.Key),
 			Value: refOrCopyType(ct.Value),
+			Mut:   ct.Mut,
 		}
 	case *InterfaceType:
 		return &InterfaceType{
 			PkgPath: ct.PkgPath,
 			Methods: copyFieldsWithRefs(ct.Methods),
 			Generic: ct.Generic,
+			Mut:     ct.Mut,
 		}
 	case *TypeType:
 		return &TypeType{}
@@ -1633,7 +1638,8 @@ func copyTypeWithRefs(typ Type) Type {
 		}
 	case RefType:
 		return RefType{
-			ID: ct.ID,
+			ID:  ct.ID,
+			Mut: ct.Mut,
 		}
 	case heapItemType:
 		return ct
@@ -1896,12 +1902,18 @@ func fillType(store Store, typ Type) Type {
 			return ct2
 		} else {
 			ct2.sealed = true
+			// Mut forms taken while ct2 is half filled (`type L []mut L`)
+			// are re-copied once it is whole.
+			ct2.declaring = true
 			ct2.Base = fillType(store, ct2.Base)
 			for i, method := range ct2.Methods {
 				ct2.Methods[i].T = fillType(store, method.T)
 				mv := ct2.Methods[i].V.(*FuncValue)
 				mv.Type = fillType(store, mv.Type)
 			}
+			clones := ct2.mutClones
+			ct2.declaring, ct2.mutClones = false, nil
+			refreshMutClones(ct2, clones)
 			return ct2
 		}
 	case *PackageType:
@@ -1915,6 +1927,9 @@ func fillType(store Store, typ Type) Type {
 		}
 		return ct
 	case RefType:
+		if ct.Mut {
+			return WithMut(store.GetType(ct.TypeID()))
+		}
 		return store.GetType(ct.TypeID())
 	case heapItemType:
 		return ct

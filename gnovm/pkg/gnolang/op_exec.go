@@ -940,7 +940,7 @@ matchLoop:
 					}
 				}
 			default:
-				match = xtid == ct.TypeID()
+				match = xtid == ct.TypeID() && v3AssertMarksOK(m, xv.T, ct, IsMutType(ct))
 			}
 			// `case mut T` passes the owner check `v, ok := x.(mut T)` does.
 			if match && IsMutType(ct) && !checkMutAssertOwner(m, xv) {

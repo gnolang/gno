@@ -575,6 +575,7 @@ message PrimitiveType {
 
 message PointerType {
 	google.protobuf.Any elt = 1 [json_name = "Elt"];
+	bool mut = 2 [json_name = "Mut"];
 }
 
 message ArrayType {
@@ -586,6 +587,7 @@ message ArrayType {
 message SliceType {
 	google.protobuf.Any elt = 1 [json_name = "Elt"];
 	bool vrd = 2 [json_name = "Vrd"];
+	bool mut = 3 [json_name = "Mut"];
 }
 
 message StructType {
@@ -604,17 +606,20 @@ message FieldType {
 message FuncType {
 	repeated FieldType params = 1 [json_name = "Params"];
 	repeated FieldType results = 2 [json_name = "Results"];
+	bool scoped = 3 [json_name = "Scoped"];
 }
 
 message MapType {
 	google.protobuf.Any key = 1 [json_name = "Key"];
 	google.protobuf.Any value = 2 [json_name = "Value"];
+	bool mut = 3 [json_name = "Mut"];
 }
 
 message InterfaceType {
 	string pkg_path = 1 [json_name = "PkgPath"];
 	repeated FieldType methods = 2 [json_name = "Methods"];
 	string generic = 3 [json_name = "Generic"];
+	bool mut = 4 [json_name = "Mut"];
 }
 
 message TypeType {
@@ -645,6 +650,7 @@ message tupleType {
 
 message RefType {
 	string id = 1 [json_name = "ID"];
+	bool mut = 2 [json_name = "Mut"];
 }
 
 message heapItemType {

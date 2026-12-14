@@ -635,11 +635,11 @@ type SliceType struct {
 
 	typeid TypeID
 	stored bool // read back from the store, see typeIDWriter.
-	isMut  bool // Interrealm v3 static qualifier (unexported, not persisted).
+	Mut    bool `json:",omitempty"` // 0.10 `mut` mark; stored, not part of TypeID.
 }
 
-func (st *SliceType) IsMut() bool   { return st.isMut }
-func (st *SliceType) SetMut(v bool) { st.isMut = v }
+func (st *SliceType) IsMut() bool   { return st.Mut }
+func (st *SliceType) SetMut(v bool) { st.Mut = v }
 
 func (st *SliceType) Kind() Kind {
 	return SliceKind
@@ -677,11 +677,11 @@ type PointerType struct {
 
 	typeid TypeID
 	stored bool // read back from the store, see typeIDWriter.
-	isMut  bool // Interrealm v3 static qualifier (unexported, not persisted).
+	Mut    bool `json:",omitempty"` // 0.10 `mut` mark; stored, not part of TypeID.
 }
 
-func (pt *PointerType) IsMut() bool   { return pt.isMut }
-func (pt *PointerType) SetMut(v bool) { pt.isMut = v }
+func (pt *PointerType) IsMut() bool   { return pt.Mut }
+func (pt *PointerType) SetMut(v bool) { pt.Mut = v }
 
 func (pt *PointerType) Kind() Kind {
 	return PointerKind
@@ -926,7 +926,7 @@ type InterfaceType struct {
 
 	typeid    TypeID
 	stored    bool // read back from the store, see typeIDWriter.
-	isMut     bool // Interrealm v3 static qualifier (unexported, not persisted).
+	Mut       bool `json:",omitempty"` // 0.10 `mut` mark; stored, not part of TypeID.
 	roFromMut bool // Interrealm v3 ROProject of a non-empty mut interface.
 
 	// effectiveMethods caches the total method count counting through
@@ -935,8 +935,8 @@ type InterfaceType struct {
 	effectiveMethods uint16
 }
 
-func (it *InterfaceType) IsMut() bool   { return it.isMut }
-func (it *InterfaceType) SetMut(v bool) { it.isMut = v }
+func (it *InterfaceType) IsMut() bool   { return it.Mut }
+func (it *InterfaceType) SetMut(v bool) { it.Mut = v }
 
 // General empty interface.
 
@@ -1193,10 +1193,10 @@ type FuncType struct {
 	Params  []FieldType
 	Results []FieldType
 
-	typeid   TypeID
-	stored   bool // read back from the store, see typeIDWriter.
-	bound    *FuncType
-	isScoped bool // Interrealm v3 static qualifier (unexported, not persisted).
+	typeid TypeID
+	stored bool // read back from the store, see typeIDWriter.
+	bound  *FuncType
+	Scoped bool `json:",omitempty"` // 0.10 `scoped` mark; stored, not part of TypeID.
 
 	// specified marks the func type Specify builds for a uverse generic such
 	// as append or copy. It repeats its operands' types, each already under
@@ -1204,8 +1204,8 @@ type FuncType struct {
 	specified bool
 }
 
-func (ft *FuncType) IsScoped() bool   { return ft.isScoped }
-func (ft *FuncType) SetScoped(v bool) { ft.isScoped = v }
+func (ft *FuncType) IsScoped() bool   { return ft.Scoped }
+func (ft *FuncType) SetScoped(v bool) { ft.Scoped = v }
 
 // true for predefined func types that are not filled in yet.
 func (ft *FuncType) IsZero() bool {
@@ -1427,11 +1427,11 @@ type MapType struct {
 
 	typeid TypeID
 	stored bool // read back from the store, see typeIDWriter.
-	isMut  bool // Interrealm v3 static qualifier (unexported, not persisted).
+	Mut    bool `json:",omitempty"` // 0.10 `mut` mark; stored, not part of TypeID.
 }
 
-func (mt *MapType) IsMut() bool   { return mt.isMut }
-func (mt *MapType) SetMut(v bool) { mt.isMut = v }
+func (mt *MapType) IsMut() bool   { return mt.Mut }
+func (mt *MapType) SetMut(v bool) { mt.Mut = v }
 
 func (mt *MapType) Kind() Kind {
 	return MapKind
@@ -1541,13 +1541,12 @@ type DeclaredType struct {
 	heldRealms heldRealmsCache
 	funcHold   funcHoldCache // see holdsFuncByValue
 
-	// Interrealm v3 static qualifier (unexported, not persisted).
+	// Interrealm v3 mut form of a named type; saved as RefType.Mut.
 	// orig points to the canonical *DeclaredType when this instance is a
 	// `mut` or `ROProject` clone, so method tables always resolve against
 	// the canonical declaration.
-	isMut           bool
-	v3MarksRestored bool
-	orig            *DeclaredType
+	isMut bool
+	orig  *DeclaredType
 	// declaring is set on the placeholder of a type whose declaration is
 	// still being filled in; mutClones are the mut clones taken meanwhile,
 	// refreshed once it is complete (see refreshMutClones).
@@ -2385,7 +2384,8 @@ func (tt *tupleType) IsNamed() bool {
 // RefType
 
 type RefType struct {
-	ID TypeID
+	ID  TypeID
+	Mut bool `json:",omitempty"` // refers to the `mut` form of a declared type.
 }
 
 func (RefType) Kind() Kind {

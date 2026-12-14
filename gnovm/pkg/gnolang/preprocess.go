@@ -4451,9 +4451,9 @@ func staticTypeFromAST(store Store, last BlockNode, x Expr) (Type, bool) {
 	switch x := x.(type) {
 	case *SliceTypeExpr:
 		return &SliceType{
-			Elt:   evalStaticType(store, last, x.Elt),
-			Vrd:   x.Vrd,
-			isMut: x.isMut,
+			Elt: evalStaticType(store, last, x.Elt),
+			Vrd: x.Vrd,
+			Mut: x.isMut,
 		}, true
 	case *ArrayTypeExpr:
 		if x.Len == nil { // [...]T variadic; Len is patched at preprocess.go:2346
@@ -4474,12 +4474,12 @@ func staticTypeFromAST(store Store, last BlockNode, x Expr) (Type, bool) {
 	case *StarExpr:
 		// *T as a type expression. Mirrors doOpStar's TypeType case
 		// (op_expressions.go:191): wraps inner type in PointerType.
-		return &PointerType{Elt: evalStaticType(store, last, x.X), isMut: x.isMut}, true
+		return &PointerType{Elt: evalStaticType(store, last, x.X), Mut: x.isMut}, true
 	case *MapTypeExpr:
 		return &MapType{
 			Key:   evalStaticType(store, last, x.Key),
 			Value: evalStaticType(store, last, x.Value),
-			isMut: x.isMut,
+			Mut:   x.isMut,
 		}, true
 	case *ChanTypeExpr:
 		return &ChanType{
@@ -4489,9 +4489,9 @@ func staticTypeFromAST(store Store, last BlockNode, x Expr) (Type, bool) {
 	case *FuncTypeExpr:
 		// doOpFuncType does NOT call fillEmbeddedName on params/results.
 		return &FuncType{
-			Params:   buildFieldTypesAST(store, last, x.Params, false),
-			Results:  buildFieldTypesAST(store, last, x.Results, false),
-			isScoped: x.isScoped,
+			Params:  buildFieldTypesAST(store, last, x.Params, false),
+			Results: buildFieldTypesAST(store, last, x.Results, false),
+			Scoped:  x.isScoped,
 		}, true
 	case *StructTypeExpr:
 		st := &StructType{
@@ -4510,7 +4510,7 @@ func staticTypeFromAST(store Store, last BlockNode, x Expr) (Type, bool) {
 			// the method set rather than the embedded-interface (alias) spelling.
 			Methods: flattenInterfaceMethods(buildFieldTypesAST(store, last, x.Methods, false), pkgPath),
 			Generic: x.Generic,
-			isMut:   x.isMut,
+			Mut:     x.isMut,
 		}
 		validateEmbedDepth(it, "<anonymous interface>")
 		validateInterfaceMethods(it, "<anonymous interface>")

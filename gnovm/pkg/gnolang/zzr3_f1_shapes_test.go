@@ -45,7 +45,7 @@ func TestR3F1ShapesDeployAndBootAgree(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, mode := range []string{"same", "split", "cold"} {
+			for _, mode := range []string{"same", "split", "restart"} {
 				db := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{})
 				st := NewStore(nil, db, db)
 				deploy := func(target Store, path, name, body string) string {
@@ -60,9 +60,13 @@ func TestR3F1ShapesDeployAndBootAgree(t *testing.T) {
 				switch mode {
 				case "split":
 					depStore = st.BeginTransaction(nil, nil, nil, nil)
-				case "cold":
-					// Fresh NewStore without PreprocessAllFilesAndSaveBlockNodes exercises ensureColdPackageNodeNoGas.
-					depStore = NewStore(nil, db, db).BeginTransaction(nil, nil, nil, nil)
+				case "restart":
+					// A restarted node: the lib comes back from the database.
+					fresh := NewStore(nil, db, db)
+					if err := r3f1Run(fresh, func(m *Machine) { m.PreprocessAllFilesAndSaveBlockNodes() }); err != "" {
+						t.Fatalf("mode=%s: restart panics: %s", mode, err)
+					}
+					depStore = fresh.BeginTransaction(nil, nil, nil, nil)
 				}
 				if err := deploy(depStore, "gno.land/r/demo/dep", "dep", tc.dep); err != "" {
 					t.Fatalf("mode=%s: dep refused at deploy: %s", mode, err)

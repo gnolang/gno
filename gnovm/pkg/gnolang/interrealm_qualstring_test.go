@@ -4,7 +4,7 @@ import "testing"
 
 // A pooled writer used by qualTypeString must not print qualifiers afterwards.
 func TestQualTypeStringDoesNotLeak(t *testing.T) {
-	pt := &PointerType{Elt: IntType, isMut: true}
+	pt := &PointerType{Elt: IntType, Mut: true}
 	if got := qualTypeString(pt); got != "mut *int" {
 		t.Fatalf("qualTypeString = %q", got)
 	}

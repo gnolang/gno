@@ -154,7 +154,7 @@ func TestInterrealmTypePredicates(t *testing.T) {
 	nested := &StructType{
 		PkgPath: "gno.land/p/demo/util",
 		Fields: []FieldType{
-			{Name: "Items", Type: &SliceType{Elt: mutPtr, isMut: true}},
+			{Name: "Items", Type: &SliceType{Elt: mutPtr, Mut: true}},
 		},
 	}
 	assert.True(t, ContainsMutType(nested))
@@ -173,7 +173,7 @@ func TestInterrealmTypePredicates(t *testing.T) {
 	assert.Same(t, mutIface, mutIfaceClone.Canonical())
 
 	// 3. IsScopedType & IsEscapableType.
-	scopedFn := &FuncType{isScoped: true}
+	scopedFn := &FuncType{Scoped: true}
 	plainFn := &FuncType{}
 	crossingFn := &FuncType{Params: []FieldType{{Name: "cur", Type: gRealmType}}}
 

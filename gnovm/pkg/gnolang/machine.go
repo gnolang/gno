@@ -1714,7 +1714,7 @@ const (
 	OpCPUFieldType     = 164 // (164.4 ns)
 	OpCPUArrayType     = 153
 	OpCPUSliceType     = 152
-	OpCPUPointerType   = 1   // dead code (no dispatch case)
+	OpCPUPointerType   = 102 // mut forms only; priced as OpStar
 	OpCPUInterfaceType = 382 // base from fit; per-method added in handler
 	OpCPUChanType      = 153
 	OpCPUFuncType      = 283 // base from fit (283.2); per-param+result added in handler
@@ -2222,6 +2222,9 @@ func (m *Machine) runOnce() (caught *Exception) {
 		case OpSliceType:
 			m.incrCPU(OpCPUSliceType)
 			m.doOpSliceType()
+		case OpPointerType: // only the 0.10 forms `mut *T`, `mut Named`
+			m.incrCPU(OpCPUPointerType)
+			m.doOpMutType()
 		case OpChanType:
 			panic("channel type is not yet supported")
 		case OpFuncType:

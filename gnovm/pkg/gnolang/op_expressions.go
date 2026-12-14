@@ -322,12 +322,13 @@ func (m *Machine) doOpTypeAssert1() {
 		tid := t.TypeID()
 		xtid := xt.TypeID()
 		// assert that x is of type.
-		same := tid == xtid
+		same := tid == xtid && v3AssertMarksOK(m, xt, t, isMutAssert)
 		if !same {
-			ex := fmt.Sprintf(
-				"%s is not of type %s",
-				xt.String(),
-				t.String())
+			xs, ts := xt.String(), t.String()
+			if tid == xtid { // only the 0.10 marks differ; show them.
+				xs, ts = qualTypeString(xt), qualTypeString(t)
+			}
+			ex := fmt.Sprintf("%s is not of type %s", xs, ts)
 			m.pushPanic(typedRuntimeError(ex))
 			return
 		}
@@ -407,7 +408,7 @@ func (m *Machine) doOpTypeAssert2() {
 		tid := t.TypeID()
 		xtid := xt.TypeID()
 		// assert that x is of type.
-		same := tid == xtid
+		same := tid == xtid && v3AssertMarksOK(m, xt, t, isMutAssert)
 
 		if same && (!isMutAssert || checkMutAssertOwner(m, xv)) {
 			// *xv = *xv
