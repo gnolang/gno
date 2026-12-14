@@ -14,15 +14,17 @@ func (m *Machine) doOpIndex1() {
 	switch ct := baseOf(xv.T).(type) {
 	case *MapType:
 		vt := ct.Value
+		// A nil map has no owner. doOpIndex2's result is bound (copy-checked)
+		// or dropped.
 		if xv.V == nil { // uninitialized map
-			*xv = defaultTypedValue(m.Alloc, vt) // reuse as result
+			*xv = m.Alloc.missedMapRead(PkgID{}, vt) // reuse as result
 		} else {
 			mv := xv.V.(*MapValue)
 			vv, exists := mv.GetValueForKey(m.GasMeter, m.Store, iv)
 			if exists {
 				*xv = vv // reuse as result
 			} else {
-				*xv = defaultTypedValue(m.Alloc, vt) // reuse as result
+				*xv = m.Alloc.missedMapRead(mv.GetObjectID().PkgID, vt) // reuse as result
 			}
 		}
 	default:

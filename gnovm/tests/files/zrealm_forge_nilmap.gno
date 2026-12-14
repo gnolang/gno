@@ -1,0 +1,13 @@
+// PKGPATH: gno.land/r/forgenilmap
+package forgenilmap
+
+import "gno.land/r/tests/vm/forgezero"
+
+func main(cur realm) {
+	var d forgezero.Dict
+	println(d["missing"].Execute(cross(cur)), forgezero.Count())
+}
+
+// Error:
+// cannot allocate gno.land/r/tests/vm/forgezero.Cap in realm gno.land/r/forgenilmap
+

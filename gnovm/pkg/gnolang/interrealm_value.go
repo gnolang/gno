@@ -164,35 +164,48 @@ type realmSelf struct {
 // foreignRealmValue returns the first realm-declared struct/array type that
 // t holds by value and that is not declared in self.
 func foreignRealmValue(t types.Type, self realmSelf) types.Type {
+	return foreignHeld(t, self, false)
+}
+
+// foreignHeld is foreignRealmValue; behindPtr means t is a pointer's target,
+// whose own struct or array value is not held (only what its maps, slices and
+// channels hold is).
+func foreignHeld(t types.Type, self realmSelf, behindPtr bool) types.Type {
 	switch u := types.Unalias(t).(type) { // aliases: same verdict whatever gotypesalias says
 	case *types.Named:
-		if pkg := u.Obj().Pkg(); pkg != nil && pkg != self.pkg && pkg.Path() != self.path && IsRealmPath(pkg.Path()) {
-			switch u.Underlying().(type) {
-			case *types.Struct, *types.Array:
+		pkg := u.Obj().Pkg()
+		if pkg == nil || pkg == self.pkg || pkg.Path() == self.path || !IsRealmPath(pkg.Path()) {
+			return nil // own or library named types: checked where declared
+		}
+		switch u.Underlying().(type) {
+		case *types.Struct, *types.Array:
+			if !behindPtr {
 				return u
 			}
 		}
-		return nil // own or library named types: checked where declared
+		return nil
+	case *types.Pointer:
+		return foreignHeld(u.Elem(), self, true)
 	case *types.Array:
-		return foreignRealmValue(u.Elem(), self)
+		return foreignHeld(u.Elem(), self, behindPtr)
 	case *types.Slice:
-		return foreignRealmValue(u.Elem(), self)
+		return foreignHeld(u.Elem(), self, false)
 	case *types.Map:
-		if t := foreignRealmValue(u.Key(), self); t != nil {
+		if t := foreignHeld(u.Key(), self, false); t != nil {
 			return t
 		}
-		return foreignRealmValue(u.Elem(), self)
+		return foreignHeld(u.Elem(), self, false)
 	case *types.Chan:
-		return foreignRealmValue(u.Elem(), self)
+		return foreignHeld(u.Elem(), self, false)
 	case *types.Struct:
 		for field := range u.Fields() {
-			if ft := foreignRealmValue(field.Type(), self); ft != nil {
+			if ft := foreignHeld(field.Type(), self, behindPtr); ft != nil {
 				return ft
 			}
 		}
 	case *types.Tuple: // multi-value results and comma-ok forms
 		for v := range u.Variables() {
-			if ft := foreignRealmValue(v.Type(), self); ft != nil {
+			if ft := foreignHeld(v.Type(), self, false); ft != nil {
 				return ft
 			}
 		}

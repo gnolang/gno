@@ -63,6 +63,18 @@ func TestRealmValue(t *testing.T) {
 		{"chan_ptr", "var v chan *a.T", "", nil},
 		{"struct_field", "var v struct{ F a.T }", "", []string{"5:5", "5:15"}},
 		{"struct_field_ptr", "var v struct{ F *a.T }", "", nil},
+		// a pointer to a container holds what the container holds; a pointer
+		// to a value (or to an array or struct of them) holds none
+		{"ptr_map_elem", "var v *map[int]a.T", "", []string{"5:5"}},
+		{"ptr_slice", "var v *[]a.T", "", []string{"5:5"}},
+		{"ptr_array_of_map", "var v *[2]map[int]a.T", "", []string{"5:5"}},
+		{"ptr_struct_of_slice", "var v *struct{ F []a.T }", "", []string{"5:5", "5:16"}},
+		{"ptr_array", "var v *[2]a.T", "", nil},
+		{"ptr_named_array", "var v *a.A", "", nil},
+		{"ptr_struct", "var v *struct{ F a.T }", "", []string{"5:16"}}, // the field
+		{"new_map", "func f() { p := new(map[int]a.T); _ = p }", "", []string{"5:12", "5:17", "5:39"}},
+		{"ref_map_lit", "func f() { p := &map[int]a.T{}; _ = p }", "", []string{"5:12", "5:17", "5:37"}},
+		{"ref_map_lit_index", "func f() { _ = (*&map[int][2]a.T{})[0] }", "", []string{"5:16", "5:18"}},
 		{"interface", "var v any = &a.T{}", "", nil},
 		{"field_read_of_temporary", "var n = a.Get().N", "", nil},
 		// conversion to an interface target holds nothing: accepted
