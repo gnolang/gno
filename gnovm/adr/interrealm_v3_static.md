@@ -38,7 +38,7 @@ Gno shall meet the **Rust / Swift static-safety standard** for interrealm isolat
 * `mut *T`, `mut []T`, `mut map[K]V`, `mut I`, and `mut any` grant write access.
 * **Coercion:** `mut *T` implicitly coerces to `*T` (and similarly for slices, maps, interfaces, and `mut any -> any`).
 * **Deep (Transitive) Read-Only Projection (`ro(τ)`):** Reading any field, slice element, or map entry through a read-only reference strips `mut` recursively. Copying a read-only struct cannot produce a mutable slice or map (closing the shallow-copy aliasing hazard).
-* **Option A Interfaces:** Interface methods are read-only by default unless declared crossing (`cur realm`) or taking a `mut` receiver (`mut I`); methods on a non-`mut` interface cannot take `mut` or `scoped` parameters. This completely eliminates PR #6495's runtime direct-import trust heuristic.
+* **Option A Interfaces:** Interface methods are read-only by default unless declared crossing (`cur realm`) or taking a `mut` receiver (`mut I`); methods on a non-`mut` interface cannot take `mut` or `scoped` parameters, except a lent callback (D5). This completely eliminates PR #6495's runtime direct-import trust heuristic.
 
 ### 3.2 Primitive 2 — Scoped / Non-Escaping Types (`scoped`)
 
@@ -244,3 +244,10 @@ cd examples && go run ../gnovm/cmd/gno test -p 4 ./...
 * **Run time:** a type written in an expression (`a.(mut *T)`, `a.(func() mut *T)`, `map[K]mut V`) is built with its marks (`OpPointerType` for the `mut` forms), and an assertion or type-switch case whose shape matches also needs matching marks.
 * **Exact inside a func type:** a func value flows only to a func type with the same inner marks. A looser view (`func() mut *T` held as `func() *T`) could be undone through `any`. The looser rule stays where nothing can undo it: a method measured against an interface may return more and take less than the interface asks. A plain func may still be passed where a `scoped` one is wanted.
 * **Alternative refused:** rebuilding marks from source on load covered named types and package variables only, and needed a refusal for unnamed structs with an embedded `mut` field; saving the marks removes both.
+
+### D5 — A Plain Interface May Carry a Lent Callback
+
+* **Rule:** a non-`mut` interface method may take a `scoped func` whose own parameters and results carry no `mut`, `scoped` or `realm`, e.g. `Each(cb scoped func(k string, v any) bool)`. The callback is checked in its writer's mode, as through a `mut` interface. A `realm`, a `mut` reference, any other scoped parameter, and a `mut` receiver still need `mut I`.
+* **Why:** iterating through a read-only view (`rotree`, `pager`) otherwise needs a `mut` holder: a write ticket just to read.
+* **Why it is safe:** checked code can only call the callback while the call lasts, so the object's author chooses when and with what it runs, which returning data to a loop already gives. A realm cannot offer such a method (Law B2). Checked code cannot pass a method that takes a plain `func` as one that takes a lent one, and unchecked (`0.9`) code that gets there anyway cannot keep the callback at run time. An object of a library the calling realm does not import still runs view-only (#6495's run-time rule): its callback fills locals but writes no state. `TestInterrealmV3PlainIfaceCallback` pins each case.
+* **Kept strict:** a `realm` value lets its holder act as the realm, so handing one to an object the caller picked stays refused.

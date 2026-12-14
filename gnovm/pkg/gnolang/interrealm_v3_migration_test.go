@@ -1124,7 +1124,7 @@ func TestInterrealmV3R3_3RefuseDeadMutScopedParams(t *testing.T) {
 		},
 		{
 			name:    "non_mut_iface_var_scoped_param",
-			src:     "package p\ntype doer interface{ do(f scoped func()) }\ntype T struct{}\nfunc (T) do(f scoped func()) { f() }\nfunc F(cur realm) { var d doer = T{}; d.do(func() {}) }\n",
+			src:     "package p\ntype doer interface{ do(f scoped func() scoped func()) }\ntype T struct{}\nfunc (T) do(f scoped func() scoped func()) { f() }\nfunc F(cur realm) { var d doer = T{}; d.do(nil) }\n",
 			wantSub: "non-mut interface method do cannot take mut or scoped parameter",
 		},
 		{

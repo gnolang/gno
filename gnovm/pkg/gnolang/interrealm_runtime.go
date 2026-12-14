@@ -335,7 +335,7 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 		if ok && mft != nil && !mft.IsCrossing() {
 			for j := range mft.Params {
 				pt := mft.Params[j].Type
-				if (j == 0 && IsMutType(pt)) || (j > 0 && (ContainsBoundaryMutType(pt) || !IsEscapableType(pt))) {
+				if (j == 0 && IsMutType(pt)) || (j > 0 && plainIfaceParamNeedsMut(pt)) {
 					return im.Name, true
 				}
 			}

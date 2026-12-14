@@ -412,7 +412,7 @@ func checkNonMutInterfaceTypes(t Type, seen map[Type]bool) {
 				if mft, ok := baseOf(m.Type).(*FuncType); ok && !mft.IsCrossing() {
 					for j := range mft.Params {
 						pt := mft.Params[j].Type
-						if ContainsBoundaryMutType(pt) || !IsEscapableType(pt) {
+						if plainIfaceParamNeedsMut(pt) {
 							panic(fmt.Sprintf(refuseV3NonMutIfaceParam, m.Name, mft.Params[j].Name, pt.String()))
 						}
 					}
@@ -2105,7 +2105,7 @@ func (c *v3Checker) methodRequiresMutReceiver(recvType Type, sx *SelectorExpr) b
 					if ok {
 						for j := range mft.Params {
 							pt := mft.Params[j].Type
-							if ContainsBoundaryMutType(pt) || !IsEscapableType(pt) {
+							if plainIfaceParamNeedsMut(pt) {
 								return true
 							}
 						}

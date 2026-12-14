@@ -528,3 +528,31 @@ func writeTypeQual(w *meteredWriter, t Type) {
 		}
 	}
 }
+
+// isLentCallbackType reports whether t is a scoped func type whose own
+// parameters and results are all escapable: a callback its receiver can only
+// call, which carries no realm ticket and hands back nothing scoped.
+func isLentCallbackType(t Type) bool {
+	ft, ok := baseOf(t).(*FuncType)
+	if !ok || !ft.Scoped {
+		return false
+	}
+	for i := range ft.Params {
+		if !IsEscapableType(ft.Params[i].Type) {
+			return false
+		}
+	}
+	for i := range ft.Results {
+		if !IsEscapableType(ft.Results[i].Type) {
+			return false
+		}
+	}
+	return true
+}
+
+// plainIfaceParamNeedsMut reports whether a non-crossing interface method
+// with a parameter of type pt may only be called through a mut interface:
+// pt carries a mut mark, a realm, or a scoped value other than a lent callback.
+func plainIfaceParamNeedsMut(pt Type) bool {
+	return ContainsBoundaryMutType(pt) || (!IsEscapableType(pt) && !isLentCallbackType(pt))
+}

@@ -20,5 +20,5 @@ func main(cur realm) {
 	println("V:", box.V)
 }
 
-// Error:
-// gno.land/r/demo/zz3k3c/zz3_k3c.gno:18:6-18: interrealm v3: non-mut interface method do cannot take mut or scoped parameter f of type func() (use mut interface)
+// Output:
+// V: 2

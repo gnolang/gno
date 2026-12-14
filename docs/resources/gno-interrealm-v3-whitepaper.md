@@ -66,7 +66,7 @@ Every reference-bearing type is **read-only by default**:
 - **Implicit Subtyping (`mut -> ro`):** A `mut *T` implicitly coerces to `*T` (and similarly for `mut []T -> []T`, `mut map[K]V -> map[K]V`, `mut I -> I`, `mut any -> any`). Coercing `ro -> mut` is always a compile-time error.
 - **Deep (Transitive) Read-Only Projection (`ro(τ)`):** Dereferencing, field-selecting, or indexing through a read-only reference recursively projects the result through `ro(τ)`. Even if a struct declares `type Holder struct { Items mut []int }`, accessing `h.Items` through `h *Holder` yields `[]int` (read-only), closing the shallow-copy aliasing loophole.
 - **Type Inference:** `var` and `:=` infer `mut` from constructors and fresh allocations (`b := &Box{}` has type `mut *Box`; `var t = avl.NewTree()` infers `mut *avl.Tree`), keeping everyday realm code clean.
-- **Option A Interfaces:** Methods on an ordinary interface `I` are read-only unless they are crossing (`cur realm`). Mutating interface methods require a `mut I` receiver, which is forbidden across exported realm boundaries (Law B1). This completely replaces PR #6495's runtime direct-import trust heuristic.
+- **Option A Interfaces:** Methods on an ordinary interface `I` are read-only unless they are crossing (`cur realm`). Mutating interface methods require a `mut I` receiver, which is forbidden across exported realm boundaries (Law B1). An ordinary interface method may still take a lent callback (`cb scoped func(...)` with plain parameters and results), so a read-only view can be iterated; a method that takes a `realm` or a `mut` reference needs `mut I`. This completely replaces PR #6495's runtime direct-import trust heuristic.
 
 ### 3.2 Scoped / Non-Escaping Types (`scoped`)
 
