@@ -115,6 +115,20 @@ gnokey maketx addpkg \
   mykey
 ```
 
+The testnet enables a new package a few seconds after `addpkg`. To see where it
+stands:
+
+```bash
+gnokey query vm/qpkgmeta_json \
+  -data "gno.land/p/examplenamespace/hello_world" \
+  -remote "https://rpc.latest.testnets.gno.land:443"
+```
+
+It reads `"status":"live"` once the package is enabled, `"inert"` until then,
+and `"absent"` if nothing landed at that path. A package the approver refused
+still reads "waiting for a package approver to enable it", so if it is still
+inert after a minute, ask on [Discord](https://discord.com/invite/gnoland).
+
 `-pkgpath` decides where the code lives on chain; on deploy it overwrites the
 `module` declared in the package's `gnomod.toml`, so keep the two in sync. For
 writing the package and declaring that path, see
@@ -244,7 +258,18 @@ have not read can move it away too. A realm the script calls can store data
 paid from your deposit, and whoever frees that data later gets the deposit
 back while `ugnot` transfers are unrestricted. `-max-deposit` caps it, and
 without the flag the cap is the chain's `vm:p:default_deposit` parameter,
-100,000,000ugnot by default. Set both flags to what the script needs.
+100,000,000ugnot by default. Set both flags to what the script needs:
+
+```bash
+gnokey maketx run \
+  -max-send 1000ugnot \
+  -max-deposit 1000000ugnot \
+  -gas-fee 20000ugnot \
+  -gas-wanted 20000000 \
+  -chainid dev \
+  -remote "http://localhost:26657" \
+  mykey ./script.gno
+```
 
 #### When to use `Run` over `Call`
 
@@ -384,6 +409,7 @@ instead of the latest one. The available queries:
 - `vm/qrender` - call a realm's `Render` function and return its output
 - `vm/qpaths` - list existing package paths
 - `vm/qinertpaths` - list package paths parked awaiting approval
+- `vm/qpkgmeta_json` - whether one package path is live, inert or absent
 - `vm/qstorage` - a realm's storage usage and locked deposit
 
 For the machine-readable variants (`vm/qeval_json`, `vm/qobject_json`, and
@@ -394,7 +420,7 @@ friends), see [Query state API](../builders/query-state-api.md).
 Returns information about an address:
 
 ```bash
-gnokey query auth/accounts/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 -remote https://rpc.gno.land:443
+gnokey query auth/accounts/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 -remote http://localhost:26657
 ```
 
 ```console
@@ -616,7 +642,7 @@ Evaluates a Gno expression, typically a call to an exported function, in
 read-only mode without paying gas:
 
 ```bash
-gnokey query vm/qeval -remote https://rpc.gno.land:443 -data "gno.land/r/gnoland/wugnot.BalanceOf(\"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\")"
+gnokey query vm/qeval -remote http://localhost:26657 -data "gno.land/r/gnoland/wugnot.BalanceOf(\"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\")"
 ```
 
 This returns the `wugnot` balance of the address without a transaction.
@@ -704,6 +730,20 @@ height: 0
 data: gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/genesis
 gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/gnft
 gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/zdex/v1
+```
+
+### `vm/qpkgmeta_json`
+
+Returns the status of the one package path given via `-data`: `live` once it
+is enabled, `inert` until then, and `absent` if nothing was deployed there:
+
+```bash
+gnokey query vm/qpkgmeta_json -data "gno.land/r/gnoland/wugnot" -remote https://rpc.gno.land:443
+```
+
+```console
+height: 0
+data: {"path":"gno.land/r/gnoland/wugnot","status":"live","creator":"g1edq4dugw0sgat4zxcw9xardvuydqf6cgleuc8p"}
 ```
 
 ### `vm/qstorage`

@@ -8,7 +8,7 @@
     $> cd ./gno
     $> make install.gnokey
 
-Also, see the [quickstart guide](../../../docs/users/using-gnokey.md).
+Also, see the [wallet guide](../../../docs/users/using-gnokey.md).
 For every command, transaction type, and query, see the
 [command reference](../../../docs/resources/gnokey.md).
 
