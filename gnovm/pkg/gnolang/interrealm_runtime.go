@@ -274,11 +274,7 @@ func v3MethodFuncType(store Store, fv *FuncValue) *FuncType {
 // assertLentParams refuses a checked call that hands a scoped value to a
 // function that is unchecked (gno 0.9) or declares that parameter unscoped:
 // the static rule that a lent callback is never kept does not bind such code.
-func (m *Machine) assertLentParams(cx *CallExpr, fv *FuncValue, bound bool) {
-	lent, _ := cx.GetAttribute(ATTR_V3_LENT_PARAMS).([]int)
-	if len(lent) == 0 {
-		return
-	}
+func (m *Machine) assertLentParams(lent []int, fv *FuncValue, bound bool) {
 	ft := v3MethodFuncType(m.Store, fv)
 	off := 0
 	if fv.IsMethod && bound {
@@ -420,9 +416,6 @@ func v3FuncMarksCompat(store Store, actF, expF *FuncType, variant bool, seen map
 	}
 	for i := range expF.Params {
 		ep, ap := expF.Params[i].Type, actF.Params[i].Type
-		if es, as := IsScopedType(ep), IsScopedType(ap); es != as && (es || !variant) {
-			return false
-		}
 		if !v3TypeMutCompat(store, ep, ap, false, seen) ||
 			(!variant && !v3TypeMutCompat(store, ap, ep, false, seen)) {
 			return false
@@ -430,9 +423,6 @@ func v3FuncMarksCompat(store Store, actF, expF *FuncType, variant bool, seen map
 	}
 	for i := range expF.Results {
 		er, ar := expF.Results[i].Type, actF.Results[i].Type
-		if ee, ae := IsEscapableType(er), IsEscapableType(ar); ee != ae && (ee || !variant) {
-			return false
-		}
 		if !v3TypeMutCompat(store, ar, er, false, seen) ||
 			(!variant && !v3TypeMutCompat(store, er, ar, false, seen)) {
 			return false

@@ -167,7 +167,6 @@ const (
 	// Interrealm v3 (R3-2): marks SelectorExpr forming a scoped mut-receiver BoundMethodValue.
 	ATTR_V3_SCOPED_BMV GnoAttribute = "ATTR_V3_SCOPED_BMV"
 	// Interrealm v3 (D5): on a CallExpr, the parameter indexes ([]int) that receive a scoped value.
-	ATTR_V3_LENT_PARAMS GnoAttribute = "ATTR_V3_LENT_PARAMS"
 )
 
 // Embedded in each Node.
@@ -448,6 +447,8 @@ type CallExpr struct { // Func(Args<Varg?...>)
 	Varg      bool  // if true, final arg is variadic.
 	NumArgs   int   // len(Args) or len(Args[0].Results)
 	WithCross bool  // if cross-called with `cur`.
+
+	lentParams []int // gno 0.10 checker: parameters that receive a scoped value
 }
 
 // returns true if x is of form fn(cur, ...) or fn(cross(rlm), ...).

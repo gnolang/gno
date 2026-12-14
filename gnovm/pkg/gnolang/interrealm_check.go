@@ -264,7 +264,7 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 			// An unexported function that takes cur is reached only by name
 			// from its own realm (checkExpr refuses any other use), so mut
 			// may pass through its parameters and results.
-			mutBoundary := isBoundary && !(isRealmPkg && !exported && ft.IsCrossing())
+			mutBoundary := isBoundary && (exported || !isRealmPkg)
 
 			// Check method receiver if method.
 			if decl.IsMethod {
@@ -499,8 +499,6 @@ type v3Checker struct {
 	frames  []v3FuncFrame
 	blocks  []BlockNode
 	curNode *Node
-	// helperCallee is the callee of the cur-call being checked, if any.
-	helperCallee Expr
 }
 
 func (c *v3Checker) curFrame() *v3FuncFrame {
@@ -881,9 +879,8 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 		c.pushScope()
 		xt := c.checkExpr(st.X, nil)
 		kt, vt := rangeKeyValueTypes(xt)
-		if xt != nil && !IsMutType(xt) {
-			kt = ROProject(kt)
-			vt = ROProject(vt)
+		if xt != nil {
+			kt, vt = viewThrough(xt, kt), viewThrough(xt, vt)
 		}
 		if st.Op == DEFINE {
 			if nx, ok := st.Key.(*NameExpr); ok && kt != nil {
@@ -1110,6 +1107,12 @@ func (c *v3Checker) checkMultiExpr(x Expr) []Type {
 }
 
 func (c *v3Checker) checkExpr(x Expr, expected Type) Type {
+	return c.checkExprAs(x, expected, false)
+}
+
+// checkExprAs checks x; callee says x is the function of a call, the one
+// place a private cur helper may appear (checkCall judges that use).
+func (c *v3Checker) checkExprAs(x Expr, expected Type, callee bool) Type {
 	if x == nil {
 		return nil
 	}
@@ -1118,7 +1121,7 @@ func (c *v3Checker) checkExpr(x Expr, expected Type) Type {
 		*c.curNode = x
 	}
 	t := c.checkExprInner(x, expected)
-	if x != c.helperCallee && isMutCurFuncType(t) {
+	if !callee && isMutCurFuncType(t) {
 		panic(fmt.Sprintf(refuseV3HelperValue, x.String()))
 	}
 	*c.curNode = prevNode
@@ -1293,16 +1296,7 @@ func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 		if xt == nil {
 			return nil
 		}
-		elem := indexElemType(xt)
-		// An array value is its own holder, like a struct value: a read-only
-		// view of it has already lost `mut` on its elements.
-		if _, isArr := baseOf(xt).(*ArrayType); isArr {
-			return elem
-		}
-		if !IsMutType(xt) {
-			return ROProject(elem)
-		}
-		return elem
+		return viewThrough(xt, indexElemType(xt))
 
 	case *SliceExpr:
 		xt := c.checkExpr(ex.X, nil)
@@ -1387,11 +1381,12 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 	case VPValMethod, VPPtrMethod, VPDerefValMethod, VPDerefPtrMethod, VPInterface, VPDerefInterface:
 		ft := evalStaticTypeOfSafe(c.store, c.curBlock(), sx)
 		bft, ok := baseOf(ft).(*FuncType)
+		var mft *FuncType // the declared method, receiver first
 		if sx.Path.Type != VPInterface && sx.Path.Type != VPDerefInterface {
 			if dt := unwrapDeclaredType(xt); dt != nil {
 				if idx, ok2 := dt.lookupMethod(sx.Sel); ok2 {
 					fv := dt.Canonical().Methods[idx].V.(*FuncValue)
-					if mft := v3MethodFuncType(c.store, fv); mft != nil {
+					if mft = v3MethodFuncType(c.store, fv); mft != nil {
 						bft, ok = mft.BoundType(), true
 					}
 				}
@@ -1400,7 +1395,7 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 		if !ok || bft == nil {
 			return ft, xt
 		}
-		c.checkValueRecvBind(xt, sx)
+		c.checkValueRecvBind(xt, sx, mft)
 		// Determine whether this method requires a mutable receiver.
 		needsMutRecv := c.methodRequiresMutReceiver(xt, sx)
 		if !isCallCallee {
@@ -1777,26 +1772,12 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 	}
 
 	// Regular, method, or interface call.
-	var calleeRawFT Type
+	var calleeRawFT, recvT Type
 	var calleeFT *FuncType
-	calleePkg := "" // the package of a callee known here, if another one
+	c.markDirectCall(cx)
 	if sx, ok := cx.Func.(*SelectorExpr); ok {
-		ft, recvT := c.checkSelector(sx, true)
-		calleeRawFT = ft
-		if sx.Path.Type == VPBlock {
-			if pn := c.selectorPackageNode(sx); pn != nil {
-				calleePkg = pn.PkgPath
-			}
-		} else if dt := unwrapDeclaredType(recvT); dt != nil && sx.Path.Type != VPInterface && sx.Path.Type != VPDerefInterface {
-			if _, ok := dt.lookupMethod(sx.Sel); ok {
-				calleePkg = dt.PkgPath
-			}
-		}
-		c.markDirectCall(cx)
-		calleeFT, _ = baseOf(ft).(*FuncType)
-		if isMutCurFuncType(ft) && (cx.WithCross || !sx.Path.IsMethod()) {
-			panic(fmt.Sprintf(refuseV3HelperValue, sx.String()))
-		}
+		calleeRawFT, recvT = c.checkSelector(sx, true)
+		calleeFT, _ = baseOf(calleeRawFT).(*FuncType)
 		// If this is a non-crossing method call requiring a mut receiver, verify receiver mutability.
 		if calleeFT != nil && !cx.WithCross && c.methodRequiresMutReceiver(recvT, sx) {
 			if !c.receiverIsMutable(sx.X, recvT) {
@@ -1807,15 +1788,12 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 			}
 		}
 	} else {
-		c.markDirectCall(cx)
-		prevCallee := c.helperCallee
-		if cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true && !cx.WithCross {
-			c.helperCallee = cx.Func
-		}
-		ft := c.checkExpr(cx.Func, nil)
-		c.helperCallee = prevCallee
-		calleeRawFT = ft
-		calleeFT, _ = baseOf(ft).(*FuncType)
+		calleeRawFT = c.checkExprAs(cx.Func, nil, true)
+		calleeFT, _ = baseOf(calleeRawFT).(*FuncType)
+	}
+	// A private cur helper is called by name with cur, and nothing else.
+	if isMutCurFuncType(calleeRawFT) && (cx.WithCross || cx.GetAttribute(ATTR_V3_DIRECT_CALL) != true) {
+		panic(fmt.Sprintf(refuseV3HelperValue, cx.Func.String()))
 	}
 	if isDefer && !IsEscapableType(calleeRawFT) {
 		panic(fmt.Sprintf(refuseV3ScopedEscape, calleeRawFT.String(), "defer statement"))
@@ -1842,7 +1820,7 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 		}
 		return nil
 	}
-	// checkArg applies the argument rules to one value bound to parameter i.
+	// checkArg applies the argument rules to one value bound to a parameter of type paramT.
 	checkArg := func(at, paramT Type) {
 		if isDefer && !IsEscapableType(at) {
 			panic(fmt.Sprintf(refuseV3ScopedEscape, at.String(), "defer argument"))
@@ -1859,25 +1837,42 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 			c.checkMutCompat(at, paramT)
 		}
 	}
+	// lent lists the parameters that receive a scoped value; the function
+	// entered at run time must be checked code that declares them scoped.
+	var lent []int
+	noteLent := func(i int, paramT Type) (scopedParam bool) {
+		scopedParam = paramT != nil && !IsEscapableType(paramT)
+		at := min(i, len(calleeFT.Params)-1)
+		if scopedParam && paramT != gRealmType && (len(lent) == 0 || lent[len(lent)-1] != at) {
+			lent = append(lent, at)
+		}
+		return scopedParam
+	}
+	setLent := func() {
+		if lent != nil {
+			if pkg := c.knownCalleePkg(cx, recvT); pkg != "" && !isPackageV3(c.store, pkg) {
+				panic(fmt.Sprintf(refuseV3LentToUnchecked, pkg, cx.Func.String()))
+			}
+		}
+		cx.lentParams = lent
+	}
 	// `f(g())`: each result of g binds to its own parameter.
-	if len(cx.Args) == 1 {
-		tt, _ := evalStaticTypeOfSafe(c.store, c.curBlock(), cx.Args[0]).(*tupleType)
-		if inner, ok := cx.Args[0].(*CallExpr); ok && tt != nil && len(tt.Elts) > 1 {
+	if inner, ok := soleCallArg(cx); ok {
+		if tt, _ := evalStaticTypeOfSafe(c.store, c.curBlock(), inner).(*tupleType); tt != nil && len(tt.Elts) > 1 {
 			for i, at := range c.checkCallMulti(inner) {
+				noteLent(i, paramAt(i))
 				if i == 0 && calleeFT.IsCrossing() {
 					continue
 				}
 				checkArg(at, paramAt(i))
 			}
-			return calleeResults(calleeFT)
+			setLent()
+			return FieldTypeList(calleeFT.Results).Types()
 		}
 	}
-	var lent []int // parameters that receive a scoped value, checked again at run time
 	for i, arg := range cx.Args {
 		paramT := paramAt(i)
-		if paramT != nil && paramT != gRealmType && !IsEscapableType(paramT) {
-			lent = append(lent, min(i, len(calleeFT.Params)-1))
-		}
+		scopedParam := noteLent(i, paramT)
 		// Crossing arg 0 (`cur` or `cross(cur)`): check capture safety on `cur`, then continue.
 		if i == 0 && calleeFT.IsCrossing() {
 			at := c.checkExpr(arg, gRealmType)
@@ -1887,7 +1882,7 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 			continue
 		}
 		var at Type
-		if paramT != nil && !IsEscapableType(paramT) && !preservesMode {
+		if scopedParam && !preservesMode {
 			c.frames = append(c.frames, v3FuncFrame{scopeStart: len(c.scopes), mode: v3ModeRO})
 			at = c.checkExpr(arg, paramT)
 			c.frames = c.frames[:len(c.frames)-1]
@@ -1896,21 +1891,37 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 		}
 		checkArg(at, paramT)
 	}
-	if lent != nil {
-		if calleePkg != "" && !isPackageV3(c.store, calleePkg) {
-			panic(fmt.Sprintf(refuseV3LentToUnchecked, calleePkg, cx.Func.String()))
-		}
-		cx.SetAttribute(ATTR_V3_LENT_PARAMS, lent)
-	}
-	return calleeResults(calleeFT)
+	setLent()
+	return FieldTypeList(calleeFT.Results).Types()
 }
 
-func calleeResults(ft *FuncType) []Type {
-	res := make([]Type, len(ft.Results))
-	for i := range ft.Results {
-		res[i] = ft.Results[i].Type
+// soleCallArg returns the call that is cx's only argument, if it is one.
+func soleCallArg(cx *CallExpr) (*CallExpr, bool) {
+	if len(cx.Args) != 1 {
+		return nil, false
 	}
-	return res
+	inner, ok := cx.Args[0].(*CallExpr)
+	return inner, ok
+}
+
+// knownCalleePkg returns the package of the declared function or concrete
+// method that cx calls, or "" when only run time knows the function entered.
+func (c *v3Checker) knownCalleePkg(cx *CallExpr, recvT Type) string {
+	sx, ok := cx.Func.(*SelectorExpr)
+	if !ok {
+		return ""
+	}
+	switch sx.Path.Type {
+	case VPBlock:
+		if pn := c.selectorPackageNode(sx); pn != nil && isDeclaredFuncAt(pn, sx.Path.Index) {
+			return pn.PkgPath
+		}
+	case VPValMethod, VPPtrMethod, VPDerefValMethod, VPDerefPtrMethod:
+		if dt := unwrapDeclaredType(recvT); dt != nil {
+			return dt.PkgPath
+		}
+	}
+	return ""
 }
 
 // ---------------------------------------------------------------------------
@@ -2101,29 +2112,16 @@ func (c *v3Checker) exprReceiverType(x Expr) Type {
 // checkValueRecvBind treats a value receiver as what it is, a copy of the
 // holder handed to the method: a read-only holder cannot feed a receiver
 // type whose fields are declared `mut`.
-func (c *v3Checker) checkValueRecvBind(xt Type, sx *SelectorExpr) {
+func (c *v3Checker) checkValueRecvBind(xt Type, sx *SelectorExpr, mft *FuncType) {
 	if sx.Path.Type != VPValMethod && sx.Path.Type != VPDerefValMethod {
 		return
 	}
-	dt := unwrapDeclaredType(xt)
-	if dt == nil {
-		return
-	}
-	idx, ok := dt.lookupMethod(sx.Sel)
-	if !ok {
-		return
-	}
-	fv := dt.Canonical().Methods[idx].V.(*FuncValue)
-	mft := v3MethodFuncType(c.store, fv)
 	if mft == nil || len(mft.Params) == 0 {
 		return
 	}
 	held := xt
 	if pt, ok := xt.(*PointerType); ok {
-		held = pt.Elt
-		if !pt.Mut {
-			held = ROProject(held)
-		}
+		held = pointeeView(pt)
 	}
 	c.checkMutCompat(held, mft.Params[0].Type)
 }
@@ -2141,11 +2139,7 @@ func valueViewLosesMutSeen(store Store, t Type, seen map[Type]bool) bool {
 	}
 	switch ct := t.(type) {
 	case *PointerType:
-		elt := ct.Elt
-		if !ct.Mut {
-			elt = ROProject(elt)
-		}
-		return valueViewLosesMutSeen(store, elt, seen)
+		return valueViewLosesMutSeen(store, pointeeView(ct), seen)
 	case *DeclaredType:
 		seen[t] = true
 		canon := ct.Canonical()
@@ -2237,6 +2231,24 @@ func promoteOwnedGlobal(gt Type) Type {
 	default:
 		return gt
 	}
+}
+
+// viewThrough returns inner as read through holder. An array value is its own
+// holder, like a struct value: a read-only view of it has already lost `mut`
+// on its elements. Anything else gives a read-only view unless it is `mut`.
+func viewThrough(holder, inner Type) Type {
+	if _, isArr := baseOf(holder).(*ArrayType); isArr || IsMutType(holder) {
+		return inner
+	}
+	return ROProject(inner)
+}
+
+// pointeeView returns what a pointer of type pt lets its holder see.
+func pointeeView(pt *PointerType) Type {
+	if pt.Mut {
+		return pt.Elt
+	}
+	return ROProject(pt.Elt)
 }
 
 func isAnyInterface(t Type) bool {

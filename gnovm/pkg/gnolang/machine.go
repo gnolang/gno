@@ -1435,7 +1435,7 @@ const (
 	OpFieldType     Op = 0x70 // Name: X `tag`
 	OpArrayType     Op = 0x71 // [X]Y{}
 	OpSliceType     Op = 0x72 // []X{}
-	OpPointerType   Op = 0x73 // *X
+	OpPointerType   Op = 0x73 // mut *X, mut Named (plain *X is OpStar)
 	OpInterfaceType Op = 0x74 // interface{...}
 	OpChanType      Op = 0x75 // [<-]chan[<-]X
 	OpFuncType      Op = 0x76 // func(params...)results...
@@ -2788,7 +2788,9 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 	}
 	m.Package = pv
 
-	m.assertLentParams(cx, fv, recv.IsDefined())
+	if cx.lentParams != nil {
+		m.assertLentParams(cx.lentParams, fv, recv.IsDefined())
+	}
 	f := callFacts{cx: cx, fv: fv, pv: pv, withCross: withCross,
 		realmPkg: IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath),
 		last:     fr.LastPackage, recvSet: recv.IsDefined(), bindPID: bindPID,
