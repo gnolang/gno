@@ -51,7 +51,7 @@ var (
 	pureDecision = map[string]bool{
 		"decideCallStart": true, "byValueReadOnly": true, "lendLiveAs": true,
 		"testRunnerCall": true, "calledByValue": true, "readOnlyOf": true,
-		"actingRealm": true,
+		"actingRealm": true, "madeElsewhere": true,
 	}
 	pureCallees = map[string]bool{
 		"IsCrossing": true, "GetRealm": true, "IsRealmPkg": true, "GetObjectInfo": true,

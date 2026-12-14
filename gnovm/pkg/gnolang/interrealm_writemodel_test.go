@@ -154,18 +154,30 @@ func (s *wmState) start(f wmFacts) wmAnswer {
 		actor = cur.realm
 	}
 	viaValue := f.recv && f.form != wmMethod && f.form != wmIface
+	// A read-only stretch makes function values with no maker: one with none
+	// is judged against the writer, one with a maker against the actor.
+	elsewhere := func(maker string) bool {
+		if maker == "" {
+			return w != ""
+		}
+		return actor != "" && maker != actor
+	}
 	// 4e. A method value bound under another realm, or none, acts for none.
-	boundElsewhere := viaValue && actor != "" && f.binder != actor && f.callee != uversePkgPath
+	boundElsewhere := viaValue && elsewhere(f.binder) && f.callee != uversePkgPath
 	var asks wmAsk
 	view := func() wmAnswer { return wmAnswer{mode: wmMode{kind: wmView}, asks: asks} }
-	// 4a. A library's own receiver object: that library, as its realm; a
-	// borrow never lifts read-only mode.
+	// 4a. A library's own receiver object: that library, as its realm; from
+	// read-only code, read-only as that library.
 	if !f.fresh && wmLibPkg(f.owner) {
 		switch {
-		case boundElsewhere:
-			return view()
-		case cur.readOnly():
-			return wmAnswer{mode: cur}
+		case boundElsewhere || cur.readOnly():
+			if r := wmRealmOf(f.owner); r != "" {
+				return wmAnswer{mode: wmMode{wmByValue, r}, asks: wmAskOwner}
+			}
+			if boundElsewhere {
+				cur = wmMode{kind: wmView}
+			}
+			return s.byValue(f, cur, wmAskOwner)
 		case w == f.owner: // the caller already writes as it: nothing to ask
 			return s.byValue(f, cur, 0)
 		}
@@ -183,11 +195,12 @@ func (s *wmState) start(f wmFacts) wmAnswer {
 		return wmAnswer{mode: cur, asks: asks}
 	}
 	// 4d. Except: a function value made under another realm, or none, and not lent to w.
-	if (!f.recv && f.form != wmNamed && f.maker != actor && !s.lent(f.fn, w)) || boundElsewhere {
+	if (!f.recv && f.form != wmNamed && elsewhere(f.maker) && !s.lent(f.fn, w)) || boundElsewhere {
 		return view()
 	}
 	// 4f. Except: code the caller picked from an untrusted package.
-	if (viaValue || f.form == wmIface) && f.callee != actor && f.callee != f.caller {
+	unmade := !f.recv && f.form != wmNamed && f.maker == ""
+	if (viaValue || f.form == wmIface || unmade) && f.callee != actor && f.callee != f.caller {
 		if asks |= wmAskForeign; f.foreign {
 			return view()
 		}

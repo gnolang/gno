@@ -16,4 +16,4 @@ func main(cur realm) {
 // before: 0
 
 // Error:
-// cannot modify object owned by another realm from library code (call a crossing function of the owning realm): b<VPBlock(1,0)>.N
+// gno.land/r/tests/vm/lendboxvictim: an object written by read-only code would be stored (do the write in a crossing function of gno.land/r/tests/vm/lendboxvictim, called with cross)

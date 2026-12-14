@@ -136,7 +136,7 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 	// A library closure or handle made under another realm, or with no maker,
 	// reached through a value acts for no realm: it runs view-only. A value
 	// in a library's package variable named by the call counts as named.
-	if !f.recvSet && actor != nil && f.fv.GetObjectInfo().ID.PkgID != actor.ID &&
+	if maker := f.fv.GetObjectInfo().ID.PkgID; !f.recvSet && madeElsewhere(maker, realm, actor) &&
 		f.cx.GetAttribute(ATTR_NAMED_CALLEE) != true && !m.lendLiveAs(f.fv, realm, view) {
 		kind, realm, view, actor = startView, nil, true, nil
 	}
@@ -144,10 +144,13 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 	// caller picked; it acts for the realm only if foreignLib trusts its
 	// package. A method value bound under another realm, or while view-only
 	// (zero stamp), acts for no realm at all, whatever its receiver.
-	if f.viaValue && actor != nil && f.bindPID != actor.ID && f.fv.PkgPath != uversePkgPath {
+	if f.viaValue && madeElsewhere(f.bindPID, realm, actor) && f.fv.PkgPath != uversePkgPath {
 		kind, realm, view, actor = startView, nil, true, nil
 	}
-	if (f.viaIface || f.viaValue) && !f.pOwned && actor != nil &&
+	// A closure with no maker that a read-only stretch kept is judged the same.
+	unmade := !f.recvSet && f.fv.GetObjectInfo().ID.PkgID.IsZero() &&
+		f.cx.GetAttribute(ATTR_NAMED_CALLEE) != true
+	if (f.viaIface || f.viaValue || unmade) && !f.pOwned && actor != nil &&
 		f.fv.PkgPath != actor.Path && f.fv.PkgPath != f.last.PkgPath {
 		if !f.haveForeign {
 			return callStart{kind: startAskForeignLib}
@@ -156,14 +159,17 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 			kind, realm, view = startView, nil, true
 		}
 	}
-	// A borrow never lifts view-only mode: read-only code stays read-only
-	// inside a method of a library-owned value.
-	if f.pOwned && !view && (realm == nil || f.recvPID != realm.ID) {
+	// A borrow from read-only code is read-only too: the method may write the
+	// library's unsaved objects, and finalize refuses to store one it wrote.
+	// With no realm to borrow, read-only code stays as it is.
+	if f.pOwned && (realm == nil || f.recvPID != realm.ID) {
 		if !f.haveBorrow {
 			return callStart{kind: startAskBorrow}
 		}
-		return callStart{kind: kind, borrow: true, borrowTo: f.borrowTo,
-			byValue: m.byValueReadOnly(f, f.borrowTo, false)}
+		if !view || f.borrowTo != nil {
+			return callStart{kind: kind, borrow: true, borrowTo: f.borrowTo,
+				byValue: view || m.byValueReadOnly(f, f.borrowTo, false)}
+		}
 	}
 	return callStart{kind: kind, byValue: m.byValueReadOnly(f, realm, view)}
 }
@@ -202,3 +208,13 @@ func (m *Machine) askCallStart(f *callFacts) callStart {
 
 // callStartHook, when set by a test, sees each call start as answered.
 var callStartHook func(m *Machine, f *callFacts, cs callStart)
+
+// madeElsewhere reports whether a function value stamped maker acts for none
+// here. A read-only stretch stamps the values it makes with none, so a zero
+// stamp is judged against realm, and only a realm's stamp against actor.
+func madeElsewhere(maker PkgID, realm, actor *Realm) bool {
+	if maker.IsZero() {
+		return realm != nil
+	}
+	return actor != nil && maker != actor.ID
+}
