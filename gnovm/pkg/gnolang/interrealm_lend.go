@@ -1,5 +1,7 @@
 package gnolang
 
+import "strings"
+
 // Loans: a function literal written in
 // place as the argument for a parameter its callee only calls or passes on to
 // another such parameter writes as its maker while that call's frame is live.
@@ -51,17 +53,27 @@ func markNonEscParams(fn *FileNode) {
 			}
 			switch n := n.(type) {
 			case *FuncLitExpr:
-				inPlace[n] = len(ns) > 0 && lendPlace(ns, ftype, index)
+				inPlace[n] = len(ns) > 0 && (lendPlace(ns, ftype, index) || funcConvLendPlace(ns, ftype))
 			case *NameExpr:
 				if n.Path.Type != VPBlock {
 					break
 				}
 				bn := last.GetBlockNodeForPath(nil, n.Path)
-				pi, ok := vars[helperKey{bn, n.Name}]
+				pi, ok := vars[helperKey{bn, captureName(bn, n)}]
 				if !ok {
 					break
 				}
-				if len(ns) == 0 || !lendUse(ns, ftype, index, vars, pi) {
+				if len(ns) == 0 {
+					bad[pi] = true
+					break
+				}
+				if fl, isLit := ns[len(ns)-1].(*FuncLitExpr); isLit && ftype == TRANS_FUNCLIT_HEAP_CAPTURE {
+					// A capture: fl's body uses it as "~name", judged as the parameter.
+					vars[helperKey{fl, "~" + n.Name}] = pi
+					if !inPlace[fl] {
+						bad[pi] = true
+					}
+				} else if !lendUse(ns, ftype, index, vars, pi) {
 					bad[pi] = true
 					break
 				}
@@ -80,6 +92,17 @@ func markNonEscParams(fn *FileNode) {
 	}
 }
 
+// captureName is the block name n refers to in bn when it is a literal's
+// capture ("~x"), else n.Name.
+func captureName(bn BlockNode, n *NameExpr) Name {
+	if _, ok := bn.(*FuncLitExpr); ok {
+		if names := bn.GetBlockNames(); int(n.Path.Index) < len(names) && strings.HasPrefix(string(names[n.Path.Index]), "~") {
+			return names[n.Path.Index]
+		}
+	}
+	return n.Name
+}
+
 // lendUse reports whether a tracked variable of parameter pi, whose parent is
 // ns[len(ns)-1], is used where a lent value may be: a lend place, a func-type
 // conversion in one, the subject of a type switch (its variable is then
@@ -89,12 +112,8 @@ func lendUse(ns []Node, ftype TransField, index int, vars map[helperKey]int, pi 
 		return true
 	}
 	switch p := ns[len(ns)-1].(type) {
-	case *CallExpr: // T(x) with T a func type: the same value, retyped
-		ct := convType(p.Func)
-		if ct == nil || ftype != TRANS_CALL_ARG || len(p.Args) != 1 || ct.Kind() != FuncKind || len(ns) < 2 {
-			return false
-		}
-		return lendPlaceOf(ns[:len(ns)-1], p)
+	case *CallExpr:
+		return funcConvLendPlace(ns, ftype)
 	case *SwitchStmt:
 		if ftype != TRANS_SWITCH_X || !p.IsTypeSwitch {
 			return false
@@ -117,6 +136,20 @@ func lendUse(ns []Node, ftype TransField, index int, vars map[helperKey]int, pi 
 		return p.Op == EQL || p.Op == NEQ
 	}
 	return false
+}
+
+// funcConvLendPlace reports whether the node whose parent is ns[len(ns)-1] is
+// the operand of a func-type conversion T(x) (the same value, retyped) that
+// itself sits in a lend place.
+func funcConvLendPlace(ns []Node, ftype TransField) bool {
+	p, ok := ns[len(ns)-1].(*CallExpr)
+	if !ok || ftype != TRANS_CALL_ARG || len(p.Args) != 1 || len(ns) < 2 {
+		return false
+	}
+	if ct := convType(p.Func); ct == nil || ct.Kind() != FuncKind {
+		return false
+	}
+	return lendPlaceOf(ns[:len(ns)-1], p)
 }
 
 // convType returns the type x names when x is a conversion's callee, else nil.
@@ -316,11 +349,11 @@ func (m *Machine) lendLiveAs(fv *FuncValue, realm *Realm, viewOnly bool) bool {
 		m.Frames[l.depth].lendTok == l.tok
 }
 
-// isLitArg reports whether x is a function literal, possibly converted to a
-// named function type (preprocess inserts that conversion).
+// isLitArg reports whether x is a function literal, possibly converted,
+// explicitly or by preprocess.
 func isLitArg(x Expr) bool {
 	if cx, ok := x.(*CallExpr); ok && len(cx.Args) == 1 {
-		if _, ok := cx.Func.(*constTypeExpr); ok {
+		if convType(cx.Func) != nil {
 			x = cx.Args[0]
 		}
 	}
