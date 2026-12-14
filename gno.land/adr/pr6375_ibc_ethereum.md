@@ -1003,10 +1003,11 @@ with these interfaces, which cannot be corrected afterwards:
     comma-separated with at most 64 entries, and amounts as canonical decimals of at most 78 digits, which holds
     2^256 − 1. An implementation may accept less: the first build refuses an amount above 2^63 − 1;
   - it reads the route topology only (a client's route, a route's current and replaced clients, whether any
-    route exists) through a string-typed view the proxy declares, `Routes`, which the proxy asks the installed
-    implementation for, never an extension store of its own: a later implementation answers it from whatever
-    state it keeps, and the proxy's check that a version keeping no controls cannot replace them reads the same
-    answer;
+    route exists, whether an address is a route's fee collector) through a string-typed view the proxy
+    declares, `Routes`, which the proxy asks the installed implementation for, never an extension store of its
+    own: a later implementation answers it from whatever state it keeps. The proxies read the same answer: the
+    check that a version keeping no controls cannot replace them, and the refusal to register an
+    implementation, or a realm one wraps, at a fee collector's address (§7.8);
   - it leaves to the installed implementation every check of the implementation's own records (claims, sweep
     entries, send records, losses, recapitalizations, denom configurations), whether a configuration is valid,
     and whether a denom change loosens and so waits 7 days. The implementation answers the proxy's `GovCheck`
@@ -1023,8 +1024,9 @@ with these interfaces, which cannot be corrected afterwards:
   stamp is the implementation's (`GovCheck` returns it), recorded in the parameters and shown in the decision's
   text, and the implementation computes it again when the decision is recorded and executed, refusing the
   decision if it differs. The first build's stamp lists each denom the amounts are counted in with its shift.
-  Every amount gets its unit: a decision whose amounts refer to a denom the route does not configure, or to a
-  claim, sweep entry, send record or booked receive that does not exist, is refused before a stamp is given.
+  Every amount gets its unit. A denom's first configuration supplies its own (its decimals and shift); every
+  other decision with amounts must refer to a denom the route configures, or to a claim, sweep entry, send
+  record or booked receive that exists, and is refused before a stamp is given otherwise.
 - **Entry points name the voucher, not only the denom**, and the decimals check is per voucher, so a denom can
   have a second voucher in another unit.
 - **One generic operation on each side.** `ibcgov` has a builder for a transfer-app operation it does not know:
