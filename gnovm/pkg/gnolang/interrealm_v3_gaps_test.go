@@ -127,3 +127,21 @@ func TestInterrealmV3TypeSwitchInnerMut(t *testing.T) {
 	}
 	runGapCases(t, cases)
 }
+
+// Law B2 holds for a receiver as for a parameter: an exported realm method
+// or a crossing method cannot take a scoped receiver.
+func TestInterrealmV3ScopedRecvB2(t *testing.T) {
+	const refused = "Law B2"
+	evs := func(body string) icbPkg {
+		return icbPkg{"gno.land/r/demo/evs", "0.10", "type ScopedFn scoped func()\n" + body}
+	}
+	cases := []gapCase{
+		{"exported crossing method", []icbPkg{evs("func (f ScopedFn) Run(cur realm) { f() }\n")}, refused},
+		{"exported method", []icbPkg{evs("func (f ScopedFn) Peek() { f() }\n")}, refused},
+		{"unexported crossing method", []icbPkg{evs("func (f ScopedFn) run(cur realm) { f() }\n")}, refused},
+		{"unexported method", []icbPkg{evs("var n int\nfunc (f ScopedFn) peek() { f() }\nfunc Do(cur realm) int { ScopedFn(func() { n++ }).peek(); return n }\n")}, "ok: (1 int)"},
+		{"unexported method value", []icbPkg{evs("var n int\nfunc (f ScopedFn) peek() { f() }\nfunc Do(cur realm) int { g := ScopedFn(func() { n++ }).peek; g(); return n }\n")}, "ok: (1 int)"},
+		{"library method", []icbPkg{{"gno.land/p/demo/lib", "0.10", "type ScopedFn scoped func()\nfunc (f ScopedFn) Peek() { f() }\n"}}, "ok: deployed"},
+	}
+	runGapCases(t, cases)
+}

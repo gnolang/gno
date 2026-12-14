@@ -59,6 +59,7 @@ const (
 	refuseV3BoundaryMutRecv      = "interrealm v3 (Law B1): exported non-crossing realm method %s cannot have mut receiver %s (add cur realm to make it crossing)"
 	refuseV3CrossMutRecvUnpinned = "interrealm v3 (Law B1): crossing method %s can have a mut receiver only when its type is a struct or array of this realm, not %s"
 	refuseV3BoundaryScopedParam  = "interrealm v3 (Law B2): exported realm function/crossing signature %s cannot take scoped parameter %s of type %s"
+	refuseV3BoundaryScopedRecv   = "interrealm v3 (Law B2): exported realm method or crossing method %s cannot have scoped receiver %s"
 	refuseV3BoundaryScopedRes    = "interrealm v3 (Law B2): function/crossing signature %s cannot return scoped type %s"
 	refuseV3ForeignRealmValue    = "interrealm v3 (R3): cannot construct, embed, or hold foreign realm %q value type %s outside its defining realm (use pointer *T instead)"
 	refuseV3WriteReadOnly        = "interrealm v3: cannot mutate read-only reference %s (requires mut qualifier)"
@@ -286,6 +287,9 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 						if pt, ok := rt.(*PointerType); !ok || !isOwnRealmPinned(pt.Elt, pkgPath) {
 							panic(fmt.Sprintf(refuseV3CrossMutRecvUnpinned, decl.Name, rt.String()))
 						}
+					}
+					if isBoundary && !IsEscapableType(rt) {
+						panic(fmt.Sprintf(refuseV3BoundaryScopedRecv, decl.Name, rt.String()))
 					}
 					checkNonMutInterfaceTypes(rt, map[Type]bool{})
 				}
@@ -606,8 +610,9 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 	if fd.IsMethod {
 		if rft, ok := getTypeSafe(&fd.Recv).(FieldType); ok {
 			recvType = rft.Type
-			// A value receiver carries write access through its mut fields.
-			hasMutRecv = ContainsBoundaryMutType(rft.Type)
+			// A value receiver carries write access through its mut fields,
+			// and a scoped one is lent like a scoped parameter.
+			hasMutRecv = ContainsBoundaryMutType(rft.Type) || !IsEscapableType(rft.Type)
 		}
 	}
 	hasMutOrScopedParam := hasMutRecv
@@ -1513,6 +1518,7 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 		needsMutRecv := c.methodRequiresMutReceiver(xt, sx)
 		if !isCallCallee {
 			if lentRecv {
+				sx.SetAttribute(ATTR_V3_SCOPED_BMV, true) // keeps its caller's mode, as a lent callback
 				cp := *bft
 				cp.Scoped = true
 				return &cp, xt
