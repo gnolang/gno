@@ -2875,7 +2875,10 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 			// Cross-package calls already take decideCallStart's startReadOnly/borrow rules;
 			// fr.LastPackage == pv keeps direct-call inheritance scoped to the callee's package.
 			directOwn := fr.LastPackage == pv && cx != nil && cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true
-			ro := src.GetAttribute(ATTR_V3_READONLY) == true ||
+			// A mut-receiver method reached through a plain interface (a narrowed
+			// `mut I`) writes only fresh objects, as the interface promises.
+			plainMut := cx != nil && cx.GetAttribute(ATTR_V3_PLAIN_IFACE_CALL) == true && hasMutRecv(src)
+			ro := src.GetAttribute(ATTR_V3_READONLY) == true || plainMut ||
 				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV)
 			if ro && !m.v3ReadOnly {
 				m.v3ReadOnly = true

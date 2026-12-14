@@ -55,13 +55,17 @@ var Fn any = Mk
 	switch a.(type) { case []mut I: out += "1"; default: out += "0" }
 	return out
 }`), `ok: ("1111111" string)`},
-		{"but not the same type with a plain interface", app(`func Do(cur realm) string {
+		{"a read-only view narrows mut I to I, a writable one does not", app(`func Do(cur realm) string {
 	var a any = []mut I{}
 	_, ok := a.([]I)
 	a = map[string]mut I{}
 	_, ok2 := a.(map[string]I)
-	return bit(ok) + bit(ok2)
-}`), `ok: ("00" string)`},
+	a = func() mut []mut I { return nil }
+	_, ok3 := a.(func() mut []I)
+	a = func() mut I { return nil }
+	_, ok4 := a.(func() I)
+	return bit(ok) + bit(ok2) + bit(ok3) + bit(ok4)
+}`), `ok: ("1100" string)`},
 		{"a realm reads back its own stored record", app(`type Item struct{ name string; h mut I }
 var items = map[string]any{}
 func init() { items["a"] = &Item{name: "a", h: &X{}} }

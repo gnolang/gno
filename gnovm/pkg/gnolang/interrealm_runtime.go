@@ -276,6 +276,17 @@ func v3MethodFuncType(store Store, fv *FuncValue) *FuncType {
 	return fv.GetType(store)
 }
 
+// hasMutRecv reports whether src declares a method with a mut receiver, one a
+// plain interface holds only as a narrowed `mut I`.
+func hasMutRecv(src BlockNode) bool {
+	fd, ok := src.(*FuncDecl)
+	if !ok || !fd.IsMethod {
+		return false
+	}
+	rft, ok := getTypeSafe(&fd.Recv).(FieldType)
+	return ok && IsMutType(rft.Type)
+}
+
 // assertLentParams refuses a checked call that hands a scoped value to a
 // function that is unchecked (gno 0.9) or declares that parameter unscoped:
 // the static rule that a lent callback is never kept does not bind such code.
@@ -477,12 +488,8 @@ func v3TypeMutCompat(store Store, actual, expected Type, roCtx bool, seen map[v3
 			return true
 		}
 		if actIt, actIface := baseOf(actual).(*InterfaceType); actIface {
-			// Under a read-only holder both sides are views of a mut interface.
-			actWasMut := IsMutType(actual) || isROFromMutIface(actual)
-			expWasMut := IsMutType(expected) || isROFromMutIface(expected)
-			if !expWasMut && actWasMut {
-				return false
-			}
+			// `mut I` narrows to a plain interface (ADR §3.1); a writable holder
+			// stays invariant, as its callers check both directions.
 			for i := range expIt.Methods {
 				im := &expIt.Methods[i]
 				for j := range actIt.Methods {

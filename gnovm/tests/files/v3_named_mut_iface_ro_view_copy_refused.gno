@@ -1,5 +1,8 @@
 // PKGPATH: gno.land/p/demo/roib
 // GNO: 0.10
+
+// The view may call Bump, as the plain Bumper it narrows to; Ctr.Bump takes
+// a mut receiver, so it runs read-only and cannot write c.
 package roib
 
 type Bumper interface {
@@ -23,4 +26,4 @@ func main() {
 }
 
 // Error:
-// gno.land/p/demo/roib/v3_named_mut_iface_ro_view_copy_refused.gno:17:34-42: interrealm v3: cannot mutate read-only reference x<VPBlock(1,1)>.Bump (requires mut qualifier)
+// cannot modify object owned by another realm from library code (call a crossing function of the owning realm): c<VPBlock(1,0)>.N
