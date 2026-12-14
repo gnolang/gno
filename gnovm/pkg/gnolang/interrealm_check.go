@@ -1710,18 +1710,16 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 				}
 				return nil
 			case "delete":
-				if len(cx.Args) == 2 {
-					mt := c.checkExpr(cx.Args[0], nil)
-					c.checkExpr(cx.Args[1], nil)
+				if ats := c.checkArgTypes(cx); len(ats) == 2 {
+					mt := ats[0]
 					if mt != nil && !IsMutType(mt) {
 						panic(fmt.Sprintf(refuseV3WriteReadOnly, cx.Args[0].String()))
 					}
 				}
 				return nil
 			case "copy":
-				if len(cx.Args) == 2 {
-					dt := c.checkExpr(cx.Args[0], nil)
-					st := c.checkExpr(cx.Args[1], nil)
+				if ats := c.checkArgTypes(cx); len(ats) == 2 {
+					dt, st := ats[0], ats[1]
 					if dt != nil && !IsMutType(dt) {
 						panic(fmt.Sprintf(refuseV3WriteReadOnly, cx.Args[0].String()))
 					}
@@ -1908,6 +1906,21 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 	}
 	setLent()
 	return FieldTypeList(calleeFT.Results).Types()
+}
+
+// checkArgTypes checks cx's arguments and returns their types, spreading a
+// sole multi-result call `f(g())` into one type per result.
+func (c *v3Checker) checkArgTypes(cx *CallExpr) []Type {
+	ats := make([]Type, len(cx.Args))
+	for i, a := range cx.Args {
+		ats[i] = c.checkExpr(a, nil)
+	}
+	if len(ats) == 1 {
+		if tt, ok := ats[0].(*tupleType); ok {
+			return tt.Elts
+		}
+	}
+	return ats
 }
 
 // soleCallArg returns the call that is cx's only argument, if it is one.
