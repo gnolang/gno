@@ -1225,8 +1225,9 @@ func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 		// taking address of a read-only place yields read-only `*T`.
 		if c.isPlaceMutable(ex.X) {
 			// doOpRef builds the pointer's run-time type from this attribute:
-			// give it the marks inferred for a variable (`p := &T{}`).
-			if _, isName := ex.X.(*NameExpr); isName && xt != nil {
+			// give it the marks inferred for a variable (`p := &T{}`), also
+			// when reached through a pointer (`&(*r)`).
+			if xt != nil {
 				ex.SetAttribute(ATTR_REF_ELEM_TYPE, xt)
 			}
 			return &PointerType{Elt: xt, Mut: true}
