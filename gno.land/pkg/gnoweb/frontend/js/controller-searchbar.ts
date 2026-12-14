@@ -1,4 +1,4 @@
-import { BaseController } from "./controller.js";
+import { ADDRESS_PATTERN, BaseController, isAddress } from "./controller.js";
 
 type PathsResponse = {
 	realms: string[];
@@ -183,11 +183,6 @@ const QUALIFIED_SEARCH_DELAY = 220;
 // Anchored to {40} to mirror the server's ValidateOID; shorter inputs fall
 // through to a normal text search.
 const OID_PATTERN = /^[a-f0-9]{40}:\d+$/i;
-
-// A bech32 account address, as a namespace: ranked as a throwaway deploy.
-// Same shape as omnisearch addressPattern, whose prefix is `g` on every
-// shipped binary and which the rest of gnoweb assumes too.
-const ADDRESS_PATTERN = /^g1[02-9ac-hj-np-z]{38}$/;
 
 // The lists a filter suggests its values from: omnisearch CompleteNamespace
 // and CompletePath.
@@ -763,8 +758,10 @@ export class SearchbarController extends BaseController {
 		const at = token.indexOf(":");
 		// An object ID led by a hex letter has a bare-word key too.
 		if (at < 0 || OID_PATTERN.test(token)) return false;
-		if (token.slice(at + 1).startsWith("//")) return false;
-		return /^[a-z][a-z0-9_-]*$/.test(token.slice(0, at).toLowerCase());
+		const key = token.slice(0, at).toLowerCase();
+		// A pasted URL's tail, except a transaction hash, which can start so.
+		if (token.slice(at + 1).startsWith("//") && key !== "tx") return false;
+		return /^[a-z][a-z0-9_-]*$/.test(key);
 	}
 
 	// fetchSearch asks the server. A failure returns null and is not retried
@@ -1180,7 +1177,7 @@ export class SearchbarController extends BaseController {
 		const users: string[] = [];
 		const seen = new Set<string>();
 		// A pasted address names a user even with nothing deployed under it.
-		const pasted = SearchbarController.isAddress(q);
+		const pasted = isAddress(q);
 		if (pasted) {
 			seen.add(needle);
 			users.push(`/u/${needle}`);
@@ -1236,29 +1233,6 @@ export class SearchbarController extends BaseController {
 				(a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
 		);
 		return scored.map((s) => s.path);
-	}
-
-	// isAddress checks a bech32 address's checksum (BIP-173), as the server
-	// does before linking /u/<address>: the shape alone lets a typo through.
-	static isAddress(s: string): boolean {
-		if (!ADDRESS_PATTERN.test(s)) return false;
-		const charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-		const sep = s.lastIndexOf("1");
-		const hrp = [...s.slice(0, sep)].map((c) => c.charCodeAt(0));
-		const values = [
-			...hrp.map((c) => c >> 5),
-			0,
-			...hrp.map((c) => c & 31),
-			...[...s.slice(sep + 1)].map((c) => charset.indexOf(c)),
-		];
-		const gen = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
-		let chk = 1;
-		for (const v of values) {
-			const top = chk >>> 25;
-			chk = ((chk & 0x1ffffff) << 5) ^ v;
-			for (let i = 0; i < 5; i++) if (((top >>> i) & 1) !== 0) chk ^= gen[i];
-		}
-		return chk === 1;
 	}
 
 	// isThrowaway mirrors omnisearch isThrowaway: a raw address namespace or

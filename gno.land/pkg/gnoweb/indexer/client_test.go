@@ -1070,6 +1070,7 @@ func TestEqValuesAreEscaped(t *testing.T) {
 	typeURLClause := regexp.MustCompile(`typeUrl: \{ eq: "\w+" \}`)
 	for name, run := range map[string]func(c *Client){
 		"TxByHash":        func(c *Client) { _, _ = c.TxByHash(context.Background(), hostile) },
+		"CallAfter":       func(c *Client) { _, _ = c.CallAfter(context.Background(), hostile, hostile, hostile, 1) },
 		"RecentByAddress": func(c *Client) { _, _ = c.RecentByAddress(context.Background(), hostile, 5) },
 		"RecentByPackage": func(c *Client) { _, _ = c.RecentByPackage(context.Background(), hostile, 5) },
 		"Deploys":         func(c *Client) { _, _ = c.Deploys(context.Background(), hostile, 5) },
