@@ -8,12 +8,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/components"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
-	"golang.org/x/sync/singleflight"
 )
 
 // A realm and the pure packages it is built on often share a project
@@ -205,87 +203,118 @@ func counterpartLink(target, root string, n int, cut bool) *components.HeaderLin
 
 // startCounterpart looks the other side up in the background and returns a
 // function that collects the link, or nil when there is none, it failed, or
-// it did not arrive within counterpartGrace of being asked for.
+// it did not arrive within counterpartGrace of being asked for. Views of one
+// root share one lookup goroutine and wait on it only inside the returned
+// function, so no goroutine per view outlives its request.
 func (h *HTTPHandler) startCounterpart(ctx context.Context, gnourl *weburl.GnoURL) func() *components.HeaderLink {
 	twin, root, ok := counterpartRoots(gnourl.Path)
 	if !ok {
 		return func() *components.HeaderLink { return nil }
 	}
 
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), counterpartTimeout)
-	done := make(chan *components.HeaderLink, 1)
-	go func() {
+	// Only the view that starts a lookup runs this; later views of root share
+	// its result.
+	listing, err := h.counterparts.listing(root, func() (paths []string, err error) {
+		defer recoverAsError(&err)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), counterpartTimeout)
 		defer cancel()
-		paths, err := h.counterparts.get(root, func() ([]string, error) {
-			paths, err := h.Client.ListPaths(ctx, gopath.Join(h.Static.Domain, root), maxCounterpartPaths)
-			if len(paths) > maxCounterpartPaths {
-				paths = paths[:maxCounterpartPaths]
-			}
-			return paths, err
-		})
+		paths, err = h.Client.ListPaths(ctx, gopath.Join(h.Static.Domain, root), maxCounterpartPaths)
 		if err != nil {
 			h.Logger.Debug("counterpart lookup failed", "root", root, "error", err)
-			done <- nil
-			return
 		}
-		cut := listingCut(paths, root)
-		target, n := counterpartTarget(twin, root, paths, cut)
-		if n == 0 {
-			done <- nil
-			return
+		if len(paths) > maxCounterpartPaths {
+			paths = paths[:maxCounterpartPaths]
 		}
-		done <- counterpartLink(target, root, n, cut)
-	}()
+		return paths, err
+	})
+	if err != nil {
+		h.Logger.Debug("counterpart lookup skipped", "root", root, "error", err)
+		return func() *components.HeaderLink { return nil }
+	}
 
 	return func() *components.HeaderLink {
 		select {
-		case link := <-done:
-			return link
+		case <-listing.done:
+			return listing.link(twin, root)
 		case <-time.After(counterpartGrace):
 			return nil
 		}
 	}
 }
 
-// counterpartCache keeps each project listing for counterpartTTL, coalesces
-// concurrent lookups of the same root and runs at most maxCounterpartLookups
-// at once. Errors are not kept: a node that failed once may answer the next
-// request.
+// counterpartCache keeps each project listing for counterpartTTL, runs at most
+// one lookup per root at a time however many views ask for it, and at most
+// maxCounterpartLookups at once. Errors are not kept: a node that failed once
+// may answer the next request.
 type counterpartCache struct {
-	lookups atomic.Int32 // lookups in flight
-	mu      sync.Mutex
-	entries map[string]counterpartEntry
-	sf      singleflight.Group
-	sweep   time.Time        // when a full cache next has an entry to drop
-	now     func() time.Time // for tests; time.Now when nil
+	mu       sync.Mutex
+	entries  map[string]counterpartEntry
+	inflight map[string]*counterpartListing // lookups running, by root
+	sweep    time.Time                      // when a full cache next has an entry to drop
+	now      func() time.Time               // for tests; time.Now when nil
 }
 
 type counterpartEntry struct {
-	paths   []string
+	listing *counterpartListing
 	expires time.Time
 }
 
-func (c *counterpartCache) get(root string, list func() ([]string, error)) ([]string, error) {
-	if paths, ok := c.lookup(root); ok {
-		return paths, nil
+// counterpartListing is a project listing. paths and err are set before done
+// closes and read only after it; any number of views wait on one listing by
+// receiving from done.
+type counterpartListing struct {
+	done  chan struct{}
+	paths []string
+	err   error
+}
+
+// link builds the header link to twin's side of root from a listing that is
+// done, or returns nil when the lookup failed or nothing matches.
+func (l *counterpartListing) link(twin, root string) *components.HeaderLink {
+	if l.err != nil {
+		return nil
 	}
-	v, err, _ := c.sf.Do(root, func() (any, error) {
-		if paths, ok := c.lookup(root); ok {
-			return paths, nil
-		}
-		if c.lookups.Add(1) > maxCounterpartLookups {
-			c.lookups.Add(-1)
-			return nil, errCounterpartBusy
-		}
-		defer c.lookups.Add(-1)
+	cut := listingCut(l.paths, root)
+	target, n := counterpartTarget(twin, root, l.paths, cut)
+	if n == 0 {
+		return nil
+	}
+	return counterpartLink(target, root, n, cut)
+}
+
+// listing returns root's listing: the cached one, else the lookup already
+// running for root, else a new lookup calling list on a goroutine of its own.
+// With maxCounterpartLookups already running it starts none and returns
+// errCounterpartBusy.
+func (c *counterpartCache) listing(root string, list func() ([]string, error)) (*counterpartListing, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cached, ok := c.lookup(root); ok {
+		return cached, nil
+	}
+	if running, ok := c.inflight[root]; ok {
+		return running, nil
+	}
+	if len(c.inflight) >= maxCounterpartLookups {
+		return nil, errCounterpartBusy
+	}
+	if c.inflight == nil {
+		c.inflight = make(map[string]*counterpartListing)
+	}
+	listing := &counterpartListing{done: make(chan struct{})}
+	c.inflight[root] = listing
+	go func() {
 		paths, err := list()
+		listing.paths, listing.err = paths, err
+		c.mu.Lock()
+		delete(c.inflight, root)
 		if err == nil {
-			c.store(root, paths)
+			c.store(root, listing)
 		}
-		return paths, err
-	})
-	paths, _ := v.([]string)
-	return paths, err
+		c.mu.Unlock()
+		close(listing.done)
+	}()
+	return listing, nil
 }
 
 func (c *counterpartCache) clock() time.Time {
@@ -295,20 +324,18 @@ func (c *counterpartCache) clock() time.Time {
 	return time.Now()
 }
 
-func (c *counterpartCache) lookup(root string) ([]string, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// lookup returns root's cached listing. Callers sharing c hold c.mu.
+func (c *counterpartCache) lookup(root string) (*counterpartListing, bool) {
 	e, ok := c.entries[root]
 	if !ok || !c.clock().Before(e.expires) {
 		return nil, false
 	}
-	return e.paths, true
+	return e.listing, true
 }
 
-// store keeps the listing unless the cache is full of live entries.
-func (c *counterpartCache) store(root string, paths []string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// store keeps the listing unless the cache is full of live entries. Callers
+// sharing c hold c.mu.
+func (c *counterpartCache) store(root string, listing *counterpartListing) {
 	now := c.clock()
 	if c.entries == nil {
 		c.entries = make(map[string]counterpartEntry)
@@ -329,7 +356,7 @@ func (c *counterpartCache) store(root string, paths []string) {
 			return
 		}
 	}
-	c.entries[root] = counterpartEntry{paths: paths, expires: now.Add(counterpartTTL)}
+	c.entries[root] = counterpartEntry{listing: listing, expires: now.Add(counterpartTTL)}
 }
 
 // listingCut reports whether a listing stopped at maxCounterpartPaths before

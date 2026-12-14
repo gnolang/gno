@@ -300,13 +300,42 @@ func newRealmHIVFromFields(alloc *Allocator, fields []TypedValue) TypedValue {
 	// alloc.NewHeapItem would stamp PkgID = currentRealmID, which
 	// routes through cross-realm finalize. Inline-construct the
 	// HeapItemValue instead, doing accounting but no stamp.
+	//
+	// Charge what GCVisitorFn counts for the value built below, one call
+	// per object: the pointer, the heap item, the struct and its fields.
+	alloc.AllocatePointer()
 	alloc.AllocateHeapItem()
+	alloc.AllocateStruct()
+	alloc.AllocateStructFields(int64(len(fields)))
+	var values int64
+	for _, f := range fields {
+		if f.V != nil {
+			values += f.V.GetShallowSize()
+		}
+	}
+	alloc.Allocate(values)
 	sv := &StructValue{Fields: fields}
 	hiv := &HeapItemValue{Value: TypedValue{T: gConcreteRealmType, V: sv}}
 	return TypedValue{
 		T: gConcreteRealmPtrType,
 		V: PointerValue{TV: &hiv.Value, Base: hiv, Index: 0},
 	}
+}
+
+// detachedRealmCopy returns rlm's fields under a fresh HIV with a
+// sub-token's parent cleared, so the copy is never current.
+func detachedRealmCopy(alloc *Allocator, store Store, rlm TypedValue) TypedValue {
+	sv := derefRealmStruct(store, &rlm)
+	if sv == nil {
+		// Never return rlm itself: it may be a live cur.
+		panic("detachedRealmCopy: value is not a realm struct")
+	}
+	fields := make([]TypedValue, len(sv.Fields))
+	copy(fields, sv.Fields)
+	if len(fields) > realmFieldParent {
+		fields[realmFieldParent] = TypedValue{}
+	}
+	return newRealmHIVFromFields(alloc, fields)
 }
 
 // realmSubpathOf returns the sub-token subpath, or "" for primary curs
@@ -346,10 +375,11 @@ var gOriginRealmTV TypedValue
 // errPersistRealm / refusePersistRealmHIV); origin realms are exempted
 // from the panic only because they're the shared chain-root marker that
 // captured curs transitively reference, not a user-stashable value.
-func isOriginRealmHIV(hiv *HeapItemValue) bool {
+func isOriginRealmHIV(store Store, hiv *HeapItemValue) bool {
 	if hiv == nil || hiv.Value.T != gConcreteRealmType {
 		return false
 	}
+	fillValueTV(store, &hiv.Value)
 	sv, ok := hiv.Value.V.(*StructValue)
 	if !ok || len(sv.Fields) < 3 {
 		return false
@@ -368,8 +398,8 @@ const errPersistRealm = "cannot persist realm value: realm values are ephemeral 
 // refusePersistRealmHIV panics with errPersistRealm if hiv is a
 // non-origin realm value. Used at every save/attach hook to keep the
 // guard logic in one place.
-func refusePersistRealmHIV(hiv *HeapItemValue) {
-	if hiv == nil || isOriginRealmHIV(hiv) {
+func refusePersistRealmHIV(store Store, hiv *HeapItemValue) {
+	if hiv == nil || isOriginRealmHIV(store, hiv) {
 		return
 	}
 	if t := hiv.Value.T; t == gConcreteRealmType || t == gConcreteRealmPtrType {
@@ -558,11 +588,12 @@ func isValidSubpathSegment(seg string) bool {
 // value-receiver form) to its underlying *StructValue. Returns nil when
 // the TypedValue's shape doesn't match (no PointerValue/StructValue), so
 // callers that don't know the shape can bail safely.
-func derefRealmStruct(tv *TypedValue) *StructValue {
+func derefRealmStruct(store Store, tv *TypedValue) *StructValue {
 	if pv, ok := tv.V.(PointerValue); ok {
 		if pv.TV == nil {
 			return nil
 		}
+		fillValueTV(store, pv.TV)
 		sv, _ := pv.TV.V.(*StructValue)
 		return sv
 	}
@@ -605,7 +636,7 @@ func realmIsCurrentOnMachine(m *Machine, tv *TypedValue) bool {
 	// Sub()'s own entry guard deliberately does NOT use it (see
 	// nativeSub).
 	checkHIV := recvHIV
-	if sv := derefRealmStruct(tv); realmSubpathOf(sv) != "" {
+	if sv := derefRealmStruct(m.Store, tv); realmSubpathOf(sv) != "" {
 		checkHIV = realmParentOf(sv)
 		if checkHIV == nil {
 			return false
@@ -631,8 +662,8 @@ func topmostCrossingFrameCurHIV(m *Machine) *HeapItemValue {
 // PresentedRealmAt returns the presented identity at the given height of
 // the live crossing chain: the topmost crossing frame's Cur at height 0,
 // then one .prev per height step. Each prev slot holds the realm value
-// presented at that crossing — cross(rlm) stores rlm verbatim, including
-// sub-realm tokens — which is what keeps unsafe.{Current,Previous}Realm
+// presented at that crossing — cross(rlm) stores a copy of rlm's fields,
+// sub-realm tokens included — which is what keeps unsafe.{Current,Previous}Realm
 // in agreement with cur/cur.Previous() for sub-identities. ok is false
 // when no crossing frame carries a Cur, when the value at the requested
 // height is the origin-shaped terminal (own prev truly-nil; the
@@ -644,7 +675,7 @@ func PresentedRealmAt(m *Machine, height int) (addr, pkgPath string, ok bool) {
 		return "", "", false
 	}
 	for h := 0; h <= height; h++ {
-		sv := derefRealmStruct(&v)
+		sv := derefRealmStruct(m.Store, &v)
 		if sv == nil || len(sv.Fields) <= realmFieldPrev {
 			return "", "", false // non-realm shape
 		}
@@ -1171,7 +1202,7 @@ func makeUverseNode() {
 					for i := range minl {
 						dstev := dstv.GetElementPointer(m.Store, i, bdt.Elt)
 						srcev := src.TV.GetPointerAtIndexInt(m.Store, i)
-						dstev.Assign2(m, m.Alloc, m.Store, m.Realm, srcev.Deref(), false)
+						dstev.Assign2(m, m.Alloc, m.Store, m.Realm, srcev.Deref(m.Store), false)
 					}
 				}
 				res0 := TypedValue{
@@ -1226,7 +1257,7 @@ func makeUverseNode() {
 					for i := start; i != end; i += step {
 						dstev := dstv.GetElementPointer(m.Store, i, bdt.Elt)
 						srcev := srcv.GetElementPointer(m.Store, i, bst.Elt)
-						dstev.Assign2(m, m.Alloc, m.Store, m.Realm, srcev.Deref(), false)
+						dstev.Assign2(m, m.Alloc, m.Store, m.Realm, srcev.Deref(m.Store), false)
 					}
 				}
 				res0 := TypedValue{
@@ -1249,7 +1280,7 @@ func makeUverseNode() {
 		nil, // results
 		func(m *Machine) {
 			arg0, arg1 := m.LastBlock().GetParams2(m.Store)
-			itv := arg1.Deref()
+			itv := arg1.Deref(m.Store)
 			switch baseOf(arg0.TV.T).(type) {
 			case *MapType:
 				if arg0.TV.V == nil {
@@ -1327,7 +1358,7 @@ func makeUverseNode() {
 				et := bt.Elem()
 				switch vargsl {
 				case 1:
-					lv := vargs.TV.GetPointerAtIndexInt(m.Store, 0).Deref()
+					lv := vargs.TV.GetPointerAtIndexInt(m.Store, 0).Deref(m.Store)
 					li := int(lv.ConvertGetInt())
 					if li < 0 {
 						m.Panic(typedRuntimeError("runtime error: makeslice: len out of range"))
@@ -1348,9 +1379,9 @@ func makeUverseNode() {
 						return
 					}
 				case 2:
-					lv := vargs.TV.GetPointerAtIndexInt(m.Store, 0).Deref()
+					lv := vargs.TV.GetPointerAtIndexInt(m.Store, 0).Deref(m.Store)
 					li := int(lv.ConvertGetInt())
-					cv := vargs.TV.GetPointerAtIndexInt(m.Store, 1).Deref()
+					cv := vargs.TV.GetPointerAtIndexInt(m.Store, 1).Deref(m.Store)
 					ci := int(cv.ConvertGetInt())
 
 					if li < 0 {
@@ -1572,7 +1603,7 @@ func makeUverseNode() {
 		),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			addr := sv.Fields[0].GetString()
 			m.PushValue(TypedValue{T: gAddressType, V: StringValue(addr)})
 		},
@@ -1584,7 +1615,7 @@ func makeUverseNode() {
 		),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			path := sv.Fields[1].GetString()
 			m.PushValue(typedString(path))
 		},
@@ -1596,14 +1627,15 @@ func makeUverseNode() {
 		),
 		func(m *Machine) {
 			// Return the prev field verbatim when it carries a realm
-			// value (non-nil prev). At the chain root or after a
-			// testing.SetRealm UserRealm override, the prev field is a
-			// truly-nil TypedValue — in that case panic to match
-			// runtime.PreviousRealm()'s walk-end behavior, so user code
-			// has a consistent boundary signal across both APIs and
-			// can use defer-recover if it needs to detect the EOA root.
+			// value (non-nil prev); installCrossingCur stored it detached.
+			// At the chain root or after a testing.SetRealm UserRealm
+			// override, the prev field is a truly-nil TypedValue — in
+			// that case panic to match runtime.PreviousRealm()'s walk-end
+			// behavior, so user code has a consistent boundary signal
+			// across both APIs and can use defer-recover if it needs to
+			// detect the EOA root.
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			prev := sv.Fields[2]
 			if prev.T == nil { // truly-nil — no previous beyond this.
 				m.PanicString("frame not found: cannot seek beyond origin caller override")
@@ -1623,7 +1655,7 @@ func makeUverseNode() {
 		Flds("", "bool"),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			m.PushValue(typedBool(sv.Fields[1].GetString() != ""))
 		},
 	)
@@ -1632,7 +1664,7 @@ func makeUverseNode() {
 		Flds("", "bool"),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			m.PushValue(typedBool(sv.Fields[1].GetString() == ""))
 		},
 	)
@@ -1641,7 +1673,7 @@ func makeUverseNode() {
 		Flds("", "bool"),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			addr := sv.Fields[0].GetString()
 			path := sv.Fields[1].GetString()
 			m.PushValue(typedBool(realmIsUserRun(addr, path)))
@@ -1652,7 +1684,7 @@ func makeUverseNode() {
 		Flds("", "bool"),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			addr := sv.Fields[0].GetString()
 			path := sv.Fields[1].GetString()
 			m.PushValue(typedBool(path == "" || realmIsUserRun(addr, path)))
@@ -1663,7 +1695,7 @@ func makeUverseNode() {
 		Flds("", "bool"),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			m.PushValue(typedBool(realmIsEphemeral(sv.Fields[1].GetString())))
 		},
 	)
@@ -1722,7 +1754,7 @@ func makeUverseNode() {
 			arg0, arg1 := m.LastBlock().GetParams2(nil)
 			recv := arg0.TV
 			subpath := arg1.TV.GetString()
-			sv := derefRealmStruct(recv)
+			sv := derefRealmStruct(m.Store, recv)
 			host := sv.Fields[realmFieldPkgPath].GetString()
 			synthesized := host + subRealmSep + subpath
 			// Charge before any work (so failed calls pay too) with the
@@ -1780,7 +1812,7 @@ func makeUverseNode() {
 		Flds("", "string"),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			path := sv.Fields[realmFieldPkgPath].GetString()
 			_, sub, _ := strings.Cut(path, subRealmSep)
 			m.PushValue(typedString(sub))
@@ -1793,7 +1825,7 @@ func makeUverseNode() {
 		),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			addr := sv.Fields[0].GetString()
 			path := sv.Fields[1].GetString()
 			m.PushValue(typedString("realm{" + path + ":" + addr + "}"))
@@ -2033,10 +2065,10 @@ func uversePrint(m *Machine, xv PointerValue, newline bool) {
 	defer mw.Flush() // LIFO: runs before Release, after the loop (normal or panic).
 	xvl := xv.TV.GetLength()
 	for i := range xvl {
-		if i != 0 {
+		if newline && i != 0 { // only println separates operands
 			mw.WriteByte(' ')
 		}
-		ev := xv.TV.GetPointerAtIndexInt(m.Store, i).Deref()
+		ev := xv.TV.GetPointerAtIndexInt(m.Store, i).Deref(m.Store)
 		ev.Fprint(mw, m)
 	}
 	if newline {
@@ -2074,7 +2106,7 @@ func formatUverseOutput(m *Machine, xv PointerValue, newline bool) []byte {
 			return bNewline
 		}
 	case 1:
-		ev := xv.TV.GetPointerAtIndexInt(m.Store, 0).Deref()
+		ev := xv.TV.GetPointerAtIndexInt(m.Store, 0).Deref(m.Store)
 		res := ev.Sprint(m)
 		if newline {
 			res += "\n"
@@ -2084,10 +2116,10 @@ func formatUverseOutput(m *Machine, xv PointerValue, newline bool) []byte {
 		var buf bytes.Buffer
 
 		for i := range xvl {
-			if i != 0 { // Not the last item.
+			if newline && i != 0 { // only println separates operands
 				buf.WriteByte(' ')
 			}
-			ev := xv.TV.GetPointerAtIndexInt(m.Store, i).Deref()
+			ev := xv.TV.GetPointerAtIndexInt(m.Store, i).Deref(m.Store)
 			res := ev.Sprint(m)
 			buf.WriteString(res)
 		}

@@ -96,7 +96,7 @@ func (bnk *RunSDKBanker) SendCoins(b32from, b32to crypto.Bech32Address, amt std.
 		// Refuse what the bank's SubtractCoins refuses before counting: once amt
 		// is sorted, unique and positive, each denom meets its budget once and
 		// no coin can raise it. Validate's error names at most two denoms, each
-		// within MaxDenomLength; amt.String() would render every coin, unmetered.
+		// within MaxDenomLength.
 		if err := amt.Validate(); err != nil {
 			panic(std.ErrInvalidCoins(err.Error()))
 		}

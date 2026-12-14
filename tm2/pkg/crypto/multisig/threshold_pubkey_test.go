@@ -467,7 +467,7 @@ func TestValidateRejectsSmallOrderEd25519Leaf(t *testing.T) {
 // Leaf distinctness is sufficient for honest K of N but not necessary. Both
 // shapes need K distinct signers (A+B, and A+B+C) yet reuse a leaf, so the rule
 // rejects them. This deliberately conservative bound is documented in
-// adr/prxxxx_multisig_unique_leaf_keys.md. The test pins it so a later narrowing
+// adr/pr6504_multisig_unique_leaf_keys.md. The test pins it so a later narrowing
 // stays a conscious choice.
 func TestValidateOverRejectsGenuineKofN(t *testing.T) {
 	t.Parallel()

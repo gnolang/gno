@@ -164,8 +164,25 @@ func NewAnteHandler(ak AccountKeeper, bank BankKeeperI, sigGasConsumer Signature
 			if !res.IsOK() {
 				return newCtx, res, true
 			}
+			// A frozen account may not sign anything, including through a
+			// session: signerAddr is the master either way. Checked before fees
+			// are deducted, so it cannot spend itself down on gas either.
+			if fa, ok := signerAccs[i].(std.AccountFreezer); ok && fa.IsFrozen() {
+				return newCtx, abciResult(std.ErrUnauthorized(
+					fmt.Sprintf("account %s is frozen", signerAddr))), true
+			}
 
 			if !stdSigs[i].SessionAddr.IsZero() {
+				// So may a frozen session key, though it signs as its master.
+				// Its bit is on the account at the key's own address, which the
+				// freeze creates when there is none: the session account lives
+				// under its master and cannot be found from that address. Read
+				// unmetered, like GetParams, so a session tx costs no more gas.
+				sessionAcc := ak.GetAccount(newCtx.WithGasMeter(nil), stdSigs[i].SessionAddr)
+				if fa, ok := sessionAcc.(std.AccountFreezer); ok && fa.IsFrozen() {
+					return newCtx, abciResult(std.ErrUnauthorized(
+						fmt.Sprintf("session key %s is frozen", stdSigs[i].SessionAddr))), true
+				}
 				sa := ak.GetSessionAccount(newCtx, signerAddr, stdSigs[i].SessionAddr)
 				if sa == nil {
 					return newCtx, abciResult(std.ErrUnauthorized("unknown session")), true
@@ -686,31 +703,6 @@ func SetGasMeter(ctx sdk.Context, gasLimit int64) sdk.Context {
 	}
 
 	return ctx.WithGasMeter(store.NewGasMeter(gasLimit))
-}
-
-// GetSignBytes returns the amount/gas rendering of the signature payload for a
-// given transaction and account. It is a signing helper only: a verifier must
-// also accept the gas_wanted/gas_fee rendering, see std.VerifySignaturePayload.
-func GetSignBytes(chainID string, tx std.Tx, acc std.Account, genesis bool) ([]byte, error) {
-	var (
-		accNum      uint64
-		accSequence uint64
-	)
-	if !genesis {
-		accNum = acc.GetAccountNumber()
-		accSequence = acc.GetSequence()
-	}
-
-	return std.GetSignaturePayload(
-		std.SignDoc{
-			ChainID:       chainID,
-			AccountNumber: accNum,
-			Sequence:      accSequence,
-			Fee:           tx.Fee,
-			Msgs:          tx.Msgs,
-			Memo:          tx.Memo,
-		},
-	)
 }
 
 func abciResult(err error) sdk.Result {

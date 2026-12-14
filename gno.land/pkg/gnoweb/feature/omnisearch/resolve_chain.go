@@ -137,8 +137,11 @@ func (h *Handler) resolveFuncs(ctx context.Context, q *Query, term string) ([]Re
 		return nil, fmt.Errorf("qdoc %s: %w", q.PkgPath, err)
 	}
 
-	out := make([]Result, 0, len(jdoc.Funcs))
+	out := make([]Result, 0, min(len(jdoc.Funcs), resolverRowLimit))
 	for _, fn := range jdoc.Funcs {
+		if len(out) == resolverRowLimit {
+			break
+		}
 		if !matches(fn.Name, term) {
 			continue
 		}
@@ -174,8 +177,11 @@ func (h *Handler) resolveTypes(ctx context.Context, q *Query, term string) ([]Re
 		return nil, fmt.Errorf("qdoc %s: %w", q.PkgPath, err)
 	}
 
-	out := make([]Result, 0, len(jdoc.Types))
+	out := make([]Result, 0, min(len(jdoc.Types), resolverRowLimit))
 	for _, t := range jdoc.Types {
+		if len(out) == resolverRowLimit {
+			break
+		}
 		if !matches(t.Name, term) {
 			continue
 		}
@@ -206,8 +212,11 @@ func (h *Handler) resolveFiles(ctx context.Context, q *Query, term string) ([]Re
 		return nil, fmt.Errorf("list files %s: %w", q.PkgPath, err)
 	}
 
-	out := make([]Result, 0, len(files))
+	out := make([]Result, 0, min(len(files), resolverRowLimit))
 	for _, f := range files {
+		if len(out) == resolverRowLimit {
+			break
+		}
 		if !matches(f, term) {
 			continue
 		}
@@ -229,8 +238,11 @@ func (h *Handler) resolveImports(ctx context.Context, q *Query, term string) ([]
 		return nil, fmt.Errorf("qdoc %s: %w", q.PkgPath, err)
 	}
 
-	out := make([]Result, 0, len(jdoc.Imports))
+	out := make([]Result, 0, min(len(jdoc.Imports), resolverRowLimit))
 	for _, imp := range jdoc.Imports {
+		if len(out) == resolverRowLimit {
+			break
+		}
 		if !matches(imp, term) {
 			continue
 		}

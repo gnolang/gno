@@ -1,15 +1,21 @@
 package gnoweb
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCounterpartRoots(t *testing.T) {
@@ -216,6 +222,16 @@ func TestCounterpartLink(t *testing.T) {
 	assert.Equal(t, "99+ matching packages", cut.Label)
 }
 
+// get waits for root's listing.
+func (c *counterpartCache) get(root string, list func() ([]string, error)) ([]string, error) {
+	listing, err := c.listing(root, list)
+	if err != nil {
+		return nil, err
+	}
+	<-listing.done
+	return listing.paths, listing.err
+}
+
 func TestCounterpartCache(t *testing.T) {
 	t.Parallel()
 
@@ -296,6 +312,144 @@ func TestCounterpartCacheCapsLookupsInFlight(t *testing.T) {
 	wg.Wait()
 	_, err = c.get("/p/alice/golf", func() ([]string, error) { return nil, nil })
 	assert.NoError(t, err, "a freed slot serves the next view")
+}
+
+// A view of a root whose lookup is running joins that lookup, even with
+// maxCounterpartLookups running, and reads its answer.
+func TestCounterpartCacheJoinsRunningLookup(t *testing.T) {
+	t.Parallel()
+
+	var c counterpartCache
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	slow := func() ([]string, error) {
+		entered <- struct{}{}
+		<-release
+		return []string{"/p/alice/golf/game"}, nil
+	}
+	first, err := c.listing("/p/alice/golf", slow)
+	require.NoError(t, err)
+	<-entered
+	for i := range maxCounterpartLookups - 1 {
+		_, err := c.listing("/p/slow/"+strconv.Itoa(i), slow)
+		require.NoError(t, err)
+		<-entered
+	}
+
+	joined, err := c.listing("/p/alice/golf", func() ([]string, error) {
+		t.Error("a view of a running root started a second lookup")
+		return nil, nil
+	})
+	require.NoError(t, err)
+	require.Same(t, first, joined)
+
+	close(release)
+	<-joined.done
+	assert.Equal(t, []string{"/p/alice/golf/game"}, joined.paths)
+}
+
+// blockedListClient answers ListPaths only once release is closed.
+type blockedListClient struct {
+	*MockClient
+	release chan struct{}
+}
+
+func (c blockedListClient) ListPaths(ctx context.Context, _ string, _ int) ([]string, error) {
+	select {
+	case <-c.release:
+		return []string{"/p/alice/golf/game"}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// panicListClient panics in ListPaths and counts its calls.
+type panicListClient struct {
+	*MockClient
+	calls *atomic.Int32
+}
+
+func (c panicListClient) ListPaths(context.Context, string, int) ([]string, error) {
+	c.calls.Add(1)
+	panic("node client bug")
+}
+
+// A panic in the lookup is a failed lookup: the view gets no link, gnoweb
+// keeps running, and the next view of that root looks it up again.
+func TestCounterpartLookupPanicFails(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	h := &HTTPHandler{
+		Client: panicListClient{NewMockClient(), &calls},
+		Logger: slog.New(slog.DiscardHandler),
+	}
+	view := &weburl.GnoURL{Path: "/r/alice/golf/game"}
+
+	assert.Nil(t, h.startCounterpart(context.Background(), view)())
+	assert.Nil(t, h.startCounterpart(context.Background(), view)())
+	assert.Equal(t, int32(2), calls.Load(), "a lookup that panicked is not cached")
+}
+
+// Views joining a running lookup keep nothing on the heap once served: no
+// channel, timer or context held for each of them until the lookup ends.
+func TestCounterpartJoinedViewsKeepNothing(t *testing.T) {
+	// Not parallel: it counts the objects on the whole heap. Few processors
+	// keep the runtime's per-processor caches of wait records small.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(2))
+	release := make(chan struct{})
+	defer close(release)
+	h := &HTTPHandler{
+		Client: blockedListClient{NewMockClient(), release},
+		Logger: slog.New(slog.DiscardHandler),
+	}
+	view := &weburl.GnoURL{Path: "/r/alice/golf/game"}
+	h.startCounterpart(context.Background(), view) // starts the lookup
+
+	// The runtime keeps an exited goroutine's record for reuse, so run as
+	// many goroutines as the views will before counting.
+	const views = 10000
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range views {
+		wg.Go(func() { <-start })
+	}
+	close(start)
+	wg.Wait()
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for range views {
+		collect := h.startCounterpart(context.Background(), view)
+		wg.Go(func() { collect() }) // gives up after counterpartGrace
+	}
+	wg.Wait()
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	kept := int64(after.HeapObjects) - int64(before.HeapObjects)
+	assert.Less(t, kept, int64(views/10), "heap objects kept by %d views joining one lookup", views)
+}
+
+// A lookup whose answer a full cache refuses to keep still frees its slot,
+// so the next view of that root runs a lookup of its own.
+func TestCounterpartCacheFullFreesLookup(t *testing.T) {
+	t.Parallel()
+
+	now := time.Unix(0, 0)
+	c := counterpartCache{now: func() time.Time { return now }}
+	for i := range maxCounterpartEntries {
+		c.store(strconv.Itoa(i), nil)
+	}
+	calls := 0
+	list := func() ([]string, error) {
+		calls++
+		return nil, nil
+	}
+
+	c.get("/p/alice/golf", list)
+	c.get("/p/alice/golf", list)
+	assert.Equal(t, 2, calls, "an answer the full cache refused is looked up again")
 }
 
 // TestListingCut checks a listing reads as cut while it stopped before the end

@@ -113,7 +113,7 @@ func (w *limitWriter) Write(p []byte) (int, error) {
 func TestWriteStringTo(t *testing.T) {
 	tv := typedString(strings.Repeat("hello \"world\" ", 1000))
 	w := &limitWriter{max: 4096}
-	require.ErrorIs(t, tv.WriteStringTo(w), errLimit)
+	require.ErrorIs(t, tv.WriteStringTo(w, nil), errLimit)
 	require.LessOrEqual(t, w.n, 4096)
 
 	// The writer refusing early must also spare the heap: a long string is
@@ -123,7 +123,7 @@ func TestWriteStringTo(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	require.ErrorIs(t, long.WriteStringTo(&limitWriter{max: 4096}), errLimit)
+	require.ErrorIs(t, long.WriteStringTo(&limitWriter{max: 4096}, nil), errLimit)
 	runtime.ReadMemStats(&after)
 	// TotalAlloc is process-global, so only the order of magnitude is asserted.
 	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(n/8))
@@ -173,7 +173,7 @@ func TestWriteStringToTypeString(t *testing.T) {
 	for name, tv := range typeStringValues(fanType(8, 6)) { // 8^6 leaves, ~2MB rendered
 		allocs := testing.AllocsPerRun(3, func() {
 			// Under maxExprTypeTextBytes, where a type value's text is cut.
-			require.ErrorIs(t, tv.WriteStringTo(&limitWriter{max: 512}), errLimit, name)
+			require.ErrorIs(t, tv.WriteStringTo(&limitWriter{max: 512}, nil), errLimit, name)
 		})
 		require.Less(t, allocs, 100.0, name)
 	}
@@ -221,7 +221,7 @@ func TestWriteType_MatchesString(t *testing.T) {
 		PkgPath:   "gno.land/r/x",
 		Name:      "G",
 		Base:      IntType,
-		ParentLoc: Location3("gno.land/r/x", "x.gno", Span{Pos: Pos{Line: 3, Column: 5}}),
+		ParentLoc: Location{PkgPath: "gno.land/r/x", File: "x.gno", Span: Span{Pos: Pos{Line: 3, Column: 5}}},
 	}
 	ptr := &PointerType{Elt: IntType}
 	cases := map[string]struct {

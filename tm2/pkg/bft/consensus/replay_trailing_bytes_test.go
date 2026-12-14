@@ -33,7 +33,7 @@ func TestHandshakeReplaysBlockWithTrailingPartBytes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			config, genesisFile := ResetConfig("poison_handshake_test_")
+			config, genesisFile := ResetConfig("trailing_bytes_handshake_test_")
 			defer os.RemoveAll(config.RootDir)
 
 			stateDB, state, _ := makeStateAndStore(config, genesisFile, kvstore.AppVersion)

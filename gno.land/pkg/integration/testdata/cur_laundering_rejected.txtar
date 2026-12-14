@@ -1,5 +1,5 @@
-# Regression for the cur-laundering primitive (dora 7cd298d9 and its
-# generalizations). A crossing function that rebinds `cur = cur.Previous()`
+# Regression for the cur-laundering primitive and its generalizations.
+# A crossing function that rebinds `cur = cur.Previous()`
 # and forwards it into a crossing helper entered without cross() used to
 # install a forged realm identity as that helper's frame Cur, satisfying
 # rlm.IsCurrent()/cross(rlm). It let a hostile realm drain a lured party's

@@ -89,28 +89,34 @@ func (m *Machine) doOpPrecall() {
 //
 //   - Compiler-synthesized `.origin` (MsgCall chain root):
 //     preprocessor replaced Args[0] with a constNil, so its stack
-//     slot is undefined. The new cur's prev comes from
-//     m.callingCurOrOrigin() — a frame walk that finds the topmost
-//     crossing frame's Cur (or the per-tx origin).
+//     slot is undefined. The caller is the topmost crossing frame's
+//     Cur; with none, prev is the per-tx origin, which mirrors
+//     runtime.PreviousRealm() at the chain root (addr=OriginCaller,
+//     pkgPath="").
 //
 //   - Explicit `cross(rlm)`: Args[0] is the inner cross CallExpr. At
 //     runtime cross's native body validates IsCurrent-strict on rlm
 //     and pushes it back unchanged, so the stack slot holds the
-//     validated realm value. We use it directly as the new cur's
-//     prev — no second IsCurrent check needed here.
+//     validated realm value — no second IsCurrent check needed here.
+//
+// prev is a detached copy of the caller's realm value, never the value
+// itself, since Previous() hands the prev field to the callee (see
+// gnovm/adr/prxxxx_previous_detached_copy.md). The per-tx origin is fresh
+// and held by no frame, so it is stored as is.
 func (m *Machine) installCrossingCur(cx *CallExpr, isCrossing bool, pkgPath string) {
 	if !isCrossing {
 		panic("non-crossing function in cross call")
 	}
 	argtv := m.PeekValue(cx.NumArgs)
+	caller, ok := *argtv, !argtv.IsUndefined()
+	if !ok {
+		caller, ok = m.topCrossingCur()
+	}
 	var prev TypedValue
-	if argtv.IsUndefined() {
-		// .origin path.
-		prev = m.callingCurOrOrigin()
+	if ok {
+		prev = detachedRealmCopy(m.Alloc, m.Store, caller)
 	} else {
-		// cross(rlm) form: argtv is the realm value cross pushed
-		// back after its own IsCurrent-strict check.
-		prev = *argtv
+		prev = buildOriginRealm(m)
 	}
 	crlm := NewConcreteRealm(m.Alloc, pkgPath, prev)
 	argtv.Assign(m.Alloc, m.Store, crlm, false)
@@ -118,15 +124,20 @@ func (m *Machine) installCrossingCur(cx *CallExpr, isCrossing bool, pkgPath stri
 }
 
 // curUsesPreprocessOrigin reports whether tv is a captured realm whose
-// prev field is the preprocess-time placeholder origin (addr=""). The
-// placeholder is baked into the `.cur` ConstExpr by preprocess.go for
-// main(cur realm) / init(cur realm); at runtime we detect it so the
-// doOpCall fix can swap in the per-tx origin carrying the real
-// OriginCaller addr. Fully structural — survives AST persistence,
-// because the already-swapped per-tx origin always has a non-empty
-// addr and is naturally suppressed.
+// prev field is the preprocess-time placeholder origin. The placeholder
+// is baked into the `.cur` ConstExpr by preprocess.go for main(cur realm)
+// / init(cur realm); at runtime we detect it so the doOpCall fix can swap
+// in the per-tx origin carrying the real OriginCaller addr.
+//
+// The detection is BY IDENTITY against the one package-level placeholder
+// (gOriginRealmTV), not by shape: `.cur` is only ever baked by an
+// in-process preprocess of a synthesized call statement (runFunc,
+// MaybeInjectCurForEval), so the value carries the global's own pointer,
+// while a materialized per-tx origin — including one whose OriginCaller
+// is empty, as in every query and the test harness — is a fresh
+// allocation that never matches.
 func (m *Machine) curUsesPreprocessOrigin(tv *TypedValue) bool {
-	sv := derefRealmStruct(tv)
+	sv := derefRealmStruct(m.Store, tv)
 	if sv == nil || len(sv.Fields) < 3 {
 		return false
 	}
@@ -168,29 +179,9 @@ func originPlaceholderHIV() *HeapItemValue {
 	return hiv
 }
 
-// callingCurOrOrigin returns the captured cur TypedValue of the most recent
-// crossing call frame on the stack, or the per-tx origin realm when none
-// exists. The origin realm mirrors runtime.PreviousRealm() at the chain
-// root (addr=OriginCaller, pkgPath="").
-//
-// Skips:
-//   - non-call frames (loops, blocks).
-//   - non-crossing call frames (no WithCross or DidCrossing).
-//   - frames whose Cur has not been set yet (the just-pushed frame at the
-//     top during doOpPrecall — its Cur is assigned right after we return).
-//
-// The walk is intentionally simpler than execctx.GetRealm: we only need
-// the immediate captured prev, not a height-based ancestor selection.
-func (m *Machine) callingCurOrOrigin() TypedValue {
-	if cur, ok := m.topCrossingCur(); ok {
-		return cur
-	}
-	return buildOriginRealm(m)
-}
-
 // topCrossingCur returns the topmost crossing frame's captured Cur, if
 // any. This is the single frame walk anchoring "the live cur": it backs
-// callingCurOrOrigin (origin fallback), topmostCrossingFrameCurHIV
+// installCrossingCur's `.origin` path, topmostCrossingFrameCurHIV
 // (IsCurrent/cross/Sub guards), and PresentedRealmAt (the unsafe.*
 // identity chain).
 //
@@ -515,11 +506,11 @@ func (m *Machine) installInheritedCur(fr *Frame, fv *FuncValue, b *Block) {
 		// caller that argument has to be that caller's own current cur — the
 		// only realm value a crossing function can pass on by the name `cur`
 		// (preprocess rejects any other first arg to a no-cross crossing
-		// call). Threading `cur` unchanged, and delegating it to another
-		// realm's executor or callback, both preserve HIV identity; a `cur`
-		// that was rebound, or captured in a different frame, does not. A
-		// mismatch means this frame would run as a realm its caller is not
-		// in, and IsCurrent()/cross(rlm) would then agree with that.
+		// call). Passing `cur` on from the frame that owns it preserves HIV
+		// identity; a `cur` that was rebound, or captured in one crossing
+		// frame and forwarded from another, does not. A mismatch means this
+		// frame would run as a realm its caller is not in, and
+		// IsCurrent()/cross(rlm) would then agree with that.
 		//
 		// DO NOT DELETE THIS AS DEAD CODE. An earlier revision of this change
 		// called it "unreachable from source once the preprocess rejection is
@@ -534,9 +525,10 @@ func (m *Machine) installInheritedCur(fr *Frame, fv *FuncValue, b *Block) {
 		//
 		// Skipped when there is no crossing caller (a bootstrap entry:
 		// main/init/origin, a top-level MsgRun/query, or a test harness
-		// seeding cur through non-crossing frames) and when the cur was
-		// rebuilt from the preprocess-origin placeholder above.
-		if hasCallerCur && !rebuilt && !realmMatchesCurHIV(&fr.Cur, realmHIV(&callerCur)) {
+		// seeding cur through non-crossing frames), when the cur was rebuilt
+		// from the preprocess-origin placeholder above, and when the caller is
+		// the testing stdlib dispatching a sub-test (see harnessSeedsCur).
+		if hasCallerCur && !rebuilt && !m.harnessSeedsCur() && !realmMatchesCurHIV(m.Store, &fr.Cur, realmHIV(&callerCur)) {
 			// WORDED FOR THE PERSON MOST LIKELY TO SEE IT. The reachable
 			// source shape is a closure that captured `cur` in one crossing
 			// frame and is called from another, which is an ordinary mistake,
@@ -545,8 +537,8 @@ func (m *Machine) installInheritedCur(fr *Frame, fv *FuncValue, b *Block) {
 			// says "stale capture or sibling frame" for the same underlying
 			// condition.
 			panic(fmt.Sprintf(
-				"crossing function %s.%s was entered without cross(), so it takes its caller's identity — but the value passed is not the caller's own cur (a stale capture from another frame, a sibling frame, or a rebound cur). Pass the caller's own `cur` unchanged, or use cross(cur) to enter as this realm",
-				fv.PkgPath, fv.Name))
+				"crossing function %s was entered without cross(), so it takes its caller's identity — but the value passed is not the caller's own cur (a stale capture from another frame, a sibling frame, or a rebound cur). Pass the caller's own `cur` unchanged, or use cross(cur) to enter as this realm",
+				funcDisplayName(fv)))
 		}
 	}
 }
@@ -555,7 +547,7 @@ func (m *Machine) installInheritedCur(fr *Frame, fv *FuncValue, b *Block) {
 // as the one identified by target, by HIV identity — mirroring the comparison
 // realmIsCurrentOnMachine makes against the topmost crossing frame, including
 // the sub-token relaxation (a sub-token matches iff its minting parent does).
-func realmMatchesCurHIV(tv *TypedValue, target *HeapItemValue) bool {
+func realmMatchesCurHIV(store Store, tv *TypedValue, target *HeapItemValue) bool {
 	if target == nil {
 		return false
 	}
@@ -564,13 +556,41 @@ func realmMatchesCurHIV(tv *TypedValue, target *HeapItemValue) bool {
 		return false
 	}
 	checkHIV := recvHIV
-	if sv := derefRealmStruct(tv); realmSubpathOf(sv) != "" {
+	if sv := derefRealmStruct(store, tv); realmSubpathOf(sv) != "" {
 		checkHIV = realmParentOf(sv)
 		if checkHIV == nil {
 			return false
 		}
 	}
 	return target == checkHIV
+}
+
+// harnessSeedsCur reports whether the frame that called the function being
+// installed into belongs to the testing stdlib. t.Run hands a crossing
+// sub-test closure the TOP-LEVEL test's cur on purpose
+// (gnovm/tests/stdlibs/testing/testing.gno), while the live crossing frame is
+// whichever helper the test called into before calling t.Run; that is a
+// deliberate seeding by trusted test infrastructure, not the stale capture
+// the identity check exists to catch. The testing package cannot be reached
+// from on-chain code, so this exemption is test-only.
+func (m *Machine) harnessSeedsCur() bool {
+	caller := m.PeekCallFrame(2) // 1 is the callee frame being installed
+	return caller != nil && caller.Func != nil && caller.Func.PkgPath == TestingBasePkgPath
+}
+
+// funcDisplayName renders a callee for the diagnostics users see. A function
+// literal has no Name, so fall back to its source location: that is exactly
+// the callback shape the identity panic is worded for, and an empty name
+// makes the panic unactionable.
+func funcDisplayName(fv *FuncValue) string {
+	if fv.Name != "" {
+		return fv.PkgPath + "." + string(fv.Name)
+	}
+	if fv.Source != nil {
+		loc := fv.Source.GetLocation()
+		return fmt.Sprintf("%s func literal at %s:%d", fv.PkgPath, loc.File, loc.Line)
+	}
+	return fv.PkgPath + ".<func literal>"
 }
 
 func (m *Machine) doOpCallNativeBody() {
@@ -1109,6 +1129,9 @@ func (m *Machine) doOpDefer() {
 		// deferred a nil func value; raised as call-of-nil at the deferred call.
 		m.PopValues(numArgs)
 	default:
+		// Returns before the pop below, so discard the func value and its
+		// arguments here.
+		m.PopValues(numArgs + 1)
 		m.pushPanic(typedString(fmt.Sprintf("invalid defer function call: %v", cv)))
 		return
 	}

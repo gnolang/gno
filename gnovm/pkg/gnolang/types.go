@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	r "github.com/gnolang/gno/tm2/pkg/regx"
 	"github.com/gnolang/gno/tm2/pkg/store"
 )
 
@@ -823,7 +822,8 @@ func (st *StructType) IsNamed() bool {
 	return false
 }
 
-// NOTE only works for exposed non-embedded fields.
+// NOTE only matches direct fields (an embedded field by its type name);
+// promoted fields are resolved by findEmbeddedFieldType().
 func (st *StructType) GetPathForName(n Name) ValuePath {
 	for i := 0; i < len(st.Fields); i++ {
 		ft := st.Fields[i]
@@ -832,12 +832,6 @@ func (st *StructType) GetPathForName(n Name) ValuePath {
 				panic("too many fields")
 			}
 			return NewValuePathField(0, uint16(i), n)
-		}
-		if st, ok := ft.Type.(*StructType); ok {
-			if ft.Name != "" {
-				// skip fields not promoted.
-				i += len(st.Fields)
-			}
 		}
 	}
 	panic(fmt.Sprintf("struct type %s has no field %s",
@@ -1510,11 +1504,21 @@ func declareWith(pkgPath string, parent BlockNode, name Name, b Type) *DeclaredT
 	ploc := Location{}
 	switch parent.(type) {
 	case *PackageNode, *FileNode:
-		// keep blank.
+		// keep blank: package-level types get the canonical
+		// pkgPath.name TypeID.
 	case *FuncDecl, *FuncLitExpr:
 		ploc = parent.GetLocation()
 	default:
-		panic(fmt.Sprintf("expected type expr but got %T", parent))
+		// A type in a nested block is keyed to the block's own
+		// location, which keeps same-named types in sibling blocks
+		// of one function distinct. Only a block parsed from a file
+		// has a location of its own: a block the preprocessor built
+		// has a span derived from its parent's (Num > 0), and a block
+		// evaluated outside a file has none. Those stay refused.
+		ploc = parent.GetLocation()
+		if ploc.IsZero() || ploc.Num != 0 {
+			panic(fmt.Sprintf("expected type expr but got %T", parent))
+		}
 	}
 	dt := &DeclaredType{
 		PkgPath:   pkgPath,
@@ -1994,25 +1998,6 @@ func (dt *DeclaredType) TypeID() TypeID {
 	return dt.typeid
 }
 
-var (
-	Re_declaredTypeID = r.G(
-		r.N("PATH", r.P(r.CN(r.E(`[.`)))),
-		r.M(r.E(`[`), r.N("LOC", Re_location), r.E(`]`)),
-		r.E(`.`),
-		r.N("NAME", r.P(`.`)))
-
-	// Compile at init to avoid runtime compilation.
-	ReDeclaredTypeID = Re_declaredTypeID.Compile()
-)
-
-func ParseDeclaredTypeID(tid string) (pkgPath string, loc string, name string, ok bool) {
-	match := ReDeclaredTypeID.Match(tid)
-	if match == nil {
-		return
-	}
-	return match.Get("PATH"), match.Get("LOC"), match.Get("NAME"), true
-}
-
 func DeclaredTypeID(pkgPath string, loc Location, name Name) TypeID {
 	if loc.IsZero() { // package/file decl
 		return typeidf("%s.%s", pkgPath, name)
@@ -2390,85 +2375,6 @@ const (
 	TupleKind    // not in go.
 	RefTypeKind  // not in go.
 )
-
-// This is generally slower than switching on baseOf(t).
-func KindOf(t Type) Kind {
-	switch t := baseOf(t).(type) {
-	case PrimitiveType:
-		switch t {
-		case InvalidType:
-			panic("invalid type has no kind")
-		case BoolType, UntypedBoolType:
-			return BoolKind
-		case StringType, UntypedStringType:
-			return StringKind
-		case IntType:
-			return IntKind
-		case Int8Type:
-			return Int8Kind
-		case Int16Type:
-			return Int16Kind
-		case Int32Type, UntypedRuneType:
-			return Int32Kind
-		case Int64Type:
-			return Int64Kind
-		case UintType:
-			return UintKind
-		case Uint8Type, DataByteType:
-			return Uint8Kind
-		case Uint16Type:
-			return Uint16Kind
-		case Uint32Type:
-			return Uint32Kind
-		case Uint64Type:
-			return Uint64Kind
-		case Float32Type:
-			return Float32Kind
-		case Float64Type:
-			return Float64Kind
-		case UntypedBigintType:
-			return BigintKind
-		case UntypedBigdecType:
-			return BigdecKind
-		default:
-			panic(fmt.Sprintf("unexpected primitive type %s", t.String()))
-		}
-	case *DeclaredType:
-		panic("unexpected nested DeclaredType")
-	case FieldType:
-		panic("FieldType is a pseudotype")
-	case *ArrayType:
-		return ArrayKind
-	case *SliceType:
-		return SliceKind
-	case *PointerType:
-		return PointerKind
-	case *StructType:
-		return StructKind
-	case *PackageType:
-		return PackageKind
-	case *InterfaceType:
-		return InterfaceKind
-	case *ChanType:
-		return ChanKind
-	case *FuncType:
-		return FuncKind
-	case *MapType:
-		return MapKind
-	case *TypeType:
-		return TypeKind
-	case blockType:
-		return BlockKind
-	case heapItemType:
-		return HeapItemKind
-	case *tupleType:
-		return TupleKind
-	case RefType:
-		return RefTypeKind
-	default:
-		panic(fmt.Sprintf("unexpected type %#v", t))
-	}
-}
 
 // ----------------------------------------
 // main type-assertion functions.

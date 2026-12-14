@@ -139,7 +139,7 @@ func (pubKey PubKeyEd25519) VerifyBytes(msg []byte, sig []byte) bool {
 	// signer, multisig leaves, and realms through the gno crypto/ed25519.Verify
 	// native, so a change here also changes realm results. A key derived from
 	// a private key has prime order, so no honest key is affected. See
-	// adr/prxxxx_ed25519_small_order_keys.md.
+	// adr/pr6504_ed25519_small_order_keys.md.
 	if pubKey.IsSmallOrder() {
 		return false
 	}
