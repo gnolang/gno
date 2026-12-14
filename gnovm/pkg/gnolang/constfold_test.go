@@ -498,6 +498,10 @@ func TestConvertUntypedRune(t *testing.T) {
 	require.PanicsWithValue(t, "constant 1241243320321 overflows rune", func() {
 		cRune(1241243320321).GetInt32()
 	})
+	// Display sites that read any untyped rune print it exactly.
+	br := cRune(1241243320321)
+	require.Equal(t, "1241243320321", BoundedSprintTV(br.TypedValue, nil, 100))
+	require.Equal(t, "1241243320321", toConstExpTrace(br))
 }
 
 // TestConvertUntypedIntToFloat32RoundsOnce pins #6394: 1<<54 + 1<<30 + 1

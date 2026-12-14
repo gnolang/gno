@@ -1000,6 +1000,10 @@ func primitiveDisplay(pt gno.PrimitiveType, tv gno.TypedValue) string {
 	case gno.Int16Type:
 		return strconv.FormatInt(int64(tv.GetInt16()), 10)
 	case gno.Int32Type, gno.UntypedRuneType:
+		// An untyped rune constant past int32 is held exactly as a BigintValue.
+		if bi, ok := tv.V.(gno.BigintValue); ok && bi.V != nil {
+			return bi.V.String()
+		}
 		return strconv.FormatInt(int64(tv.GetInt32()), 10)
 	case gno.Int64Type:
 		return strconv.FormatInt(tv.GetInt64(), 10)

@@ -4,6 +4,7 @@ package vm
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoland/ugnot"
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/feature/state"
 	"github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/gnovm/pkg/gnomod"
 	"github.com/gnolang/gno/tm2/pkg/amino"
@@ -3409,6 +3411,34 @@ func Render(path string) string { return "qpkg test" }
 				"top-level string must not leak the heap wrapper, got %s", v)
 		}
 	}
+}
+
+// TestQueryPkgBigRuneConst: an untyped rune constant past int32 is legal
+// (it never takes its default type), is exported exactly, and gnoweb's
+// state viewer renders it.
+func TestQueryPkgBigRuneConst(t *testing.T) {
+	env := setupTestEnv()
+	ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
+	addr := crypto.AddressFromPreimage([]byte("qpkg-rune-test"))
+	acc := env.acck.NewAccountWithAddress(ctx, addr)
+	env.acck.SetAccount(ctx, acc)
+	env.bankk.SetCoins(ctx, addr, std.MustParseCoins(ugnot.ValueString(10_000_000)))
+
+	const pkgPath = "gno.land/r/test/qpkgrune"
+	files := []*std.MemFile{
+		{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(pkgPath)},
+		{Name: "pkg.gno", Body: "package qpkgrune\n\nconst C = '\\U0010ffff' * '\\U0010ffff'\n"},
+	}
+	require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, pkgPath, files)))
+	env.vmk.CommitGnoTransactionStore(ctx)
+
+	res, err := env.vmk.QueryPkg(env.ctx, pkgPath)
+	require.NoError(t, err)
+	assert.Contains(t, res, `"@type":"/gno.BigintValue","value":"1241243320321"`)
+	nodes, _, err := state.DecodePackage(context.Background(), []byte(res), state.DefaultPageRenderConfig(), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	assert.Equal(t, "1241243320321", nodes[0].Value)
 }
 
 func TestQueryPkgNotFound(t *testing.T) {

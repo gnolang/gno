@@ -704,6 +704,21 @@ func TestDecodePrimitives_Variants(t *testing.T) {
 	}
 }
 
+// TestDecodeUntypedRuneBigint decodes an untyped rune constant past int32,
+// which qpkg_json exports as a BigintValue (const C = '\U0010ffff' * '\U0010ffff').
+func TestDecodeUntypedRuneBigint(t *testing.T) {
+	t.Parallel()
+	fixture := `{"names":["C","D"],"values":[` +
+		`{"T":{"@type":"/gno.PrimitiveType","value":"256"},"V":{"@type":"/gno.BigintValue","value":"1241243320321"}},` +
+		`{"T":{"@type":"/gno.PrimitiveType","value":"256"},"N":"YQAAAAAAAAA="}]}`
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 2)
+	assert.Equal(t, "rune", nodes[0].Type)
+	assert.Equal(t, "1241243320321", nodes[0].Value)
+	assert.Equal(t, "97", nodes[1].Value)
+}
+
 // TestDecodeArrayInline covers a non-byte array with explicit List entries —
 // e.g. `[3]string{...}` rendered with one child per element. Distinct from
 // the Data path tested in TestDecodeArrayBytes.
