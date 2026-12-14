@@ -353,6 +353,15 @@ func (m *Machine) setCrossing(c *crossingCall) {
 	m.curCrossing = c
 }
 
+// actingRealm is the realm the running code acts for: m.Realm, or the realm
+// of a read-only stretch, which may write the objects it made.
+func (m *Machine) actingRealm() *Realm {
+	if m.Realm == nil && m.viewOnly {
+		return m.viewRealm
+	}
+	return m.Realm
+}
+
 // readOnlyOf reports whether m is running realm r's code read-only: called by
 // value, or r entered without crossing. Such a frame is still r's code for cur purposes.
 func (m *Machine) readOnlyOf(r *Realm) bool {
@@ -2911,8 +2920,8 @@ func (m *Machine) foreignLib(fv *FuncValue, caller string, iface bool) bool {
 // realm; only its own frames answer the test flag.
 func (m *Machine) trustRoot() (string, bool) {
 	root := ""
-	if m.Realm != nil {
-		root = m.Realm.Path
+	if r := m.actingRealm(); r != nil {
+		root = r.Path
 	}
 	// _test.gno files only run under the test runner, so on chain the test
 	// flag is false and no frame is visited.
@@ -3811,12 +3820,15 @@ func (m *Machine) ExceptionStacktrace() string {
 
 // scratchOwn reports whether obj is an unreal object the active read-only
 // entry created; that entry may write it (rule: temporaries it made itself).
+// Nested entries share the stretch number, so the object must also belong
+// to the realm whose code runs now (none for view-only library code).
 func (m *Machine) scratchOwn(obj Object) bool {
 	if obj == nil || m.Alloc.scratch == 0 {
 		return false
 	}
 	oi := obj.GetObjectInfo()
-	return oi.scratch == m.Alloc.scratch && !oi.GetIsReal()
+	return oi.scratch == m.Alloc.scratch && !oi.GetIsReal() &&
+		oi.ID.PkgID == m.Alloc.currentRealmID
 }
 
 // unstoredWrite reports whether obj is the read-only realm's own object, not

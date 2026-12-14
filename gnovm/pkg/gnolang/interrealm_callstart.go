@@ -120,32 +120,35 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 		}
 	}
 	// /p/ or stdlib callee: each rule below sees the mode the ones above left.
+	// actor is the realm the code acts for: a read-only stretch acts for its
+	// realm on the objects it made, so library code is judged against it too.
 	kind, realm, view := startKeep, m.Realm, m.viewOnly
+	actor := m.actingRealm()
 	// Rule #2 prelude (see "A method value" above).
 	if f.bindPID.IsRealmPkg() && !f.pOwned {
 		if !f.haveCalledBy {
 			return callStart{kind: startAskCalledBy}
 		}
 		if !f.calledBy {
-			kind, realm, view = startView, nil, true
+			kind, realm, view, actor = startView, nil, true, nil
 		}
 	}
 	// A library closure or handle made under another realm, or with no maker,
 	// reached through a value acts for no realm: it runs view-only. A value
 	// in a library's package variable named by the call counts as named.
-	if !f.recvSet && realm != nil && f.fv.GetObjectInfo().ID.PkgID != realm.ID &&
+	if !f.recvSet && actor != nil && f.fv.GetObjectInfo().ID.PkgID != actor.ID &&
 		f.cx.GetAttribute(ATTR_NAMED_CALLEE) != true && !m.lendLiveAs(f.fv, realm, view) {
-		kind, realm, view = startView, nil, true
+		kind, realm, view, actor = startView, nil, true, nil
 	}
 	// A /p/ method reached through an interface or a method value runs code the
 	// caller picked; it acts for the realm only if foreignLib trusts its
 	// package. A method value built while view-only (zero stamp) acts for no
 	// realm at all.
-	if f.viaValue && f.bindPID.IsZero() && realm != nil && f.fv.PkgPath != uversePkgPath {
-		kind, realm, view = startView, nil, true
+	if f.viaValue && f.bindPID.IsZero() && actor != nil && f.fv.PkgPath != uversePkgPath {
+		kind, realm, view, actor = startView, nil, true, nil
 	}
-	if (f.viaIface || f.viaValue) && !f.pOwned && realm != nil &&
-		f.fv.PkgPath != realm.Path && f.fv.PkgPath != f.last.PkgPath {
+	if (f.viaIface || f.viaValue) && !f.pOwned && actor != nil &&
+		f.fv.PkgPath != actor.Path && f.fv.PkgPath != f.last.PkgPath {
 		if !f.haveForeign {
 			return callStart{kind: startAskForeignLib}
 		}
