@@ -50,15 +50,16 @@ package verifyincdec
 
 import "gno.land/p/demo/tests/pfreezecounter"
 
-func VerifyBump() {
+// Crossing, so the realm is writable and the library's own check applies.
+func VerifyBump(cur realm) {
 	pfreezecounter.C.Bump()
 }
 
-func VerifyDecr() {
+func VerifyDecr(cur realm) {
 	pfreezecounter.C.Decr()
 }
 
-func VerifyDel() {
+func VerifyDel(cur realm) {
 	pfreezecounter.MB.DelKey("k")
 }
 
@@ -67,8 +68,8 @@ package main
 
 import "gno.land/r/demo/tests/verifyincdec"
 
-func main() {
-	verifyincdec.VerifyBump()
+func main(cur realm) {
+	verifyincdec.VerifyBump(cross(cur))
 }
 
 -- script_decr/script.gno --
@@ -76,8 +77,8 @@ package main
 
 import "gno.land/r/demo/tests/verifyincdec"
 
-func main() {
-	verifyincdec.VerifyDecr()
+func main(cur realm) {
+	verifyincdec.VerifyDecr(cross(cur))
 }
 
 -- script_del/script.gno --
@@ -85,6 +86,6 @@ package main
 
 import "gno.land/r/demo/tests/verifyincdec"
 
-func main() {
-	verifyincdec.VerifyDel()
+func main(cur realm) {
+	verifyincdec.VerifyDel(cross(cur))
 }
