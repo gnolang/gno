@@ -239,6 +239,7 @@ cd examples && go run ../gnovm/cmd/gno test -p 4 ./...
 ### D3 — A Value Receiver Is a Copy; `f(g())` and `:=` Re-Use Follow the Ordinary Rules
 
 * **Value receiver:** `x.m()` with `func (s S) m()` copies `x` into `s`, so it is checked like passing that copy as an argument. Through a read-only holder the copy is a read-only view, and a view of a struct with by-value `mut` fields cannot stand in for `S`. The call, the method value `x.m`, and putting such a view (or a non-`mut` pointer to it) into an interface are refused; the remedy is a pointer receiver or a `mut` reference. This holds even for a method that only reads.
+* **Value receiver writing through a `mut` field:** such a method may satisfy a plain interface. Whoever holds the value already holds that write access and hands it on; the run-time write guard still applies (`v3_valrecv_iface_mut_ok.gno`).
 * **`f(g())`:** each result of `g` is checked against its own parameter of `f`, variadic tail included.
 * **`a, b := x, y` re-using a name of the same block** is an assignment to that name, so it keeps the name's first type.
 
