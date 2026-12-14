@@ -251,6 +251,7 @@ cd examples && go run ../gnovm/cmd/gno test -p 4 ./...
 * **Why:** iterating through a read-only view (`rotree`, `pager`) otherwise needs a `mut` holder: a write ticket just to read.
 * **Why it is safe:** checked code can only call the callback while the call lasts, so the object's author chooses when and with what it runs, which returning data to a loop already gives. A realm cannot offer such a method (Law B2). Checked code cannot pass a method that takes a plain `func` as one that takes a lent one. Unchecked (`0.9`) code can make that conversion unseen, and could then keep the callback (return it, to be replayed later with the lender's write access), so a checked call marks the parameters that receive a scoped value (`ATTR_V3_LENT_PARAMS`) and the function actually entered must be checked code that declares them `scoped` (`assertLentParams`; refused at deploy when the callee is known). An object of a library the calling realm does not import still runs view-only (#6495's run-time rule): its callback fills locals but writes no state. `TestInterrealmV3PlainIfaceCallback` pins each case.
 * **Kept strict:** a `realm` value lets its holder act as the realm, so handing one to an object the caller picked stays refused.
+* **Also follows:** a method that takes a lent callback meets a plain interface method that takes an ordinary `func` (it promises more than asked); a callback handed through that interface is checked read-only.
 
 ### D6 — A Private `cur` Helper May Pass `mut`
 
