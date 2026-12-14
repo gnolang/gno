@@ -467,8 +467,10 @@ func v3TypeMutCompat(store Store, actual, expected Type, roCtx bool, seen map[v3
 			return true
 		}
 		if actIt, actIface := baseOf(actual).(*InterfaceType); actIface {
+			// Under a read-only holder both sides are views of a mut interface.
 			actWasMut := IsMutType(actual) || isROFromMutIface(actual)
-			if !expMut && actWasMut {
+			expWasMut := IsMutType(expected) || isROFromMutIface(expected)
+			if !expWasMut && actWasMut {
 				return false
 			}
 			for i := range expIt.Methods {
