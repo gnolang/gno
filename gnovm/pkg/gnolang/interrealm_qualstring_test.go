@@ -8,7 +8,7 @@ func TestQualTypeStringDoesNotLeak(t *testing.T) {
 	if got := qualTypeString(pt); got != "mut *int" {
 		t.Fatalf("qualTypeString = %q", got)
 	}
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		if got := pt.String(); got != "*int" {
 			t.Fatalf("String after qualTypeString = %q", got)
 		}
