@@ -121,6 +121,21 @@ func TestInitializeRefusesChangedStdlib(t *testing.T) {
 		func() { boot(env, changed, true) })
 }
 
+// An added file may not declare a method on a stored type: the stored type
+// would not gain it, so the VM would refuse calls go/types accepts.
+func TestInitializeRefusesMethodOnStoredType(t *testing.T) {
+	env := storeWithoutStdlib(t, "")
+	upgraded := copyFS(t, gnovm.Stdlibs())
+	upgraded["strings/aaa_extension.gno"] = &fstest.MapFile{Data: []byte(`package strings
+
+func (b *Builder) Twice() int { return 2 * b.Len() }
+`)}
+	require.PanicsWithValue(t,
+		`extending package "strings": file "aaa_extension.gno" declares method Twice on a type it does not declare; `+
+			`an extension cannot add methods to an existing type`,
+		func() { boot(env, upgraded, true) })
+}
+
 // A stdlib extended with a new file keeps every existing object and name: a
 // realm's stored reference into it still resolves, new code sees the added
 // declarations, and both survive a further reboot, although the added file
@@ -169,6 +184,10 @@ func Call() string { return Up("abc") + strings.Repeat("-", 2) }
 var ExtraVar = Repeat("x", 3)
 
 func Extra() string { return "extra:" + ExtraVar }
+
+type Pair struct{ A, B string }
+
+func (p Pair) Join() string { return p.A + p.B }
 `)}
 	before := vmk.gnoStore.GetPackageRealm("strings").Time
 	vmk, write = boot(env, upgraded, true)
@@ -180,14 +199,14 @@ func Extra() string { return "extra:" + ExtraVar }
 
 import "strings"
 
-func Both() string { return strings.Extra() + strings.ToUpper("y") }
+func Both() string { return strings.Extra() + strings.ToUpper("y") + strings.Pair{"p", "q"}.Join() }
 `)
-	require.Contains(t, eval(vmk, "gno.land/r/test/extuser", "Both()"), `"extra:xxxY"`)
+	require.Contains(t, eval(vmk, "gno.land/r/test/extuser", "Both()"), `"extra:xxxYpq"`)
 
 	// A further boot, at no halt, finds nothing to do and keeps the layout.
 	vmk, _ = boot(env, upgraded, false)
 	require.Contains(t, eval(vmk, "gno.land/r/test/holder", "Call()"), `"ABC--"`, "stored reference after a reboot")
-	require.Contains(t, eval(vmk, "gno.land/r/test/extuser", "Both()"), `"extra:xxxY"`, "new code after a reboot")
+	require.Contains(t, eval(vmk, "gno.land/r/test/extuser", "Both()"), `"extra:xxxYpq"`, "new code after a reboot")
 }
 
 // copyFS returns a writable copy of fsys.

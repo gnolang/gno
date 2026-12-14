@@ -26,6 +26,10 @@ func (m *Machine) ExtendPackage(mpkg *std.MemPackage, added []string) {
 		panic(fmt.Sprintf("extending package %q: only stdlibs can be extended", path))
 	}
 	m.SetActivePackage(pv)
+	// Run the declarations without a realm, as genesis does: pv's own realm
+	// is not the one finalized below, and would mark pb dirty where nothing
+	// saves it. Every new object is marked below instead.
+	m.setRealm(nil)
 	pb := pv.GetBlock(m.Store)
 	nValues, nFBlocks := len(pb.Values), len(pv.FBlocks)
 
@@ -40,6 +44,7 @@ func (m *Machine) ExtendPackage(mpkg *std.MemPackage, added []string) {
 		sub.Files = append(sub.Files, f)
 	}
 	fset := m.ParseMemPackageAsType(sub, sub.Type.(MemPackageType).AsRunnable())
+	checkExtensionMethods(path, fset)
 	pv.deriveFBlocksMap(m.Store)
 	updates := m.runFileDecls(false, fset.Files...)
 	pv.deriveFBlocksMap(m.Store)
@@ -76,6 +81,36 @@ func (m *Machine) ExtendPackage(mpkg *std.MemPackage, added []string) {
 
 	m.Store.ReplaceMemPackage(mpkg, mpkg.Type.(MemPackageType))
 	m.Store.AddPackageExtension(path, added)
+}
+
+// checkExtensionMethods panics if an added file declares a method on a type
+// the added files do not declare: the stored type would not gain it, so the
+// VM would refuse calls go/types accepts.
+func checkExtensionMethods(path string, fset *FileSet) {
+	declared := map[Name]bool{}
+	for _, fn := range fset.Files {
+		for _, d := range fn.Decls {
+			if td, ok := d.(*TypeDecl); ok && !td.IsAlias {
+				declared[td.Name] = true
+			}
+		}
+	}
+	for _, fn := range fset.Files {
+		for _, d := range fn.Decls {
+			fd, ok := d.(*FuncDecl)
+			if !ok || !fd.IsMethod {
+				continue
+			}
+			recv := fd.Recv.Type
+			if sx, ok := recv.(*StarExpr); ok {
+				recv = sx.X
+			}
+			if nx, ok := recv.(*NameExpr); !ok || !declared[nx.Name] {
+				panic(fmt.Sprintf("extending package %q: file %q declares method %s on a type it does not declare; "+
+					"an extension cannot add methods to an existing type", path, fn.FileName, fd.Name))
+			}
+		}
+	}
 }
 
 // orderExtensionsLast reorders fset so that the files an extension added

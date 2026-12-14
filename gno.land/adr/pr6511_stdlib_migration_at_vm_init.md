@@ -47,7 +47,7 @@ The writes go to the multistore `Initialize` is given, which the app writes
 back at boot, so they land in the app hash of the next block. That is
 deterministic only if every node makes them at the same height. The keeper
 therefore migrates only when the app says the node boots right after a
-governance halt that names a version (`atVersionedHalt`):
+governance halt that names a version (`atUpgradeHalt`):
 `halt_height > 0`, `LastBlockHeight == halt_height` and
 `halt_min_version != ""`. At that boot every node runs the new binary on the
 same state; `halt_min_version` keeps an older binary from resuming, and the
@@ -96,11 +96,20 @@ object ID: the package value, its package block, a file block, a function
 value (which points at its code by source location), a variable; the source
 text and its preprocessed nodes are not objects.
 
+An added file may not declare a method on a type of the stored files, and the
+extension refuses one, naming the file (`checkExtensionMethods`): the stored
+type is not re-saved, so the VM would never see the method while go/types,
+reading the new file, accepts calls to it. A new type with its methods, in the
+added files, is fine.
+
 1. **Run the new files into the existing package.** `runFileDecls` already
    runs extra files into a package node that has a file set, predefining only
    them, so their names take block indices after the existing ones;
    `PrepareNewValues` appends their values to the package block. New declared
-   types are saved, and the new files' `init` functions run.
+   types are saved, and the new files' `init` functions run. The declarations
+   run without a realm, as at genesis: the package value's own realm is not
+   the one finalized in step 2, and would flag the package block dirty where
+   nothing saves it, losing a new constant or type.
 2. **Number new objects after the existing ones.** A stdlib is saved under a
    throwaway realm, whose counter `FinalizeRealmTransaction` persists like any
    realm's (since #5669, part of `gnoland-1`'s genesis release). The
