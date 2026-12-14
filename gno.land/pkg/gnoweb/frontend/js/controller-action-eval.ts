@@ -8,7 +8,7 @@ export class ActionEvalController extends BaseController {
 	private declare historyIndex: number;
 	// The line being typed, kept while ArrowUp walks the history.
 	private declare draft: string;
-	private declare inputEl: HTMLInputElement;
+	private declare inputEl: HTMLTextAreaElement;
 	private declare resultEl: HTMLElement;
 	private declare historyListEl: HTMLElement | null;
 	private declare historySection: HTMLElement | null;
@@ -23,7 +23,7 @@ export class ActionEvalController extends BaseController {
 		this.history = [];
 		this.historyIndex = 0;
 		this.draft = "";
-		this.inputEl = this.getTarget("input") as HTMLInputElement;
+		this.inputEl = this.getTarget("input") as HTMLTextAreaElement;
 		this.resultEl = this.getTarget("result") as HTMLElement;
 		this.historyListEl = this.getTarget("history-list") as HTMLElement | null;
 		this.historySection = this.getTarget("history") as HTMLElement | null;
@@ -89,11 +89,16 @@ export class ActionEvalController extends BaseController {
 		});
 	}
 
-	// ArrowUp and ArrowDown walk the history like a shell: walking past the
-	// newest entry gives back the line being typed, and a step past either
-	// end leaves the input alone.
+	// Enter evaluates. ArrowUp and ArrowDown walk the history like a shell:
+	// walking past the newest entry gives back the line being typed, and a
+	// step past either end leaves the input alone.
 	private _setupKeyboardShortcuts(): void {
 		this.inputEl.addEventListener("keydown", (e: KeyboardEvent) => {
+			if (e.key === "Enter" && !e.isComposing) {
+				e.preventDefault();
+				this.inputEl.form?.requestSubmit();
+				return;
+			}
 			const step = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
 			const next = this.historyIndex + step;
 			if (!step || next < 0 || next > this.history.length) return;

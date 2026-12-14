@@ -1918,12 +1918,12 @@ func TestGetHelpView_EvalExpr(t *testing.T) {
 
 	// encodeURIComponent(`Hello("a & b").Name()`)
 	body := get("&.expr=Hello(%22a%20%26%20b%22).Name()")
-	assert.Contains(t, body, `data-action-eval-target="input" value="Hello(&#34;a &amp; b&#34;).Name()"`)
+	assert.Contains(t, body, `data-action-eval-target="input">Hello(&#34;a &amp; b&#34;).Name()</textarea>`)
 	assert.Contains(t, body, `data-action-eval-help-url-value="http://example.com/r/demo/foo$help"`)
 	assert.Contains(t, body, `data-copy-kind="eval_link"`)
 
 	body = get("&func=Hello&expr=Bye()")
-	assert.Contains(t, body, `data-action-eval-target="input" value=""`)
+	assert.Contains(t, body, `data-action-eval-target="input"></textarea>`)
 }
 
 func TestGetHelpView_RendersFunctionDocAsHTML(t *testing.T) {

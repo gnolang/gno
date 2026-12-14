@@ -1428,14 +1428,14 @@
 		}
 	}
 
-	&:has(input:focus),
+	&:has(:is(input, textarea):focus),
 	&:hover,
-	& > input:focus,
-	& > input:hover {
+	& > :is(input, textarea):focus,
+	& > :is(input, textarea):hover {
 		border-color: var(--s-color-border-tertiary);
 	}
 
-	&:has(input:focus) > label,
+	&:has(:is(input, textarea):focus) > label,
 	&:hover > label {
 		background-color: var(--s-color-bg-surface-primary);
 	}
@@ -1454,7 +1454,7 @@
 	   to `.b-state-view-toggle label` so all header chrome reads
 	   as one size class. */
 	& > select,
-	& > input {
+	& > :is(input, textarea) {
 		display: flex;
 		width: 100%;
 		outline: none;
@@ -1471,12 +1471,12 @@
 		}
 	}
 
-	& > input {
+	& > :is(input, textarea) {
 		background-color: var(--s-color-bg-base);
 		border-left: none;
 	}
 
-	& > label + input {
+	& > label + :is(input, textarea) {
 		border-left: var(--s-border);
 	}
 }
@@ -1485,7 +1485,7 @@
    Pretty/Tree toggle pills. One edit moves all header controls in
    lockstep. */
 .b-input > select,
-.b-input > input,
+.b-input > :is(input, textarea),
 .b-state-view-toggle label {
 	padding: var(--g-space-1-5) var(--g-space-3);
 
@@ -2436,6 +2436,13 @@ main.is-dev-mode .b-toc a {
 .b-action-eval-form .b-input--full {
 	flex: 1;
 	min-width: 0;
+}
+
+/* Grows to show the whole expression. */
+.b-action-eval-form textarea {
+	field-sizing: content;
+	min-width: 0;
+	resize: none;
 }
 
 /* The Eval buttons, the evaluator's form, result and history, and the
