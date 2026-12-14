@@ -198,3 +198,31 @@ func TestInterrealmV3CurThrough09(t *testing.T) {
 	}
 	runGapCases(t, cases)
 }
+
+// A literal deferred or called where it is written runs in its frame with
+// that frame's write access; it may not capture a scoped value or cur.
+func TestInterrealmV3InPlaceLit(t *testing.T) {
+	const escape = "cannot escape its lexical call frame"
+	dd1 := func(body string) []icbPkg {
+		return []icbPkg{{"gno.land/r/demo/dd1", "0.10", "var busy bool\nvar n int\n" + body}}
+	}
+	cases := []gapCase{
+		{"recover sets a named result", dd1("func Do(cur realm) (err string) { defer func() { if r := recover(); r != nil { err = \"recovered\" } }(); panic(\"x\") }\n"), `ok: ("recovered" string)`},
+		{"local counter", dd1("func Do(cur realm) (k int) { defer func() { k += 7 }(); return 1 }\n"), "ok: (8 int)"},
+		{"realm guard cleared", dd1("func guarded(cur realm) { busy = true; defer func() { busy = false }(); n++ }\nfunc Do(cur realm) bool { guarded(cur); return busy || n != 1 }\n"), "ok: (false bool)"},
+		{"called in place", dd1("func Do(cur realm) int { func() { n = 4 }(); return n }\n"), "ok: (4 int)"},
+		{"through a mut parameter of a helper", dd1("type T struct{ F int }\nvar g = &T{}\nfunc set(p mut *T) { defer func() { p.F = 3 }() }\nfunc Do(cur realm) int { set(g); return g.F }\n"), "ok: (3 int)"},
+		{"read-only function reached from another realm writes a local", []icbPkg{
+			{"gno.land/r/demo/dd1", "0.10", "func Peek() (k int) { defer func() { k = 5 }(); return 1 }\n"},
+			{"gno.land/r/demo/dd2", "0.10", "import \"gno.land/r/demo/dd1\"\nfunc Do(cur realm) int { return dd1.Peek() }\n"},
+		}, "ok: (5 int)"},
+		{"read-only function cannot write its realm", dd1("func Peek() int { defer func() { n = 1 }(); return n }\n"), "cannot mutate package global n"},
+		{"deferred literal capturing a scoped callback", dd1("func each(cb scoped func()) { defer func() { cb() }() }\nfunc Do(cur realm) int { each(func() { n++ }); return n }\n"), escape},
+		{"deferred literal capturing cur", dd1("func unbusy(cur realm) { busy = false }\nfunc Do(cur realm) int { defer func() { unbusy(cur) }(); return 1 }\n"), escape},
+		{"deferred literal storing a scoped callback", dd1("var keep func()\nfunc each(cb scoped func()) { defer func() { keep = cb }() }\n"), escape},
+		{"a literal it stores stays read-only", dd1("var keep func()\nfunc Do(cur realm) int { defer func() { keep = func() { n++ } }(); return 1 }\n"), "cannot mutate package global n"},
+		{"deferred crossing literal taking cur", dd1("func Do(cur realm) int { defer func(cur realm) { busy = false }(cur); return 1 }\n"), escape},
+		{"deferred scoped argument", dd1("func rev(cb scoped func()) { cb() }\nfunc each(cb scoped func()) { defer rev(func() { cb() }) }\n"), escape},
+	}
+	runGapCases(t, cases)
+}

@@ -1184,10 +1184,10 @@ func Run(cur realm) int {
 // TestInterrealmV3R3_5DeferredCallMutCheck verifies R3-5 on deferred args and receivers.
 func TestInterrealmV3R3_5DeferredCallMutCheck(t *testing.T) {
 	assert.Contains(t, runV3Check(t, "gno.land/r/demo/p",
-		"package p\ntype Box struct{ V int }\nvar box = &Box{}\nfunc bump(b mut *Box) { b.V++ }\nfunc F(cur realm) { func() { defer bump(box) }() }\n"),
+		"package p\ntype Box struct{ V int }\nvar box = &Box{}\nfunc bump(b mut *Box) { b.V++ }\nfunc F(cur realm) { f := func() { defer bump(box) }; f() }\n"),
 		"cannot pass or assign read-only value")
 	assert.Contains(t, runV3Check(t, "gno.land/r/demo/p",
-		"package p\ntype Box struct{ V int }\nvar box = &Box{}\nfunc (b mut *Box) inc() { b.V++ }\nfunc F(cur realm) { func() { defer box.inc() }() }\n"),
+		"package p\ntype Box struct{ V int }\nvar box = &Box{}\nfunc (b mut *Box) inc() { b.V++ }\nfunc F(cur realm) { f := func() { defer box.inc() }; f() }\n"),
 		"cannot mutate read-only reference")
 	assert.Contains(t, runV3Check(t, "gno.land/r/demo/p",
 		"package p\nfunc withScoped(cb scoped func()) { cb() }\nfunc F(cur realm) { var x int; defer withScoped(func() { x = 1 }) }\n"),

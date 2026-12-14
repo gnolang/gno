@@ -505,6 +505,7 @@ type v3FuncFrame struct {
 	mode       v3WriteMode
 	isScoped   bool // true for scoped func(...) closure body
 	isCrossing bool // true for xfn crossing closure/func body
+	deferred   bool // a literal deferred in place: holds no scoped capture
 	results    []FieldType
 }
 
@@ -517,6 +518,8 @@ type v3Checker struct {
 	frames  []v3FuncFrame
 	blocks  []BlockNode
 	curNode *Node
+	inPlace *FuncLitExpr // the literal a call is about to run where it is written
+	deferIn bool         // that call is deferred
 }
 
 func (c *v3Checker) curFrame() *v3FuncFrame {
@@ -583,6 +586,9 @@ func (c *v3Checker) captureVarInfo(name Name, b v3VarBinding, defScope int, chec
 			continue
 		}
 		fromOuter = true
+		if fr.deferred && checkEsc && !IsEscapableType(b.typ) {
+			panic(fmt.Sprintf(refuseV3ScopedEscape, b.typ.String(), "deferred closure capture of "+string(name)))
+		}
 		if !fr.isScoped {
 			if checkEsc && !IsEscapableType(b.typ) {
 				panic(fmt.Sprintf(refuseV3ScopedEscape, b.typ.String(), "closure capture of "+string(name)))
@@ -1616,7 +1622,11 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 	}
 
 	isCrossing := ft.IsCrossing()
-	isScoped := ft.IsScoped() || (!isCrossing && expected != nil && IsScopedType(expected))
+	// A literal called where it is written runs in this frame, as a lent one.
+	inPlace := c.inPlace == fl && !isCrossing
+	deferred := inPlace && c.deferIn
+	c.inPlace = nil
+	isScoped := ft.IsScoped() || inPlace || (!isCrossing && expected != nil && IsScopedType(expected))
 
 	// Check R3, non-mut interfaces, and return escapability on closure signature.
 	for i := range ft.Params {
@@ -1668,6 +1678,7 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 		mode:       bodyMode,
 		isScoped:   isScoped,
 		isCrossing: isCrossing,
+		deferred:   deferred,
 		results:    ft.Results,
 	})
 	for _, p := range ft.Params {
@@ -1918,14 +1929,21 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 			}
 		}
 	} else {
+		if fl, ok := cx.Func.(*FuncLitExpr); ok {
+			c.inPlace, c.deferIn = fl, isDefer
+		}
 		calleeRawFT = c.checkExprAs(cx.Func, nil, true)
 		calleeFT, _ = baseOf(calleeRawFT).(*FuncType)
+		c.inPlace = nil
 	}
+	// The literal is no value: its frame holds it, deferred or not.
+	_, inPlaceLit := cx.Func.(*FuncLitExpr)
+	inPlaceLit = inPlaceLit && calleeFT != nil && !calleeFT.IsCrossing()
 	// A private cur helper is called by name with cur, and nothing else.
 	if isMutCurFuncType(calleeRawFT) && (cx.WithCross || cx.GetAttribute(ATTR_V3_DIRECT_CALL) != true) {
 		panic(fmt.Sprintf(refuseV3HelperValue, cx.Func.String()))
 	}
-	if isDefer && !IsEscapableType(calleeRawFT) {
+	if isDefer && !inPlaceLit && !IsEscapableType(calleeRawFT) {
 		panic(fmt.Sprintf(refuseV3ScopedEscape, calleeRawFT.String(), "defer statement"))
 	}
 	// The deferred call holds its receiver as it holds its arguments.

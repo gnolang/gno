@@ -322,7 +322,7 @@ By structural induction over execution steps:
 1. **Mut-Ownership Invariant:** Every value typed `ref mut τ` in an active frame points to an object `o` with `owner(o) ∈ {R_act, Fresh}`.
    - *Base cases:* Fresh allocations have `owner = Fresh`; same-realm globals in `RW(R)` have `owner = R = R_act`; Bucket B `v.(mut *T)` checks `owner ∈ {R_act, Fresh}` at runtime.
    - *Inductive step:* Crossing into `R'` cannot carry `mut` args (Law B1), and fresh objects crossing out of `A` are stamped `owner = A` (Crossing Stamp). Calls into `/p/` (`Poly`) preserve `R_act` and only pass through caller-supplied `mut` refs. Escapable closures (`fn_esc`) run in `RO` with `ro`-projected captures. Scoped closures (`fn_scoped`) cannot outlive their creating `R_act` frame (Law B2 + non-escape checks).
-2. **Scoped-Confinement Invariant:** No heap object, global, return value, defer record, or panic payload ever holds a `realm` or `fn_scoped` value — enforced syntactically on every escape site.
+2. **Scoped-Confinement Invariant:** No heap object, global, return value, defer record, or panic payload ever holds a `realm` or `fn_scoped` value — enforced syntactically on every escape site. The one exception is a literal deferred where it is written (`defer func() { ... }()`): it runs in its own frame's mode and may capture no `realm` or `fn_scoped` value.
 3. **R3-Birth Invariant:** Every value of realm-pinned type `S_R` was allocated inside package `R` — enforced statically by banning external construction, copying, embedding, or defined-type wrapping of `S_R`.
 
 ### 8.2 Hazard Coverage Matrix
