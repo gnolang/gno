@@ -111,6 +111,10 @@ func lendUse(ns []Node, ftype TransField, index int, vars map[helperKey]int, pi 
 		}
 		cx, ok := ns[len(ns)-2].(*CallExpr)
 		return ok && cx.Func == p
+	case *BinaryExpr:
+		// A func value compares only against nil; reading its nil-ness neither
+		// moves nor stores it, so `if fn != nil { fn() }` keeps the loan.
+		return p.Op == EQL || p.Op == NEQ
 	}
 	return false
 }
