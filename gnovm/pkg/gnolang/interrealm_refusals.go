@@ -100,7 +100,8 @@ var refusals = []refusal{
 		true},
 }
 
-// refuseWrite raises the Gno panic that refuses a write to lx, naming why.
-func (m *Machine) refuseWrite(lx Expr) {
-	m.Panic(typedString(m.readonlyAccessPanic(lx)))
+// refuseWrite raises the Gno panic that refuses a write to lx, whose pointer
+// base is target, naming why.
+func (m *Machine) refuseWrite(lx Expr, target Value) {
+	m.Panic(typedString(m.readonlyAccessPanic(lx, target)))
 }

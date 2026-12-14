@@ -23,9 +23,9 @@ func main(cur realm) {
 // Output:
 // own: undefined
 // 2
-// lib in stretch: cannot modify object owned by another realm from library code (call a crossing function of the owning realm): *(p<VPBlock(1,1)>)
+// lib in stretch: cannot directly modify readonly tainted object (write it in a named function of the realm that owns it, during a crossing call into that realm; a /p/ or standard-library package's object cannot be written after its init): *(p<VPBlock(1,1)>)
 // 2
-// lib fresh: cannot modify object owned by another realm from library code (call a crossing function of the owning realm): *(p<VPBlock(1,1)>)
+// lib fresh: cannot directly modify readonly tainted object (write it in a named function of the realm that owns it, during a crossing call into that realm; a /p/ or standard-library package's object cannot be written after its init): *(p<VPBlock(1,1)>)
 // 2
-// lib stored: cannot modify object owned by another realm from library code (call a crossing function of the owning realm): *(p<VPBlock(1,1)>)
+// lib stored: cannot directly modify readonly tainted object (write it in a named function of the realm that owns it, during a crossing call into that realm; a /p/ or standard-library package's object cannot be written after its init): *(p<VPBlock(1,1)>)
 // 2

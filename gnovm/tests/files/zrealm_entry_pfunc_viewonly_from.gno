@@ -17,4 +17,4 @@ func main(cur realm) {
 }
 
 // Error:
-// cannot modify object owned by another realm from library code (call a crossing function of the owning realm): i<VPBlock(1,0)>.Field
+// gno.land/r/tests/vm/pfuncvictim's code was entered without crossing and is read-only (call its crossing function): i<VPBlock(1,0)>.Field

@@ -15,7 +15,7 @@ gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 20000000 -broadcast -chainid
 stdout OK!
 
 ! gnokey maketx call -pkgpath gno.land/r/test/victim -func RunHooks -gas-fee 1000000ugnot -gas-wanted 10000000 -broadcast -chainid=tendermint_test alice
-stderr 'cannot modify object owned by another realm from library code'
+stderr 'code is read-only here'
 
 gnokey query vm/qrender --data 'gno.land/r/test/victim:'
 ! stdout 'k=pwned'

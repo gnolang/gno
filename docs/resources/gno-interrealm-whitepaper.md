@@ -729,7 +729,7 @@ func (EvilV) Run(x *launderpkg.Immutable) { x.Field = "pwnd-via-iface" }
 func Use(cur realm, r Runner) { r.Run(gObj) }
 
 // realm b
-pfuncvictim.Use(cross(cur), ifaceattack.EvilV{})   // refused: "cannot modify object owned by another realm from library code …" (master: writes)
+pfuncvictim.Use(cross(cur), ifaceattack.EvilV{})   // refused: "cannot directly modify readonly tainted object …" (master: writes)
 ```
 
 The standard library is trusted anywhere in the realm's import tree: a realm importing `bytes` accepts a

@@ -14,7 +14,7 @@ func main(cur realm) {
 }
 
 // Output:
-// nil pointer: cannot modify object owned by another realm from library code (call a crossing function of the owning realm): *(p<VPBlock(1,1)>) 1
-// plain value: cannot modify object owned by another realm from library code (call a crossing function of the owning realm): *(p<VPBlock(1,1)>) 1
+// nil pointer: cannot directly modify readonly tainted object (write it in a named function of the realm that owns it, during a crossing call into that realm; a /p/ or standard-library package's object cannot be written after its init): *(p<VPBlock(1,1)>) 1
+// plain value: cannot directly modify readonly tainted object (write it in a named function of the realm that owns it, during a crossing call into that realm; a /p/ or standard-library package's object cannot be written after its init): *(p<VPBlock(1,1)>) 1
 // object: cannot modify object owned by another realm from library code (call a crossing function of the owning realm): *(p<VPBlock(1,1)>) 1
 // literal: undefined 888

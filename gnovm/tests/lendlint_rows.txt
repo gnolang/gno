@@ -91,7 +91,6 @@ lend_crossing missed refuses -
 # flagged but not refused
 zrealm_fvshare_escape 35:7,54:7 # refused: the golden prints "refused: true" per case
 zrealm_fvshare_sweep 40:31 # refused: the golden prints "refused: true" per case
-zrealm_lend_lint_libkept 13:11 # refused: the golden shows the library-code refusal, which lendLintRefusals does not list
 zrealm_lend_nonesc_earlykeep 106:6,108:6,110:6,112:6,114:6,116:6,118:6,120:6,122:6,124:7,126:7 # refused: each kN line prints a recovered panic (true) and count 0
 zrealm_wp_1 32:50,33:50,37:54,39:43 # refused: these cases print a recovered panic (true) and count unchanged
 flagged: 57 of 81 rows that refuse today

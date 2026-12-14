@@ -10,7 +10,7 @@ gnokey maketx call -pkgpath gno.land/r/test/pnamed -func Named -gas-fee 1000000u
 stdout '"pwnd-via-apply" string'
 
 ! gnokey maketx call -pkgpath gno.land/r/test/pnamed -func ViaValue -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid tendermint_test test1
-stderr 'cannot modify object owned by another realm from library code'
+stderr 'code is read-only here'
 
 gnoland restart
 
@@ -18,7 +18,7 @@ gnokey maketx call -pkgpath gno.land/r/test/pnamed -func Named -gas-fee 1000000u
 stdout '"pwnd-via-apply" string'
 
 ! gnokey maketx call -pkgpath gno.land/r/test/pnamed -func ViaValue -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid tendermint_test test1
-stderr 'cannot modify object owned by another realm from library code'
+stderr 'code is read-only here'
 
 -- gnomod.toml --
 module = "gno.land/r/test/pnamed"

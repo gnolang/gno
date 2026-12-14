@@ -3351,7 +3351,7 @@ func panicIllegalPointerLHS(lx Expr) {
 func (m *Machine) PopAsPointer(lx Expr) PointerValue {
 	pv, ro := m.PopAsPointer2(lx)
 	if ro {
-		m.refuseWrite(lx)
+		m.refuseWrite(lx, pv.Base)
 	}
 	return pv
 }
@@ -3359,8 +3359,9 @@ func (m *Machine) PopAsPointer(lx Expr) PointerValue {
 // The "tainted" wording in the message is historical; the failure is the
 // cross-realm ownership check: the target is owned by a realm other than the
 // one writing. Only a crossing call into the owner lines them up.
-func (m *Machine) readonlyAccessPanic(x Expr) string {
-	if m.Package != nil && m.Package.PkgID.IsImmutablePkg() && !m.Package.PkgID.IsStdlibPkg() {
+func (m *Machine) readonlyAccessPanic(x Expr, target Value) string {
+	if m.Package != nil && m.Package.PkgID.IsImmutablePkg() && !m.Package.PkgID.IsStdlibPkg() &&
+		!m.viewHoldsOwn(target) {
 		// /p/ code writing an object another realm owns: only that realm's
 		// own functions may write it. Stdlib receivers never borrow.
 		return refuseLibWrite + x.String()
@@ -3374,6 +3375,17 @@ func (m *Machine) readonlyAccessPanic(x Expr) string {
 		return m.viewRealm.Path + refuseUncrossed + x.String()
 	}
 	return refuseTainted + x.String()
+}
+
+// viewHoldsOwn reports whether code running read-only or view-only writes
+// target, an object of the realm it runs for: refused for that mode.
+func (m *Machine) viewHoldsOwn(target Value) bool {
+	obj, ok := target.(Object)
+	if !m.viewOnly || !ok || obj == nil {
+		return false
+	}
+	hold, ok := m.Alloc.holdRealm()
+	return ok && hold.IsRealmPkg() && obj.GetObjectInfo().ID.PkgID == hold
 }
 
 // IsReadonly is the write-guard form, used at every mutation site
@@ -3511,7 +3523,7 @@ func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerV
 			ro = m.IsReadonly(xv)
 			if ro {
 				// Ensure we always panic, without expecting the caller to do it.
-				m.refuseWrite(lx)
+				m.refuseWrite(lx, xv.V)
 			}
 			pv = xv.GetPointerAtIndex(m, m.Realm, m.Alloc, m.Store, iv)
 		} else {
