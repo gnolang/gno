@@ -2435,6 +2435,7 @@ main.is-dev-mode .b-toc a {
 
 .b-action-eval-form .b-input--full {
 	flex: 1;
+	min-width: 0;
 }
 
 /* The Eval buttons, the evaluator's form, result and history, and the
