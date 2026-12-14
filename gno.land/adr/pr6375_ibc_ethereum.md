@@ -951,7 +951,7 @@ fee and its floor, the refund cap, the meters, claims, send records, refund queu
 recapitalizations, and the renders and the transfer app's packet and route events, which also show the shift (a
 packet event also gives the wire amount; a refusal before the amount is read, or of an amount that is not a whole
 number of units, leaves the units, and before the denom is known the shift, empty). The voucher's own grc20
-`Transfer` events are in its base units, which are the units. Three things stay in Ethereum's base units:
+`Transfer` events are in its base units, which are the units. Four things stay in Ethereum's base units:
 
 - **Amounts in governance packets to Ethereum** (the limits of kind 4, the settlement items of kind 12, §5.4).
   `ibcgov`'s builders take them as decimal strings and encode them as 32 bytes, with no wide integer.
@@ -973,13 +973,14 @@ number of units, leaves the units, and before the denom is known the shift, empt
   unresolved) beside its owned one; and no sum across denoms is formed: the reopening's batches return how many
   incidents they accepted a deficit on (internally; the decision's note and the route event give the number
   of denoms left unresolved).
-- **One unit must pass Ethereum's limits, in both directions.** Ethereum's limits are in base units. For a return
-  it applies the token's `maxPerMessage` and `dayCap`: one unit must be at most each of them, or no voucher could
-  return. For a deposit it requires `sendMin ≤ amount`, and `amount ≤ sendMax` unless `sendMax` is 0, which means
-  no maximum: that interval, cut at the route's 2^96 − 1 and at 2^63 − 1 units, must contain a whole multiple of
-  the unit, or nothing could be deposited. gno.land cannot read Ethereum's settings, so governance checks this
-  when it configures the denom and the monitors watch it: the kind 4 limits execute on Ethereum before the denom
-  is enabled, and a later kind 4 never breaks either condition.
+
+**One unit must pass Ethereum's limits, in both directions.** Ethereum's limits are in base units. For a return
+it applies the token's `maxPerMessage` and `dayCap`: one unit must be at most each of them, or no voucher could
+return. For a deposit it requires `sendMin ≤ amount`, and `amount ≤ sendMax` unless `sendMax` is 0, which means
+no maximum: that interval, cut at the route's 2^96 − 1 and at 2^63 − 1 units, must contain a whole multiple of
+the unit, or nothing could be deposited. gno.land cannot read Ethereum's settings, so governance checks this
+when it configures the denom and the monitors watch it: the kind 4 limits execute on Ethereum before the denom
+is enabled, and a later kind 4 never breaks either condition.
 
 **The implementation.** It is the controls as built on `int64` amounts before R15 (gno-realms 9a39aad, ADR 0004),
 with the shift added and the later work ported onto it: the voucher's configurable decimals and their checks
@@ -3044,7 +3045,7 @@ Proposed launch values, following gnolang/bridges where applicable.
 | kind 13 deficits per decision (Ethereum) | 16 tokens, the rest by `continueReopen` | constant |
 | receive / send amount on the Ethereum route (both chains) | at most 2^96 − 1 (`abi.MaxAmount` on gno.land) | constant |
 | native coin amounts on gno.land (a native send plus its fee, a native release, a recapitalization in coins) | at most 2^63 − 1 | the chain's coin type |
-| precision of a minted denom on gno.land under §5.5 (built, not merged) | `Decimals` = min(the token's decimals, 6), `Shift` = the token's decimals − `Decimals`; at most 2^63 − 1 units per denom | fixed by the denom's first configuration (7 d); afterwards only by a later implementation, once gno.land supports the new precision (§5.5, open question 15) |
+| precision of a minted denom on gno.land under §5.5 (built, not merged) | `Decimals` and `Shift` by §5.5's launch rule (min(the token's decimals, 6), fewer for a supply that would not fit, the token's decimals − 28 above 34 decimals), `Shift` = the token's decimals − `Decimals`, 0 to 28; `Decimals` 0 to 18; at most 2^63 − 1 units per denom | fixed by the denom's first configuration (7 d); afterwards only by a later implementation, once gno.land supports the new precision (§5.5, open question 15) |
 | Ethereum `dayCap`, `refundCap` / quarantine | at most 2^128 − 1 / at most 365 days | kind 4 / kind 11 |
 | emergency recovery: delay / approvals / cancellations / silence / hold period | ≥ 30 d, launch 30 d (enabled; 0 deploys it disabled, test networks only) / 3 of 4 / 3 of 4 / 30 d / 14 d | deployment (`RecoveryConfig`), fixed; disabled for good by kind 14 (7 d), never re-enabled |
 | Ethereum hold history | 8 holds (a ninth merges the two oldest into a marked compressed interval); execution reads it to choose guardian-replacement anchors and never anchors on a compressed interval, so compression can add delay | constant |
