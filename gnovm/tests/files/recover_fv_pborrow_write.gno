@@ -4,7 +4,8 @@ package recoverfvpborrowwrite
 import "gno.land/p/demo/tests/recoverfv"
 
 // Twin of recover_fv_pborrow: the same route writing the library's object is
-// refused after init, and the refusal cannot be recovered.
+// refused. The function value runs read-only, and the library method on the
+// library's own object stays read-only, so the refusal is recoverable.
 func main(cur realm) {
 	c := recoverfv.Shared()
 	ops := []func(){func() { c.Inc() }}
@@ -13,8 +14,8 @@ func main(cur realm) {
 		ops[0]()
 		return
 	}()
-	println("not reached", rec)
+	println("refused:", rec)
 }
 
-// Error:
-// cannot mutate gno.land/p/demo/tests/recoverfv: package is immutable post-init
+// Output:
+// refused: cannot modify object owned by another realm from library code (call a crossing function of the owning realm): c<VPBlock(1,0)>.n

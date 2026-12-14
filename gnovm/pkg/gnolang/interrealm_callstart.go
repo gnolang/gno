@@ -156,7 +156,9 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 			kind, realm, view = startView, nil, true
 		}
 	}
-	if f.pOwned && (realm == nil || f.recvPID != realm.ID) {
+	// A borrow never lifts view-only mode: read-only code stays read-only
+	// inside a method of a library-owned value.
+	if f.pOwned && !view && (realm == nil || f.recvPID != realm.ID) {
 		if !f.haveBorrow {
 			return callStart{kind: startAskBorrow}
 		}
