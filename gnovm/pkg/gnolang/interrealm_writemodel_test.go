@@ -149,18 +149,29 @@ func (s *wmState) start(f wmFacts) wmAnswer {
 	}
 	// 4. Library code: who may write here.
 	w := cur.writer()
+	actor := w // the realm the code acts for: also a read-only stretch's own realm
+	if cur.kind == wmReadOnly || cur.kind == wmByValue {
+		actor = cur.realm
+	}
 	viaValue := f.recv && f.form != wmMethod && f.form != wmIface
-	unbound := viaValue && f.binder == "" && f.callee != uversePkgPath // bound while acting for none
-	// 4a. A library's own receiver object: that library, as its realm.
+	// 4e. A method value bound under another realm, or none, acts for none.
+	boundElsewhere := viaValue && actor != "" && f.binder != actor && f.callee != uversePkgPath
+	var asks wmAsk
+	view := func() wmAnswer { return wmAnswer{mode: wmMode{kind: wmView}, asks: asks} }
+	// 4a. A library's own receiver object: that library, as its realm; a
+	// borrow never lifts read-only mode.
 	if !f.fresh && wmLibPkg(f.owner) {
-		if w == f.owner && !unbound { // the caller already writes as it: nothing to ask
+		switch {
+		case boundElsewhere:
+			return view()
+		case cur.readOnly():
+			return wmAnswer{mode: cur}
+		case w == f.owner: // the caller already writes as it: nothing to ask
 			return s.byValue(f, cur, 0)
 		}
 		return s.byValue(f, wmWriteAs(wmRealmOf(f.owner)), wmAskOwner)
 	}
-	// 4b. Otherwise the caller's realm, if it writes, with these exceptions.
-	var asks wmAsk
-	view := func() wmAnswer { return wmAnswer{mode: wmMode{kind: wmView}, asks: asks} }
+	// 4b. Otherwise the realm acted for, with these exceptions.
 	// 4c. Except: a method value bound by a realm, while that realm's calls do
 	// not lead here, acts for none, even under a caller that writes nothing.
 	if wmRealmPkg(f.binder) {
@@ -168,16 +179,15 @@ func (s *wmState) start(f wmFacts) wmAnswer {
 			return view()
 		}
 	}
-	if w == "" {
+	if actor == "" {
 		return wmAnswer{mode: cur, asks: asks}
 	}
 	// 4d. Except: a function value made under another realm, or none, and not lent to w.
-	// 4e. Except: a method value bound while acting for no realm.
-	if (!f.recv && f.form != wmNamed && f.maker != w && !s.lent(f.fn, w)) || unbound {
+	if (!f.recv && f.form != wmNamed && f.maker != actor && !s.lent(f.fn, w)) || boundElsewhere {
 		return view()
 	}
 	// 4f. Except: code the caller picked from an untrusted package.
-	if (viaValue || f.form == wmIface) && f.callee != w && f.callee != f.caller {
+	if (viaValue || f.form == wmIface) && f.callee != actor && f.callee != f.caller {
 		if asks |= wmAskForeign; f.foreign {
 			return view()
 		}
