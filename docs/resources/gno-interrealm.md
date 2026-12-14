@@ -268,11 +268,12 @@ u := users.Get() // refused: a copy of another realm's struct
 
 A struct or array value of a realm's declared type is created and copied only
 by that realm's code; hold a pointer instead. Exceptions: the receiver copy of
-a direct call to a value-receiver method, and an unnamed struct whose fields
-are all exported and which holds no realm's struct or array: it may be passed
-and returned by value, and the copy belongs to whoever made it. Hand out
-errors as pointers, and write `defer func() { x.M() }()` where a direct
-`defer x.M()` would copy another realm's value. A slice, map or channel of
+a direct call to a value-receiver method, `defer x.M()` included (the copy is
+taken at the defer and kept for that call only), and an unnamed struct whose
+fields are all exported and which holds no realm's struct or array: it may be
+passed and returned by value, and the copy belongs to whoever made it. Hand
+out errors as pointers; a method value `f := x.M` is a copy and is refused.
+A slice, map or channel of
 such values, named or not and also behind a pointer, holds them too, and a
 missed read of a map made outside the type's realm builds the zero value
 where it runs. The type checker refuses a

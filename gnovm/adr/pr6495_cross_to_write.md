@@ -51,9 +51,9 @@ never writes, whatever its package.
 
 **R3 Types stay home: only pointers cross.** A struct or array value of a type a
 realm declares is created and copied only by that realm's code. Exceptions: the
-receiver copy of a direct value-receiver call, and an unnamed struct of exported
-fields holding no realm's struct or array. Errors handed out are pointers;
-`defer x.M()` on another realm's value needs `defer func() { x.M() }()`.
+receiver copy of a direct value-receiver call (`defer x.M()` too: taken at the
+defer, kept for that call), and an unnamed struct of exported fields holding no
+realm's struct or array. Errors handed out are pointers; a method value is not.
 
 **R4 The ticket stays in its call.** `cur` is never stored, reassigned,
 addressed or forged; banker and `cur.Sub` need the live `cur`. A function

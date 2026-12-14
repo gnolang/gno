@@ -82,12 +82,17 @@ func (m *Machine) doOpSelector() {
 	default:
 		m.incrCPU(OpCPUSelectorField)
 	}
-	direct := false
+	direct, deferred := false, false
 	switch sx.Path.Type {
 	case VPValMethod, VPDerefValMethod, VPInterface, VPDerefInterface:
 		direct = m.isCalleeOfPendingCall(sx)
+		deferred = !direct && m.isCalleeOfDefer(sx)
 	}
-	res := xv.getPointerToForCall(m.GasMeter, m.Alloc, m.Store, sx.Path, m.Package.PkgPath, direct).Deref()
+	res := xv.getPointerToForCall(m.GasMeter, m.Alloc, m.Store, sx.Path, m.Package.PkgPath, direct || deferred).Deref()
+	if bmv, ok := res.V.(*BoundMethodValue); ok && deferred && !bmv.IsLazy() {
+		// `defer x.M()` snapshots the receiver now, as its owner would.
+		bmv.Receiver = copyRecvAsOwner(m.Alloc, m.Store, bmv.Receiver)
+	}
 	if debug {
 		m.Printf("-v[S] %v\n", xv)
 		m.Printf("+v[S] %v\n", res)
@@ -108,6 +113,24 @@ func (m *Machine) isCalleeOfPendingCall(sx *SelectorExpr) bool {
 		}
 	}
 	return false
+}
+
+// isCalleeOfDefer reports whether sx is the Func of the defer statement
+// being run now: its call is made later, with the receiver taken here.
+func (m *Machine) isCalleeOfDefer(sx *SelectorExpr) bool {
+	low := 0
+	if len(m.Frames) > 0 {
+		low = m.LastFrame().NumStmts
+	}
+	if len(m.Stmts) <= low {
+		return false
+	}
+	s := m.Stmts[len(m.Stmts)-1]
+	if bs, ok := s.(*bodyStmt); ok {
+		s = bs.Active
+	}
+	ds, ok := s.(*DeferStmt)
+	return ok && ds.Call.Func == sx
 }
 
 func (m *Machine) doOpSlice() {

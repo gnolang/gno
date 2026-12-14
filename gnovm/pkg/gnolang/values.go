@@ -948,6 +948,27 @@ func copyCallRecv(alloc *Allocator, store Store, recv TypedValue) TypedValue {
 	return rtv
 }
 
+// copyRecvAsOwner is copyCallRecv for a receiver kept for a deferred call:
+// a value of another realm's type is copied as that realm, the same copy a
+// direct call makes under the callee (R3), held only for the call.
+func copyRecvAsOwner(alloc *Allocator, store Store, recv TypedValue) TypedValue {
+	hr := heldRealmsOf(recv.T)
+	if alloc.refusedCopy(recv.T) == nil || len(hr) != 1 {
+		return copyCallRecv(alloc, store, recv)
+	}
+	owner := ""
+	switch t := hr[0].typ.(type) {
+	case *DeclaredType:
+		owner = t.PkgPath
+	case *StructType:
+		owner = t.PkgPath
+	}
+	id, path := alloc.currentRealmID, alloc.currentRealmPath
+	defer func() { alloc.currentRealmID, alloc.currentRealmPath = id, path }()
+	alloc.currentRealmID, alloc.currentRealmPath = hr[0].pid, owner
+	return copyCallRecv(alloc, store, recv)
+}
+
 func (bmv *BoundMethodValue) IsCrossing() bool {
 	// A lazy interface bind has no concrete Func until call time; crossing-ness
 	// is a property of the resolved method, determined then. An interface
