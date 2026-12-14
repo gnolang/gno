@@ -170,7 +170,8 @@ At any crossing boundary leaving `RW(A)` (or `/e/` `MsgRun`), any `Fresh` (unrea
 1. **Parser, Transpiler & Go Shim (`ast.go`, `transpiler.go`, `gotypecheck.go`):**
    * Parse `mut` and `scoped` qualifiers in type positions; erase them in `gno2go` / Go type-checker shim; lower `v.(mut *T)` to `v.(*T)` for Go while keeping `IsMut` on Gno's `TypeAssertExpr`.
 2. **Type Representation (`types.go`, `store.go`, `interrealm_runtime.go`):**
-   * `Mut` on `PointerType`, `SliceType`, `MapType`, `InterfaceType` and `Scoped` on `FuncType` are saved with a stored value's type (left out when false, so `0.9` bytes do not change) and are not part of the `TypeID`; a named type's `mut` form is saved as `RefType{ID, Mut}` (D4).
+   * `Mut` on `PointerType`, `SliceType`, `MapType`, `InterfaceType` and `Scoped` on `FuncType` are saved with a stored value's type (left out when false, so a type declared in `0.9` code stores the same bytes; a `0.9` realm that holds values of a `0.10` library's types, such as avl nodes, stores their marks and pays for those bytes) and are not part of the `TypeID`; a named type's `mut` form is saved as `RefType{ID, Mut}` (D4).
+   * No migration: `0.10` has not shipped, so no chain holds `0.10` types saved without marks. State written by an earlier commit of this work does not load.
    * Memoized linear-time predicates: `isRealmPinned`, `isEscapable`, `roProject`.
 3. **Static Checker Pass (`interrealm_check.go`, hooked into `preprocess.go`):**
    * **Pass 1 ($O(|\text{Decls}|)$):** Enforce Law B1, Law B2, and R3 on package boundaries and type declarations.
