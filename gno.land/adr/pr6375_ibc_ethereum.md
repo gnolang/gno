@@ -996,14 +996,26 @@ with these interfaces, which cannot be corrected afterwards:
   implementation's parameter and configuration structs, validates a configuration and decides whether a denom
   change loosens with that package's functions, and reads live state by asserting the implementation's concrete
   reader. Instead:
-  - it hands the transfer app an operation's parameters as named string fields, in a stable format package;
-  - it reads the route topology only (a client's route, a route's current and replaced clients) through a
-    string-typed view the proxy declares (`Routes`);
-  - it leaves to the installed implementation every check of the transfer app's own records, whether a
-    configuration is valid, and whether a denom change loosens and so waits 7 days. The implementation answers
-    the proxy's `GovCheck` when a decision is built (a refusal panics) and when it is recorded (a refusal spends
-    it), and `GovApply` re-checks everything when it executes. `ibcgov` keeps its own delay rules and the
-    syntax of what it is given: denoms, packet keys, addresses, canonical amounts.
+  - it hands the transfer app an operation's parameters as named string fields, in a stable format package
+    (`gno.land/p/aib/ibc/ics20/govop/v0`). The format is permanent with `ibcgov`, so its rules bind every later
+    implementation: field names strictly ascending and never repeated, one encoding per parameters (a length
+    written in more bytes than it needs is refused), at most 32 fields and 16,384 encoded bytes, lists
+    comma-separated with at most 64 entries, and amounts as canonical decimals of at most 78 digits, which holds
+    2^256 − 1. An implementation may accept less: the first build refuses an amount above 2^63 − 1;
+  - it reads the route topology only (a client's route, a route's current and replaced clients, whether any
+    route exists) through a string-typed view the proxy declares, `Routes`, which the proxy asks the installed
+    implementation for, never an extension store of its own: a later implementation answers it from whatever
+    state it keeps, and the proxy's check that a version keeping no controls cannot replace them reads the same
+    answer;
+  - it leaves to the installed implementation every check of the implementation's own records (claims, sweep
+    entries, send records, losses, recapitalizations, denom configurations), whether a configuration is valid,
+    and whether a denom change loosens and so waits 7 days. The implementation answers the proxy's `GovCheck`
+    when a decision is built (a refusal panics) and when it is recorded (a refusal spends it), and `GovApply`
+    re-checks everything when it executes. `ibcgov` keeps its own delay rules, the syntax of what it is given
+    (denoms, packet keys, addresses, canonical amounts), and the checks it makes against the proxy's own denom
+    registry, which is frozen with the proxy and shared by every implementation: a voucher named by its hash
+    must be one the route allocated, and no route takes another's voucher, or a key of the voucher namespace,
+    as an escrowed denom (`DenomPath`, `IsVoucherKey`).
 
   A later implementation, with wider amounts or another state layout, then needs no new governance realm.
 - **A gno.land amount in a governance decision names its unit**: the decision carries a unit stamp, taken when
@@ -1011,6 +1023,8 @@ with these interfaces, which cannot be corrected afterwards:
   stamp is the implementation's (`GovCheck` returns it), recorded in the parameters and shown in the decision's
   text, and the implementation computes it again when the decision is recorded and executed, refusing the
   decision if it differs. The first build's stamp lists each denom the amounts are counted in with its shift.
+  Every amount gets its unit: a decision whose amounts refer to a denom the route does not configure, or to a
+  claim, sweep entry, send record or booked receive that does not exist, is refused before a stamp is given.
 - **Entry points name the voucher, not only the denom**, and the decimals check is per voucher, so a denom can
   have a second voucher in another unit.
 - **One generic operation on each side.** `ibcgov` has a builder for a transfer-app operation it does not know:
