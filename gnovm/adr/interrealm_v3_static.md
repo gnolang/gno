@@ -123,6 +123,7 @@ Because Gno is garbage-collected and permits aliasing within a single realm, Rus
    * `fn_scoped` (lent callback): body checked in current `w` and full `Γ`; return type must satisfy `Esc`.
    * `xfn` (crossing closure): allowed only in `/r/R`; body checked in `RW(R)` with `cur : realm`; captures must satisfy `Esc` and keep their declared mutability; params/returns must satisfy `Crossable`.
    * Method values `x.M`: read-only method -> `fn_esc`; crossing method -> `xfn`; `mut`-receiver method -> `fn_scoped`.
+   * A non-crossing realm function, method value or method expression whose parameters take `mut` is not a value: as one it runs read-only (D1) and could write only fresh objects. Call it by name, or pass a scoped literal that calls it.
 5. **Non-Escape Enforcement (R2 & R4):**
    * Non-`Esc` expressions (`realm`, `fn_scoped`) are forbidden in `return`, `defer`, `panic`, `&x`, composite literals, outer-var reassignment, and `any` conversion.
 6. **Checked Mutable Assert (Bucket B):**

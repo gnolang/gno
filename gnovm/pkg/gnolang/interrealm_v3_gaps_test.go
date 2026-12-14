@@ -82,3 +82,26 @@ func TestInterrealmV3CrossingMutRecvPinned(t *testing.T) {
 	runGapCases(t, cases)
 }
 
+// A realm function that takes mut runs read-only when called as a value, so
+// it cannot become a value; calling it by name, or from a scoped literal, works.
+func TestInterrealmV3ROValueFuncMut(t *testing.T) {
+	const refused = "runs read-only when called as a value"
+	f15 := func(body string) []icbPkg {
+		return []icbPkg{{"gno.land/r/demo/f15", "0.10", "type T struct{ F int }\nvar G = &T{}\nfunc mutateItem(t mut *T) { t.F++ }\nfunc (t *T) bump(u mut *T) { u.F++ }\nfunc (t mut *T) inc() { t.F++ }\n" + body}}
+	}
+	cases := []gapCase{
+		{"local func value", f15("func Do(cur realm) int { f := mutateItem; f(G); return G.F }\n"), refused},
+		{"argument to a plain func parameter", f15("func apply(t mut *T, f func(mut *T)) { f(t) }\nfunc Do(cur realm) int { apply(G, mutateItem); return G.F }\n"), refused},
+		{"argument to a scoped func parameter", f15("func apply(t mut *T, f scoped func(mut *T)) { f(t) }\nfunc Do(cur realm) int { apply(G, mutateItem); return G.F }\n"), refused},
+		{"method value", f15("func Do(cur realm) int { f := G.bump; f(G); return G.F }\n"), refused},
+		{"method expression", f15("func Do(cur realm) int { f := (*T).inc; f(G); return G.F }\n"), refused},
+		{"direct call", f15("func Do(cur realm) int { mutateItem(G); G.bump(G); G.inc(); return G.F }\n"), "ok: (3 int)"},
+		{"scoped literal calling it", f15("func apply(t mut *T, f scoped func(mut *T)) { f(t) }\nfunc Do(cur realm) int { apply(G, func(t mut *T) { mutateItem(t) }); return G.F }\n"), "ok: (1 int)"},
+		{"mut receiver method value", f15("func apply(f scoped func()) { f() }\nfunc Do(cur realm) int { apply(G.inc); return G.F }\n"), "ok: (1 int)"},
+		{"library function value", []icbPkg{
+			{"gno.land/p/demo/lib", "0.10", "type T struct{ F int }\nfunc Mutate(t mut *T) { t.F++ }\n"},
+			{"gno.land/r/demo/f15", "0.10", "import \"gno.land/p/demo/lib\"\nvar G = &lib.T{}\nfunc Do(cur realm) int { f := lib.Mutate; f(G); return G.F }\n"},
+		}, "ok: (1 int)"},
+	}
+	runGapCases(t, cases)
+}

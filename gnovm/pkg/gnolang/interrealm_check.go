@@ -67,6 +67,7 @@ const (
 	refuseV3ROToMut              = "interrealm v3: cannot pass or assign read-only value of type %s where %s (mut) is required"
 	refuseV3ROValueInIface       = "interrealm v3: cannot use %s as %s through a read-only reference: its value-receiver methods expect its mut fields (use pointer receivers, or pass a mut reference)"
 	refuseV3LentToUnchecked      = "interrealm v3: %s.%s cannot be lent a callback: it is gno 0.9 code or declares that parameter without scoped"
+	refuseV3ROValueFuncMut       = "interrealm v3: %s takes mut and runs read-only when called as a value, so it could write only fresh objects; call it by name, or pass a scoped func literal that calls it"
 	refuseV3HelperValue          = "interrealm v3 (Law B1): %s takes cur and takes or returns mut; it can only be called by name with cur, not with cross or as a value"
 	refuseV3LentRecvUnchecked    = "interrealm v3: %s.%s cannot take a scoped receiver: it is gno 0.9 code"
 	refuseV3ScopedEscape         = "interrealm v3 (R2/R4): scoped value of type %s cannot escape its lexical call frame (%s)"
@@ -1157,8 +1158,72 @@ func (c *v3Checker) checkExprAs(x Expr, expected Type, callee bool) Type {
 	if !callee && isMutCurFuncType(t) {
 		panic(fmt.Sprintf(refuseV3HelperValue, x.String()))
 	}
+	if _, isHandle := x.(*FuncHandleExpr); !callee || isHandle {
+		c.checkROValueFunc(x, t)
+	}
 	*c.curNode = prevNode
 	return t
+}
+
+// checkROValueFunc refuses x as a value of a realm function or method that
+// takes mut: called as a value it runs read-only (D1), so it could write
+// nothing it is given but fresh objects.
+func (c *v3Checker) checkROValueFunc(x Expr, t Type) {
+	ft, ok := baseOf(t).(*FuncType)
+	if !ok || ft.Scoped || ft.IsCrossing() {
+		return
+	}
+	takesMut := false
+	for i := range ft.Params {
+		if ContainsBoundaryMutType(ft.Params[i].Type) {
+			takesMut = true
+			break
+		}
+	}
+	if takesMut && IsRealmPath(c.declaredFuncPkg(x)) {
+		panic(fmt.Sprintf(refuseV3ROValueFuncMut, x.String()))
+	}
+}
+
+// declaredFuncPkg returns the package of the declared function or method x
+// names (a function, method value or method expression), or "".
+func (c *v3Checker) declaredFuncPkg(x Expr) string {
+	switch ex := x.(type) {
+	case *NameExpr:
+		if c.isPkgFuncName(ex) {
+			return c.pkgPath
+		}
+	case *SelectorExpr:
+		if ex.Path.Type == VPBlock {
+			if c.isForeignPkgSel(ex) {
+				return "" // another realm's exported functions take no mut (Law B1)
+			}
+			if _, d, ok := c.pn.FileSet.GetDeclForSafe(ex.Sel); ok {
+				if fd, ok := (*d).(*FuncDecl); ok && !fd.IsMethod {
+					return c.pkgPath
+				}
+			}
+			return ""
+		}
+		xt := evalStaticTypeOfSafe(c.store, c.curBlock(), ex.X)
+		if xt != nil && xt.Kind() == TypeKind { // a method expression
+			xt = evalStaticTypeSafe(c.store, c.curBlock(), ex.X)
+		}
+		return methodPkg(xt, ex.Sel)
+	case *FuncHandleExpr:
+		return c.declaredFuncPkg(ex.X)
+	}
+	return ""
+}
+
+// methodPkg returns the package that declares method sel of t, or "".
+func methodPkg(t Type, sel Name) string {
+	if dt := unwrapDeclaredType(t); dt != nil {
+		if _, ok := dt.lookupMethod(sel); ok {
+			return dt.PkgPath
+		}
+	}
+	return ""
 }
 
 // isMutCurFuncType reports whether t is a crossing func type that takes or
@@ -1618,26 +1683,34 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 	return ft
 }
 
+// isPkgFuncName reports whether nx names a function declared at package level.
+func (c *v3Checker) isPkgFuncName(fx *NameExpr) bool {
+	if fx.Name == "" || fx.Name == blankIdentifier || fx.Path.Type != VPBlock {
+		return false
+	}
+	// Path.Depth of a package-level name from the current block;
+	// IfCaseStmt and SwitchClauseStmt blocks are not counted.
+	d := len(c.blocks)
+	for _, b := range c.blocks[1:] {
+		if fauxChildBlockNode(b) {
+			d--
+		}
+	}
+	names := c.pn.GetBlockNames()
+	pkgLevel := int(fx.Path.Depth) == d &&
+		int(fx.Path.Index) < len(names) && names[fx.Path.Index] == fx.Name
+	if !pkgLevel {
+		return false
+	}
+	_, isLocal, _ := c.lookupVar(fx.Name)
+	return !isLocal && isDeclaredFuncAt(c.pn, fx.Path.Index)
+}
+
 func (c *v3Checker) markDirectCall(cx *CallExpr) {
 	switch fx := cx.Func.(type) {
 	case *NameExpr:
-		if fx.Name != "" && fx.Name != blankIdentifier && fx.Path.Type == VPBlock {
-			// Path.Depth of a package-level name from the current block;
-			// IfCaseStmt and SwitchClauseStmt blocks are not counted.
-			d := len(c.blocks)
-			for _, b := range c.blocks[1:] {
-				if fauxChildBlockNode(b) {
-					d--
-				}
-			}
-			names := c.pn.GetBlockNames()
-			pkgLevel := int(fx.Path.Depth) == d &&
-				int(fx.Path.Index) < len(names) && names[fx.Path.Index] == fx.Name
-			if pkgLevel {
-				if _, isLocal, _ := c.lookupVar(fx.Name); !isLocal && isDeclaredFuncAt(c.pn, fx.Path.Index) {
-					cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
-				}
-			}
+		if c.isPkgFuncName(fx) {
+			cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
 		}
 	case *SelectorExpr:
 		if fx.Path.IsMethod() {

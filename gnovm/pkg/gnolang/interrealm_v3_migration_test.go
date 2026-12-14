@@ -836,23 +836,11 @@ func runROScopedBMV(which int) {
 
 // RunInternalValueProbes covers mut-param/mut-receiver function, bound x.m, and T.m values passed as args/vars.
 func RunInternalValueProbes(cur realm, which int) {
-	mh := &mholder{V: 1}
 	switch which {
-	case 0:
-		callMutVal(touchMut10, directBox)
-	case 1:
-		callMutVal(touchMut09, directBox)
-	case 2:
-		f := touchMut10
-		f(directBox)
 	case 3:
 		runROScopedBMV(3)
 	case 4:
 		runROScopedBMV(4)
-	case 5:
-		callMutTVal((mut *mholder).mutRecv10, mh)
-	case 6:
-		callMutTVal((mut *mholder).mutRecv09, mh)
 	case 7:
 		varF10(func() {})
 	case 8:
@@ -990,8 +978,12 @@ func AttackGetterT09(cur realm) { rvs.EachT(cross(cur), rvs.GetT09()) }
 	}
 
 	// 3. All 31 var/struct/map/slice/arg probes across function, bound x.m, and T.m values must refuse.
+	// Probes 0-2, 5 and 6 (a value of a function taking mut) are refused at deploy: section 4.
 	for i := 0; i <= 30; i++ {
 		i := i
+		if i <= 2 || i == 5 || i == 6 {
+			continue
+		}
 		name := "Probe_" + string(rune('A'+i/10)) + string(rune('0'+i%10))
 		t.Run(name, func(t *testing.T) {
 			mp := NewMachineWithOptions(MachineOptions{PkgPath: "gno.land/r/demo/rvs", Store: store})
@@ -1021,6 +1013,10 @@ func AttackGetterT09(cur realm) { rvs.EachT(cross(cur), rvs.GetT09()) }
 		"package bad\ntype Acc struct{ N int }\nfunc (a mut *Acc) add(d int) { a.N += d }\nfunc withScoped(f scoped func(int)) { f(1) }\nfunc Run(cur realm) { c := &Acc{}; h := withScoped; h(c.add) }\n",
 		"package bad\ntype Acc struct{ N int }\nfunc (a mut *Acc) add(d int) { a.N += d }\nfunc withScoped(f scoped func(int)) { f(1) }\nfunc Run(cur realm) { c := &Acc{}; s := c.add; h := withScoped; h(s) }\n",
 		"package bad\nvar x int\nfunc withScoped(f scoped func()) { f() }\nfunc Run(cur realm) { h := withScoped; h(func() { x = 1 }) }\n",
+		// Probes 0-2, 5 and 6: a function or method expression taking mut, used as a value.
+		"package bad\ntype Box struct{ V int }\nvar b = &Box{}\nfunc touch(x mut *Box) { x.V = 9 }\nfunc call(f func(mut *Box), x mut *Box) { f(x) }\nfunc Run(cur realm) { call(touch, b) }\n",
+		"package bad\ntype Box struct{ V int }\nvar b = &Box{}\nfunc touch(x mut *Box) { x.V = 9 }\nfunc Run(cur realm) { f := touch; f(b) }\n",
+		"package bad\ntype Acc struct{ N int }\nfunc (a mut *Acc) add(d int) { a.N += d }\nfunc call(f func(mut *Acc, int), a mut *Acc) { f(a, 3) }\nfunc Run(cur realm) { call((mut *Acc).add, &Acc{}) }\n",
 	} {
 		assert.NotEmpty(t, runV3Check(t, "gno.land/r/demo/bad", badSrc))
 	}
