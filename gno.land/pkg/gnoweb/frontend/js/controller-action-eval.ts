@@ -42,7 +42,11 @@ export class ActionEvalController extends BaseController {
 		const shared = this.inputEl.value.trim();
 		if (shared) {
 			this.inputEl.scrollIntoView({ block: "center" });
-			this._doEval(shared);
+			// The cards above keep growing as their own evals land: scroll
+			// again once this one is back.
+			this._doEval(shared).then(() =>
+				this.inputEl.scrollIntoView({ block: "center" }),
+			);
 		}
 	}
 
