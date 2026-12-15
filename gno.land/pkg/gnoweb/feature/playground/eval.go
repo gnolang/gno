@@ -38,9 +38,6 @@ const (
 	// evalFormatTree asks for the result as the state explorer's tree.
 	evalFormatTree = "tree"
 
-	// evalCutMarker ends a cut result, with the bytes kept and the total.
-	evalCutMarker = state.CutMarker
-
 	// evalCacheTTL is how long an answer is reused. The chain moves one block
 	// at a time, so a few seconds keeps previews current while every reader
 	// of a popular Actions page costs the node one query per function.
@@ -280,13 +277,13 @@ func capEvalResult(b []byte) string {
 		return string(b)
 	}
 	if n := quotedCut(string(b)); n > 0 {
-		return fmt.Sprintf(`%s\n`+evalCutMarker+`" string)`, b[:n], n, len(b))
+		return fmt.Sprintf(`%s\n`+state.CutMarker+`" string)`, b[:n], n, len(b))
 	}
 	n := maxEvalResultBytes
 	for n > 0 && !utf8.RuneStart(b[n]) {
 		n--
 	}
-	return fmt.Sprintf("%s\n"+evalCutMarker, b[:n], n, len(b))
+	return fmt.Sprintf("%s\n"+state.CutMarker, b[:n], n, len(b))
 }
 
 // quotedCut is where to cut a long ("…" string) result so no escape of the
