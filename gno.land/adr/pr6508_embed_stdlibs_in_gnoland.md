@@ -2,7 +2,9 @@
 
 ## Status
 
-Implemented in #6508. Implements #6240.
+Implemented in #6508. Implements #6240. Amended after #6508 merged:
+decision 5's check on the build path is withdrawn, and decision 6's
+release build pins the compile time and the module cache.
 
 ## Context
 
@@ -184,8 +186,7 @@ Reading these together, the reasons it never happened are:
 
 Make `gnoland` self-contained for everything a network node does, so that
 it can be built with `-trimpath`, keep `-lazy` reading `examples/` from a
-checkout, and keep the build-path guess for the tools that still read one,
-refusing it when the path no longer holds a Gno tree.
+checkout, and keep the build-path guess for the tools that still read one.
 
 1. **Embed the stdlibs, in a package only the node links.** `//go:embed`
    can only reach files below the embedding package's directory, so the
@@ -230,13 +231,16 @@ refusing it when the path no longer holds a Gno tree.
    the variable, instead of panicking. `gnoenv.RootDir()` is no longer
    called while registering flags: the default of `-gnoroot-dir` is empty
    and resolution happens only at the moment a genesis has to be derived.
-5. **`GNOROOT` resolution keeps guessing from the build, checked.** The
+5. **`GNOROOT` resolution keeps guessing from the build.** The
    `runtime.Caller` fallback in `gnoenv.guessRootDir` stays, for the tools
    that still read a tree: a `go install` build of `gno` or gnodev resolves
    it to the module cache, which holds one, and `gno`'s README documents
-   that install. What changes is its failure mode: the path is returned only
-   if it holds `gnovm/stdlibs`, so a binary copied to another machine gets
-   an error instead of a directory that does not exist there. It no longer
+   that install. It still returns the path when the path does not exist.
+   #6508 returned it only if it held `gnovm/stdlibs`, and that check was
+   withdrawn: `gno lint` and gnodev resolve the root while registering
+   flags, so on a machine without the build path every command of a
+   downloaded `gno` or gnodev panicked, `version` and `--help` included.
+   The fallback no longer
    forbids `-trimpath` for `gnoland`, which needs a root only for `-lazy`;
    in a trimmed binary the path is relative and the step is skipped. The
    fallback goes away with `_GNOROOT` when those tools embed their own
@@ -249,10 +253,17 @@ refusing it when the path no longer holds a Gno tree.
    This is about reproducible builds. Without `-trimpath`, Go records the
    absolute path of every source file in the binary, so the bytes depend
    on the directory the build ran in and two builds of the same tag
-   differ. With it, a build is a function of the source at the tag alone:
-   anyone can rebuild `v1.5.0` and compare byte for byte with
-   `CHECKSUMS.txt` and the digests in `upgrades.json`, which is what makes
-   those checksums a claim about the source rather than about the file.
+   differ. `-trimpath` alone is not enough for the cgo build: libmdbx
+   compiles `__DATE__` and `__TIME__` into the binary, and gnark-crypto's
+   assembly, included across directories, keeps its module-cache path.
+   `release-chain-tag.yml` therefore sets `SOURCE_DATE_EPOCH` to the tagged
+   commit's time, which gcc uses for both macros, and `GOMODCACHE` to
+   `/tmp/gomod`. With those, the same Go toolchain and the same image and
+   compiler packages, anyone can rebuild a tag's Linux `gnoland` and
+   compare it byte for byte with `CHECKSUMS.txt` and the digests in
+   `upgrades.json`, which is what makes those checksums a claim about the
+   source rather than about the file. The darwin builds depend on the
+   runner's Xcode, which is not pinned.
 7. **Images and docs.** The `gnoland` image stops copying
    `gnovm/stdlibs/` and `gnovm/tests/stdlibs/`; it keeps `examples/` and
    `ENV GNOROOT=/gnoroot` because `misc/e2e/docker-compose.yml` and the
@@ -372,9 +383,9 @@ a size optimisation; its case is correctness and self-containment.
 - **`gno` and `gnodev` stay checkout-bound.** Their Makefile and image
   builds keep `_GNOROOT`, and a `go install` build finds the module cache
   through the build path. Their release binaries are built without either
-  working, so a downloaded `gno` now fails with a clear error where it used
-  to return a directory that does not exist. Same outcome, better message,
-  until they embed their own trees, which is also when they can be trimmed.
+  working, so a downloaded `gno` gets a directory that does not exist, and
+  only the commands that read a tree fail on it, until they embed their own
+  trees, which is also when they can be trimmed.
 - **Stdlib churn changes the node's hash.** Since 2026-07-01, 10 of 165
   commits touched `gnovm/stdlibs`. That is the intended "one commit, one
   binary" property.
