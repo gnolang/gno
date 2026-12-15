@@ -83,6 +83,9 @@ type StateNode struct {
 	// package's JSON doc index, matched by Name. Rendered text-escaped
 	// by the template — no Markdown processing.
 	Doc string
+	// unreadable marks a nonzero value of a declared type whose RefType does
+	// not say how to read its N: Value shows <zero> for it all the same.
+	unreadable bool
 }
 
 // Shape is the single source of truth for a node's render-shape, read by
@@ -362,7 +365,8 @@ func (d decoder) decodeTypedValueAt(depth int, name string, tv gno.TypedValue) S
 		case KindPointer, KindSlice, KindMap, KindFunc:
 			value = "nil"
 		}
-		return StateNode{Name: name, Type: tName, Kind: kind, Value: value}
+		_, declared := tv.T.(gno.RefType)
+		return StateNode{Name: name, Type: tName, Kind: kind, Value: value, unreadable: declared && tv.N != [8]byte{}}
 	}
 
 	// Fallback.

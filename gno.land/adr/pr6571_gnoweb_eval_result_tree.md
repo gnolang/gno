@@ -105,8 +105,10 @@ would start on it.
   out, and an eval can hold its in-flight slot for two timeouts.
 - A declared number or bool type also comes as a `RefType`, and the walker
   cannot tell its kind from its bytes: such a value (a `time.Duration`, a
-  `type Status int`) still shows `<zero>`, in the explorer and here. Telling
-  it would take a `vm/qtype_json` query per type.
+  `type Status int`) still shows `<zero>` in the explorer. Here a result
+  holding a nonzero one, such as `[]ProposalID{5}`, falls back to text; a
+  zero one, whose bytes are all zero, still shows `<zero>`. Telling its kind
+  would take a `vm/qtype_json` query per type.
 - `feature/playground` now imports `feature/state`.
 - The state explorer itself now shows addresses and inline pointer targets.
 - A stored pointer (e.g. `ResolveName("moul")` → `*UserData`) needs two expands

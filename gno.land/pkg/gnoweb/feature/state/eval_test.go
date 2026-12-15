@@ -75,6 +75,26 @@ func TestEvalTreeDeclaredPrimitive(t *testing.T) {
 	assert.ErrorContains(t, err, "declared type gno.land/r/gov/dao.ProposalID")
 }
 
+// TestEvalTreeNestedDeclaredPrimitive covers []ProposalID{5} and
+// []ProposalID{0} on r/gov/dao: an element's N cannot be read either, but a
+// zero one is known to be the zero value.
+func TestEvalTreeNestedDeclaredPrimitive(t *testing.T) {
+	t.Parallel()
+
+	slice := func(elem string) []byte {
+		return []byte(`{"results":[{"T":{"@type":"/gno.SliceType","Elt":{"@type":"/gno.RefType","ID":"gno.land/r/gov/dao.ProposalID"},"Vrd":false},` +
+			`"V":{"@type":"/gno.SliceValue","Base":{"@type":"/gno.ArrayValue","ObjectInfo":{"ID":"05205da726e0966d2f77f1ac2207582370bdf007:0","ModTime":"0","RefCount":"0","LastObjectSize":"0"},` +
+			`"List":[` + elem + `],"Data":null},"Offset":"0","Length":"1","Maxcap":"1"}}]}`)
+	}
+
+	_, err := EvalTree(slice(`{"T":{"@type":"/gno.RefType","ID":"gno.land/r/gov/dao.ProposalID"},"N":"BQAAAAAAAAA="}`), "/r/gov/dao", 1000, 10_000)
+	assert.ErrorContains(t, err, "declared type dao.ProposalID")
+
+	html, err := EvalTree(slice(`{"T":{"@type":"/gno.RefType","ID":"gno.land/r/gov/dao.ProposalID"}}`), "/r/gov/dao", 1000, 10_000)
+	require.NoError(t, err)
+	assert.Contains(t, html, `&lt;zero&gt;`)
+}
+
 // TestEvalTreeTypedNil covers ResolveName("nobody") on r/sys/users: a nil
 // *UserData, and false.
 func TestEvalTreeTypedNil(t *testing.T) {

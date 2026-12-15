@@ -22,7 +22,8 @@ var ErrTreeTooLarge = errors.New("tree too large")
 // only one, "result". Its stored values expand through pkgPath's ?state
 // fragments. Each string in it is shown up to maxString bytes, not cut like a
 // field. It fails on a result of a declared type with no V, such as a
-// declared int, whose RefType does not say how to read its N.
+// declared int, whose RefType does not say how to read its N, and on a
+// nonzero such value inside a result.
 func EvalTree(raw []byte, pkgPath string, maxString, maxBytes int) (html string, err error) {
 	defer recoverToErr(nil, "render eval JSON", &err)
 
@@ -46,6 +47,9 @@ func EvalTree(raw []byte, pkgPath string, maxString, maxBytes int) (html string,
 			name = "result"
 		}
 		nodes[i] = d.decodeTypedValue(name, tv)
+		if n := findUnreadable(nodes[i : i+1]); n != nil {
+			return "", fmt.Errorf("result %d: no value to read for declared type %s", i, n.Type)
+		}
 	}
 
 	w := &capWriter{room: maxBytes}
@@ -55,6 +59,20 @@ func EvalTree(raw []byte, pkgPath string, maxString, maxBytes int) (html string,
 		return "", err
 	}
 	return w.b.String(), nil
+}
+
+// findUnreadable is the first node in nodes, at any depth, marked
+// unreadable, or nil.
+func findUnreadable(nodes []StateNode) *StateNode {
+	for i := range nodes {
+		if nodes[i].unreadable {
+			return &nodes[i]
+		}
+		if n := findUnreadable(nodes[i].Children); n != nil {
+			return n
+		}
+	}
+	return nil
 }
 
 // capWriter fails a write past its room, which stops a template early.
