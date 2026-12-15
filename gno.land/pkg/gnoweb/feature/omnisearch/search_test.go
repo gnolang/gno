@@ -696,8 +696,7 @@ func TestBareSelectorGivenAValueStillAnswers(t *testing.T) {
 	}
 }
 
-// Resolvers pre-size against the whole package (len(jdoc.Funcs) and
-// friends), so a reslice would keep the whole array alive for as long as a
+// A reslice would keep a resolver's whole array alive for as long as a
 // twenty-row page renders.
 //
 // Non-aliasing is the property under test, not capacity: `rs[:20:20]` reports

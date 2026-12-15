@@ -4021,3 +4021,125 @@ func TestVMKeeperAddPackage_ReplayedCopies(t *testing.T) {
 	replayCtx := ctx.WithValue(auth.GenesisReplayKey{}, true)
 	require.NoError(t, env.vmk.AddPackage(replayCtx, NewMsgAddPackage(addr, pkgPath, files)))
 }
+
+// A crossing call that returns a pointer to an object it just orphaned must
+// still be able to render and dereference that object after the callee's
+// realm finalization has deleted it from the store.
+func TestVMKeeperCallReturnsOrphanedPointer(t *testing.T) {
+	env := setupTestEnv()
+	ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
+	addr := crypto.AddressFromPreimage([]byte("take-result"))
+	env.acck.SetAccount(ctx, env.acck.NewAccountWithAddress(ctx, addr))
+	env.bankk.SetCoins(ctx, addr, initialBalance)
+
+	const pkgPath = "gno.land/r/test/take"
+	files := []*std.MemFile{
+		{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(pkgPath)},
+		{Name: "take.gno", Body: `package take
+
+type T struct{ N int }
+
+var g, k = &T{N: 7}, &T{N: 11}
+
+// Take returns a pointer and drops the realm's only reference to it.
+func Take(cur realm) *T {
+	p := g
+	g = nil
+	return p
+}
+
+// TakeK is Take for a second object, so a later tx can take it cross-realm.
+func TakeK(cur realm) *T {
+	p := k
+	k = nil
+	return p
+}
+`},
+	}
+	require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, pkgPath, files)))
+	env.vmk.CommitGnoTransactionStore(ctx)
+
+	ctx = env.vmk.MakeGnoTransactionStore(env.ctx)
+	res, err := env.vmk.Call(ctx, NewMsgCall(addr, nil, pkgPath, "Take", nil))
+	require.NoError(t, err)
+	require.Contains(t, res, "(7 int)")
+	env.vmk.CommitGnoTransactionStore(ctx)
+
+	// The caller dereferences the pointer after the callee finalized.
+	ctx = env.vmk.MakeGnoTransactionStore(env.ctx)
+	run := []*std.MemFile{
+		{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest("gno.land/e/" + addr.String() + "/run")},
+		{Name: "main.gno", Body: `package main
+
+import "gno.land/r/test/take"
+
+func main(cur realm) {
+	p := take.TakeK(cross(cur))
+	println(p.N)
+}
+`},
+	}
+	res, err = env.vmk.Run(ctx, NewMsgRun(addr, nil, run))
+	require.NoError(t, err)
+	require.Equal(t, "11\n", res)
+}
+
+// A stored origin realm held both directly and inside structs must be counted
+// the same way whether a holder's pointer to it is linked or not: copies made
+// in a later tx hold it unlinked. Each cycle runs twice and must leave storage
+// where the first run left it, without failing a clear or a later read.
+func TestVMKeeperNestedOriginRealmRefcount(t *testing.T) {
+	env := setupTestEnv()
+	ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
+	addr := crypto.AddressFromPreimage([]byte("nested-origin"))
+	env.acck.SetAccount(ctx, env.acck.NewAccountWithAddress(ctx, addr))
+	env.bankk.SetCoins(ctx, addr, initialBalance)
+
+	const pkgPath = "gno.land/r/test/nestedorigin"
+	deployJSONTestPkg(t, env, ctx, addr, pkgPath, `package nestedorigin
+
+type Rec struct{ R realm }
+
+var (
+	saved     realm
+	a, b, box *Rec
+	recs      []Rec
+)
+
+func Save(cur realm)   { saved = cur.Previous(); a = &Rec{R: saved} }
+func Only(cur realm)   { a = &Rec{R: cur.Previous()} }
+func Copy(cur realm)   { b = new(Rec); *b = *a }
+func Append(cur realm) { recs = append(recs, *a) }
+func Box(cur realm)    { box = &Rec{R: saved} }
+func Unbox(cur realm)  { box.R = nil }
+func Read(cur realm) string { return string(saved.Address()) }
+func Clear(cur realm)  { saved = nil; a = nil; box = nil }
+func Drop(cur realm)   { b = nil; recs = nil }
+`)
+
+	// run executes each call in its own committed tx and returns the realm's
+	// storage afterwards. A read of a freed origin fails NoError.
+	run := func(cycle []string) string {
+		for _, fn := range cycle {
+			ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
+			_, err := env.vmk.Call(ctx, NewMsgCall(addr, nil, pkgPath, fn, nil))
+			require.NoError(t, err, fn)
+			env.vmk.CommitGnoTransactionStore(ctx)
+		}
+		ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
+		s, err := env.vmk.QueryStorage(ctx, pkgPath)
+		require.NoError(t, err)
+		return s
+	}
+	for _, cycle := range [][]string{
+		{"Save", "Clear"},
+		{"Save", "Copy", "Clear", "Drop"},
+		{"Save", "Copy", "Drop", "Clear"},
+		{"Save", "Append", "Clear", "Drop"},
+		{"Save", "Box", "Unbox", "Read", "Clear"},
+		{"Only", "Copy", "Clear", "Drop"},
+	} {
+		first := run(cycle)
+		require.Equal(t, first, run(cycle), "cycle %v", cycle)
+	}
+}

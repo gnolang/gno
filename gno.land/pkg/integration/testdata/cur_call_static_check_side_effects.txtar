@@ -1,0 +1,60 @@
+# The preprocess check of a non-crossing call of a crossing function,
+# `f(cur)`, must not run code of other packages to resolve the callee.
+# caller.neverCalled never runs, so counter.Bump must not run either: not when
+# caller is deployed, and not when the node re-preprocesses stored packages at
+# boot. Touch must return 1, 2, 3.
+
+gnoland start
+
+gnokey maketx addpkg -pkgdir $WORK/counter -pkgpath gno.land/r/test/counter -gas-fee 1000000ugnot -gas-wanted 200000000 -chainid=tendermint_test test1
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/test/counter -func Touch -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout '\(1 int\)'
+
+# Deploying caller must not run counter.Bump.
+gnokey maketx addpkg -simulate skip -pkgdir $WORK/caller -pkgpath gno.land/r/test/caller -gas-fee 1000000ugnot -gas-wanted 200000000 -chainid=tendermint_test test1
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/test/counter -func Touch -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout '\(2 int\)'
+
+# Neither must re-preprocessing caller at boot.
+gnoland restart
+
+gnokey maketx call -pkgpath gno.land/r/test/counter -func Touch -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout '\(3 int\)'
+
+-- counter/gnomod.toml --
+module = "gno.land/r/test/counter"
+gno = "0.9"
+
+-- counter/counter.gno --
+package counter
+
+var n int
+
+func Bump() int {
+	n++
+	return 0
+}
+
+func Touch(cur realm) int {
+	n++
+	return n
+}
+
+-- caller/gnomod.toml --
+module = "gno.land/r/test/caller"
+gno = "0.9"
+
+-- caller/caller.gno --
+package caller
+
+import "gno.land/r/test/counter"
+
+func target(cur realm) {}
+
+func neverCalled(cur realm) {
+	[]func(cur realm){target}[counter.Bump()](cur)
+}
