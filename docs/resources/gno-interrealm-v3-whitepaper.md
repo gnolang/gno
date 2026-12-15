@@ -9,7 +9,7 @@ Gno realms (`gno.land/r/...`) are Go packages with persistent on-chain state tha
 
 **Interrealm v3** lifts the interrealm security model from runtime guards into a **modular, linear-time ($O(N)$) static type system**. By adding just **two contextual type qualifiers** — transitive `mut` (making references read-only by default) and `scoped` (unifying non-escaping callbacks and `realm` tokens) — together with **two realm boundary laws** and static **R3 realm-pinned value types**, Interrealm v3 statically eliminates all Bucket A interrealm violations at compile/deploy time without requiring Rust-style lifetimes (`'a`) or a borrow checker, and with zero Amino wire-format changes.
 
-For untyped heterogeneous containers (`any`, e.g., `avl.Tree`), where Gno currently lacks generics, Interrealm v3 introduces one explicit, opt-in $O(1)$ runtime primitive — **`v.(mut *T)`** on `mut any` — paired with the **Crossing Stamp** rule at crossing boundaries. Everything else that PR #6495 enforced dynamically (`lend.go`, runtime loan maps, slice-argument scans, direct-import interface trust, and runtime R3 checks) is deleted.
+For untyped heterogeneous containers (`any`, e.g., `avl.Tree`), where Gno currently lacks generics, Interrealm v3 introduces one explicit, opt-in $O(1)$ runtime primitive — **`v.(mut *T)`** on `mut any` — paired with the **Crossing Stamp** rule at crossing boundaries. Everything else that PR #6495 enforced dynamically (`lend.go`, runtime loan maps, slice-argument scans, direct-import interface trust, and runtime R3 checks) no longer runs for 0.10 packages; it stays for 0.9 packages.
 
 ---
 
@@ -370,7 +370,7 @@ Interrealm v3 intentionally sits in the sweet spot between Swift's binary non-es
 | Crossing Stamp (`Machine.crossOwners`) & Bucket B `v.(mut *T)` | `gnovm/pkg/gnolang/interrealm_runtime.go`, `machine.go`, `op_call.go`, `op_expressions.go` |
 | Migrated reference libraries | `gnovm/stdlibs/strings/builder.gno`, `gnovm/stdlibs/bytes/buffer.gno`, `examples/gno.land/p/nt/avl/v0/{tree,node}.gno` |
 | Differential Shadow-Assert oracle & migration/known-limit tests | `gnovm/pkg/gnolang/interrealm_shadow_test.go`, `interrealm_v3_migration_test.go` |
-| Deleted runtime machinery | Deleted `lend.go`, `lend_loans_test.go`, `lend_slicearg_test.go`, `bench_lend_check_test.go`; removed `Machine.lends`, `Frame.lendTok`, `PackageNode.directImports` |
+| Runtime machinery kept for 0.9 only | `interrealm_lend.go` and its tests, `Machine.lends` and `Frame.lendTok` run only for 0.9 packages |
 
 ### 10.2 Differential Oracle Verification
 
@@ -378,7 +378,7 @@ Interrealm v3 intentionally sits in the sweet spot between Swift's binary non-es
 - **60 seeds:** 33 statically accepted & executed cleanly (158 verified writes), 27 buggy programs statically rejected at compile time, **0 Bucket A runtime panics**.
 - **Codec parity:** `TestCodecParity_Gnolang` passes 29/29 with zero `ObjectInfo` or Amino wire-format changes.
 
-### 10.3 Benchmark Impact (Deleting `lend.go`, Apple M5)
+### 10.3 Benchmark Impact (`lend.go` skipped, Apple M5)
 
 Measured with `go test -run='^$' -bench='BenchmarkOpCallWarm|BenchmarkLend' -benchmem -benchtime=200ms -count=1 ./gnovm/pkg/gnolang/`:
 
