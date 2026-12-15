@@ -10,7 +10,7 @@ This page specifies the document, the proof that carries it, and what a wallet
 and a verifier each check. `std.SignDataPayload` builds the document's bytes,
 `std.VerifySignDataProof` checks a proof, and `gnokey sign-data` and
 `gnokey verify-data` do both from the command line (see
-[Interacting with gnokey](../users/interact-with-gnokey.md#proving-you-control-an-address)).
+[Using the `gnokey` wallet](../users/using-gnokey.md#proving-you-control-an-address)).
 
 ## The document
 
