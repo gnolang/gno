@@ -57,6 +57,11 @@ jobs:
     container: ${{ matrix.container }}
     permissions:
       contents: read
+    # A fixed module cache, for every step: gnark-crypto's assembly keeps the
+    # cache's path in gnoland, so a rebuild must use the same one (see the
+    # build step), and the smoke check's go run reuses what the build fetched.
+    env:
+      GOMODCACHE: /tmp/gomod
     steps:
       # The image has no compiler, and Go turns cgo off by itself when it finds
       # none, which would drop lmdb, mdbx and Ledger support without failing
@@ -94,13 +99,15 @@ jobs:
           # checkout, so it can be rebuilt from the tag and compared with the
           # checksums. The others still locate a tree, and gnoenv's last
           # resort is the path they were built at, so they keep it.
-          # -trimpath leaves two things that vary between builds of a tag:
-          # libmdbx compiles __DATE__ and __TIME__ into the binary, which gcc
-          # takes from SOURCE_DATE_EPOCH, and gnark-crypto's assembly keeps
-          # the module cache's path. Both are pinned; RELEASING.md gives the
+          # -trimpath leaves three things that vary between builds of a tag,
+          # all pinned: libmdbx compiles __DATE__ and __TIME__ into the
+          # binary, which gcc takes from SOURCE_DATE_EPOCH; gnark-crypto's
+          # assembly keeps the module cache's path, fixed by the job's
+          # GOMODCACHE; and the Go build ID hashes cgo objects that carry Go's
+          # install path, which -buildid= empties. RELEASING.md gives the
           # rebuild.
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          export SOURCE_DATE_EPOCH GOMODCACHE=/tmp/gomod
+          export SOURCE_DATE_EPOCH
           LDFLAGS="-w -s -X github.com/gnolang/gno/tm2/pkg/version.Version=${TAG}"
           SUFFIX="${GOOS}_${GOARCH}"
           mkdir -p dist
@@ -114,7 +121,7 @@ jobs:
             pkg="${target#*:}"
             echo "Building ${name}..."
             if [ "$name" = gnoland ]; then
-              go build -trimpath -ldflags "$LDFLAGS" -o "dist/${name}_${SUFFIX}" "$pkg"
+              go build -trimpath -ldflags "-buildid= $LDFLAGS" -o "dist/${name}_${SUFFIX}" "$pkg"
             else
               go build -ldflags "$LDFLAGS" -o "dist/${name}_${SUFFIX}" "$pkg"
             fi

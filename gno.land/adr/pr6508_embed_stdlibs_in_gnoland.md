@@ -4,7 +4,7 @@
 
 Implemented in #6508. Implements #6240. Amended after #6508 merged:
 decision 5's check on the build path is withdrawn, and decision 6's
-release build pins the compile time and the module cache.
+release build pins the compile time, the module cache and the build ID.
 
 ## Context
 
@@ -256,11 +256,13 @@ checkout, and keep the build-path guess for the tools that still read one.
    differ. `-trimpath` alone is not enough for the cgo build: libmdbx
    compiles `__DATE__` and `__TIME__` into the binary, and gnark-crypto's
    assembly, included across directories, keeps its module-cache path.
+   The Go build ID also hashes cgo objects that carry Go's install path.
    `release-chain-tag.yml` therefore sets `SOURCE_DATE_EPOCH` to the tagged
-   commit's time, which gcc uses for both macros, and `GOMODCACHE` to
-   `/tmp/gomod`. With those, the same Go toolchain and the same image and
-   compiler packages, anyone can rebuild a tag's Linux `gnoland` and
-   compare it byte for byte with `CHECKSUMS.txt` and the digests in
+   commit's time, which gcc uses for both macros, sets `GOMODCACHE` to
+   `/tmp/gomod`, and links `gnoland` with `-buildid=`. With those, the same
+   Go version and the same image and compiler packages, anyone can rebuild
+   the Linux `gnoland` of a tag that carries these settings and compare it
+   byte for byte with `CHECKSUMS.txt` and the digests in
    `upgrades.json`, which is what makes those checksums a claim about the
    source rather than about the file. The darwin builds depend on the
    runner's Xcode, which is not pinned.
@@ -355,7 +357,8 @@ a size optimisation; its case is correctness and self-containment.
   bindings were generated from. The #3361 panic and the silent app-hash
   divergence both become impossible for a node started from a release
   binary.
-- `gnoland` is built with `-trimpath`, so it can be rebuilt from its tag
+- `gnoland` is built with `-trimpath` and the settings decision 6 lists,
+  so it can be rebuilt from its tag
   and its checksums in `upgrades.json` attest something reproducible. This
   is the precondition for the signing and provenance work listed in the
   #6228 design note.
@@ -425,6 +428,6 @@ a size optimisation; its case is correctness and self-containment.
 Drafted with an AI agent from the repository, `git log`, and the linked
 issues and pull requests; the size and churn numbers were measured on the
 tree at the time of writing. The scoping to the stdlibs, the decision to
-keep `-lazy` on a checkout and keeping a checked build-path guess are
+keep `-lazy` on a checkout and keeping the build-path guess are
 the author's; the reading of the history is the agent's and is theirs to
 confirm.
