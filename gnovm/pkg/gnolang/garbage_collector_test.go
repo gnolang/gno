@@ -170,6 +170,49 @@ func TestStructValueCopy_AnchorHoldsThroughNewStruct(t *testing.T) {
 		"collection in NewStruct dropped the copied field: counted=%d", counted)
 }
 
+// The deferred call owns the only reference to the array argument. Once
+// PopDefer removes it, a GC allocating the call block must still count it.
+func TestDeferredBoundMethod_AnchorHoldsThroughCallBlock(t *testing.T) {
+	const n = 600_000
+	m := newOperandStackTestMachine(t, 1<<30, false)
+	st := &StructType{Fields: []FieldType{{Name: "N", Type: IntType}}}
+	recv := TypedValue{T: st, V: &StructValue{Fields: []TypedValue{typedInt(10)}}}
+	arg := TypedValue{T: &ArrayType{Len: n, Elt: Uint8Type}, V: m.Alloc.NewDataArray(Uint8Type, n)}
+	fd := &FuncDecl{}
+	fd.NumNames = 2
+	fv := &FuncValue{
+		Type:     &FuncType{Params: []FieldType{{Type: st}, {Type: arg.T}}},
+		Source:   fd,
+		IsMethod: true,
+		PkgPath:  m.Package.PkgPath,
+	}
+	m.Frames = append(m.Frames, Frame{Func: fv})
+	m.LastFrame().PushDefer(Defer{
+		Callable: &BoundMethodValue{Func: fv, Receiver: recv},
+		Args:     []TypedValue{recv, arg},
+		Source:   &DeferStmt{Call: CallExpr{NumArgs: 1}},
+	})
+
+	// A fresh block would fit exactly without the receiver copy. With
+	// the copy, the empty pool forces a collection in acquireBlock.
+	require.Empty(t, m.blockPool)
+	m.GarbageCollect()
+	_, before := m.Alloc.Status()
+	m.Alloc.maxBytes = before + allocBlock + blockPoolValueCap*allocBlockItem
+	counted := int64(-1)
+	m.Alloc.SetGCFn(func() (int64, bool) {
+		left, ok := m.GarbageCollect()
+		_, counted = m.Alloc.Status()
+		return left, ok
+	})
+
+	m.doOpReturnCallDefers()
+	require.GreaterOrEqual(t, counted, int64(n),
+		"collection in acquireBlock dropped the deferred argument: counted=%d", counted)
+	require.Same(t, arg.V, m.LastBlock().Values[1].V)
+	require.Zero(t, m.Alloc.AnchorDepth())
+}
+
 // TestDefaultStructValue_AnchorHoldsThroughNewStruct pins the same anchor for
 // a zero value: defaultStructValue's field buffer is a Go local until
 // NewStruct wraps it, so a collection NewStruct triggers must still count the

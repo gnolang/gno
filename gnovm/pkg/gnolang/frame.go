@@ -92,6 +92,7 @@ func (fr *Frame) PopDefer() (res Defer, ok bool) {
 	if lenDefers > 0 {
 		ok = true
 		res = fr.Defers[lenDefers-1]
+		fr.Defers[lenDefers-1] = Defer{}
 		fr.Defers = fr.Defers[:lenDefers-1]
 	}
 	return
