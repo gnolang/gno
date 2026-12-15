@@ -15,7 +15,8 @@ export class ActionEvalController extends BaseController {
 	private declare resultEl: HTMLElement;
 	// Holds a result shown as a tree, in place of resultEl.
 	private declare treeEl: HTMLElement;
-	// Tells a screen reader that an answer is in, not the whole tree.
+	// Reads a text result out to a screen reader. For a tree, it only says
+	// "Result shown below".
 	private declare statusEl: HTMLElement;
 	private declare historyListEl: HTMLElement | null;
 	private declare historySection: HTMLElement | null;
@@ -114,7 +115,7 @@ export class ActionEvalController extends BaseController {
 		this.evalAbort = null;
 		const shown = text || "(empty result)";
 		this._show(shown, isError, html);
-		this.statusEl.textContent = isError ? shown : "Result shown below";
+		this.statusEl.textContent = html ? "Result shown below" : shown;
 		// A rate limit or an outage says nothing about the expression: keep
 		// it out of history.
 		if (!unavailable) this._addToHistory(expression, shown, isError, html);
