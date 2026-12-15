@@ -174,7 +174,7 @@ explains.
 
 To make several calls in one transaction, or pass arguments `maketx call`
 can't, write a short Gno script and send it with `maketx run`.
-[`Run`](../users/interact-with-gnokey.md#the-power-of-run) shows when to use
+[`Run`](./gnokey.md#when-to-use-run-over-call) shows when to use
 it.
 
 ### Never call a caller-supplied function under your own authority
