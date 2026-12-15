@@ -161,6 +161,8 @@ func TestEvalTree(t *testing.T) {
 					return []byte(`{"results":[{"T":{"@type":"/gno.Unknown"}}]}`), nil
 				case "Big()":
 					return nil, fmt.Errorf("%w: rejected by node export size guard", ErrEvalTooLarge)
+				case "Old()":
+					return nil, fmt.Errorf("%w: unknown request error", ErrEvalUnknownQuery)
 				case "Bad()":
 					return nil, fmt.Errorf("name Bad not declared")
 				}
@@ -188,16 +190,18 @@ func TestEvalTree(t *testing.T) {
 		assert.EqualValues(t, 2, c.calls.Load())
 	})
 
-	t.Run("a tree the node would not send is answered as text", func(t *testing.T) {
-		t.Parallel()
-		c := newClient()
-		h := New(Deps{Packages: &stubPackages{}, Client: c, Logger: discardLogger()})
-		_, resp := serve(h, evalFormatTree, "Big()")
-		assert.Empty(t, resp.HTML)
-		assert.Empty(t, resp.Error)
-		assert.Equal(t, "(true bool)", resp.Result)
-		assert.EqualValues(t, 2, c.calls.Load())
-	})
+	for _, expr := range []string{"Big()", "Old()"} {
+		t.Run("a tree the node would not send is answered as text: "+expr, func(t *testing.T) {
+			t.Parallel()
+			c := newClient()
+			h := New(Deps{Packages: &stubPackages{}, Client: c, Logger: discardLogger()})
+			_, resp := serve(h, evalFormatTree, expr)
+			assert.Empty(t, resp.HTML)
+			assert.Empty(t, resp.Error)
+			assert.Equal(t, "(true bool)", resp.Result)
+			assert.EqualValues(t, 2, c.calls.Load())
+		})
+	}
 
 	t.Run("a chain error on a tree is not asked again as text", func(t *testing.T) {
 		t.Parallel()

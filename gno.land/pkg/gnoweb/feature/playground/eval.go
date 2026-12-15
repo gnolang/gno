@@ -75,6 +75,10 @@ var (
 // as text, which vm/qeval sends without qeval_json's export guards.
 var ErrEvalTooLarge = errors.New("the result is too large")
 
+// ErrEvalUnknownQuery is what a ClientAdapter wraps when the node has no such
+// query, an older node without vm/qeval_json.
+var ErrEvalUnknownQuery = errors.New("the node has no such query")
+
 // EvalHandler returns the http.Handler for POST /_/api/eval.
 func (h *Handler) EvalHandler() http.Handler {
 	return http.HandlerFunc(h.serveEval)
@@ -243,7 +247,7 @@ func (h *Handler) query(ctx context.Context, pkgPath, expr string, tree bool) ev
 			if html, err = state.EvalTree(res, "/"+pkgPath, maxEvalResultBytes, maxEvalTreeBytes); err == nil {
 				return evalAnswer{html: html}
 			}
-		} else if !errors.Is(err, ErrEvalTooLarge) {
+		} else if !errors.Is(err, ErrEvalTooLarge) && !errors.Is(err, ErrEvalUnknownQuery) {
 			return evalAnswer{err: err}
 		}
 		h.deps.Logger.Debug("playground eval tree not shown", "pkg_path", pkgPath, "error", err)

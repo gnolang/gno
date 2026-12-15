@@ -32,7 +32,8 @@ explorer (`feature/state`) already decodes and renders from `vm/qobject_json`.
    text result, instead of being cut at the 256 bytes the explorer allows a
    field: `Render("")`, the input's placeholder, would otherwise be cut.
 5. The answer falls back to text, from a second query, when the JSON does not
-   decode (a node newer than gnoweb) or the tree exceeds `maxEvalTreeBytes`
+   decode (a node newer than gnoweb), the node has no `vm/qeval_json` (a node
+   older than it) or the tree exceeds `maxEvalTreeBytes`
    (256 KiB; its markup repeats each value), where rendering stops. The
    format is part of the cache key. With answers of up to 256 KiB, the 256-entry cache's bound grows
    from 32 MiB to 80 MiB, counting each key's expression of up to 64 KiB.
