@@ -29,12 +29,7 @@ var (
     tr     *treasury.Treasury
 )
 
-// A realm banker needs the realm's own cur, which init does not have,
-// so the treasury is built by the first call that needs it.
-func getTreasury(cur realm) *treasury.Treasury {
-    if tr != nil {
-        return tr
-    }
+func init(cur realm) {
     owner := cur.Address() // this realm holds and sends the funds
 
     // Coins banker owned by this realm.
@@ -61,22 +56,18 @@ func getTreasury(cur realm) *treasury.Treasury {
     if err != nil {
         panic(err)
     }
-    return tr
 }
 
 // SendUgnot transfers ugnot from the realm to `to`.
 func SendUgnot(cur realm, to address, amount int64) {
     p := treasury.NewCoinsPayment(chain.Coins{{Denom: "ugnot", Amount: amount}}, to)
-    if err := getTreasury(cur).Send(0, cur, p); err != nil {
+    if err := tr.Send(0, cur, p); err != nil {
         panic(err)
     }
 }
 
 // Render exposes the treasury under the realm's render path.
 func Render(path string) string {
-    if tr == nil {
-        return "No payments yet."
-    }
     return tr.Render(path)
 }
 ```
