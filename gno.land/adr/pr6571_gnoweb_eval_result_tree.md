@@ -97,6 +97,9 @@ would start on it.
   asks for a tree, so the card's text preview no longer answers it from the
   cache: one more node query per click. A fallback does not use or fill the
   text cache either.
+- A fallback's text query gets its own `Timeout`, not what the tree's query
+  left: its answer reaches the cache even when the reader who asked timed
+  out, and an eval can hold its in-flight slot for two timeouts.
 - A declared number or bool type also comes as a `RefType`, and the walker
   cannot tell its kind from its bytes: such a value (a `time.Duration`, a
   `type Status int`) still shows `<zero>`, in the explorer and here. Telling

@@ -52,7 +52,8 @@ const (
 
 	// maxEvalsInFlight bounds the evals started and not answered, those
 	// querying the node and those queued for one of the client's eval
-	// slots. One waits up to Deps.Timeout, even after its reader left;
+	// slots. One waits up to Deps.Timeout per node query, even after its
+	// reader left;
 	// past this count an eval is unavailable at once instead of holding
 	// its expression until then.
 	maxEvalsInFlight = 128
@@ -195,8 +196,8 @@ type evalAnswer struct {
 
 // eval answers expr in pkgPath, reusing an answer younger than evalCacheTTL
 // and sharing one node query between the readers asking at the same time.
-// The query runs detached from the reader who started it, under its own
-// deadline, so a closed tab does not fail the readers waiting on it.
+// The queries run detached from the reader who started them, each under its
+// own deadline, so a closed tab does not fail the readers waiting on them.
 func (h *Handler) eval(ctx context.Context, key, pkgPath, expr string, tree bool) evalAnswer {
 	if a, ok := h.cachedEval(key); ok {
 		return a
@@ -217,9 +218,7 @@ func (h *Handler) eval(ctx context.Context, key, pkgPath, expr string, tree bool
 		default:
 			return evalAnswer{err: fmt.Errorf("%w: too many evaluations in flight", ErrEvalUnavailable)}, nil
 		}
-		qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.deps.Timeout)
-		defer cancel()
-		a := h.query(qctx, pkgPath, expr, tree)
+		a := h.query(context.WithoutCancel(ctx), pkgPath, expr, tree)
 		a.expires = time.Now().Add(evalCacheTTL)
 		// Only the chain's answer is kept: a node that could not answer
 		// may answer the next reader.
@@ -238,10 +237,14 @@ func (h *Handler) eval(ctx context.Context, key, pkgPath, expr string, tree bool
 }
 
 // query asks the node for expr in pkgPath, as a tree if asked and the node
-// sends it and it renders within maxEvalTreeBytes, else as text.
+// sends it and it renders within maxEvalTreeBytes, else as text. Each node
+// query gets Deps.Timeout: the text one does not run on what the tree's left,
+// so its answer reaches the cache even when its reader timed out.
 func (h *Handler) query(ctx context.Context, pkgPath, expr string, tree bool) evalAnswer {
 	if tree {
-		res, err := h.deps.Client.EvalJSON(ctx, pkgPath, expr)
+		qctx, cancel := context.WithTimeout(ctx, h.deps.Timeout)
+		res, err := h.deps.Client.EvalJSON(qctx, pkgPath, expr)
+		cancel()
 		if err == nil {
 			var html string
 			if html, err = state.EvalTree(res, "/"+pkgPath, maxEvalResultBytes, maxEvalTreeBytes); err == nil {
@@ -252,7 +255,9 @@ func (h *Handler) query(ctx context.Context, pkgPath, expr string, tree bool) ev
 		}
 		h.deps.Logger.Debug("playground eval tree not shown", "pkg_path", pkgPath, "error", err)
 	}
-	res, err := h.deps.Client.Eval(ctx, pkgPath, expr)
+	qctx, cancel := context.WithTimeout(ctx, h.deps.Timeout)
+	defer cancel()
+	res, err := h.deps.Client.Eval(qctx, pkgPath, expr)
 	return evalAnswer{result: capEvalResult(res), err: err}
 }
 

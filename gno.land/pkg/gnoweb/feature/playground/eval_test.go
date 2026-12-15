@@ -354,6 +354,36 @@ func TestEvalDeadline(t *testing.T) {
 			t.Fatal("the detached node query never ended")
 		}
 	})
+
+	t.Run("a tree's text fallback has its own deadline", func(t *testing.T) {
+		t.Parallel()
+		const timeout = 200 * time.Millisecond
+		c := &funcClient{
+			jsonFn: func(context.Context, string, string) ([]byte, error) {
+				time.Sleep(timeout * 6 / 10)
+				return nil, fmt.Errorf("%w: rejected by node export size guard", ErrEvalTooLarge)
+			},
+			fn: func(ctx context.Context, _, _ string) ([]byte, error) {
+				select {
+				case <-time.After(timeout / 2):
+					return []byte("(5 int)"), nil
+				case <-ctx.Done():
+					return nil, fmt.Errorf("%w: %w", ErrEvalTimeout, ctx.Err())
+				}
+			},
+		}
+		h := New(Deps{Packages: &stubPackages{}, Client: c, Logger: discardLogger(), Timeout: timeout})
+		req := evalRequest{PkgPath: "r/a", Expression: "Slow()", Format: evalFormatTree}
+
+		// Both queries outlast the first reader, but the text one ends in
+		// time and answers the next reader.
+		code, _ := serveEval(t, h, req)
+		assert.Equal(t, http.StatusGatewayTimeout, code)
+		code, resp := serveEval(t, h, req)
+		assert.Equal(t, http.StatusOK, code)
+		assert.Equal(t, "(5 int)", resp.Result)
+		assert.EqualValues(t, 2, c.calls.Load())
+	})
 }
 
 // TestEvalPanic checks a client that panics answers 502, and that nothing
