@@ -249,6 +249,11 @@ the realm's import tree. A method promoted from an embedded type counts as the
 embedded type's package. Test files do not widen the trust. A method value is
 a function value (R2a) and never writes, whatever its package.
 
+A library closure called through a value is judged the same way by its code's
+package, whoever made it and however it was passed (directly, in a slice, map
+or pointer, or captured): trusted, it runs read-only and may write only objects
+not yet saved; untrusted, it runs view-only.
+
 ```
 // Error:
 // cannot copy to readonly tainted slice
@@ -1047,7 +1052,8 @@ writes whichever of your own objects the caller named, so name your own
 variable instead. A closure declared in an `/r/` realm runs read-only when
 another realm calls it; to let a callback write its realm, make it a crossing
 closure (`func(cur realm) {...}`) called with `cross`. A `/p/` or stdlib
-closure called through a value by another realm's code runs view-only. A
+closure called through a value runs view-only unless R2c trusts its package;
+trusted, it writes only objects not yet saved. A
 method value of a `/p/` or stdlib method writes no stored object, receiver or
 argument, also when its package is in the calling realm's import tree; a
 method called through an interface acts for the caller only when R2c trusts

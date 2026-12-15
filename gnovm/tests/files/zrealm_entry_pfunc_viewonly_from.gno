@@ -17,4 +17,4 @@ func main(cur realm) {
 }
 
 // Error:
-// gno.land/r/tests/vm/pfuncvictim's code was entered without crossing and is read-only (call its crossing function): i<VPBlock(1,0)>.Field
+// gno.land/r/tests/vm/pfuncvictim's code is read-only here: a function value writes only as a literal called where it is written, or passed in place to a plain function of this realm or a /p/ function called by name, while that call runs (otherwise give it a cur realm parameter and call it with cross): i<VPBlock(1,0)>.Field

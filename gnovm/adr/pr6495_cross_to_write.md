@@ -47,7 +47,9 @@ object (`an object written by read-only code would be stored`).
 is trusted only if the realm, or the package whose code makes the call, imports
 its package directly; a standard-library package counts anywhere in the realm's
 import tree; tests do not widen it. A method value is a function value (R2) and
-never writes, whatever its package.
+never writes, whatever its package. A library closure called by value is judged
+the same by its code's package, never by who made it or how it was wrapped:
+trusted, it runs read-only (R2-save); otherwise view-only.
 
 **R3 Types stay home: only pointers cross.** A struct or array value of a type a
 realm declares is created and copied only by that realm's code. Exceptions: the

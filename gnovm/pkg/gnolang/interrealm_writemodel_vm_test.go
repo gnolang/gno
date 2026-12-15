@@ -252,7 +252,7 @@ func wmRunModel(c *wmCase, fn any) wmAnswer {
 		owner = ""
 	}
 	return s.start(wmFacts{cross: c.cross, crossing: c.crossing, callee: c.callee, caller: c.caller,
-		form: c.form, recv: c.recv, owner: owner, binder: c.binder, maker: c.mk, fn: fn, foreign: c.foreign})
+		form: c.form, recv: c.recv, owner: owner, binder: c.binder, fn: fn, foreign: c.foreign})
 }
 
 func TestWriteModelAllFacts(t *testing.T) {
@@ -453,12 +453,12 @@ func (o *wmObserver) see(m *Machine, f *callFacts, cs callStart) {
 	}
 	wf := wmFacts{cross: f.withCross, crossing: f.fv.IsCrossing(), callee: f.pv.PkgPath,
 		form: wmFormOf(f.cx), recv: f.recvSet, binder: o.path(m, f.bindPID),
-		maker: o.path(m, f.fv.GetObjectInfo().ID.PkgID), fn: f.fv, foreign: f.haveForeign && f.foreign}
+		fn: f.fv, foreign: f.haveForeign && f.foreign}
 	if f.last != nil {
 		wf.caller = f.last.PkgPath
 	}
 	if o.foreign != nil {
-		wf.foreign = o.foreign(s.mode().realm, wf.caller, f.fv.PkgPath, wf.form == wmIface)
+		wf.foreign = o.foreign(s.mode().realm, wf.caller, f.fv.PkgPath, wf.form == wmIface || !wf.recv)
 	}
 	if !wf.cross && !wf.crossing {
 		wf.owner, wf.fresh = o.owner(m, f, callee)

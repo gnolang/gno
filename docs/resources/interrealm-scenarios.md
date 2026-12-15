@@ -215,19 +215,19 @@ directories) under `examples/gno.land/r`.
 | Library `call(cur, f)` runs a caller closure that writes the caller's realm | zrealm_entry_p_closure | OUT: p closure: gno.land/r/tests/vm/entryclosure's code is read-only here: b&lt;~VPBlock(1,0)>.N | R1 | e |
 | Nested closure literal in library code writing a captured victim object | zrealm_entry_p_closure_nested | OUT: lit: gno.land/r/demo/entrynestclosure's code was entered without crossing | R1 | e |
 | Library handle taking the victim object and calling its writer | zrealm_entry_p_handle | OUT: writer: cannot modify object owned by another realm from library code | R1 | c, h |
-| Library declares an anonymous writer fn over the victim's type | zrealm_entry_pfunc_anon | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R1 | f |
-| Library writer takes `[]any` and writes through it | zrealm_entry_pfunc_anyslice | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R1 | f |
-| Library writer over an array of the victim's type | zrealm_entry_pfunc_arr | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R1 | f |
-| Victim's declared writer handed to `pfuncbind.Apply` | zrealm_entry_pfunc_echo | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
-| Same through a map of function values | zrealm_entry_pfunc_map | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
+| Library declares an anonymous writer fn over the victim's type | zrealm_entry_pfunc_anon | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R1 | f |
+| Library writer takes `[]any` and writes through it | zrealm_entry_pfunc_anyslice | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R1 | f |
+| Library writer over an array of the victim's type | zrealm_entry_pfunc_arr | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R1 | f |
+| Victim's declared writer handed to `pfuncbind.Apply` | zrealm_entry_pfunc_echo | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
+| Same through a map of function values | zrealm_entry_pfunc_map | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
 | Named function value stored in the victim's package var | zrealm_entry_pfunc_pkgvar | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R2a fn-rule | g |
-| Receiver method value handed to a library `Apply` | zrealm_entry_pfunc_recv | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
-| Receiver method value with a receiver-typed argument | zrealm_entry_pfunc_recvr | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
-| Same-package (p) writer applied to the victim's object | zrealm_entry_pfunc_samepkg | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,0)>.Field | R1, R2c | f, h |
-| Writer over a slice of the victim's type | zrealm_entry_pfunc_slice | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R1 | f |
+| Receiver method value handed to a library `Apply` | zrealm_entry_pfunc_recv | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
+| Receiver method value with a receiver-typed argument | zrealm_entry_pfunc_recvr | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
+| Same-package (p) writer applied to the victim's object | zrealm_entry_pfunc_samepkg | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: x&lt;VPBlock(1,0)>.Field | R1, R2c | f, h |
+| Writer over a slice of the victim's type | zrealm_entry_pfunc_slice | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R1 | f |
 | Victim sorts its own slice of its own objects | zrealm_entry_pfunc_sortown | OUT: slice[(1 int),(2 int),(3 int)] (write lands) | R1 | c |
-| Named function value applied from a package var | zrealm_entry_pfunc_var | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
-| Library writer obtained from a view-only caller | zrealm_entry_pfunc_viewonly_from | ERR: gno.land/r/tests/vm/pfuncvictim's code was entered without crossing: i&lt;VPBlock(1,0)>.Field | R1, R2c | f, h |
+| Named function value applied from a package var | zrealm_entry_pfunc_var | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
+| Library writer obtained from a view-only caller | zrealm_entry_pfunc_viewonly_from | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R1, R2c | f, h |
 | Promoted method through an embedded victim object | zrealm_entry_promoted | OUT: owner wrote: v1 / promoted: cannot modify object owned by another realm | R1 | j |
 | Victim's registry of crossing functions called with `cross(cur)` | zrealm_entry_registry_fn | OUT: start: 0 / after: 5 | R1 | f |
 
@@ -421,7 +421,7 @@ directories) under `examples/gno.land/r`.
 | Known route: relay table of function values | zrealm_home_known_relay_table | OUT: owner: table | R1 | f |
 | Known route: read-only relay picked by the caller | zrealm_home_known_ro_relay | OUT: owner: picked | R1 | c |
 | Victim iterates its own objects and calls its own library | zrealm_home_lib_iterate | OUT: owner: kick | R1 | c |
-| Victim library handle takes the object and writes | zrealm_home_libhandle | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,0)>.Field | R1 | c |
+| Victim library handle takes the object and writes | zrealm_home_libhandle | ERR: gno.land/r/tests/vm/cbvictim's code is read-only here: x&lt;VPBlock(1,0)>.Field | R1 | c |
 | Handle to a crossing gate that writes | zrealm_handle_crossing | ERR: cbvictim's code is read-only here: a function value writes only as a literal called where it is written, or passed in place to a plain function of this realm or a /p/ function called by name, while that call runs (otherwise give it a cur realm parameter and call it with cross): Owner&lt;~VPBlock(3,0)> | R2a fn-rule | a |
 | Handle to a gate obtained generically (`func Gate(cur realm)`) | zrealm_handle_crossing_ref | OUT: set | R1 | a |
 | Handle to a plain function observed, then called | zrealm_handle_foreign | OUT: pkgpath: gno.land/r/tests/vm/cbvictim / call: ... read-only | R2a fn-rule | f |
@@ -429,7 +429,7 @@ directories) under `examples/gno.land/r`.
 | Handle stored in a closure | zrealm_handle_inclosure | OUT: closure: ... read-only: Owner&lt;~VPBlock(3,0)> / closure var: | R2a fn-rule | f, g |
 | Handle stored in an init-time variable | zrealm_handle_initvar | ERR: cbvictim's code is read-only here: a function value writes only as a literal called where it is written, or passed in place to a plain function of this realm or a /p/ function called by name, while that call runs (otherwise give it a cur realm parameter and call it with cross): Owner&lt;~VPBlock(3,0)> | R2a fn-rule | f |
 | Handle to a library gate that writes same-package state | zrealm_handle_lib_gate | OUT: lib: pwnd-same-pkg (write lands) | R1 | c |
-| Handle to a library function writing a foreign object | zrealm_handle_lib_ro | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,0)>.Field | R1 | c |
+| Handle to a library function writing a foreign object | zrealm_handle_lib_ro | ERR: gno.land/r/tests/vm/cbvictim's code is read-only here: x&lt;VPBlock(1,0)>.Field | R1 | c |
 | Handle to a method expression over the victim | zrealm_handle_mexpr | OUT: read-only: ... read-only: t&lt;VPBlock(1,0)>.Name | R2a fn-rule | f |
 | hiv: real realm handler reached through a forged value | zrealm_hiv_real_rejected | ERR: cannot modify object owned by another realm from library code: c&lt;~VPBlock(1,1)> | R1 | c |
 | hiv: unreal (borrowed) realm value tried as a handle | zrealm_hiv_unreal_borrow | OUT: stopped= true | R1 | MISSING |
@@ -616,7 +616,7 @@ directories) under `examples/gno.land/r`.
 | Array-argument decoding for a realm call | maketx_call_array_len.txtar | OUT: ("32" string) then ERR: array length mismatch | R1 | k |
 | Run-script realm compared with a deployed realm (subrealm parity) | subrealm_run_parity.txtar | OUT: observed prev.Subpath: dao/5 / prev.IsUserCall: false | R1 | MISSING |
 | Two-realm crossing chains (final corpus) | interrealm_final.txtar | ERR: gno.land/r/test/bob's code was entered without crossing | R1 | a |
-| Adopted functions from a run script | interrealm_final_omarsy.txtar | ERR: cannot modify object owned by another realm from library code | R2a fn-rule | g |
+| Adopted functions from a run script | interrealm_final_omarsy.txtar | ERR: cannot directly modify readonly tainted object | R2a fn-rule | g |
 | `cur` binding through a wrapper realm | interrealm_cur_binding.txtar | OUT: ok=true | R1 | i |
 | Read-only access across realms (OK corpus) | interrealm_read_only.txtar, interrealm_read_only_declared_type.txtar, interrealm_v2.txtar | OUT: OK! | R1 | b |
 | Assign a foreign object's field, recover, then retry | crossrealm_assign_recover.txtar | ERR: unauthorized | R1 | l |

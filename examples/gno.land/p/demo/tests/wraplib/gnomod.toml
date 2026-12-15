@@ -1,0 +1,2 @@
+module = "gno.land/p/demo/tests/wraplib"
+gno = "0.9"
