@@ -91,10 +91,16 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           # gnoland is built with -trimpath: it embeds its stdlibs and needs no
-          # checkout, so it depends on the source at the tag alone and can be
-          # rebuilt and compared with the checksums. The others still locate a
-          # tree, and gnoenv's last resort is the path they were built at, so
-          # they keep it.
+          # checkout, so it can be rebuilt from the tag and compared with the
+          # checksums. The others still locate a tree, and gnoenv's last
+          # resort is the path they were built at, so they keep it.
+          # -trimpath leaves two things that vary between builds of a tag:
+          # libmdbx compiles __DATE__ and __TIME__ into the binary, which gcc
+          # takes from SOURCE_DATE_EPOCH, and gnark-crypto's assembly keeps
+          # the module cache's path. Both are pinned; RELEASING.md gives the
+          # rebuild.
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH GOMODCACHE=/tmp/gomod
           LDFLAGS="-w -s -X github.com/gnolang/gno/tm2/pkg/version.Version=${TAG}"
           SUFFIX="${GOOS}_${GOARCH}"
           mkdir -p dist
