@@ -3191,9 +3191,10 @@ func (b *Block) GetPointerToMaybeHeapDefine(store Store, nx *NameExpr) PointerVa
 				panic("expected name expr heap define type")
 			}
 			hiv := &HeapItemValue{}
-			// Heap slot inherits the Block's PkgID (the lexical
-			// scope's realm).
+			// Heap slot inherits the Block's PkgID and read-only stretch
+			// scratch (the lexical scope's realm and stretch).
 			hiv.ObjectInfo.SetPkgID(b.ObjectInfo.ID.PkgID)
+			hiv.ObjectInfo.scratch = b.ObjectInfo.scratch
 			*ptr.TV = TypedValue{
 				T: heapItemType{},
 				V: hiv,

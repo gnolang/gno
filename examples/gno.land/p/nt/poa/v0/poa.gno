@@ -30,7 +30,9 @@ func NewPoA(opts ...Option) *PoA {
 
 	// Apply the options
 	for _, opt := range opts {
-		opt(p)
+		if opt != nil {
+			opt.apply(p)
+		}
 	}
 
 	return p

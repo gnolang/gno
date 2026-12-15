@@ -1406,7 +1406,7 @@ func (pn *PackageNode) importsOf(store Store, withTests bool) map[string]bool {
 		realm := IsRealmPath(p.PkgPath)
 		tests := root && withTests
 		for _, fn := range p.Files {
-			if realm && IsTestFile(fn.FileName) && !tests {
+			if (!root || realm) && IsTestFile(fn.FileName) && !tests {
 				continue // test-only imports are not trusted on chain
 			}
 			for _, d := range fn.Decls {

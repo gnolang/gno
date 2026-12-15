@@ -54,8 +54,8 @@ var (
 		"actingRealm": true, "madeElsewhere": true,
 	}
 	pureCallees = map[string]bool{
-		"IsCrossing": true, "GetRealm": true, "IsRealmPkg": true, "GetObjectInfo": true,
-		"GetAttribute": true, "IsZero": true, "IsMethod": true, "len": true,
+		"IsCrossing": true, "GetRealm": true, "IsRealmPkg": true, "IsViewOnlyPkg": true,
+		"GetObjectInfo": true, "GetAttribute": true, "IsZero": true, "IsMethod": true, "len": true,
 	}
 )
 

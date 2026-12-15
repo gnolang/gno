@@ -172,11 +172,23 @@ func (pid PkgID) IsInternalPkg() bool {
 	return pid.Hashlet[0]&0x20 != 0
 }
 
+// viewOnlyPkgID is a non-zero, non-realm, non-immutable sentinel PkgID
+// stamped on objects allocated in pure startView frames (where
+// currentRealmID is zero) and on stripped foreign BoundMethodValues.
+// It uses bit 0x10 of the reserved flag nibble (cleared by PkgIDFromPkgPath)
+// so it can never collide with any real package path hash.
+var viewOnlyPkgID = PkgID{Hashlet: Hashlet{0x10}}
+
+// IsViewOnlyPkg returns true if this PkgID is the synthetic view-only sentinel.
+func (pid PkgID) IsViewOnlyPkg() bool {
+	return pid == viewOnlyPkgID
+}
+
 // IsRealmPkg returns true for /r/-declared packages: non-zero PkgID
-// that is neither stdlib nor /p/ (i.e., not immutable). Used by
+// that is neither stdlib, /p/, nor the view-only sentinel. Used by
 // the construction-time check.
 func (pid PkgID) IsRealmPkg() bool {
-	return !pid.IsZero() && !pid.IsImmutablePkg()
+	return !pid.IsZero() && !pid.IsImmutablePkg() && !pid.IsViewOnlyPkg()
 }
 
 // Returns the ObjectID of the PackageValue associated with path.
@@ -1116,7 +1128,7 @@ func (rlm *Realm) saveObject(store Store, oo Object) {
 	if !oid.IsFinalized() {
 		panic("unexpected non-finalized object id at save")
 	}
-	if oid.PkgID.IsZero() {
+	if oid.PkgID.IsZero() || oid.PkgID.IsViewOnlyPkg() {
 		// Defensive: should be unreachable in practice because
 		// assignNewObjectID's transitional fallback runs first.
 		oo.SetPkgID(rlm.ID)
@@ -2074,13 +2086,14 @@ func (rlm *Realm) assignNewObjectID(store Store, oo Object) ObjectID {
 	if oid.IsFinalized() {
 		panic("unexpected already-finalized object id")
 	}
-	if oid.PkgID.IsZero() {
+	if oid.PkgID.IsZero() || oid.PkgID.IsViewOnlyPkg() {
 		// Objects allocated outside any realm context (e.g. stdlib
-		// Block init when m.Realm is nil, non-realm filetests) reach
-		// finalize without an authority stamp. Route them to the
-		// finalizing realm — by definition they're part of its state,
-		// not someone else's. No authority leak: stdlib code can't
-		// forge /r/-declared types, only anonymous Blocks/HeapItems.
+		// Block init when m.Realm is nil, non-realm filetests, pure
+		// startView returns, or stripMaker-stripped method values) reach
+		// finalize without a owning realm stamp. Route them to the
+		// finalizing realm — assertNoUncrossedWrite rejects any object
+		// written by read-only code, and methodValueBinder never grants
+		// persisted BoundMethodValues binder authority from storage PkgID.
 		oo.SetPkgID(rlm.ID)
 		oid = oo.GetObjectID()
 	} else if oid.PkgID != rlm.ID && isPkgEphemeralFromPkgID(store, oid.PkgID) {

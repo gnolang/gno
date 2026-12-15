@@ -66,6 +66,7 @@ type wmFacts struct {
 	owner           string // the package of the receiver's first object, "" if none
 	fresh           bool   // the callee gets a fresh copy of a struct or array receiver
 	binder          string // the package that bound a method value, "" if none
+	bindSameStretch bool   // zero-stamped method value bound in the active read-only stretch
 	fn              any    // the function value, to find its loan
 	foreign         bool   // the callee's package is outside the realm's trust
 }
@@ -153,11 +154,15 @@ func (s *wmState) start(f wmFacts) wmAnswer {
 		actor = cur.realm
 	}
 	viaValue := f.recv && f.form != wmMethod && f.form != wmIface
-	// A read-only stretch binds method values with no binder: one with none
-	// is judged against the writer, one with a binder against the actor.
+	// A zero binder is allowed only for a method value bound right inside the
+	// active read-only stretch; otherwise any zero or foreign binder acts for
+	// no realm when an actor is present.
 	elsewhere := func(binder string) bool {
 		if binder == "" {
-			return w != ""
+			if w == "" && actor != "" && f.bindSameStretch {
+				return false
+			}
+			return actor != ""
 		}
 		return actor != "" && binder != actor
 	}

@@ -77,6 +77,7 @@ type lendLint struct {
 	// and the one value each was declared with.
 	named, helper map[helperKey]bool
 	defs          map[helperKey]Expr
+	uncalledLit   map[*FuncLitExpr]bool
 	ws            []LendWarning
 	libWrites     map[*FuncDecl]bool // libRecvWrites' answers
 	at            Node               // where to report the node place is looking at
@@ -121,11 +122,40 @@ func localKey(last BlockNode, nx *NameExpr) (helperKey, bool) {
 
 func (c *lendLint) collectLocals(fn *FileNode) {
 	if c.named == nil {
-		c.named, c.helper, c.defs = map[helperKey]bool{}, map[helperKey]bool{}, map[helperKey]Expr{}
+		c.named, c.helper, c.defs, c.uncalledLit = map[helperKey]bool{}, map[helperKey]bool{}, map[helperKey]Expr{}, map[*FuncLitExpr]bool{}
 	}
 	for _, d := range fn.Decls {
 		TranscribeB(fn, d, func(ns []Node, stack []BlockNode, last BlockNode, ftype TransField, index int, n Node, stage TransStage) (Node, TransCtrl) {
 			if stage != TRANS_ENTER {
+				return n, TRANS_CONTINUE
+			}
+			if fl, ok := n.(*FuncLitExpr); ok && len(ns) > 0 {
+				switch p := ns[len(ns)-1].(type) {
+				case *ReturnStmt, *CompositeLitExpr, *KeyValueExpr:
+					c.uncalledLit[fl] = true
+				case *AssignStmt:
+					if ftype == TRANS_ASSIGN_RHS && index < len(p.Lhs) {
+						if nx, ok := p.Lhs[index].(*NameExpr); ok && nx.Name == blankIdentifier {
+							c.uncalledLit[fl] = true
+						} else if _, local := func() (helperKey, bool) {
+							nx, ok := p.Lhs[index].(*NameExpr)
+							if !ok {
+								return helperKey{}, false
+							}
+							return localKey(last, nx)
+						}(); !local {
+							c.uncalledLit[fl] = true
+						}
+					}
+				case *ValueDecl:
+					if ftype == TRANS_VAR_VALUE && index < len(p.NameExprs) {
+						if p.NameExprs[index].Name == blankIdentifier {
+							c.uncalledLit[fl] = true
+						} else if _, local := localKey(last, &p.NameExprs[index]); !local {
+							c.uncalledLit[fl] = true
+						}
+					}
+				}
 				return n, TRANS_CONTINUE
 			}
 			nx, ok := n.(*NameExpr)
@@ -178,6 +208,9 @@ func (c *lendLint) summarize(fn *FileNode, d Decl) {
 			case *FuncLitExpr:
 				encl = append(encl, b)
 				if ft, _ := b.Type.GetAttribute(ATTR_TYPE_VALUE).(*FuncType); ft != nil && ft.IsCrossing() {
+					break outer
+				}
+				if c.uncalledLit[b] {
 					break outer
 				}
 			}
@@ -386,8 +419,24 @@ func (c *lendLint) markRecvWrite(stack []BlockNode, last BlockNode, t Expr) {
 }
 
 // pkgVarRoot returns the package variable of this realm that x, an
-// assignment target, is rooted at (through fields, elements, pointers).
+// assignment target, is rooted at (through fields, elements, pointers, and
+// reference-typed local aliases).
 func (c *lendLint) pkgVarRoot(last BlockNode, x Expr) Name {
+	return c.pkgVarRootSeen(last, x, nil)
+}
+
+func isRefAliasType(t Type) bool {
+	if t == nil {
+		return false
+	}
+	switch t.Kind() {
+	case PointerKind, SliceKind, MapKind:
+		return true
+	}
+	return false
+}
+
+func (c *lendLint) pkgVarRootSeen(last BlockNode, x Expr, seen map[helperKey]bool) Name {
 	for {
 		switch e := x.(type) {
 		case *NameExpr:
@@ -398,6 +447,18 @@ func (c *lendLint) pkgVarRoot(last BlockNode, x Expr) Name {
 			case *PackageNode, *FileNode:
 				return e.Name
 			}
+			// Follow local aliases only when the local is reference-typed
+			// (*T, []T, map[K]V) — value copies (struct/array/int) do not
+			// mutate package state.
+			if k, ok := localKey(last, e); ok && !seen[k] {
+				if def := c.defs[k]; def != nil && isRefAliasType(c.staticType(last, e)) {
+					if seen == nil {
+						seen = map[helperKey]bool{}
+					}
+					seen[k] = true
+					return c.pkgVarRootSeen(last, def, seen)
+				}
+			}
 			return ""
 		case *SelectorExpr:
 			if c.ownPkgRef(e.X) {
@@ -406,12 +467,50 @@ func (c *lendLint) pkgVarRoot(last BlockNode, x Expr) Name {
 			x = e.X
 		case *IndexExpr:
 			x = e.X
+		case *SliceExpr:
+			x = e.X
+		case *TypeAssertExpr:
+			x = e.X
 		case *StarExpr:
 			x = e.X
 		case *RefExpr: // &v, as preprocess writes a pointer-method receiver
 			x = e.X
+		case *CallExpr:
+			// e.g. acc := tree.Get("alice").(*Account)
+			if sx, ok := e.Func.(*SelectorExpr); ok && sx.Path.IsMethod() && methodExprType(sx) == nil {
+				x = sx.X
+				continue
+			}
+			if len(e.Args) == 1 && convType(e.Func) != nil {
+				x = e.Args[0]
+				continue
+			}
+			return ""
 		default:
 			return ""
+		}
+	}
+}
+
+// foreignLibPkgVar reports whether x is rooted at a package-level variable of
+// a foreign /p/ package (whose methods borrow that /p/ realm and thus drop the
+// caller's loan).
+func (c *lendLint) foreignLibPkgVar(last BlockNode, x Expr) bool {
+	for {
+		switch e := x.(type) {
+		case *SelectorExpr:
+			if p := pkgRefPath(e.X); p != "" {
+				return p != c.pn.PkgPath && IsPPackagePath(p)
+			}
+			x = e.X
+		case *IndexExpr:
+			x = e.X
+		case *StarExpr:
+			x = e.X
+		case *RefExpr:
+			x = e.X
+		default:
+			return false
 		}
 	}
 }
@@ -722,9 +821,13 @@ func (c *lendLint) litPlace(ns []Node, last BlockNode, ftype TransField, index i
 		_ = p
 		return llStored
 	}
-	// Strip a conversion to a named func type.
+	// Strip one or more conversions to named func types.
 	cx := parent.(*CallExpr)
-	if ct := convType(cx.Func); ct != nil {
+	for {
+		ct := convType(cx.Func)
+		if ct == nil {
+			break
+		}
 		if ct.Kind() != FuncKind || len(ns) < 2 {
 			return llStored
 		}
@@ -786,6 +889,11 @@ func (c *lendLint) litPlace(ns []Node, last BlockNode, ftype TransField, index i
 	}
 	if cpath != c.pn.PkgPath && IsRealmPath(cpath) {
 		return llOther
+	}
+	if cpath != c.pn.PkgPath && !IsRealmPath(cpath) {
+		if sx, ok := cx.Func.(*SelectorExpr); ok && sx.Path.IsMethod() && methodExprType(sx) == nil && c.foreignLibPkgVar(last, sx.X) {
+			return llOther
+		}
 	}
 	if cpath != c.pn.PkgPath && cx.GetAttribute(ATTR_NAMED_CALLEE) != true {
 		_, isConst := cx.Func.(*ConstExpr)

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/gnolang/gno/gnovm/cmd/gno/internal/cmdutil"
@@ -578,28 +579,40 @@ func lintRealmValueAPI(io commands.IO, pkg *types.Package, fset *token.FileSet) 
 
 // ownRealmValue returns a struct/array type declared in pkg that t holds by value.
 func ownRealmValue(t types.Type, pkg *types.Package) types.Type {
+	return ownRealmValueSeen(t, pkg, nil)
+}
+
+func ownRealmValueSeen(t types.Type, pkg *types.Package, seen []*types.Named) types.Type {
 	switch u := types.Unalias(t).(type) {
 	case *types.Named:
+		if slices.Contains(seen, u) {
+			return nil
+		}
 		if u.Obj().Pkg() == pkg {
 			switch u.Underlying().(type) {
 			case *types.Struct, *types.Array:
 				return u
 			}
 		}
+		// A named slice, map, or chan holds what its elements hold.
+		switch u.Underlying().(type) {
+		case *types.Slice, *types.Map, *types.Chan:
+			return ownRealmValueSeen(u.Underlying(), pkg, append(seen, u))
+		}
 	case *types.Array:
-		return ownRealmValue(u.Elem(), pkg)
+		return ownRealmValueSeen(u.Elem(), pkg, seen)
 	case *types.Slice:
-		return ownRealmValue(u.Elem(), pkg)
+		return ownRealmValueSeen(u.Elem(), pkg, seen)
 	case *types.Map:
-		if k := ownRealmValue(u.Key(), pkg); k != nil {
+		if k := ownRealmValueSeen(u.Key(), pkg, seen); k != nil {
 			return k
 		}
-		return ownRealmValue(u.Elem(), pkg)
+		return ownRealmValueSeen(u.Elem(), pkg, seen)
 	case *types.Chan:
-		return ownRealmValue(u.Elem(), pkg)
+		return ownRealmValueSeen(u.Elem(), pkg, seen)
 	case *types.Struct:
 		for field := range u.Fields() {
-			if ft := ownRealmValue(field.Type(), pkg); ft != nil {
+			if ft := ownRealmValueSeen(field.Type(), pkg, seen); ft != nil {
 				return ft
 			}
 		}

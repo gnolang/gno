@@ -728,7 +728,7 @@ var wgImportLine = regexp.MustCompile(`(?m)^\s*(?:import\s+)?"([^"]+)"\s*$`)
 // foreignOf returns the generator's own answer to whether code of package callee,
 // called under realm root by package caller, is untrusted: outside root's
 // import tree, or through an interface, imported directly by neither.
-func (p *wgProg) foreignOf() func(root, caller, callee string, iface bool) bool {
+func (p *wgProg) foreignOf() func(root, caller, enclosing, callee string, iface bool) bool {
 	direct := map[string]map[string]bool{}
 	for _, mp := range p.packages() {
 		direct[mp.Path] = map[string]bool{}
@@ -752,7 +752,7 @@ func (p *wgProg) foreignOf() func(root, caller, callee string, iface bool) bool 
 		walk(root)
 		return c
 	}
-	return func(root, caller, callee string, iface bool) bool {
+	return func(root, caller, enclosing, callee string, iface bool) bool {
 		switch {
 		case callee == uversePkgPath:
 			return false
@@ -760,8 +760,10 @@ func (p *wgProg) foreignOf() func(root, caller, callee string, iface bool) bool 
 			return !closure(root)[callee]
 		case direct[root][callee]:
 			return false
-		case caller != root && direct[caller] != nil:
-			return !direct[caller][callee]
+		case caller != root && (caller == callee || (direct[caller] != nil && direct[caller][callee])):
+			return false
+		case enclosing != "" && enclosing != root && enclosing != caller && (enclosing == callee || (direct[enclosing] != nil && direct[enclosing][callee])):
+			return false
 		}
 		return true
 	}

@@ -2236,6 +2236,55 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 						if n.WithCross && ftype == TRANS_DEFER_CALL {
 							panic("crossing call `cross(rlm)` cannot be deferred directly — the deferred-call dispatch path doesn't mint a fresh cur. Wrap in a closure: `defer func() { fn(cross(rlm), args...) }()`")
 						}
+					} else if sx, ok := n.Func.(*SelectorExpr); ok && sx.Path.Type == VPField && ctxpn.PkgPath != TestingBasePkgPath {
+						// Direct call of an unbound crossing method expression
+						// `(*S).M(s, arg)` or `S.M(s, arg)`: `ft.Params[0]` is
+						// the receiver so `ft.IsCrossing()` is false, while the
+						// underlying method `M` is crossing and expects `cur`
+						// at Args[1]. Validate Args[1] here so arbitrary realm
+						// expressions (e.g. `cur.Previous()`, `cur.Sub(...)`)
+						// and cross-realm calls are rejected at deploy time;
+						// dynamic calls `f := (*S).M; f(s, arg)` remain legal
+						// and are enforced at runtime by installInheritedCur +
+						// startExternalCur.
+						if _, isType := evalStaticTypeOf(store, last, sx.X).(*TypeType); isType {
+							xt := evalStaticType(store, last, sx.X)
+							var dt *DeclaredType
+							switch ct := xt.(type) {
+							case *PointerType:
+								dt, _ = ct.Elt.(*DeclaredType)
+							case *DeclaredType:
+								dt = ct
+							}
+							if dt != nil && int(sx.Path.Index) < len(dt.Methods) {
+								if fv, ok := dt.Methods[sx.Path.Index].V.(*FuncValue); ok && fv.IsCrossing() {
+									if fv.PkgPath != ctxpn.PkgPath {
+										panic(fmt.Sprintf(refuseExternalCurDeploy,
+											fv.PkgPath, n.Func, ctxpn.PkgPath))
+									}
+									if len(n.Args) < 2 {
+										panic(fmt.Sprintf("only `cur` is allowed as the realm argument to crossing method expression %v", n))
+									}
+									nx, ok := n.Args[1].(*NameExpr)
+									if !ok || nx.Name != Name("cur") {
+										panic(fmt.Sprintf("only `cur` is allowed as the realm argument to crossing method expression %v, got %s", n.Func, n.Args[1]))
+									}
+									dbn := last.GetBlockNodeForPath(store, nx.Path)
+									switch dbn := dbn.(type) {
+									case *FuncDecl:
+										if !getType(&dbn.Type).(*FuncType).IsCrossing() {
+											panic("only the `cur` argument of a containing crossing function may be passed to a crossing method expression")
+										}
+									case *FuncLitExpr:
+										if !getType(&dbn.Type).(*FuncType).IsCrossing() {
+											panic("only the `cur` argument of a containing crossing function may be passed to a crossing method expression")
+										}
+									default:
+										panic("only the `cur` argument of a containing crossing function may be passed to a crossing method expression")
+									}
+								}
+							}
+						}
 					} // END if ft.IsCrossing()
 
 					hasVarg := ft.HasVarg()

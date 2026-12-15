@@ -37,13 +37,15 @@ type callFacts struct {
 	pv        *PackageValue // the callee's package
 	withCross bool
 	realmPkg  bool          // the callee is /r/- or /e/-declared
-	last      *PackageValue // the calling package; read only where a rule needs it
-	recvSet   bool          // a receiver is bound (method call or method value)
+	last        *PackageValue // the calling package; read only where a rule needs it
+	enclosing   string        // calling frame's trusted enclosing caller package (O(1) R2c 2-hop)
+	recvSet     bool          // a receiver is bound (method call or method value)
 	pOwned    bool          // the receiver is a /p/ package's object
-	recvPID   PkgID         // the receiver's package, when pOwned
-	bindPID   PkgID         // a method value's binder stamp
-	viaIface  bool
-	viaValue  bool
+	recvPID     PkgID // the receiver's package, when pOwned
+	bindPID     PkgID // a method value's binder stamp
+	bindScratch uint32
+	viaIface    bool
+	viaValue    bool
 
 	calledBy, haveCalledBy bool
 	foreign, haveForeign   bool
@@ -136,8 +138,9 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 	// A /p/ method reached through an interface or a method value runs code the
 	// caller picked; it acts for the realm only if foreignLib trusts its
 	// package. A method value bound under another realm, or while view-only
-	// (zero stamp), acts for no realm at all, whatever its receiver.
-	if f.viaValue && madeElsewhere(f.bindPID, realm, actor) && f.fv.PkgPath != uversePkgPath {
+	// (zero stamp outside the active read-only stretch, or viewOnlyPkgID),
+	// acts for no realm at all, whatever its receiver.
+	if f.viaValue && madeElsewhere(f.bindPID, f.bindScratch, realm, actor, m.Alloc.scratch) && f.fv.PkgPath != uversePkgPath {
 		kind, realm, view, actor = startView, nil, true, nil
 	}
 	// A library closure or handle reached through a value is judged by its
@@ -186,7 +189,7 @@ func (m *Machine) askCallStart(f *callFacts) callStart {
 		case startAskCalledBy:
 			f.calledBy, f.haveCalledBy = m.calledBy(f.bindPID), true
 		case startAskForeignLib:
-			f.foreign, f.haveForeign = m.foreignLib(f.fv, f.last.PkgPath, f.viaIface || !f.recvSet), true
+			f.foreign, f.haveForeign = m.foreignLibWithEnclosing(f.fv, f.last.PkgPath, f.enclosing, f.viaIface || f.viaValue || !f.recvSet), true
 		case startAskBorrow:
 			objpv := m.Store.GetObject(ObjectIDFromPkgID(f.recvPID)).(*PackageValue)
 			f.borrowTo, f.haveBorrow = objpv.GetRealm(), true
@@ -205,11 +208,20 @@ func (m *Machine) askCallStart(f *callFacts) callStart {
 var callStartHook func(m *Machine, f *callFacts, cs callStart)
 
 // madeElsewhere reports whether a method value bound under maker acts for none
-// here. A read-only stretch binds with no stamp, so a zero stamp is judged
-// against realm, and only a realm's stamp against actor.
-func madeElsewhere(maker PkgID, realm, actor *Realm) bool {
+// here. A stripped or pure-startView method value (viewOnlyPkgID) always acts
+// for none. A zero stamp is allowed only for a method value bound right inside
+// the active read-only stretch (realm == nil && actor != nil && bmvScratch != 0
+// && bmvScratch == allocScratch); otherwise it acts for none when an actor is
+// present. A realm stamp acts only for that realm.
+func madeElsewhere(maker PkgID, bmvScratch uint32, realm, actor *Realm, allocScratch uint32) bool {
+	if maker.IsViewOnlyPkg() {
+		return true
+	}
 	if maker.IsZero() {
-		return realm != nil
+		if realm == nil && actor != nil && bmvScratch != 0 && bmvScratch == allocScratch {
+			return false
+		}
+		return actor != nil
 	}
 	return actor != nil && maker != actor.ID
 }

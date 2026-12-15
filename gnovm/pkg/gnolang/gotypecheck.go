@@ -662,7 +662,17 @@ func (gimp *gnoImporter) typeCheckMemPackage(mpkg *std.MemPackage, wtests *bool,
 		_gofs2 = append(_gofs, gmgof)
 	}
 	gimp.testing = true // use tgetter for stdlibs, default to getter.
-	_, _ = gimp.cfg.Check(mpkg.Path+"_test", gofset, _gofs2, nil)
+	if len(_gofs) > 0 {
+		tinfo := newRealmValueInfo()
+		tnumErrs := len(gimp.errors)
+		tpkg, _ := gimp.cfg.Check(mpkg.Path+"_test", gofset, _gofs2, tinfo)
+		if len(gimp.errors) == tnumErrs && mpkg.Path == gimp.pkgPath && !gimp.onChain {
+			gimp.errors = append(gimp.errors, checkRealmValues(gofset, _gofs2, tinfo, tpkg, mpkg.Path+"_test")...)
+			gimp.errors = append(gimp.errors, checkLitRealmResults(gofset, _gofs2, tinfo, tpkg)...)
+		}
+	} else {
+		_, _ = gimp.cfg.Check(mpkg.Path+"_test", gofset, _gofs2, nil)
+	}
 	/* NOTE: Uncomment to fail earlier.
 	if len(gimp.errors) != numErrs {
 		errs = multierr.Combine(gimp.errors[numErrs:]...)

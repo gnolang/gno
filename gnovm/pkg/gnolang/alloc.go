@@ -577,12 +577,31 @@ func constructionRealmID(t Type) PkgID {
 	return getDeclaredPkgID(t)
 }
 
+// allocPkgID returns the PkgID stamped on non-realm-typed allocations and
+// matched by scratchOwn. Inside a pure startView frame (currentRealmID is zero
+// while scratch is active), it returns viewOnlyPkgID instead of zero so
+// IsReadonlyBy never treats startView allocations as universally writable,
+// while currentRealmID stays zero so checkConstructionTime still refuses
+// /r/-declared struct construction.
+func (alloc *Allocator) allocPkgID() PkgID {
+	if alloc == nil {
+		return PkgID{}
+	}
+	if !alloc.currentRealmID.IsZero() {
+		return alloc.currentRealmID
+	}
+	if alloc.scratch != 0 {
+		return viewOnlyPkgID
+	}
+	return PkgID{}
+}
+
 // stampCopyOwner stamps a copy of t: the declaring realm for a named type,
 // and for an exempt unnamed struct the realm the copy is made for.
 func (alloc *Allocator) stampCopyOwner(oi *ObjectInfo, t Type) {
 	if st, ok := unwrapPointerType(t).(*StructType); ok && !realmOwnsStruct(st) {
 		if alloc != nil { // nil alloc: no realm context to stamp
-			oi.SetPkgID(alloc.currentRealmID)
+			oi.SetPkgID(alloc.allocPkgID())
 		}
 		return
 	}
@@ -666,12 +685,16 @@ func (alloc *Allocator) stripMaker(tv TypedValue, hold PkgID) TypedValue {
 	case *FuncValue:
 		alloc.AllocateFunc()
 		cp := *cv
-		cp.ObjectInfo = ObjectInfo{scratch: alloc.scratch}
+		cp.ObjectInfo = ObjectInfo{}
 		tv.V = &cp
 	case *BoundMethodValue:
 		alloc.AllocateBoundMethod()
 		cp := *cv
-		cp.ObjectInfo = ObjectInfo{scratch: alloc.scratch}
+		// Stamp with viewOnlyPkgID and scratch 0: stripped method values must
+		// always be treated as madeElsewhere (even in read-only stretches) and
+		// must never be silently adopted into another realm's PkgID on finalize.
+		cp.ObjectInfo = ObjectInfo{}
+		cp.ObjectInfo.SetPkgID(viewOnlyPkgID)
 		tv.V = &cp
 	}
 	return tv
@@ -976,13 +999,16 @@ func (alloc *Allocator) stampPkgID(oi *ObjectInfo, t Type) {
 		// No executing realm: leave PkgID zero (== a zero currentRealmID).
 		return
 	}
-	oi.SetPkgID(alloc.currentRealmID)
+	oi.SetPkgID(alloc.allocPkgID())
 }
 
 // unbindReadOnly gives a method value bound in a read-only stretch no binder,
 // like a closure made there: it must not act for the realm it was bound in.
+// Preserves oi.scratch so method values bound inside the active read-only
+// stretch (e.g. Render) can still run in that stretch, while pure startView
+// bindings (currentRealmID == 0) keep viewOnlyPkgID.
 func (alloc *Allocator) unbindReadOnly(oi *ObjectInfo) {
-	if alloc != nil && alloc.scratch != 0 {
+	if alloc != nil && alloc.scratch != 0 && !alloc.currentRealmID.IsZero() {
 		oi.SetPkgID(PkgID{})
 	}
 }

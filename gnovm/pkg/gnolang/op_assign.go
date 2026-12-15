@@ -74,7 +74,7 @@ func (m *Machine) doOpAssign() {
 	offset := 0
 	for i, lx := range s.Lhs {
 		sz := numStackValuesForPointer(lx)
-		lv, ro := m.resolvePointer(lx, lhsOperands[offset:offset+sz])
+		lv, ro := m.resolvePointer(lx, lhsOperands[offset:offset+sz], true)
 		if ro {
 			m.refuseWrite(lx, lv.Base)
 		}
