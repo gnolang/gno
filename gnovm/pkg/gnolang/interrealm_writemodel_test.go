@@ -4,7 +4,7 @@ import "strings"
 
 // A small model of the write rule (pr6495), written apart from the VM and
 // checked against it. It keeps its own stack of modes and its own loans. From
-// the VM it takes only: binder, owner, fresh, maker, foreign; nonesc, lit, reach.
+// the VM it takes only: binder, owner, fresh, foreign; nonesc, lit, reach.
 
 type wmKind uint8
 
@@ -56,7 +56,7 @@ const (
 	wmIface                 // x.M() through an interface
 )
 
-// wmFacts is one call. The VM reads binder, owner, fresh, maker and foreign;
+// wmFacts is one call. The VM reads binder, owner, fresh and foreign;
 // the rest is the call as written.
 type wmFacts struct {
 	cross, crossing bool
@@ -66,7 +66,6 @@ type wmFacts struct {
 	owner           string // the package of the receiver's first object, "" if none
 	fresh           bool   // the callee gets a fresh copy of a struct or array receiver
 	binder          string // the package that bound a method value, "" if none
-	maker           string // the package the function value was made under
 	fn              any    // the function value, to find its loan
 	foreign         bool   // the callee's package is outside the realm's trust
 }
@@ -154,13 +153,13 @@ func (s *wmState) start(f wmFacts) wmAnswer {
 		actor = cur.realm
 	}
 	viaValue := f.recv && f.form != wmMethod && f.form != wmIface
-	// A read-only stretch makes function values with no maker: one with none
-	// is judged against the writer, one with a maker against the actor.
-	elsewhere := func(maker string) bool {
-		if maker == "" {
+	// A read-only stretch binds method values with no binder: one with none
+	// is judged against the writer, one with a binder against the actor.
+	elsewhere := func(binder string) bool {
+		if binder == "" {
 			return w != ""
 		}
-		return actor != "" && maker != actor
+		return actor != "" && binder != actor
 	}
 	// 4e. A method value bound under another realm, or none, acts for none.
 	boundElsewhere := viaValue && elsewhere(f.binder) && f.callee != uversePkgPath
@@ -194,13 +193,14 @@ func (s *wmState) start(f wmFacts) wmAnswer {
 	if actor == "" {
 		return wmAnswer{mode: cur, asks: asks}
 	}
-	// 4d. Except: a function value made under another realm, or none, and not lent to w.
-	if (!f.recv && f.form != wmNamed && elsewhere(f.maker) && !s.lent(f.fn, w)) || boundElsewhere {
+	// 4d. Except: a method value bound under another realm, or none.
+	if boundElsewhere {
 		return view()
 	}
-	// 4f. Except: code the caller picked from an untrusted package.
-	unmade := !f.recv && f.form != wmNamed && f.maker == ""
-	if (viaValue || f.form == wmIface || unmade) && f.callee != actor && f.callee != f.caller {
+	// 4f. Except: code the caller picked from an untrusted package; a function
+	// value not lent to w is judged by its package alone, never its maker.
+	closure := !f.recv && f.form != wmNamed && !s.lent(f.fn, w)
+	if (viaValue || f.form == wmIface || closure) && f.callee != actor && f.callee != f.caller {
 		if asks |= wmAskForeign; f.foreign {
 			return view()
 		}

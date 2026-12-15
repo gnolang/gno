@@ -90,9 +90,9 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 	//       the binder's nor a caller's stored objects can be written
 	//       through it. A /p/-owned receiver borrows as in a direct call.
 	//
-	//   A /p/- or stdlib-declared closure borrows nothing. Called while the
-	//   realm it was built under is current, it runs as that realm;
-	//   otherwise it runs view-only (it arrived as another realm's value).
+	//   A /p/- or stdlib-declared closure borrows nothing. Called by value, it
+	//   acts for the realm (read-only) only if R2c trusts its package, the
+	//   same however it was made or wrapped; otherwise it runs view-only.
 	//
 	// Stdlib-stamped receivers are EXCLUDED from borrow rule #2: stdlib is
 	// a trusted, frozen transform library that owns no mutable state, so
@@ -133,13 +133,6 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 			kind, realm, view, actor = startView, nil, true, nil
 		}
 	}
-	// A library closure or handle made under another realm, or with no maker,
-	// reached through a value acts for no realm: it runs view-only. A value
-	// in a library's package variable named by the call counts as named.
-	if maker := f.fv.GetObjectInfo().ID.PkgID; !f.recvSet && madeElsewhere(maker, realm, actor) &&
-		f.cx.GetAttribute(ATTR_NAMED_CALLEE) != true && !m.lendLiveAs(f.fv, realm, view) {
-		kind, realm, view, actor = startView, nil, true, nil
-	}
 	// A /p/ method reached through an interface or a method value runs code the
 	// caller picked; it acts for the realm only if foreignLib trusts its
 	// package. A method value bound under another realm, or while view-only
@@ -147,10 +140,12 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 	if f.viaValue && madeElsewhere(f.bindPID, realm, actor) && f.fv.PkgPath != uversePkgPath {
 		kind, realm, view, actor = startView, nil, true, nil
 	}
-	// A closure with no maker that a read-only stretch kept is judged the same.
-	unmade := !f.recvSet && f.fv.GetObjectInfo().ID.PkgID.IsZero() &&
-		f.cx.GetAttribute(ATTR_NAMED_CALLEE) != true
-	if (f.viaIface || f.viaValue || unmade) && !f.pOwned && actor != nil &&
+	// A library closure or handle reached through a value is judged by its
+	// code's package alone, however it was made or wrapped: trusted only if
+	// imported directly. A value named by the call, or lent live, is not.
+	closure := !f.recvSet && f.cx.GetAttribute(ATTR_NAMED_CALLEE) != true &&
+		!m.lendLiveAs(f.fv, realm, view)
+	if (f.viaIface || f.viaValue || closure) && !f.pOwned && actor != nil &&
 		f.fv.PkgPath != actor.Path && f.fv.PkgPath != f.last.PkgPath {
 		if !f.haveForeign {
 			return callStart{kind: startAskForeignLib}
@@ -191,7 +186,7 @@ func (m *Machine) askCallStart(f *callFacts) callStart {
 		case startAskCalledBy:
 			f.calledBy, f.haveCalledBy = m.calledBy(f.bindPID), true
 		case startAskForeignLib:
-			f.foreign, f.haveForeign = m.foreignLib(f.fv, f.last.PkgPath, f.viaIface), true
+			f.foreign, f.haveForeign = m.foreignLib(f.fv, f.last.PkgPath, f.viaIface || !f.recvSet), true
 		case startAskBorrow:
 			objpv := m.Store.GetObject(ObjectIDFromPkgID(f.recvPID)).(*PackageValue)
 			f.borrowTo, f.haveBorrow = objpv.GetRealm(), true
@@ -209,9 +204,9 @@ func (m *Machine) askCallStart(f *callFacts) callStart {
 // callStartHook, when set by a test, sees each call start as answered.
 var callStartHook func(m *Machine, f *callFacts, cs callStart)
 
-// madeElsewhere reports whether a function value stamped maker acts for none
-// here. A read-only stretch stamps the values it makes with none, so a zero
-// stamp is judged against realm, and only a realm's stamp against actor.
+// madeElsewhere reports whether a method value bound under maker acts for none
+// here. A read-only stretch binds with no stamp, so a zero stamp is judged
+// against realm, and only a realm's stamp against actor.
 func madeElsewhere(maker PkgID, realm, actor *Realm) bool {
 	if maker.IsZero() {
 		return realm != nil

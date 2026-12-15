@@ -2,7 +2,7 @@
 package zrealm_entry_pfunc_echo
 
 // A /p/ function value the victim hands back is still a value: ApplyOne
-// calls it through a variable, so it runs view-only.
+// calls it through a variable, so it runs read-only.
 
 import (
 	"gno.land/p/demo/tests/launderattack/v0"
@@ -16,4 +16,4 @@ func main(cur realm) {
 }
 
 // Error:
-// cannot directly modify readonly tainted object (write it in a named function of the realm that owns it, during a crossing call into that realm; a /p/ or standard-library package's object cannot be written after its init): i<VPBlock(1,0)>.Field
+// gno.land/r/tests/vm/pfuncvictim's code is read-only here: a function value writes only as a literal called where it is written, or passed in place to a plain function of this realm or a /p/ function called by name, while that call runs (otherwise give it a cur realm parameter and call it with cross): i<VPBlock(1,0)>.Field

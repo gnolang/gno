@@ -2878,9 +2878,9 @@ func (m *Machine) applyCallStart(cs callStart) {
 
 // foreignLib reports whether fv's package is untrusted; .uverse is exempt.
 // Standard library is trusted anywhere in the current realm's import tree.
-// Through an interface (iface), other code is trusted only when the realm or
-// caller (the package making the call) imports its package directly; a method
-// value keeps the whole tree. The root is the current realm, never a frame.
+// Through an interface or a closure (iface), other code is trusted only when
+// the realm or caller (the package making the call) imports its package
+// directly; a method value keeps the whole tree. The root is the current realm.
 func (m *Machine) foreignLib(fv *FuncValue, caller string, iface bool) bool {
 	root, test := m.trustRoot()
 	if !iface {
