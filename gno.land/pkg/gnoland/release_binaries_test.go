@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -60,29 +59,22 @@ const noGnorootStepName = "      - name: Assert a trimmed gnoland starts without
 // curl and jq. The image has neither, and the check hides a missing command
 // behind its retry loop, so without them it fails on the container's row
 // whatever gnoland does: v1.9.0-rc.1 could not publish for want of them.
-func TestReleaseNoGnorootCheckToolsInTheContainer(t *testing.T) {
+func TestReleaseContainerInstallsTheNoGnorootCheckTools(t *testing.T) {
 	t.Parallel()
 
 	step := workflowStep(t, noGnorootStepName)
 	require.Contains(t, step, "        if: matrix.native", "the check runs on the native rows")
-	assert.Regexp(t, `(?m)^ +container: ubuntu:\S+\n +goos: linux\n +goarch: amd64\n +native: true\b`,
-		repoFile(t, releaseChainTagWorkflow), "the ubuntu:22.04 container's row is native, so it runs the check")
+	native := grepOne(t, releaseChainTagWorkflow, `(?m)^ +container: ubuntu:\S+\n +goos: linux\n +goarch: amd64\n +native: (\S+)`)
+	assert.Equal(t, "true", native, "the ubuntu:22.04 container's row is native, so it runs the check")
 
 	var packages []string
 	for _, line := range installStep(t) {
 		if _, list, ok := strings.Cut(line, "apt-get install -y --no-install-recommends "); ok {
-			packages = strings.Fields(list)
+			packages = append(packages, strings.Fields(list)...)
 		}
 	}
 	require.NotEmpty(t, packages, "the container's install step has no apt-get install line")
-
-	script := strings.Join(step, "\n")
-	for _, tool := range []string{"curl", "jq"} {
-		if !regexp.MustCompile(`\b` + tool + ` `).MatchString(script) {
-			continue
-		}
-		assert.Contains(t, packages, tool, "the check runs %s, which the container must install", tool)
-	}
+	assert.Subset(t, packages, []string{"curl", "jq"}, "the check reads the node's height with curl and jq, which the container must install")
 }
 
 // glibcScript returns the glibc step's run script, without its YAML
