@@ -276,6 +276,19 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # The binaries job runs gno inside its own build checkout, where
+      # gnoenv's last resort, the path gno was built at, holds a tree. This
+      # job runs on another machine, where the linux/amd64 build path does not
+      # exist, as on a downloader's: a gno or gnodev that needs a root to
+      # start panics here on every command, as #6508's did.
+      - name: Assert gno and gnodev start where they were not built
+        run: |
+          cd "$(mktemp -d)"
+          install -m 0755 "${GITHUB_WORKSPACE}/dist/gno_linux_amd64" gno
+          install -m 0755 "${GITHUB_WORKSPACE}/dist/gnodev_linux_amd64" gnodev
+          env -i PATH=/usr/bin:/bin HOME="${PWD}" ./gno version
+          env -i PATH=/usr/bin:/bin HOME="${PWD}" ./gnodev --help >/dev/null
+
       - name: Generate combined checksums
         run: |
           cd dist
