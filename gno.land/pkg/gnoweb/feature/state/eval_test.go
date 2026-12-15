@@ -139,6 +139,27 @@ func TestEvalTreeString(t *testing.T) {
 		"the cut does not split a rune")
 }
 
+// TestEvalTreeForeignSource covers pager.WithPageSize(10) evaluated from a
+// realm: the closure's source links go to the pager package, not the realm.
+func TestEvalTreeForeignSource(t *testing.T) {
+	t.Parallel()
+
+	const raw = `{"results":[{"T":{"@type":"/gno.RefType","ID":"gno.land/p/jeronimoalbi/pager/v0.PagerOption"},` +
+		`"V":{"@type":"/gno.FuncValue","ObjectInfo":{"ID":"453274e7abf169358366e078515e54ef31b09c4d:0","ModTime":"0","RefCount":"0","LastObjectSize":"0"},` +
+		`"Type":{"@type":"/gno.FuncType","Params":[{"Name":"p","Type":{"@type":"/gno.PointerType","Elt":{"@type":"/gno.RefType","ID":"gno.land/p/jeronimoalbi/pager/v0.Pager"}},"Embedded":false,"Tag":"","PkgPath":""}],"Results":[]},` +
+		`"IsMethod":false,"IsClosure":false,` +
+		`"Source":{"@type":"/gno.RefNode","Location":{"PkgPath":"gno.land/p/jeronimoalbi/pager/v0","File":"pager_options.gno","Span":{"Pos":{"Line":"15","Column":"9"},"End":{"Line":"21","Column":"3"},"Num":"0"}},"BlockNode":null},` +
+		`"Name":"","Parent":null,` +
+		`"Captures":[{"T":{"@type":"/gno.heapItemType"},"V":{"@type":"/gno.HeapItemValue","ObjectInfo":{"ID":"453274e7abf169358366e078515e54ef31b09c4d:0","ModTime":"0","RefCount":"0","LastObjectSize":"0"},"Value":{"T":{"@type":"/gno.PrimitiveType","value":"32"},"N":"CgAAAAAAAAA="}}}],` +
+		`"FileName":"","PkgPath":"gno.land/p/jeronimoalbi/pager/v0","NativePkg":"","NativeName":"","Crossing":false}}]}`
+
+	html, err := EvalTree([]byte(raw), "/r/zz/home", 1000, 10_000)
+	require.NoError(t, err)
+	assert.Contains(t, html, `href="/p/jeronimoalbi/pager/v0$file=pager_options.gno&amp;source#L15"`)
+	assert.Contains(t, html, `hx-get="/p/jeronimoalbi/pager/v0$end=21&amp;file=pager_options.gno&amp;frag=source&amp;line=15&amp;state"`)
+	assert.NotContains(t, html, "/r/zz/home$")
+}
+
 func TestEvalTreeMalformed(t *testing.T) {
 	t.Parallel()
 

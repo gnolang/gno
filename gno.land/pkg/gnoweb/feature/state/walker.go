@@ -120,6 +120,9 @@ type DecodedObject struct {
 
 // SourceLocation pinpoints a span in a source file.
 type SourceLocation struct {
+	// PkgPath is the URL path of the file's package, such as /p/zz/lib,
+	// which may not be the page's path. Empty if unknown.
+	PkgPath   string
 	File      string
 	StartLine int
 	EndLine   int
@@ -919,11 +922,18 @@ func extractFuncSource(fv *gno.FuncValue) *SourceLocation {
 	if rn.Location.File == "" {
 		return nil
 	}
-	return &SourceLocation{
+	loc := &SourceLocation{
 		File:      rn.Location.File,
 		StartLine: rn.Location.Span.Pos.Line,
 		EndLine:   rn.Location.Span.End.Line,
 	}
+	// gno.land/p/zz/lib is served at /p/zz/lib. TrimLeft keeps the link on
+	// this host.
+	_, rest, _ := strings.Cut(rn.Location.PkgPath, "/")
+	if rest = strings.TrimLeft(rest, "/"); rest != "" {
+		loc.PkgPath = "/" + rest
+	}
+	return loc
 }
 
 // ---- Primitive display ----

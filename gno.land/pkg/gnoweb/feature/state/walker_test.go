@@ -456,6 +456,7 @@ func TestDecodeFuncInline(t *testing.T) {
 	f := nodes[0]
 	assert.Equal(t, "func", f.Kind)
 	require.NotNil(t, f.Source, "inline func should expose a source location")
+	assert.Equal(t, "/r/test", f.Source.PkgPath)
 	assert.Equal(t, "test.gno", f.Source.File)
 	assert.Equal(t, 5, f.Source.StartLine)
 	assert.Equal(t, 7, f.Source.EndLine)
