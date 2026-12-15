@@ -10,10 +10,10 @@ func (h H) Get() *T { return h.t }
 type MG interface{ Get() mut *T }
 
 func leak(ro *T) {
-	var a any = H{ro}
-	a.(MG).Get().F = 9
+	var a mut any = &H{ro}
+	a.(mut MG).Get().F = 9
 }
 func main() { t := &T{F: 1}; leak(t); println(t.F) }
 
 // Error:
-// gno.land/p/demo/e2.H doesn't implement non-mut interface {Get func() mut *gno.land/p/demo/e2.T} (method Get has incompatible mut/scoped result qualifier)
+// *gno.land/p/demo/e2.H doesn't implement mut interface {Get func() mut *gno.land/p/demo/e2.T} (method Get has incompatible mut/scoped result qualifier)

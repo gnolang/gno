@@ -7,7 +7,7 @@ import "filetests/extern/v3lnd"
 var box = &v3lnd.Box{V: 1}
 var directBox = &v3lnd.Box{V: 10}
 
-func touch(f scoped func()) {
+func touch(f func()) {
 	v3lnd.Launder(box)
 	f()
 }
@@ -17,12 +17,12 @@ func directTouch(b mut *v3lnd.Box, cb scoped func()) {
 	cb()
 }
 
-var hook func(scoped func())
+var hook func(func())
 
 func init() { hook = touch }
 
-func Hook() func(scoped func())             { return hook }
-func Each(cur realm, f func(scoped func())) { f(func() {}) }
+func Hook() func(func())             { return hook }
+func Each(cur realm, f func(func())) { f(func() {}) }
 
 func main(cur realm) {
 	directTouch(directBox, func() { directBox.V += 7 })

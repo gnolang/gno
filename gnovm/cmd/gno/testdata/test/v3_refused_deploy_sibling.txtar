@@ -14,6 +14,8 @@ package rv_fe_bad
 type Box struct{ V int }
 
 func (b *Box) Set(v int) { b.V = v }
+
+func New() *Box { return &Box{V: 1} }
 -- eve_fe/gnomod.toml --
 module = "gno.land/r/zzc/eve_fe"
 gno = "0.10"
@@ -26,7 +28,7 @@ package eve_fe_a
 import "gno.land/r/zzc/rv_fe_bad"
 
 func main(cur realm) {
-	b := &rv_fe_bad.Box{V: 1}
+	b := rv_fe_bad.New()
 	b.Set(2)
 }
 

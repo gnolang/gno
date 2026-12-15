@@ -276,17 +276,6 @@ func v3MethodFuncType(store Store, fv *FuncValue) *FuncType {
 	return fv.GetType(store)
 }
 
-// hasMutRecv reports whether src declares a method with a mut receiver, one a
-// plain interface holds only as a narrowed `mut I`.
-func hasMutRecv(src BlockNode) bool {
-	fd, ok := src.(*FuncDecl)
-	if !ok || !fd.IsMethod {
-		return false
-	}
-	rft, ok := getTypeSafe(&fd.Recv).(FieldType)
-	return ok && IsMutType(rft.Type)
-}
-
 // assertLentParams refuses a checked call that hands a scoped value to a
 // function that is unchecked (gno 0.9) or declares that parameter unscoped:
 // the static rule that a lent callback is never kept does not bind such code.
@@ -311,16 +300,18 @@ type v3CompatKey struct {
 }
 
 // resolveV3ConcreteMethod resolves mname on xt (including promoted embedded
-// methods) and reports whether every pointer hop to the receiver is `mut`.
+// methods), returning its unbound method signature, the resolved receiver type
+// before dereferencing into the method table, the defining method's package
+// path, and whether every pointer/interface hop to the receiver is `mut`.
 // rootMut stands for xt's own mark: dynamic types never carry it.
-func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name, rootMut bool) (*FuncType, bool, bool) {
+func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name, rootMut bool) (*FuncType, Type, string, bool, bool) {
 	if xt == nil {
-		return nil, false, false
+		return nil, nil, "", false, false
 	}
 	w := newEmbedWalk(nil, xt)
 	hops, status := w.lookup(callerPath, mname)
 	if status != embedLookupFound {
-		return nil, false, false
+		return nil, nil, "", false, false
 	}
 	pathMut := rootMut
 	cur := xt
@@ -331,14 +322,15 @@ func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name
 		}
 		st, ok := baseOf(cur).(*StructType)
 		if !ok || int(h) >= len(st.Fields) {
-			return nil, false, false
+			return nil, nil, "", false, false
 		}
 		ft := st.Fields[h].Type
-		if ft != nil && ft.Kind() == PointerKind {
+		if ft != nil && (ft.Kind() == PointerKind || ft.Kind() == InterfaceKind) {
 			pathMut = pathMut && IsMutType(ft)
 		}
 		cur = ft
 	}
+	recvCur := cur
 	if pt, ok := cur.(*PointerType); ok {
 		pathMut = pathMut && (len(hops) == 0 || IsMutType(pt))
 		cur = pt.Elt
@@ -349,20 +341,20 @@ func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name
 			// interface value, mut only if the interface type is.
 			if _, _, _, ift, _ := it.FindEmbeddedFieldType(callerPath, mname); ift != nil {
 				if mft, ok := ift.(*FuncType); ok {
-					return mft.UnboundType(FieldType{Type: cur}), pathMut, true
+					return mft.UnboundType(FieldType{Type: cur}), recvCur, it.PkgPath, pathMut, true
 				}
 			}
-			return nil, false, false
+			return nil, nil, "", false, false
 		}
 		dt, ok := cur.(*DeclaredType)
 		if !ok || dt == nil {
-			return nil, false, false
+			return nil, nil, "", false, false
 		}
 		canon := dt.Canonical()
 		if idx, ok := canon.lookupMethod(mname); ok && int(idx) < len(canon.Methods) &&
 			!isRestrictedName(mname, canon.PkgPath, callerPath) {
 			if fv, ok := canon.Methods[idx].V.(*FuncValue); ok && fv != nil {
-				return v3MethodFuncType(store, fv), pathMut, true
+				return v3MethodFuncType(store, fv), recvCur, fv.PkgPath, pathMut, true
 			}
 		}
 		cur = dt.Base
@@ -370,22 +362,34 @@ func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name
 }
 
 // ifaceHidesMutMethod returns the first method of non-empty interface it that
-// xt implements via a non-crossing `mut` receiver or `mut`/`scoped` parameter,
-// or that it cannot resolve on xt.
-func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
-	if it == nil || len(it.Methods) == 0 || xt == nil {
+// xt implements via a non-crossing `mut` receiver (including value-receiver
+// structs with `mut` fields or `mut`-taking func receivers), `mut`/`scoped`
+// parameter, or non-escapable result, or that it cannot resolve on xt.
+func ifaceHidesMutMethod(store Store, callerIsV3 bool, it *InterfaceType, xt Type) (Name, bool) {
+	if it == nil || it == gRealmType.Base || len(it.Methods) == 0 || xt == nil {
 		return "", false
 	}
 	for i := range it.Methods {
 		im := &it.Methods[i]
-		mft, _, ok := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name, false)
+		mft, _, methodPkg, _, ok := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name, false)
 		if !ok || mft == nil {
-			return im.Name, true
+			if callerIsV3 {
+				return im.Name, true
+			}
+			continue
+		}
+		if !callerIsV3 && !isPackageV3(store, methodPkg) {
+			continue
 		}
 		if !mft.IsCrossing() {
 			for j := range mft.Params {
 				pt := mft.Params[j].Type
-				if (j == 0 && IsMutType(pt)) || (j > 0 && plainIfaceParamNeedsMut(pt)) {
+				if (j == 0 && ContainsBoundaryMutType(pt)) || (j > 0 && plainIfaceParamNeedsMut(pt)) {
+					return im.Name, true
+				}
+			}
+			for j := range mft.Results {
+				if !IsEscapableType(mft.Results[j].Type) {
 					return im.Name, true
 				}
 			}
@@ -395,25 +399,62 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 }
 
 // ifaceMethodMutMismatch checks concrete xt against non-empty interface it for
-// hidden mut/scoped methods (on non-mut it) and param/result qualifier mismatches.
-// rootMut is whether xt itself counts as mut (see resolveV3ConcreteMethod).
+// a 0.10 caller.
 func ifaceMethodMutMismatch(store Store, it *InterfaceType, xt Type, isMutIface, rootMut bool) (Name, string, bool) {
-	if it == nil || len(it.Methods) == 0 || xt == nil {
+	return ifaceMethodMutMismatchChecked(store, true, it, xt, isMutIface, rootMut)
+}
+
+// ifaceMethodMutMismatchChecked checks concrete xt against non-empty interface
+// it for hidden mut/scoped methods (on non-mut it) and receiver/param/result
+// qualifier mismatches whenever either the caller or a resolved concrete method
+// belongs to a 0.10 package. rootMut is whether xt itself counts as mut.
+func ifaceMethodMutMismatchChecked(store Store, callerIsV3 bool, it *InterfaceType, xt Type, isMutIface, rootMut bool) (Name, string, bool) {
+	if it == nil || it == gRealmType.Base || len(it.Methods) == 0 || xt == nil {
 		return "", "", false
 	}
 	if !isMutIface {
-		if mname, hides := ifaceHidesMutMethod(store, it, xt); hides {
+		if mname, hides := ifaceHidesMutMethod(store, callerIsV3, it, xt); hides {
 			return mname, "requires a mut receiver or takes a mut/scoped parameter", true
 		}
 	}
 	for i := range it.Methods {
 		im := &it.Methods[i]
-		mft, pathMut, ok := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name, rootMut)
+		mft, recvCur, methodPkg, pathMut, ok := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name, rootMut)
 		if !ok || mft == nil {
-			return im.Name, "cannot be resolved", true
+			if callerIsV3 {
+				return im.Name, "cannot be resolved", true
+			}
+			continue
 		}
-		if !mft.IsCrossing() && len(mft.Params) > 0 && IsMutType(mft.Params[0].Type) && !pathMut {
-			return im.Name, "promoted mut receiver traverses a non-mut embedded pointer", true
+		if !callerIsV3 && !isPackageV3(store, methodPkg) {
+			continue
+		}
+		if !mft.IsCrossing() && len(mft.Params) > 0 {
+			recvDecl := mft.Params[0].Type
+			if ContainsBoundaryMutType(recvDecl) && !pathMut {
+				return im.Name, "promoted mut receiver traverses a non-mut embedded pointer", true
+			}
+			// Compare the resolved embedded receiver's effective mutability
+			// against the method's declared receiver type.
+			actRecv := recvCur
+			if !pathMut {
+				actRecv = ROProject(actRecv)
+			} else if recvCur == xt && (recvCur.Kind() == PointerKind || recvCur.Kind() == SliceKind || recvCur.Kind() == MapKind || recvCur.Kind() == InterfaceKind) {
+				actRecv = WithMut(recvCur)
+			}
+			if _, wantPtr := baseOf(recvDecl).(*PointerType); wantPtr {
+				if _, isPtr := baseOf(actRecv).(*PointerType); !isPtr {
+					actRecv = &PointerType{Elt: actRecv, Mut: pathMut}
+				}
+			} else if actP, isPtr := baseOf(actRecv).(*PointerType); isPtr {
+				actRecv = actP.Elt
+				if !pathMut {
+					actRecv = ROProject(actRecv)
+				}
+			}
+			if !v3TypeMutCompat(store, actRecv, recvDecl, false, nil) {
+				return im.Name, "has incompatible mut receiver qualifier", true
+			}
 		}
 		imFT, ok := baseOf(im.Type).(*FuncType)
 		if !ok || imFT == nil || len(mft.Params)-1 != len(imFT.Params) || len(mft.Results) != len(imFT.Results) {
@@ -485,11 +526,18 @@ func v3TypeMutCompat(store Store, actual, expected Type, roCtx bool, seen map[v3
 			return false
 		}
 		if len(expIt.Methods) == 0 {
+			if expMut && containsROClonedDeclared(actual) {
+				return false
+			}
 			return true
 		}
 		if actIt, actIface := baseOf(actual).(*InterfaceType); actIface {
-			// `mut I` narrows to a plain interface (ADR §3.1); a writable holder
-			// stays invariant, as its callers check both directions.
+			// Under a read-only holder both sides are views of a mut interface.
+			actWasMut := IsMutType(actual) || isROFromMutIface(actual)
+			expWasMut := IsMutType(expected) || isROFromMutIface(expected)
+			if !expWasMut && actWasMut {
+				return false
+			}
 			for i := range expIt.Methods {
 				im := &expIt.Methods[i]
 				for j := range actIt.Methods {

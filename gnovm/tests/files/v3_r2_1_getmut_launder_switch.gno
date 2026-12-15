@@ -6,17 +6,17 @@ import "filetests/extern/v3lnd"
 
 var box = &v3lnd.Box{V: 1}
 
-func touch(f scoped func()) {
+func touch(f func()) {
 	v3lnd.LaunderSwitch(box)
 	f()
 }
 
-var hook func(scoped func())
+var hook func(func())
 
 func init() { hook = touch }
 
-func Hook() func(scoped func())             { return hook }
-func Each(cur realm, f func(scoped func())) { f(func() {}) }
+func Hook() func(func())             { return hook }
+func Each(cur realm, f func(func())) { f(func() {}) }
 
 // The switch form of v3_r2_1_getmut_launder: `case mut *Box` does not match.
 func main(cur realm) {

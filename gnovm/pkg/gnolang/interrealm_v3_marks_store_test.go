@@ -16,8 +16,11 @@ import (
 func TestInterrealmV3TypeMarksSurviveStore(t *testing.T) {
 	t.Parallel()
 
+	const libPath = "gno.land/p/demo/keepp"
 	const path = "gno.land/r/demo/keep"
 	const src = `package keep
+
+import "gno.land/p/demo/keepp"
 
 type T struct{ F int }
 type L []mut *T
@@ -31,7 +34,6 @@ func f4() mut L                        { return nil }
 func f5() mut R                        { return nil }
 func f6() struct{ p mut *T }           { return struct{ p mut *T }{} }
 func f7() mut map[string]mut *T        { return nil }
-func f8(cb scoped func())              {}
 func f9() mut any                      { return nil }
 func f10() mut I                       { return nil }
 func f11() mut interface{ M() }        { return nil }
@@ -46,7 +48,7 @@ type adder interface{ add(int) }
 // An unnamed struct keeps its embedded mut field, so add stays promoted.
 var box mut any = &struct{ mut *B }{&B{}}
 
-var vs = []any{f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12}
+var vs = []any{f1, f2, f3, f4, f5, f6, f7, keepp.F8, f9, f10, f11, f12}
 
 func bit(ok bool) string {
 	if ok {
@@ -88,6 +90,15 @@ func Probe(cur realm) string {
 `
 	tm2Store := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{})
 	st1 := NewStore(nil, tm2Store, tm2Store)
+	require.Empty(t, wgDeploy(st1, &std.MemPackage{
+		Type: MPUserProd,
+		Name: "keepp",
+		Path: libPath,
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModV3(libPath)},
+			{Name: "keepp.gno", Body: "package keepp\n\nfunc F8(cb scoped func()) {}\n"},
+		},
+	}))
 	require.Empty(t, wgDeploy(st1, &std.MemPackage{
 		Type: MPUserProd,
 		Name: "keep",

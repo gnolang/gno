@@ -55,17 +55,13 @@ var Fn any = Mk
 	switch a.(type) { case []mut I: out += "1"; default: out += "0" }
 	return out
 }`), `ok: ("1111111" string)`},
-		{"a read-only view narrows mut I to I, a writable one does not", app(`func Do(cur realm) string {
+		{"but not the same type with a plain interface", app(`func Do(cur realm) string {
 	var a any = []mut I{}
 	_, ok := a.([]I)
 	a = map[string]mut I{}
 	_, ok2 := a.(map[string]I)
-	a = func() mut []mut I { return nil }
-	_, ok3 := a.(func() mut []I)
-	a = func() mut I { return nil }
-	_, ok4 := a.(func() I)
-	return bit(ok) + bit(ok2) + bit(ok3) + bit(ok4)
-}`), `ok: ("1100" string)`},
+	return bit(ok) + bit(ok2)
+}`), `ok: ("00" string)`},
 		{"a realm reads back its own stored record", app(`type Item struct{ name string; h mut I }
 var items = map[string]any{}
 func init() { items["a"] = &Item{name: "a", h: &X{}} }
@@ -78,12 +74,17 @@ func Do(cur realm) string { return items["a"].(*Item).name }`), `ok: ("a" string
 	return bit(ok)
 }`), `ok: ("1" string)`},
 		{"an interface method may promise more than asked", app(`func Do(cur realm) string {
-	var a any = []interface{ Get() mut *T }{}
-	_, ok := a.([]interface{ Get() *T })
-	a = []interface{ Get() *T }{}
-	_, ok2 := a.([]interface{ Get() mut *T })
+	var a any = []mut interface{ Get() mut *T }{}
+	_, ok := a.([]mut interface{ Get() *T })
+	a = []mut interface{ Get() *T }{}
+	_, ok2 := a.([]mut interface{ Get() mut *T })
 	return bit(ok) + bit(ok2)
 }`), `ok: ("10" string)`},
+		{"plain non-mut interface method cannot return mut", app(`func Do(cur realm) string {
+	var a any = []interface{ Get() mut *T }{}
+	_ = a
+	return ""
+}`), `non-mut interface method Get cannot return mut or scoped type`},
 		{"the address of a variable keeps its inferred marks", app(`func Do(cur realm) string {
 	p := &T{}
 	pp := &p

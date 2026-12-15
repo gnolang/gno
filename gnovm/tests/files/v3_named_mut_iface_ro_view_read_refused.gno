@@ -1,7 +1,5 @@
 // PKGPATH: gno.land/p/demo/roic
 // GNO: 0.10
-
-// A read-only view of a mut interface may call its methods (ADR §3.1).
 package roic
 
 type Bumper interface {
@@ -24,6 +22,5 @@ func main() {
 	println(c.N)
 }
 
-// Output:
-// 0
-// 0
+// Error:
+// gno.land/p/demo/roic/v3_named_mut_iface_ro_view_read_refused.gno:17:32-41: interrealm v3: cannot mutate read-only reference h<VPBlock(1,0)>.S.Get (requires mut qualifier)

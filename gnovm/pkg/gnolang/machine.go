@@ -2833,14 +2833,18 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 	}
 	m.Package = pv
 
+	v3Caller := fr.LastPackage
+	if v3Caller != nil && v3Caller.PkgPath == uversePkgPath && pfr != nil && pfr.IsRevive {
+		v3Caller = pfr.LastPackage
+	}
 	f := callFacts{cx: cx, fv: fv, pv: pv, withCross: withCross,
-		realmPkg: IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath),
+		realmPkg:    IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath),
 		last:        fr.LastPackage,
 		enclosing:   callerEnclosing,
 		recvSet:     recv.IsDefined(),
 		bindPID:     bindPID,
 		bindScratch: bindScratch,
-		v3Checked:   isV3Call(m.Store, fr.LastPackage, fv)}
+		v3Checked:   isV3Call(m.Store, v3Caller, fv)}
 	if !withCross && !fv.IsCrossing() && f.realmPkg {
 		assertBorrowedRealm(pv.PkgPath, pv.GetRealm())
 	} else if !withCross && !fv.IsCrossing() {
@@ -2929,11 +2933,10 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 			// Cross-package calls already take decideCallStart's startReadOnly/borrow rules;
 			// fr.LastPackage == pv keeps direct-call inheritance scoped to the callee's package.
 			directOwn := fr.LastPackage == pv && cx != nil && cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true
-			// A mut-receiver method reached through a plain interface (a narrowed
-			// `mut I`) writes only fresh objects, as the interface promises.
-			plainMut := cx != nil && cx.GetAttribute(ATTR_V3_PLAIN_IFACE_CALL) == true && hasMutRecv(src)
-			ro := src.GetAttribute(ATTR_V3_READONLY) == true || plainMut ||
-				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV)
+			mutIfaceOwn := cx != nil && cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true &&
+				cs.kind == startKeep && !m.viewOnly && m.Realm != nil && m.Realm == pv.GetRealm()
+			ro := src.GetAttribute(ATTR_V3_READONLY) == true ||
+				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV && !mutIfaceOwn)
 			if ro && !m.v3ReadOnly {
 				m.v3ReadOnly = true
 				m.v3Epoch = nextScratch()
@@ -3600,6 +3603,9 @@ func (m *Machine) isExternalRealmCheck(base Value, recordWrite bool) bool {
 		return false
 	}
 	if m.v3ReadOnly {
+		if m.TestMode && m.Package != nil && m.Package.PkgPath == TestingBasePkgPath {
+			return false
+		}
 		obj, ok := base.(Object)
 		if !ok {
 			return false

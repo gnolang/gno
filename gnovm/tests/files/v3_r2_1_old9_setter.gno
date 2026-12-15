@@ -30,8 +30,5 @@ func main(cur realm) {
 	Each(cur, Hook())
 }
 
-// Output:
-// direct: 22
-
 // Error:
-// cannot modify object owned by another realm from library code (call a crossing function of the owning realm): b<VPBlock(1,0)>.N
+// gno.land/r/demo/v3r21old9/v3_r2_1_old9_setter.gno:24:1-60: interrealm v3 (Law B2): function/crossing signature Hook cannot return scoped type func(func())

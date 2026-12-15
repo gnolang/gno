@@ -10,9 +10,9 @@ func (s S) poke() { s.p.F = 9 }
 type O struct{ S }
 type I interface{ poke() }
 
-func ok(o mut *O) { var i I = o; i.poke(); var a any = *o; a.(I).poke() }
+func ok(o mut *O) { var i mut I = o; i.poke(); var a mut any = o; a.(mut I).poke() }
 
-func main() { o := &O{S{p: &T{F: 1}}}; ok(o); var i I = o.S; i.poke(); println(o.p.F) }
+func main() { o := &O{S{p: &T{F: 1}}}; ok(o); var i mut I = &o.S; i.poke(); println(o.p.F) }
 
 // Output:
 // 9

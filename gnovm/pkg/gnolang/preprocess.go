@@ -740,6 +740,33 @@ var preprocessing atomic.Int32
 // List of what Preprocess() does:
 //   - Assigns BlockValuePath to NameExprs.
 //   - TODO document what it does.
+//
+// preprocessNested runs the core preprocessing steps for recursive internal
+// sub-expressions created inside preprocess1 without running wrapFuncHandles
+// or codaPackageSelectors early (so top-level checkInterrealmV3File sees the
+// canonical AST before coda rewrites run once on the enclosing node).
+func preprocessNested(store Store, ctx BlockNode, n Node) Node {
+	initStaticBlocks(store, ctx, n)
+	defer func() {
+		Transcribe(n,
+			func(ns []Node, ftype TransField, index int, n Node, stage TransStage) (Node, TransCtrl) {
+				if stage != TRANS_ENTER {
+					return n, TRANS_CONTINUE
+				}
+				if n.HasAttribute(ATTR_PREPROCESS_SKIPPED) {
+					n.DelAttribute(ATTR_PREPROCESS_SKIPPED)
+				}
+				if n.HasAttribute(ATTR_PREPROCESS_INCOMPLETE) {
+					n.DelAttribute(ATTR_PREPROCESS_INCOMPLETE)
+				}
+				return n, TRANS_CONTINUE
+			})
+	}()
+	n = preprocess1(store, ctx, n)
+	checkNodeLinesLocations("XXXpkgPath", "XXXfileName", n)
+	return n
+}
+
 func Preprocess(store Store, ctx BlockNode, n Node) Node {
 	// First init static blocks of blocknodes.
 	// This may have already happened.
@@ -927,7 +954,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				// NOTE: preprocess it here, so type can
 				// be used to set n.IsMap/IsString and
 				// define key/value.
-				n.X = Preprocess(store, last, n.X).(Expr)
+				n.X = preprocessNested(store, last, n.X).(Expr)
 				xt := evalStaticTypeOf(store, last, n.X)
 				if xt == nil {
 					panic("cannot range over nil")
@@ -1077,7 +1104,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 					} else {
 						// evaluate case types.
 						for i, cx := range n.Cases {
-							cx = Preprocess(
+							cx = preprocessNested(
 								store, last, cx).(Expr)
 							var ct Type
 							if cxx, ok := cx.(*ConstExpr); ok {
@@ -1114,7 +1141,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 					tt := evalStaticTypeOf(store, last, ss.X)
 					// check or convert case types to tt.
 					for i, cx := range n.Cases {
-						cx = Preprocess(
+						cx = preprocessNested(
 							store, last, cx).(Expr)
 						checkOrConvertType(store, last, n, &cx, tt) // #nosec G601
 						n.Cases[i] = cx
@@ -1267,7 +1294,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				// NOTE: TRANS_BLOCK2 ensures after .Init.
 				// Preprocess and convert tag if const.
 				if n.X != nil {
-					n.X = Preprocess(store, last, n.X).(Expr)
+					n.X = preprocessNested(store, last, n.X).(Expr)
 					convertIfConst(store, last, n, n.X)
 				}
 			}
@@ -1504,7 +1531,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 						// Mark the uint() conversion as a shift RHS so
 						// doOpCall can assert non-negative at runtime.
 						n2.Right.SetAttribute(ATTR_SHIFT_RHS, true)
-						resn := Preprocess(store, last, n2)
+						resn := preprocessNested(store, last, n2)
 						return resn, TRANS_CONTINUE
 					}
 
@@ -1908,7 +1935,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 									// Convert to the array type.
 									// NOTE: append([]<iface>{}, nil) remains nil arg.
 									arg1 := Call(tx, arg)
-									n.Args[i+1] = Preprocess(nil, last, arg1).(Expr)
+									n.Args[i+1] = preprocessNested(nil, last, arg1).(Expr)
 								}
 							}
 						case "copy":
@@ -2750,7 +2777,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 							}
 						}
 						// recursively preprocess new n.X.
-						n.X = Preprocess(store, last, nx2).(Expr)
+						n.X = preprocessNested(store, last, nx2).(Expr)
 					}
 					// nxt2 may not be xt anymore.
 					// (even the dereferenced of xt and nxt2 may not
@@ -3382,7 +3409,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 					*dstT = *(tmp.(*StructType))
 				case *DeclaredType:
 					if n.IsAlias {
-						// Nothing to do.
+						dstTV.V = TypeValue{Type: tmp}
 					} else {
 						// Construct a temporary new *DeclaredType
 						// and copy value to dst to keep the original pointer.
@@ -5419,7 +5446,7 @@ func convertType(store Store, last BlockNode, n Node, x *Expr, t Type) {
 // convert x to destination type t
 func doConvertType(store Store, last BlockNode, x *Expr, t Type) {
 	cx := Expr(Call(toConstTypeExpr(last, *x, t), *x))
-	cx = Preprocess(store, last, cx).(Expr)
+	cx = preprocessNested(store, last, cx).(Expr)
 	*x = cx
 }
 
@@ -5758,7 +5785,7 @@ func findUndefinedAny(store Store, last BlockNode, x Expr, stack []Name, definin
 			// way.  This cannot be done asynchronously, cuz undefined
 			// names ought to be returned immediately to let the caller
 			// predefine it.
-			cx.Type = Preprocess(store, last, cx.Type).(Expr) // recursive
+			cx.Type = preprocessNested(store, last, cx.Type).(Expr) // recursive
 			ct = evalStaticType(store, last, cx.Type)
 			// elide composite lit element (nested) composite types.
 			elideCompositeElements(last, cx, ct)
@@ -6190,7 +6217,13 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl, stack [
 		if !isLocallyDefined(last2, d.Name) {
 			// construct empty t type
 			var t Type
-			switch tx := d.Type.(type) {
+			innerType := d.Type
+			hasMut := false
+			if mt, ok := innerType.(*MutTypeExpr); ok {
+				innerType = mt.X
+				hasMut = true
+			}
+			switch tx := innerType.(type) {
 			case *FuncTypeExpr:
 				t = &FuncType{}
 			case *ArrayTypeExpr:
@@ -6205,8 +6238,6 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl, stack [
 				t = &StructType{}
 			case *StarExpr:
 				t = &PointerType{}
-			case *MutTypeExpr:
-				t = &InterfaceType{}
 			case *NameExpr:
 				// check for blank identifier in type
 				// e.g., `type T _`
@@ -6234,6 +6265,12 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl, stack [
 					path := NewValuePathUverse(idx, tx.Name)
 					tv := Uverse().GetValueAt(nil, path)
 					t = tv.GetType()
+				}
+				if hasMut && t == nil {
+					// Target type not yet predefined; resolve dependency first
+					// so alias/defined mut types receive the real underlying type.
+					un, untype, directR = tx.Name, true, true
+					return
 				}
 			case *SelectorExpr:
 				// get package value.
@@ -6263,7 +6300,9 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl, stack [
 					reflect.TypeOf(d.Type)))
 			}
 			if d.IsAlias {
-				// use t directly.
+				if hasMut && t != nil {
+					t = WithMut(t)
+				}
 			} else {
 				// create new declared type.
 				pn := packageOf(last)

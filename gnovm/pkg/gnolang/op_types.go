@@ -266,6 +266,13 @@ func (m *Machine) doOpStaticTypeOf() {
 		// calls, and for plain function calls via the general case.
 		t := getTypeOf(x)
 		m.PushValue(asValue(t))
+	case *FuncHandleExpr:
+		if t := cachedStaticTypeOf(x); t != nil {
+			m.PushValue(asValue(t))
+			return
+		}
+		m.PushExpr(x.X)
+		m.PushOp(OpStaticTypeOf)
 	case *IndexExpr:
 		xt := m.staticTypeOfX(x.X)
 		m.PushValue(asValue(xt.Elem()))
@@ -350,8 +357,29 @@ func (m *Machine) doOpStaticTypeOf() {
 				m.PushOp(OpEval)
 				m.Run(StageRun)
 				xv := m.ReapValues(start)[0]
-				pv := xv.V.(*PackageValue)
-				t := pv.GetBlock(m.Store).GetSource(m.Store).GetStaticTypeOfAt(m.Store, x.Path)
+				var t Type
+				switch pv := xv.V.(type) {
+				case *PackageValue:
+					t = pv.GetBlock(m.Store).GetSource(m.Store).GetStaticTypeOfAt(m.Store, x.Path)
+				case RefValue:
+					if pv.PkgPath != "" {
+						if lb := m.LastBlock(); lb != nil {
+							if pn := packageOf(lb.GetSource(m.Store)); pn != nil && pn.PkgPath == pv.PkgPath {
+								t = pn.GetStaticTypeOfAt(m.Store, x.Path)
+							}
+						}
+						if t == nil && m.Store != nil {
+							if pn, ok := m.Store.GetBlockNodeSafe(PackageNodeLocation(pv.PkgPath)).(*PackageNode); ok && pn != nil {
+								t = pn.GetStaticTypeOfAt(m.Store, x.Path)
+							} else if pkgv := m.Store.GetPackage(pv.PkgPath, false); pkgv != nil {
+								t = pkgv.GetBlock(m.Store).GetSource(m.Store).GetStaticTypeOfAt(m.Store, x.Path)
+							}
+						}
+					}
+				}
+				if t == nil {
+					panic(fmt.Sprintf("unexpected package selector base %T", xv.V))
+				}
 				m.PushValue(asValue(t))
 				return
 			default:

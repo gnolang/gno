@@ -164,10 +164,10 @@ const (
 	ATTR_V3_RO_IF_VALUE GnoAttribute = "ATTR_V3_RO_IF_VALUE"
 	// Interrealm v3 (D1/R2-1): marks direct own-package function/method CallExprs.
 	ATTR_V3_DIRECT_CALL GnoAttribute = "ATTR_V3_DIRECT_CALL"
-	// Interrealm v3 (D1): marks a CallExpr of a method through a non-mut interface.
-	ATTR_V3_PLAIN_IFACE_CALL GnoAttribute = "ATTR_V3_PLAIN_IFACE_CALL"
 	// Interrealm v3 (R3-2): marks SelectorExpr forming a scoped mut-receiver BoundMethodValue.
 	ATTR_V3_SCOPED_BMV GnoAttribute = "ATTR_V3_SCOPED_BMV"
+	// Interrealm v3 (R2-6580-12): marks 0.10 interface CallExpr with static mut interface receiver.
+	ATTR_V3_MUT_IFACE_CALL GnoAttribute = "ATTR_V3_MUT_IFACE_CALL"
 	// Interrealm v3 (D5): on a CallExpr, the parameter indexes ([]int) that receive a scoped value.
 )
 

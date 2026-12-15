@@ -15,4 +15,4 @@ func leak(ro *T) {
 func main() { t := &T{F: 1}; leak(t); println(t.F) }
 
 // Error:
-// *[]*gno.land/p/demo/v3af4.T is not of type mut *mut []mut *gno.land/p/demo/v3af4.T
+// *mut []*gno.land/p/demo/v3af4.T is not of type mut *mut []mut *gno.land/p/demo/v3af4.T

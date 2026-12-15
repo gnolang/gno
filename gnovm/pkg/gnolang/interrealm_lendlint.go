@@ -17,7 +17,7 @@ type LendWarning struct {
 // marks preprocess left (ATTR_NONESC_PARAMS, ATTR_NAMED_CALLEE,
 // ATTR_LOCAL_HELPER); the run-time rule stays the only enforcement.
 func LentCallbackWarnings(store Store, pn *PackageNode) (ws []LendWarning) {
-	if pn == nil || pn.FileSet == nil || !IsRealmPath(pn.PkgPath) {
+	if pn == nil || pn.FileSet == nil || !IsRealmPath(pn.PkgPath) || shouldCheckInterrealmV3(pn, nil) {
 		return nil
 	}
 	c := &lendLint{store: store, pn: pn, bodies: map[BlockNode]*llBody{}}
@@ -28,6 +28,9 @@ func LentCallbackWarnings(store Store, pn *PackageNode) (ws []LendWarning) {
 		}
 	}()
 	for _, fn := range pn.FileSet.Files {
+		if shouldCheckInterrealmV3(pn, fn) {
+			continue
+		}
 		c.collectLocals(fn)
 		for _, d := range fn.Decls {
 			c.summarize(fn, d)
@@ -35,6 +38,9 @@ func LentCallbackWarnings(store Store, pn *PackageNode) (ws []LendWarning) {
 	}
 	c.fixpoint()
 	for _, fn := range pn.FileSet.Files {
+		if shouldCheckInterrealmV3(pn, fn) {
+			continue
+		}
 		for _, d := range fn.Decls {
 			c.place(fn, d)
 		}

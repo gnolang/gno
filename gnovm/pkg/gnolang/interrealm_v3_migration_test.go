@@ -763,12 +763,12 @@ type mholder struct{ V int }
 
 var hGlobal = &holder{tag: 1}
 
-func touchFn10(cb scoped func())           { lndr.Launder(box10, 778); cb() }
-func touchFn09(cb scoped func())           { old9.Set(box09, 779); cb() }
+func touchFn10(cb func())           { lndr.Launder(box10, 778); cb() }
+func touchFn09(cb func())           { old9.Set(box09, 779); cb() }
 func touchMut10(b mut *lnd10.Box)          { lndr.Launder(box10, 780); b.V = 99 }
 func touchMut09(b mut *lnd10.Box)          { old9.Set(box09, 781); b.V = 99 }
-func (h *holder) touch10(cb scoped func()) { lndr.Launder(box10, 782); cb() }
-func (h *holder) touch09(cb scoped func()) { old9.Set(box09, 783); cb() }
+func (h *holder) touch10(cb func()) { lndr.Launder(box10, 782); cb() }
+func (h *holder) touch09(cb func()) { old9.Set(box09, 783); cb() }
 func (m mut *mholder) mutRecv10(d int)     { lndr.Launder(box10, 784); m.V += d }
 func (m mut *mholder) mutRecv09(d int)     { old9.Set(box09, 785); m.V += d }
 func directHelper(b mut *lnd10.Box, cb scoped func()) {
@@ -781,12 +781,12 @@ func (h *holder) directMethod(b mut *lnd10.Box, cb scoped func()) {
 }
 
 type slot struct {
-	f10 func(scoped func())
-	f09 func(scoped func())
-	b10 func(scoped func())
-	b09 func(scoped func())
-	t10 func(*holder, scoped func())
-	t09 func(*holder, scoped func())
+	f10 func(func())
+	f09 func(func())
+	b10 func(func())
+	b09 func(func())
+	t10 func(*holder, func())
+	t09 func(*holder, func())
 }
 
 var (
@@ -801,25 +801,25 @@ var (
 		b10: hGlobal.touch10, b09: hGlobal.touch09,
 		t10: (*holder).touch10, t09: (*holder).touch09,
 	}
-	mpF10 = map[string]func(scoped func()){"k": touchFn10, "b": hGlobal.touch10}
-	mpF09 = map[string]func(scoped func()){"k": touchFn09, "b": hGlobal.touch09}
-	mpT10 = map[string]func(*holder, scoped func()){"t": (*holder).touch10}
-	mpT09 = map[string]func(*holder, scoped func()){"t": (*holder).touch09}
-	slF10 = []func(scoped func()){touchFn10, hGlobal.touch10}
-	slF09 = []func(scoped func()){touchFn09, hGlobal.touch09}
-	slT10 = []func(*holder, scoped func()){(*holder).touch10}
-	slT09 = []func(*holder, scoped func()){(*holder).touch09}
+	mpF10 = map[string]func(func()){"k": touchFn10, "b": hGlobal.touch10}
+	mpF09 = map[string]func(func()){"k": touchFn09, "b": hGlobal.touch09}
+	mpT10 = map[string]func(*holder, func()){"t": (*holder).touch10}
+	mpT09 = map[string]func(*holder, func()){"t": (*holder).touch09}
+	slF10 = []func(func()){touchFn10, hGlobal.touch10}
+	slF09 = []func(func()){touchFn09, hGlobal.touch09}
+	slT10 = []func(*holder, func()){(*holder).touch10}
+	slT09 = []func(*holder, func()){(*holder).touch09}
 )
 
-func GetF10() func(scoped func())          { return touchFn10 }
-func GetF09() func(scoped func())          { return touchFn09 }
-func GetB10() func(scoped func())          { return hGlobal.touch10 }
-func GetB09() func(scoped func())          { return hGlobal.touch09 }
-func GetT10() func(*holder, scoped func()) { return (*holder).touch10 }
-func GetT09() func(*holder, scoped func()) { return (*holder).touch09 }
+func GetF10() func(func())          { return touchFn10 }
+func GetF09() func(func())          { return touchFn09 }
+func GetB10() func(func())          { return hGlobal.touch10 }
+func GetB09() func(func())          { return hGlobal.touch09 }
+func GetT10() func(*holder, func()) { return (*holder).touch10 }
+func GetT09() func(*holder, func()) { return (*holder).touch09 }
 
-func Each(cur realm, f func(scoped func()))           { f(func() {}) }
-func EachT(cur realm, f func(*holder, scoped func())) { f(hGlobal, func() {}) }
+func Each(cur realm, f func(func()))           { f(func() {}) }
+func EachT(cur realm, f func(*holder, func())) { f(hGlobal, func() {}) }
 
 func callMutVal(f func(mut *lnd10.Box), b mut *lnd10.Box)   { f(b) }
 func callScopedVal(f scoped func(int), d int)               { f(d) }
@@ -1017,6 +1017,10 @@ func AttackGetterT09(cur realm) { rvs.EachT(cross(cur), rvs.GetT09()) }
 		"package bad\ntype Box struct{ V int }\nvar b = &Box{}\nfunc touch(x mut *Box) { x.V = 9 }\nfunc call(f func(mut *Box), x mut *Box) { f(x) }\nfunc Run(cur realm) { call(touch, b) }\n",
 		"package bad\ntype Box struct{ V int }\nvar b = &Box{}\nfunc touch(x mut *Box) { x.V = 9 }\nfunc Run(cur realm) { f := touch; f(b) }\n",
 		"package bad\ntype Acc struct{ N int }\nfunc (a mut *Acc) add(d int) { a.N += d }\nfunc call(f func(mut *Acc, int), a mut *Acc) { f(a, 3) }\nfunc Run(cur realm) { call((mut *Acc).add, &Acc{}) }\n",
+		// Realm functions taking scoped used as values or crossing realm boundaries are refused at deploy (Law B2 / checkROValueFunc).
+		"package bad\nfunc touch(cb scoped func()) { cb() }\nvar h = touch\n",
+		"package bad\nfunc Hook() func(scoped func()) { return nil }\n",
+		"package bad\nfunc Each(cur realm, f func(scoped func())) { f(func() {}) }\n",
 	} {
 		assert.NotEmpty(t, runV3Check(t, "gno.land/r/demo/bad", badSrc))
 	}

@@ -251,41 +251,6 @@ func TestInterrealmV3UnexportedMutRecv(t *testing.T) {
 	runGapCases(t, cases)
 }
 
-// `mut I` narrows to any plain interface it satisfies, and a read-only view
-// of it may call a method without mut or scoped parameters. A mut-receiver
-// method reached through a plain interface runs read-only.
-func TestInterrealmV3MutIfaceNarrow(t *testing.T) {
-	const roWrite = "cannot mutate read-only reference"
-	lib := icbPkg{"gno.land/p/demo/lib", "0.10", `type T struct{ n int }
-func (t mut *T) Inc() { t.n++ }
-func (t *T) Size() int { return t.n }
-func (t mut *T) Put(v mut any) {}
-func New() mut *T { return &T{} }
-type Tree interface{ Inc(); Size() int; Put(v mut any) }
-`}
-	vic := func(body string) icbPkg {
-		return icbPkg{"gno.land/r/demo/vic", "0.10", "import \"gno.land/p/demo/lib\"\ntype Sizer interface{ Size() int }\ntype Incer interface{ Inc() }\nvar tree mut lib.Tree = lib.New()\nfunc N() int { return tree.Size() }\n" + body}
-	}
-	att := func(body string) icbPkg {
-		return icbPkg{"gno.land/r/demo/att", "0.10", "import \"gno.land/r/demo/vic\"\n" + body}
-	}
-	cases := []gapCase{
-		{"narrowed to a plain interface", []icbPkg{lib, vic("func Do(cur realm) int { tree.Inc(); var s Sizer = tree; return s.Size() }\n")}, "ok: (1 int)"},
-		{"read-only view calls a method", []icbPkg{lib, vic(""), att("func Do(cur realm) int { return vic.N() }\n")}, "ok: (0 int)"},
-		{"plain to mut stays refused", []icbPkg{lib, vic("func Do(cur realm) int { var s Incer = tree; var m mut Incer = s; m.Inc(); return 1 }\n")}, "cannot pass or assign read-only value"},
-		{"a mut parameter needs mut I", []icbPkg{lib, vic("func Peek() { tree.Put(nil) }\n")}, roWrite},
-		{"method value of a read-only view stays refused", []icbPkg{lib, vic("func Peek() int { f := tree.Size; return f() }\n")}, roWrite},
-		{"through mut I it writes", []icbPkg{lib, vic("func Do(cur realm) int { var m mut Incer = tree; m.Inc(); return N() }\n")}, "ok: (1 int)"},
-		{"through the narrowed interface it writes nothing", []icbPkg{lib, vic("func Do(cur realm) int { var p Incer = tree; p.Inc(); return N() }\n")}, "run: cannot modify object owned by another realm"},
-		{"from a read-only function", []icbPkg{lib, vic("func Peek() int { tree.Inc(); return N() }\n"), att("func Do(cur realm) int { return vic.Peek() }\n")}, "run: gno.land/r/demo/vic's code was entered without crossing and is read-only"},
-		{"a realm's own state handed back", []icbPkg{lib, vic("func Get(cur realm) Incer { return tree }\nfunc Process(cur realm, x Incer) { x.Inc() }\n"),
-			att("func Do(cur realm) int { vic.Process(cross(cur), vic.Get(cross(cur))); return vic.N() }\n")}, "run: cannot modify object owned by another realm"},
-		{"a realm type's own method", []icbPkg{{"gno.land/r/demo/vic", "0.10", "type Incer interface{ Inc() }\ntype ctr struct{ n int }\nfunc (c mut *ctr) Inc() { c.n++ }\nvar g = &ctr{}\nfunc Get(cur realm) Incer { var m mut Incer = g; return m }\nfunc Process(cur realm, x Incer) { x.Inc() }\nfunc N() int { return g.n }\n"},
-			att("func Do(cur realm) int { vic.Process(cross(cur), vic.Get(cross(cur))); return vic.N() }\n")}, "run: cannot directly modify readonly tainted object"},
-	}
-	runGapCases(t, cases)
-}
-
 // `mut` qualifies only a pointer, slice, map or interface type.
 func TestInterrealmV3MutOnValueType(t *testing.T) {
 	const notType = "is not a type: mut applies only to a pointer, slice, map or interface type"
@@ -308,7 +273,7 @@ func TestInterrealmV3EmbedMutIface(t *testing.T) {
 		{"promoted mut method", app("type Wrap struct{ mut Mutator }\nfunc Do(cur realm) int { x := &c{}; w := &Wrap{Mutator: x}; w.Mutate(); w.Mutator.Mutate(); return x.n }\n"), "ok: (2 int)"},
 		{"qualified name", []icbPkg{{"gno.land/p/demo/lib", "0.10", "type Mutator interface{ Mutate() }\n"},
 			{"gno.land/r/demo/vic", "0.10", "import \"gno.land/p/demo/lib\"\ntype Wrap struct{ mut lib.Mutator }\nfunc Do(cur realm) bool { var w Wrap; return w.Mutator == nil }\n"}}, "ok: (true bool)"},
-		{"read-only view writes nothing", app("type Wrap struct{ mut Mutator }\nvar g = &Wrap{Mutator: &c{}}\nfunc poke(w *Wrap) { w.Mutator.Mutate() }\nfunc Do(cur realm) int { poke(g); return 1 }\n"), "run: cannot directly modify readonly tainted object"},
+		{"read-only view writes nothing", app("type Wrap struct{ mut Mutator }\nvar g = &Wrap{Mutator: &c{}}\nfunc poke(w *Wrap) { w.Mutator.Mutate() }\nfunc Do(cur realm) int { poke(g); return 1 }\n"), "cannot mutate read-only reference"},
 	})
 }
 
@@ -325,16 +290,15 @@ func TestInterrealmV3AssertNamedMut(t *testing.T) {
 	})
 }
 
-// `var s []T = nil` is `var s []T`: a local one is mut, a package one is not.
+// Local `var s []T` promotes to mut (empty builder), while `var s []T = nil`
+// explicitly stays read-only so it can later be assigned a read-only slice.
 func TestInterrealmV3VarSliceNil(t *testing.T) {
 	const roWrite = "cannot mutate read-only reference"
-	const roAssign = "cannot pass or assign read-only value"
 	app := func(src string) []icbPkg { return []icbPkg{{"gno.land/r/demo/vic", "0.10", src}} }
 	runGapCases(t, []gapCase{
-		{"local zero", app("func Do(cur realm) int { var s []int; s = append(s, 1); return len(s) }\n"), "ok: (1 int)"},
-		{"local nil", app("func Do(cur realm) int { var s []int = nil; s = append(s, 1); return len(s) }\n"), "ok: (1 int)"},
-		{"local nil in a read-only function", app("func peek() int { var s []int = nil; s = append(s, 1); s[0] = 3; return s[0] }\nfunc Do(cur realm) int { return peek() }\n"), "ok: (3 int)"},
-		{"local nil takes no read-only slice", app("func peek(x []int) { var s []int = nil; s = x; s[0] = 2 }\nfunc Do(cur realm) int { return 1 }\n"), roAssign},
+		{"local zero promotes to mut", app("func Do(cur realm) int { var s []int; s = append(s, 1); return len(s) }\n"), "ok: (1 int)"},
+		{"local nil stays ro and accepts ro slice", app("func peek(x []int) int { var s []int = nil; s = x; return len(s) }\nfunc Do(cur realm) int { return peek([]int{1, 2}) }\n"), "ok: (2 int)"},
+		{"local nil cannot append without mut", app("func Do(cur realm) int { var s []int = nil; s = append(s, 1); return len(s) }\n"), roWrite},
 		{"package zero", app("var s []int\nfunc Do(cur realm) int { s = append(s, 1); return len(s) }\n"), roWrite},
 		{"package nil", app("var s []int = nil\nfunc Do(cur realm) int { s = append(s, 1); return len(s) }\n"), roWrite},
 	})

@@ -33,14 +33,14 @@ func TestR3F1ShapesDeployAndBootAgree(t *testing.T) {
 		name, lib, dep string
 		ctl            bool // control: no mark lost, deploy and boot must both accept
 	}{
-		{"iface_result", box + "type Getter interface{ Get() mut *Box }\n", imp + "func use(g ifc.Getter) int { p := g.Get(); p.V = 3; return p.V }\n", false},
+		{"iface_result", box + "type Getter interface{ Get() mut *Box }\n", imp + "func use(g mut ifc.Getter) int { p := g.Get(); p.V = 3; return p.V }\n", false},
 		{"struct_field", box + "type Holder struct{ B mut *Box }\n", imp + "func use(h mut *ifc.Holder) { h.B.V = 4 }\n", false},
 		{"func_type", box + "type Fn func() mut *Box\n", imp + "func use(f ifc.Fn) { f().V = 5 }\n", false},
 		{"slice_elem", box + "type L []mut *Box\n", imp + "func use(l mut ifc.L) { l[0].V = 6 }\n", false},
 		{"mut_iface_decl", "package ifc\ntype S interface{ Set(int) }\ntype MS mut S\n", imp + "func use(s ifc.MS) mut ifc.S { return s }\n", false},
 		{"scoped_func_type", "package ifc\ntype Cb scoped func()\nfunc Run(cb Cb) { cb() }\n", imp + "var x int\nfunc use(cur realm) { ifc.Run(func() { x = 1 }) }\n", false},
 		{"type_alias_mut", box + "type MP = mut *Box\n", imp + "func use(p ifc.MP) { p.V = 7 }\n", false},
-		{"multi_method_iface", box + "type API interface{ Z() int; A() mut *Box }\n", imp + "func use(a ifc.API) { a.A().V = 8 }\n", false},
+		{"multi_method_iface", box + "type API interface{ Z() int; A() mut *Box }\n", imp + "func use(a mut ifc.API) { a.A().V = 8 }\n", false},
 		{"control_no_mark", box + "type Holder struct{ B *Box }\n", imp + "func use(h mut *ifc.Holder) { h.B = &ifc.Box{V: 4} }\n", true},
 	}
 	for _, tc := range cases {

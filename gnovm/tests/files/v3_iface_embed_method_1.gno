@@ -15,7 +15,7 @@ func (g roG) Get() *Item { return g.p }
 type Wrap struct{ Getter }
 
 func set(ro *Item) {
-	var mg MutGetter = Wrap{Getter: roG{p: ro}}
+	var mg mut MutGetter = Wrap{Getter: roG{p: ro}}
 	mg.Get().F = 99
 }
 
@@ -26,4 +26,4 @@ func main() {
 }
 
 // Error:
-// gno.land/p/demo/v3iem1/v3_iface_embed_method_1.gno:18:6-45: interrealm v3: cannot satisfy interface gno.land/p/demo/v3iem1.MutGetter with gno.land/p/demo/v3iem1.Wrap because method Get has incompatible mut/scoped result qualifier
+// gno.land/p/demo/v3iem1/v3_iface_embed_method_1.gno:18:6-49: interrealm v3: cannot satisfy interface gno.land/p/demo/v3iem1.MutGetter with gno.land/p/demo/v3iem1.Wrap because method Get has incompatible mut/scoped result qualifier

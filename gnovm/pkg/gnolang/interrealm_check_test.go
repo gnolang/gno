@@ -510,7 +510,7 @@ func Bad(a mut []*T) {
 	b[0].N = 1
 }
 `,
-			wantErrSub: "read-only reference",
+			wantErrSub: "incompatible mut/scoped qualifiers",
 		},
 		{
 			name:    "Conv_alias_dropping_field_mut_is_read_only",
@@ -538,7 +538,7 @@ func Bad(m mut map[string]*T) {
 	w["k"].N = 1
 }
 `,
-			wantErrSub: "read-only reference",
+			wantErrSub: "incompatible mut/scoped qualifiers",
 		},
 		{
 			name:    "Conv_alias_adding_map_key_mut_is_read_only",
@@ -553,7 +553,7 @@ func Bad(m mut map[*T]int) {
 	}
 }
 `,
-			wantErrSub: "read-only reference",
+			wantErrSub: "incompatible mut/scoped qualifiers",
 		},
 		{
 			name:    "Conv_to_interface_stays_read_only",

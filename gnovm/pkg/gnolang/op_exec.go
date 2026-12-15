@@ -932,9 +932,10 @@ matchLoop:
 				match = xv.IsUndefined()
 			case ct.Kind() == InterfaceKind:
 				match = isImplementedBy(m.GasMeter, ct, xv.T)
-				if match && m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
+				if match {
+					callerIsV3 := m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath)
 					if it, ok := baseOf(ct).(*InterfaceType); ok {
-						if _, _, bad := ifaceMethodMutMismatch(m.Store, it, xv.T, IsMutType(ct), IsMutType(ct)); bad {
+						if _, _, bad := ifaceMethodMutMismatchChecked(m.Store, callerIsV3, it, xv.T, IsMutType(ct), IsMutType(ct)); bad {
 							match = false
 						}
 					}

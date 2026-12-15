@@ -315,8 +315,8 @@ func containsBoundaryMutType(t Type, viewed bool, seen map[boundaryMutKey]bool) 
 	case *ArrayType:
 		return containsBoundaryMutType(ct.Elt, viewed, seen)
 	case *InterfaceType:
-		if ct.Mut {
-			return !viewed // a view of a mut interface calls none of its methods
+		if ct.Mut && !viewed {
+			return true
 		}
 		for i := range ct.Methods {
 			mt := ct.Methods[i].Type
@@ -405,8 +405,167 @@ func containsNonEscapable(t Type, seen map[Type]bool) bool {
 			}
 		}
 		return false
+	case *InterfaceType:
+		for i := range ct.Methods {
+			if mft, ok := baseOf(ct.Methods[i].Type).(*FuncType); ok {
+				for j := range mft.Results {
+					if containsNonEscapable(mft.Results[j].Type, seen) {
+						return true
+					}
+				}
+			}
+		}
+		return false
 	case *DeclaredType:
 		return containsNonEscapable(ct.Base, seen)
+	default:
+		return false
+	}
+}
+
+// ContainsBoundaryScopedType reports whether t exposes a scoped/realm capability
+// across a realm boundary (Law B2): anything non-escapable, plus non-crossing
+// function types taking scoped/realm parameters (e.g. `func(scoped func())`,
+// `func(int, realm)`) and interface methods taking non-lent scoped/realm
+// parameters. A plain interface method taking a lent callback (`scoped func`
+// with plain params/results, such as `rotree.IReadOnlyTree.Iterate`) is allowed.
+func ContainsBoundaryScopedType(t Type) bool {
+	return containsBoundaryScopedType(t, map[Type]bool{})
+}
+
+func containsBoundaryScopedType(t Type, seen map[Type]bool) bool {
+	if t == nil || seen[t] {
+		return false
+	}
+	if IsScopedType(t) {
+		return true
+	}
+	seen[t] = true
+	switch ct := t.(type) {
+	case *PointerType:
+		return containsBoundaryScopedType(ct.Elt, seen)
+	case *SliceType:
+		return containsBoundaryScopedType(ct.Elt, seen)
+	case *ArrayType:
+		return containsBoundaryScopedType(ct.Elt, seen)
+	case *MapType:
+		return containsBoundaryScopedType(ct.Key, seen) || containsBoundaryScopedType(ct.Value, seen)
+	case *StructType:
+		if ct.PkgPath == "testing" {
+			return false
+		}
+		for i := range ct.Fields {
+			if containsBoundaryScopedType(ct.Fields[i].Type, seen) {
+				return true
+			}
+		}
+		return false
+	case *FuncType:
+		if ct.Scoped {
+			return true
+		}
+		start := 0
+		if ct.IsCrossing() {
+			start = 1
+		}
+		for i := start; i < len(ct.Params); i++ {
+			if containsBoundaryScopedType(ct.Params[i].Type, seen) {
+				return true
+			}
+		}
+		for i := range ct.Results {
+			if containsBoundaryScopedType(ct.Results[i].Type, seen) {
+				return true
+			}
+		}
+		return false
+	case *InterfaceType:
+		for i := range ct.Methods {
+			if mft, ok := baseOf(ct.Methods[i].Type).(*FuncType); ok {
+				start := 0
+				if mft.IsCrossing() {
+					start = 1
+				}
+				for j := start; j < len(mft.Params); j++ {
+					pt := mft.Params[j].Type
+					if containsBoundaryScopedType(pt, seen) && plainIfaceParamNeedsMut(pt) {
+						return true
+					}
+				}
+				for j := range mft.Results {
+					if containsBoundaryScopedType(mft.Results[j].Type, seen) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	case *DeclaredType:
+		return containsBoundaryScopedType(ct.Base, seen)
+	default:
+		return false
+	}
+}
+
+// isROClonedDeclared reports whether t is a *DeclaredType synthesized by
+// ROProject (orig != nil && !isMut). Such clones exist only in static v3
+// checking and must never leak into runtime TypedValue.T or `mut any`.
+func isROClonedDeclared(t Type) bool {
+	dt, ok := t.(*DeclaredType)
+	return ok && dt.orig != nil && !dt.isMut
+}
+
+// containsROClonedDeclared reports whether t is or transitively contains an
+// ROProject-cloned *DeclaredType.
+func containsROClonedDeclared(t Type) bool {
+	return containsROClonedDeclaredSeen(t, map[Type]bool{})
+}
+
+func containsROClonedDeclaredSeen(t Type, seen map[Type]bool) bool {
+	if t == nil || seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch ct := t.(type) {
+	case *DeclaredType:
+		if ct.orig != nil && !ct.isMut {
+			return true
+		}
+		return containsROClonedDeclaredSeen(ct.Base, seen)
+	case *PointerType:
+		return containsROClonedDeclaredSeen(ct.Elt, seen)
+	case *SliceType:
+		return containsROClonedDeclaredSeen(ct.Elt, seen)
+	case *ArrayType:
+		return containsROClonedDeclaredSeen(ct.Elt, seen)
+	case *MapType:
+		return containsROClonedDeclaredSeen(ct.Key, seen) || containsROClonedDeclaredSeen(ct.Value, seen)
+	case *StructType:
+		for i := range ct.Fields {
+			if containsROClonedDeclaredSeen(ct.Fields[i].Type, seen) {
+				return true
+			}
+		}
+		return false
+	case *FuncType:
+		for i := range ct.Params {
+			if containsROClonedDeclaredSeen(ct.Params[i].Type, seen) {
+				return true
+			}
+		}
+		for i := range ct.Results {
+			if containsROClonedDeclaredSeen(ct.Results[i].Type, seen) {
+				return true
+			}
+		}
+		return false
+	case *InterfaceType:
+		for i := range ct.Methods {
+			if containsROClonedDeclaredSeen(ct.Methods[i].Type, seen) {
+				return true
+			}
+		}
+		return false
 	default:
 		return false
 	}

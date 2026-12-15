@@ -16,8 +16,8 @@ type Wrap struct{ Getter }
 // A run-time assertion resolves methods promoted from an embedded interface.
 func main() {
 	t := &Item{F: 1}
-	var a any = Wrap{Getter: roG{p: t}}
-	_, ok := a.(MutGetter)
+	var a mut any = &Wrap{Getter: roG{p: t}}
+	_, ok := a.(mut MutGetter)
 	println(ok)
 }
 

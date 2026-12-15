@@ -40,7 +40,6 @@ Gno shall meet the **Rust / Swift static-safety standard** for interrealm isolat
 * **Coercion:** `mut *T` implicitly coerces to `*T` (and similarly for slices, maps, interfaces, and `mut any -> any`).
 * **Deep (Transitive) Read-Only Projection (`ro(τ)`):** Reading any field, slice element, or map entry through a read-only reference strips `mut` recursively. Copying a read-only struct cannot produce a mutable slice or map (closing the shallow-copy aliasing hazard).
 * **Option A Interfaces:** Interface methods are read-only by default unless declared crossing (`cur realm`) or taking a `mut` receiver (`mut I`); methods on a non-`mut` interface cannot take `mut` or `scoped` parameters, except a lent callback (D5). This completely eliminates PR #6495's runtime direct-import trust heuristic.
-* **Narrowing:** `mut I` converts to any plain interface it satisfies, never back; a read-only view of `mut I` may call any method a plain interface could declare (its method value stays refused). A `mut`-receiver method reached through a plain interface runs read-only (D1), so it writes only fresh objects; whole-interface `mut` cannot tell which methods write, so that write is refused at run time.
 
 ### 3.2 Primitive 2 — Scoped / Non-Escaping Types (`scoped`)
 
@@ -121,7 +120,6 @@ Because Gno is garbage-collected and permits aliasing within a single realm, Rus
 3. **Fresh Allocation:**
    * `new(S)` / `&S{...}` produces `ref mut S` even in `w = RO` (provided `S` is not a foreign realm-pinned type).
    * `T(x)` to a slice, pointer or map type is `mut` when it allocates (string to slice, untyped `nil`), or when `x` is `mut` and neither type has `mut` below its top level; otherwise it is read-only.
-   * A local `var s []T`, with or without `= nil`, is `mut`: it holds no array until `append` allocates one. A package variable follows rule 1 either way.
 4. **Closures & Method Values:**
    * `fn_esc` (storable read-only): cannot take `mut` or `scoped` parameters; body checked in `w = RO` with `Esc` captures projected via `ro(·)`.
    * `fn_scoped` (lent callback): body checked in current `w` and full `Γ`; return type must satisfy `Esc`.
@@ -221,7 +219,6 @@ cd examples && go run ../gnovm/cmd/gno test -p 4 ./...
      * A crossing call (`withCross`) clears `m.v3ReadOnly = false` for that call.
      * Entering an `ATTR_V3_READONLY` body, or an `ATTR_V3_RO_IF_VALUE` body reached via an escapable function/method value or external/interface call, sets `m.v3ReadOnly = true` and stamps allocations in that stretch with `m.v3Epoch` (`ObjectInfo.v3Epoch`, packed into `IsEscaped`'s alignment padding so `ObjectInfo` size and gas are unchanged).
      * Entering a `/p/` or stdlib function, a direct own-realm call to an `ATTR_V3_RO_IF_VALUE` helper, or a `scoped` `mut`-receiver bound method value keeps the caller's `m.v3ReadOnly` unchanged.
-     * A call through a non-`mut` interface (`ATTR_V3_PLAIN_IFACE_CALL`) to a method with a `mut` receiver sets `m.v3ReadOnly = true`, whatever package declares it.
 * **Enforcement:**
   * While `m.v3ReadOnly` (or `m.viewOnly`) is set, `checkMutAssertOwner` (`v.(mut *T)`) refuses every realm-owned object (`owner, owned := m.objectEffectiveOwner(obj); owned == true`) and allows only fresh (`!owned`) objects — directly implementing §7.1 (*"in read-only code, no realm is writable"*).
   * `IsReadonly` and `isExternalRealm` also refuse writes to stored realm objects while `m.v3ReadOnly` is set (allowing only fresh/scratch objects), closing any write-through when an opted-in read-only body calls into a legacy `0.9` `/p/` package.
