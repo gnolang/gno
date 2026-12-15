@@ -917,9 +917,12 @@ func TestDecodeRefTypeString(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, nodes, 2)
 	assert.Equal(t, KindPrimitive, nodes[0].Kind)
+	assert.Equal(t, "address", nodes[0].Type, "a built-in type has no package")
 	assert.Equal(t, `"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"`, nodes[0].Value)
+	assert.Equal(t, "address", typeName(&gno.DeclaredType{PkgPath: uversePkgPath, Name: "address", Base: gno.StringType}))
 
 	// map[address]int: the key is the address, not its type.
+	assert.Equal(t, "map[address]int", nodes[1].Type)
 	require.Len(t, nodes[1].Children, 1)
 	assert.Equal(t, `"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"`, nodes[1].Children[0].Name)
 	assert.Equal(t, "1", nodes[1].Children[0].Value)

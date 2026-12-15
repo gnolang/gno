@@ -42,11 +42,12 @@ explorer (`feature/state`) already decodes and renders from `vm/qobject_json`.
    from 32 MiB to 80 MiB, counting each key's expression of up to 64 KiB.
 6. Three walker gaps that eval results hit far more often than stored state
    are fixed for both: a declared string type such as `address`, which comes
-   as a `RefType`, showed `<gnolang.StringValue>`; a pointer whose target is
-   held inline in a `HeapItemValue` base (`&T{}` that was never stored)
-   showed `nil`; a byte array or slice, such as a hash or a key, showed only
-   its length. The pointer reuses `pointedTo`, as stored pointers do. Bytes
-   show in hex like the text form, `0x616263`, up to 128 bytes.
+   as a `RefType`, showed `<gnolang.StringValue>`, and `address` was labeled
+   `.uverse.address`; a pointer whose target is held inline in a
+   `HeapItemValue` base (`&T{}` that was never stored) showed `nil`; a byte
+   array or slice, such as a hash or a key, showed only its length. The
+   pointer reuses `pointedTo`, as stored pointers do. Bytes show in hex like
+   the text form, `0x616263`, up to 128 bytes.
 7. A tree copies one row to a line. A row is a flex box, and Chrome copies
    each item of a flex box on its own line, so `result : string = "hello"`
    came out as five lines. On a `copy` whose selection covers a tree row,

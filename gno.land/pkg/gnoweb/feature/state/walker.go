@@ -784,6 +784,10 @@ func typeName(t gno.Type) string {
 		return "interface{...}"
 	case gno.RefType:
 		id := tt.ID.String()
+		// A built-in type such as address has no package in source.
+		if name, ok := strings.CutPrefix(id, uversePkgPath+"."); ok {
+			return name
+		}
 		dot := strings.LastIndex(id, ".")
 		if dot >= 0 {
 			pkgPath := id[:dot]
@@ -792,6 +796,9 @@ func typeName(t gno.Type) string {
 		}
 		return id
 	case *gno.DeclaredType:
+		if tt.PkgPath == uversePkgPath {
+			return string(tt.Name)
+		}
 		parts := strings.Split(tt.PkgPath, "/")
 		return parts[len(parts)-1] + "." + string(tt.Name)
 	case *gno.TypeType:
@@ -854,9 +861,12 @@ func structFieldNames(t gno.Type) []string {
 	return nil
 }
 
+// uversePkgPath is the package of the built-in types, such as address.
+const uversePkgPath = ".uverse"
+
 // realmTypeID is the uverse realm type's TypeID, carried by the implicit
 // `cur realm` crossing parameter as a RefType across the RPC boundary.
-const realmTypeID = ".uverse.realm"
+const realmTypeID = uversePkgPath + ".realm"
 
 // isCrossingParam reports whether the param at index i is the implicit
 // `cur realm` crossing parameter: first param with the uverse realm type.
