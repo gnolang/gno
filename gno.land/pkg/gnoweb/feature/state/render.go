@@ -74,7 +74,7 @@ func DecodeObject(ctx context.Context, raw []byte, ptrIndex *int, cfg RenderConf
 		Kind:     KindStruct,
 		ObjectID: resp.ObjectID,
 	}
-	root.Children = decodeValueChildren(cfg, resp.Value)
+	root.Children = explorerDecoder.decodeValueChildren(cfg, resp.Value)
 	root.Length = intPtr(len(root.Children))
 	return root, nil
 }
@@ -136,7 +136,7 @@ func decodePackageSlice(ctx context.Context, resp utils.PkgResponse, cfg RenderC
 		if i < 0 || i >= total {
 			continue
 		}
-		nodes = append(nodes, decodeTypedValueAt(startDepth, resp.Names[i], resp.Values[i]))
+		nodes = append(nodes, explorerDecoder.decodeTypedValueAt(startDepth, resp.Names[i], resp.Values[i]))
 	}
 	return nodes, nil
 }

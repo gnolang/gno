@@ -20,7 +20,7 @@ var ErrTreeTooLarge = errors.New("tree too large")
 // EvalTree renders a vm/qeval_json answer as the explorer's tree in up to
 // maxBytes of HTML, one row per result, named by its index or, if it is the
 // only one, "result". Its stored values expand through pkgPath's ?state
-// fragments. A string result is shown up to maxString bytes, not cut like a
+// fragments. Each string in it is shown up to maxString bytes, not cut like a
 // field. It fails on a result of a declared type with no V, such as a
 // declared int, whose RefType does not say how to read its N.
 func EvalTree(raw []byte, pkgPath string, maxString, maxBytes int) (html string, err error) {
@@ -35,6 +35,7 @@ func EvalTree(raw []byte, pkgPath string, maxString, maxBytes int) (html string,
 		return "", nil
 	}
 
+	d := decoder{strLimit: maxString}
 	nodes := make([]StateNode, len(resp.Results))
 	for i, tv := range resp.Results {
 		if rt, ok := tv.T.(gno.RefType); ok && tv.V == nil {
@@ -44,10 +45,7 @@ func EvalTree(raw []byte, pkgPath string, maxString, maxBytes int) (html string,
 		if len(resp.Results) == 1 {
 			name = "result"
 		}
-		nodes[i] = decodeTypedValue(name, tv)
-		if s, ok := tv.V.(gno.StringValue); ok {
-			nodes[i].Value = quoteString(string(s), maxString)
-		}
+		nodes[i] = d.decodeTypedValue(name, tv)
 	}
 
 	w := &capWriter{room: maxBytes}

@@ -106,6 +106,14 @@ func TestEvalTreeString(t *testing.T) {
 	assert.Contains(t, eval(`{"@type":"/gno.RefType","ID":".uverse.address"}`, long), `&#34;`+long+`&#34;<`,
 		"nor is one of a declared string type")
 
+	// struct{B string}{long}: a string inside a result is not cut either.
+	raw := fmt.Sprintf(`{"results":[{"T":{"@type":"/gno.StructType","PkgPath":"gno.land/r/a","Fields":[{"Name":"B","Type":%s}]},`+
+		`"V":{"@type":"/gno.StructValue","Fields":[{"T":%s,"V":{"@type":"/gno.StringValue","value":%q}}]}}]}`, str, str, long)
+	html, err := EvalTree([]byte(raw), "/r/a", 1000, 10_000)
+	require.NoError(t, err)
+	assert.Contains(t, html, `<span class="name">B</span>`)
+	assert.Contains(t, html, `&#34;`+long+`&#34;<`, "nor is a field of one")
+
 	assert.Contains(t, eval(str, long+"é"), `&#34;`+long+`&#34;… (truncated: first 1000 of 1002 bytes shown)<`)
 	assert.Contains(t, eval(str, long[1:]+"é"), `&#34;`+long[1:]+`&#34;… (truncated: first 999 of 1001 bytes shown)<`,
 		"the cut does not split a rune")

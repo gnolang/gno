@@ -1418,13 +1418,13 @@ func TestWalkerDepthBound(t *testing.T) {
 	assert.Equal(t, "1", nodes[0].Value, "shallow walk produces real value")
 
 	// At-cap: walker short-circuits to sentinel regardless of input.
-	got := decodeTypedValueAt(maxDecodeDepth, "deep", capturedIntTV(t))
+	got := explorerDecoder.decodeTypedValueAt(maxDecodeDepth, "deep", capturedIntTV(t))
 	assert.Equal(t, "(too deep)", got.Type, "at-cap walk yields sentinel")
 	assert.Equal(t, "truncated", got.Kind)
 	assert.Empty(t, got.Children, "sentinel has no children")
 
 	// One slot below cap: still walks normally — bound is exclusive at depth-=cap.
-	below := decodeTypedValueAt(maxDecodeDepth-1, "below", capturedIntTV(t))
+	below := explorerDecoder.decodeTypedValueAt(maxDecodeDepth-1, "below", capturedIntTV(t))
 	assert.NotEqual(t, "truncated", below.Kind, "depth < cap walks normally")
 	assert.Equal(t, "1", below.Value, "depth < cap still decodes value")
 }
@@ -1564,7 +1564,7 @@ func TestDecodeTypedValue_HeapItemChainRespectsDepth(t *testing.T) {
 		inner = gno.TypedValue{T: gno.IntType, V: hiv}
 	}
 
-	node := decodeTypedValue("root", inner)
+	node := explorerDecoder.decodeTypedValue("root", inner)
 	assert.Equal(t, KindTruncated, node.Kind,
 		"chain must hit the depth limit (sentinel), not silently unwind past it")
 }
@@ -1651,7 +1651,7 @@ func TestPointeeOfInterfaceFieldKeepsConcreteType(t *testing.T) {
 
 	v, err := pointedTo(w, intPtr(0))
 	require.NoError(t, err)
-	nodes := decodeValueChildrenTyped(v, stringer, "gno.land/r/x/ifc.Stringer", DefaultPageRenderConfig())
+	nodes := explorerDecoder.decodeValueChildrenTyped(v, stringer, "gno.land/r/x/ifc.Stringer", DefaultPageRenderConfig())
 	require.Len(t, nodes, 1)
 	assert.Equal(t, "ifc.T", nodes[0].Type)
 	assert.Equal(t, KindPrimitive, nodes[0].Kind)
@@ -1712,7 +1712,7 @@ func TestDecodeBoundMethodLazyBind(t *testing.T) {
 		Method:   "Get",
 		Receiver: gno.TypedValue{T: gno.RefType{ID: "gno.land/r/test.Impl"}},
 	}
-	nodes := decodeValueChildren(DefaultPageRenderConfig(), bmv)
+	nodes := explorerDecoder.decodeValueChildren(DefaultPageRenderConfig(), bmv)
 	require.Len(t, nodes, 1)
 	assert.Equal(t, "(method)", nodes[0].Name)
 	assert.Equal(t, "test.Impl", nodes[0].Type)

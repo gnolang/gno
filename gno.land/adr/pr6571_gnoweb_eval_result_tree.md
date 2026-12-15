@@ -28,9 +28,12 @@ explorer (`feature/state`) already decodes and renders from `vm/qobject_json`.
    every `hx-*` attribute on the page, so `controller-action-eval.ts` fetches
    it itself on the row's first `toggle`, same-origin only, with the
    `HX-Request` header the fragment handler keys its errors on.
-4. A string result is shown up to `maxEvalResultBytes` (64 KiB), like the
-   text result, instead of being cut at the 256 bytes the explorer allows a
-   field: `Render("")`, the input's placeholder, would otherwise be cut.
+4. Each string in a result is shown up to `maxEvalResultBytes` (64 KiB), like
+   the text result, instead of being cut at the 256 bytes the explorer allows
+   a field: `Render("")`, the input's placeholder, would otherwise be cut, and
+   an inline value has nothing to expand to show the rest. The walker's decode
+   helpers are methods of a `decoder` that carries the limit: `EvalTree`'s
+   uses `maxString`, the explorer's keeps 256.
 5. The answer falls back to text, from a second query, when the JSON does not
    decode (a node newer than gnoweb), the node has no `vm/qeval_json` (a node
    older than it) or the tree exceeds `maxEvalTreeBytes`
