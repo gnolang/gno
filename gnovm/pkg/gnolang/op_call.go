@@ -101,7 +101,7 @@ func (m *Machine) doOpPrecall() {
 //
 // prev is a detached copy of the caller's realm value, never the value
 // itself, since Previous() hands the prev field to the callee (see
-// gnovm/adr/prxxxx_previous_detached_copy.md). The per-tx origin is fresh
+// gnovm/adr/pr6638_previous_detached_copy.md). The per-tx origin is fresh
 // and held by no frame, so it is stored as is.
 func (m *Machine) installCrossingCur(cx *CallExpr, isCrossing bool, pkgPath string) {
 	if !isCrossing {

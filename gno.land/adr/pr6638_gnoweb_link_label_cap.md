@@ -25,7 +25,7 @@ When a 33rd opener (`[` or `![`) arrives, it first calls goldmark's own
 `CloseBlock`, which turns the 32 open labels into text exactly as the end of
 their block would, then lets goldmark open the new one. The count is the
 length of the wrapper's stack of label fences
-(`prxxxx_gnoweb_link_delimiter_walk.md`), which `CloseBlock` empties at each
+(`pr6638_gnoweb_link_delimiter_walk.md`), which `CloseBlock` empties at each
 block's end. `containsLink` then walks, and `Value` copies, each node at most
 32 times.
 
@@ -65,7 +65,7 @@ at once change.
   pending `*`, `_` or `~` delimiter made goldmark walk back to the last
   delimiter before the label's `[`, or to the start of the paragraph,
   however few labels are open. The label cap does not touch that walk;
-  `prxxxx_gnoweb_link_delimiter_walk.md` stops it at the label.
+  `pr6638_gnoweb_link_delimiter_walk.md` stops it at the label.
 - Not fixed: `Summary`, which reads a package's doc for its card, parses
   with its own goldmark instance, which has no `ExtLabelValue`. It reads at
   most 8 KiB, where 998 nested labels cost about 30 ms instead of about
