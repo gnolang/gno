@@ -902,18 +902,29 @@ func TestDecodeRefTypeString(t *testing.T) {
 	t.Parallel()
 
 	const fixture = `{
-		"names": ["addr"],
+		"names": ["addr", "byAddr"],
 		"values": [
 			{"T": {"@type": "/gno.RefType", "ID": ".uverse.address"},
-			 "V": {"@type": "/gno.StringValue", "value": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"}}
+			 "V": {"@type": "/gno.StringValue", "value": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"}},
+			{"T": {"@type": "/gno.MapType", "Key": {"@type": "/gno.RefType", "ID": ".uverse.address"}, "Value": {"@type": "/gno.PrimitiveType", "value": "32"}},
+			 "V": {"@type": "/gno.MapValue", "List": {"List": [
+				{"Key": {"T": {"@type": "/gno.RefType", "ID": ".uverse.address"}, "V": {"@type": "/gno.StringValue", "value": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"}},
+				 "Value": {"T": {"@type": "/gno.PrimitiveType", "value": "32"}, "N": "AQAAAAAAAAA="}}]}}}
 		]
 	}`
 
 	nodes, err := decodePkgJSON([]byte(fixture))
 	require.NoError(t, err)
-	require.Len(t, nodes, 1)
+	require.Len(t, nodes, 2)
 	assert.Equal(t, KindPrimitive, nodes[0].Kind)
 	assert.Equal(t, `"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"`, nodes[0].Value)
+
+	// map[address]int: the key is the address, not its type.
+	require.Len(t, nodes[1].Children, 1)
+	assert.Equal(t, `"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"`, nodes[1].Children[0].Name)
+	assert.Equal(t, "1", nodes[1].Children[0].Value)
+
+	assert.Equal(t, `""`, previewTypedValue(gno.TypedValue{T: gno.StringType}), "an empty string has no V")
 }
 
 // TestDecodeObjectJSON_Map covers the qobject_json path for a MapValue —

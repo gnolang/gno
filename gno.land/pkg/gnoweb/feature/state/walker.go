@@ -1026,15 +1026,17 @@ func previewTypedValue(tv gno.TypedValue) string {
 	if tv.T == nil {
 		return "nil"
 	}
-	bt := gno.BaseOf(tv.T)
-	if pt, ok := bt.(gno.PrimitiveType); ok {
-		if pt == gno.StringType || pt == gno.UntypedStringType {
-			s := tv.GetString()
-			if len(s) > previewLimit {
-				return strconv.Quote(cutString(s, previewLimit)) + "..."
-			}
-			return strconv.Quote(s)
+	pt, prim := gno.BaseOf(tv.T).(gno.PrimitiveType)
+	// A string's V is nil for "", and a declared string type, address among
+	// them, comes as a RefType.
+	if sv, ok := tv.V.(gno.StringValue); ok || (prim && (pt == gno.StringType || pt == gno.UntypedStringType)) {
+		s := string(sv)
+		if len(s) > previewLimit {
+			return strconv.Quote(cutString(s, previewLimit)) + "..."
 		}
+		return strconv.Quote(s)
+	}
+	if prim {
 		return utils.PrimitiveString(pt, tv)
 	}
 	return typeName(tv.T)
