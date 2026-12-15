@@ -77,8 +77,9 @@ type P2PConfig struct {
 	// Comma separated list of peer IDs to keep private (will not be gossiped to other peers)
 	PrivatePeerIDs string `json:"private_peer_ids" toml:"private_peer_ids" comment:"Comma separated list of peer IDs to keep private (will not be gossiped to other peers)"`
 
-	// Toggle to disable guard against peers connecting from the same ip
-	AllowDuplicateIP bool `json:"allow_duplicate_ip" toml:"allow_duplicate_ip" comment:"Toggle to disable guard against peers connecting from the same ip"`
+	// Toggle to disable guard against peers connecting from the same ip, and the
+	// bound of 4 inbound handshakes at once from one IPv4 address or IPv6 /64
+	AllowDuplicateIP bool `json:"allow_duplicate_ip" toml:"allow_duplicate_ip" comment:"Toggle to disable guard against peers connecting from the same ip,\n and the bound of 4 inbound handshakes at once from one IPv4 address or IPv6 /64"`
 
 	// Path to the address book file used to persist discovered peers across restarts.
 	// When empty, a default path relative to the root directory is used.

@@ -10,9 +10,10 @@ var (
 	innerPrefix = []byte{1}
 )
 
-// returns tmhash(0x00 || leaf)
+// returns tmhash(0x00 || leaf), without copying leaf.
 func leafHash(leaf []byte) []byte {
-	return tmhash.Sum(append(leafPrefix, leaf...))
+	digest := leafHashArray(leaf)
+	return digest[:]
 }
 
 // leafHashArray returns tmhash(0x00 || leaf), with no heap allocation.

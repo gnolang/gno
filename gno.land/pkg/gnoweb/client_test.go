@@ -1,20 +1,26 @@
 package gnoweb
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/feature/state"
+	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/bft/rpc/client"
 	ctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/core/types"
+	rpcserver "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/server"
 	rpctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/types"
 	"github.com/gnolang/gno/tm2/pkg/std"
 	"github.com/stretchr/testify/require"
@@ -42,10 +48,8 @@ func TestClassifyQueryErrorUnknownQuery(t *testing.T) {
 	}
 }
 
-// TestCheckResponseSizeRejectsOversized — defense in depth against a
-// misbehaving or compromised RPC node returning a multi-MB amino blob:
-// gnoweb caps every per-query response so the decode pipeline cannot be
-// pressured into a memory amplification attack.
+// TestCheckResponseSizeRejectsOversized: checkResponseSize refuses query data
+// longer than maxRPCResponseSize and accepts data up to it.
 func TestCheckResponseSizeRejectsOversized(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -70,6 +74,124 @@ func TestCheckResponseSizeRejectsOversized(t *testing.T) {
 			}
 		})
 	}
+}
+
+// clientAnswering returns a client whose node answers every query with
+// listing as its data.
+func clientAnswering(listing string) ClientAdapter {
+	return NewRPCClientAdapter(newDiscardLogger(), client.NewRPCClient(&pathsCaller{listing: listing}), "gno.land", 0)
+}
+
+// TestRPCResponseSizeCap pins that a realm's Render output, which gnoweb does
+// not decode with amino, returns vm.MaxQueryOutputBytes bytes and refuses one
+// more, like every answer.
+func TestRPCResponseSizeCap(t *testing.T) {
+	t.Parallel()
+
+	realmAnswering := func(size int) error {
+		_, err := clientAnswering(strings.Repeat("x", size)).Realm(context.Background(), "/r/demo", "")
+		return err
+	}
+	require.NoError(t, realmAnswering(vm.MaxQueryOutputBytes))
+	require.ErrorIs(t, realmAnswering(vm.MaxQueryOutputBytes+1), ErrClientResponseTooLarge)
+}
+
+// TestClientErrorMessageTooLarge pins that a refused node answer shows as a
+// 502, as the state explorer shows it, rather than an internal error.
+func TestClientErrorMessageTooLarge(t *testing.T) {
+	t.Parallel()
+
+	err := fmt.Errorf("unable to query qdoc for /r/demo: %w", ErrClientResponseTooLarge)
+	status, msg := clientErrorMessage(err, 0)
+	require.Equal(t, http.StatusBadGateway, status)
+	require.Equal(t, "upstream response too large", msg)
+}
+
+// TestAminoJSONQuerySizeCap pins that every query gnoweb amino-decodes whole
+// returns an answer of exactly vm.MaxQueryOutputBytes and refuses one byte more.
+func TestAminoJSONQuerySizeCap(t *testing.T) {
+	t.Parallel()
+
+	// A qdoc answer, padded with spaces that amino skips.
+	const docJSON = `{"package_path":"gno.land/r/demo","package_line":"","package_doc":"","bugs":[],"values":[],"funcs":[],"types":[]}`
+	docAnswering := func(size int) ClientAdapter {
+		return clientAnswering(docJSON + strings.Repeat(" ", size-len(docJSON)))
+	}
+	queries := map[string]func(ClientAdapter) error{
+		"Doc": func(c ClientAdapter) error {
+			_, err := c.Doc(context.Background(), "/r/demo", 0)
+			return err
+		},
+		"StatePkg": func(c ClientAdapter) error {
+			_, err := c.StatePkg(context.Background(), "/r/demo", 0)
+			return err
+		},
+		"StateObject": func(c ClientAdapter) error {
+			_, err := c.StateObject(context.Background(), "ffffffffffffffffffffffffffffffffffffffff:1", 0)
+			return err
+		},
+		"StateType": func(c ClientAdapter) error {
+			_, err := c.StateType(context.Background(), "gno.land/r/demo.T", 0)
+			return err
+		},
+	}
+	for name, query := range queries {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, query(docAnswering(vm.MaxQueryOutputBytes)))
+			require.ErrorIs(t, query(docAnswering(vm.MaxQueryOutputBytes+1)), ErrClientResponseTooLarge)
+		})
+	}
+}
+
+// The node client refuses a response once it passes maxRPCResponseBodySize,
+// without waiting for the rest of it, and still takes maxRPCResponseSize of data.
+func TestNodeClientResponseBodyCap(t *testing.T) {
+	query := func(t *testing.T, handler http.HandlerFunc) ([]byte, error) {
+		t.Helper()
+		srv := httptest.NewServer(handler)
+		t.Cleanup(srv.Close)
+		cli, err := newNodeClient(srv.URL, 5*time.Second)
+		require.NoError(t, err)
+		adapter := NewRPCClientAdapter(slog.New(slog.DiscardHandler), cli, "gno.land", 0)
+		return adapter.Realm(context.Background(), "/r/test", "")
+	}
+
+	t.Run("over the cap", func(t *testing.T) {
+		_, err := query(t, func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":"x","result":{"response":{"ResponseBase":{"Data":"`))
+			_, _ = w.Write(bytes.Repeat([]byte("A"), maxRPCResponseBodySize))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done() // the body never ends
+		})
+		require.ErrorIs(t, err, ErrClientResponseTooLarge)
+	})
+
+	t.Run("data at maxRPCResponseSize", func(t *testing.T) {
+		data := bytes.Repeat([]byte("a"), maxRPCResponseSize)
+		got, err := query(t, func(w http.ResponseWriter, r *http.Request) {
+			var req rpctypes.RPCRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil {
+				return
+			}
+			// Written as the node writes it, indented, with every field a
+			// vm query fills, so the test covers the JSON around the data.
+			res := rpctypes.NewRPCSuccessResponse(req.ID, &ctypes.ResultABCIQuery{
+				Response: abci.ResponseQuery{
+					ResponseBase: abci.ResponseBase{
+						Data: data,
+						Info: "vm.version=" + strings.Repeat("v", 64),
+						Log:  strings.Repeat("l", 256),
+					},
+					Key:    []byte("vm/qrender"),
+					Height: math.MaxInt64,
+				},
+			})
+			_ = rpcserver.WriteRPCResponseHTTP(w, res)
+		})
+		require.NoError(t, err)
+		require.Equal(t, data, got)
+	})
 }
 
 // TestAcquireRPCSlotBoundsConcurrency pins the semaphore contract:
@@ -140,7 +262,7 @@ func TestStateErrorSentinelPact(t *testing.T) {
 }
 
 // pathsCaller is a JSON-RPC caller that records the abci_query path it is
-// sent and answers with a fixed listing.
+// sent and answers every query with listing as its data.
 type pathsCaller struct {
 	gotPath string
 	listing string

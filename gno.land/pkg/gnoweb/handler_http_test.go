@@ -63,6 +63,10 @@ func (s *stubClient) PublicEval(ctx context.Context, pkgPath, expr string) ([]by
 	return s.Eval(ctx, pkgPath, expr)
 }
 
+func (s *stubClient) LatestHeight(context.Context) (int64, error) {
+	return 0, errors.New("stubClient: LatestHeight not implemented")
+}
+
 func (s *stubClient) Realm(ctx context.Context, path, args string) ([]byte, error) {
 	if s.realmFunc != nil {
 		return s.realmFunc(ctx, path, args)
@@ -1590,8 +1594,9 @@ func newRealRendererHandler(t *testing.T, client *stubClient, rendererLog io.Wri
 	return h
 }
 
-// bigDoc is 120 KB of code blocks, which render about 3 MB of HTML.
-var bigDoc = strings.Repeat("```\nx\n```\n\n", 11000)
+// bigDoc is 600 KB of empty list items, which render 3 MB of HTML. Unlike
+// code blocks, their size does not depend on the page's highlight budget.
+var bigDoc = strings.Repeat("-\n", 300_000)
 
 // docFuncs returns n functions documented by src.
 func docFuncs(n int, src string) []*doc.JSONFunc {
@@ -1608,6 +1613,9 @@ func TestHTTPHandler_DocPagesShareOneRenderBudget(t *testing.T) {
 	t.Parallel()
 
 	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{Funcs: docFuncs(3, bigDoc)})
+	// On a slow machine the overview's time limit would end the doc comments
+	// before the byte budget under test does.
+	h.SetOverviewRenderBudget(time.Hour)
 
 	for _, page := range []string{"$help", "$source"} {
 		rec := httptest.NewRecorder()
@@ -1615,6 +1623,76 @@ func TestHTTPHandler_DocPagesShareOneRenderBudget(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, page)
 		assert.Equal(t, 1, bytes.Count(rec.Body.Bytes(), []byte(`class="gno-render-plaintext"`)), page)
 	}
+}
+
+// Past its deadline, the overview serves every signature and doc comment left
+// as plain text, under one notice.
+func TestHTTPHandler_OverviewPastItsDeadlineServesPlainText(t *testing.T) {
+	t.Parallel()
+
+	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{
+		Funcs:  docFuncs(2, "F is *called*."),
+		Types:  []*doc.JSONType{{Name: "T", Type: "int", Doc: "T is *typed*."}},
+		Values: []*doc.JSONValueDecl{{Signature: "var X int", Doc: "X is *set*.", Values: []*doc.JSONValue{{Name: "X"}}}},
+	})
+	h.SetOverviewRenderBudget(-time.Second)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/r/demo/foo$source", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	body := rec.Body.String()
+	for _, src := range []string{"func F0()", "F is *called*.", "type T int", "T is *typed*.", "var X int", "X is *set*."} {
+		assert.Contains(t, body, `<pre class="gno-render-plaintext">`+src+`</pre>`)
+	}
+	assert.Equal(t, 1, strings.Count(body, "Content too slow to render"))
+}
+
+// countingRenderer counts the doc comments and signatures it renders.
+type countingRenderer struct {
+	gnoweb.Renderer
+	calls *int
+}
+
+func (r countingRenderer) RenderSource(w io.Writer, name string, src []byte) error {
+	*r.calls++
+	return r.Renderer.RenderSource(w, name, src)
+}
+
+func (r countingRenderer) RenderDocumentation(w io.Writer, src []byte) error {
+	*r.calls++
+	return r.Renderer.RenderDocumentation(w, src)
+}
+
+// The overview's deadline also bounds a renderer other than gnoweb's own:
+// past it, the overview writes its symbols escaped, without calling it.
+func TestHTTPHandler_OverviewDeadlineBoundsAnyRenderer(t *testing.T) {
+	t.Parallel()
+
+	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{Funcs: docFuncs(2, "F is *called*.")})
+	calls := 0
+	h.Renderer = countingRenderer{h.Renderer, &calls}
+	h.SetOverviewRenderBudget(-time.Second)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/r/demo/foo$source", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Zero(t, calls)
+	assert.Contains(t, rec.Body.String(), "F is *called*.")
+}
+
+// A handler whose overview budget is zero, as one built as a struct literal,
+// gives the overview the default budget rather than a deadline already past.
+func TestHTTPHandler_OverviewZeroBudgetTakesTheDefault(t *testing.T) {
+	t.Parallel()
+
+	h := newRealRendererHelpHandler(t, &doc.JSONDocumentation{Funcs: docFuncs(1, "F is *called*.")})
+	h.SetOverviewRenderBudget(0)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/r/demo/foo$source", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "<em>called</em>")
 }
 
 // On $help the package doc shows above three doc comments that spend the
@@ -2470,6 +2548,84 @@ func TestHTTPHandler_GetOverviewView_DegradedOnListPathsFailure(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rr.Code, "a ListPaths failure must not fail the overview")
 	assert.Contains(t, rr.Body.String(), "foo.gno")
+}
+
+// readmePanicRenderer panics while rendering a README, as goldmark can on
+// input it does not expect.
+type readmePanicRenderer struct{ rawRenderer }
+
+func (r readmePanicRenderer) RenderRealm(w io.Writer, u *weburl.GnoURL, src []byte, ctx gnoweb.RealmRenderContext) (md.RealmMeta, error) {
+	if ctx.File == gnoweb.ReadmeFileName {
+		panic("README render")
+	}
+	return r.rawRenderer.RenderRealm(w, u, src, ctx)
+}
+
+// The overview renders its README off the request goroutine, where net/http's
+// recovery does not reach: a panic there must cost the README, not gnoweb.
+func TestHTTPHandler_GetOverviewView_DegradedOnReadmePanic(t *testing.T) {
+	t.Parallel()
+	client := &stubClient{
+		listFilesFunc: func(ctx context.Context, path string) ([]string, error) {
+			return []string{"foo.gno", "README.md"}, nil
+		},
+		docFunc: func(ctx context.Context, path string) (*doc.JSONDocumentation, error) {
+			return &doc.JSONDocumentation{}, nil
+		},
+		fileFunc: func(ctx context.Context, path, filename string) ([]byte, gnoweb.FileMeta, error) {
+			if filename == "README.md" {
+				return []byte("# Foo readme\n"), gnoweb.FileMeta{}, nil
+			}
+			return nil, gnoweb.FileMeta{}, gnoweb.ErrClientFileNotFound
+		},
+		listPathsFunc: func(ctx context.Context, prefix string, limit int) ([]string, error) {
+			return nil, nil
+		},
+	}
+
+	cfg := newTestHandlerConfig(t, client)
+	cfg.Renderer = readmePanicRenderer{}
+	handler, err := gnoweb.NewHTTPHandler(slog.New(slog.NewTextHandler(&testingLogger{t}, nil)), cfg)
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/r/demo/foo$source", nil))
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), "foo.gno")
+	assert.NotContains(t, rr.Body.String(), "Foo readme")
+}
+
+// A README that panics the renderer leaves a package's directory view without
+// it: the README renders in its own goroutine, out of net/http's recovery.
+func TestHTTPHandler_GetDirectoryView_DegradedOnReadmePanic(t *testing.T) {
+	t.Parallel()
+	client := &stubClient{
+		listFilesFunc: func(ctx context.Context, path string) ([]string, error) {
+			return []string{"foo.gno", "README.md"}, nil
+		},
+		docFunc: func(ctx context.Context, path string) (*doc.JSONDocumentation, error) {
+			return &doc.JSONDocumentation{}, nil
+		},
+		fileFunc: func(ctx context.Context, path, filename string) ([]byte, gnoweb.FileMeta, error) {
+			if filename == "README.md" {
+				return []byte("# Foo readme\n"), gnoweb.FileMeta{}, nil
+			}
+			return nil, gnoweb.FileMeta{}, gnoweb.ErrClientFileNotFound
+		},
+	}
+
+	cfg := newTestHandlerConfig(t, client)
+	cfg.Renderer = readmePanicRenderer{}
+	handler, err := gnoweb.NewHTTPHandler(slog.New(slog.NewTextHandler(&testingLogger{t}, nil)), cfg)
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/p/demo/foo/", nil))
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), "foo.gno")
+	assert.NotContains(t, rr.Body.String(), "Foo readme")
 }
 
 // TestHTTPHandler_UserView_ListPathsLimitBounded — a single GET /u/<name>
