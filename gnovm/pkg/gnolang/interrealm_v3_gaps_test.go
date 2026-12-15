@@ -277,7 +277,7 @@ type Tree interface{ Inc(); Size() int; Put(v mut any) }
 		{"method value of a read-only view stays refused", []icbPkg{lib, vic("func Peek() int { f := tree.Size; return f() }\n")}, roWrite},
 		{"through mut I it writes", []icbPkg{lib, vic("func Do(cur realm) int { var m mut Incer = tree; m.Inc(); return N() }\n")}, "ok: (1 int)"},
 		{"through the narrowed interface it writes nothing", []icbPkg{lib, vic("func Do(cur realm) int { var p Incer = tree; p.Inc(); return N() }\n")}, "run: cannot modify object owned by another realm"},
-		{"from a read-only function", []icbPkg{lib, vic("func Peek() int { tree.Inc(); return N() }\n"), att("func Do(cur realm) int { return vic.Peek() }\n")}, "run: cannot modify object owned by another realm"},
+		{"from a read-only function", []icbPkg{lib, vic("func Peek() int { tree.Inc(); return N() }\n"), att("func Do(cur realm) int { return vic.Peek() }\n")}, "run: gno.land/r/demo/vic's code was entered without crossing and is read-only"},
 		{"a realm's own state handed back", []icbPkg{lib, vic("func Get(cur realm) Incer { return tree }\nfunc Process(cur realm, x Incer) { x.Inc() }\n"),
 			att("func Do(cur realm) int { vic.Process(cross(cur), vic.Get(cross(cur))); return vic.N() }\n")}, "run: cannot modify object owned by another realm"},
 		{"a realm type's own method", []icbPkg{{"gno.land/r/demo/vic", "0.10", "type Incer interface{ Inc() }\ntype ctr struct{ n int }\nfunc (c mut *ctr) Inc() { c.n++ }\nvar g = &ctr{}\nfunc Get(cur realm) Incer { var m mut Incer = g; return m }\nfunc Process(cur realm, x Incer) { x.Inc() }\nfunc N() int { return g.n }\n"},

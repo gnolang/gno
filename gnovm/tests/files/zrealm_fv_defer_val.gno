@@ -20,4 +20,4 @@ func main(cur realm) {
 // 1
 
 // TypeCheckError:
-// gno.land/r/fvdeferval/zrealm_fv_defer_val.gno:8:10: cannot hold a value of gno.land/r/tests/vm/fvx.T outside its realm: method Val keeps a copy of its receiver until called (call it directly, or inside a func literal)
+// gno.land/r/fvdeferval/zrealm_fv_defer_val.gno:10:10: cannot hold a value of gno.land/r/tests/vm/fvx.T outside its realm: method Val keeps a copy of its receiver until called (call it directly, or inside a func literal); gno.land/r/fvdeferval/zrealm_fv_defer_val.gno:11:19: cannot hold a value of gno.land/r/tests/vm/fvx.T outside its realm: method Add keeps a copy of its receiver until called (call it directly, or inside a func literal)
