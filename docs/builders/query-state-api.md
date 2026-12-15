@@ -1,13 +1,12 @@
 # Querying On-Chain State (JSON APIs)
 
-Gno.land exposes a set of ABCI query endpoints that return structured JSON
-representations of on-chain state. These are designed for programmatic access
-by frontends, explorers, and developer tools — as opposed to the text-oriented
-endpoints documented in [Interacting with gnokey](../users/interact-with-gnokey.md#querying-a-gnoland-network).
+Gno.land exposes ABCI query endpoints for programmatic access to on-chain
+state from frontends, explorers, and developer tools. For text-oriented
+queries, see [Interacting with gnokey](../users/interact-with-gnokey.md#querying-a-gnoland-network).
 
 All endpoints are accessed via `ABCIQuery` with path `vm/<endpoint>` and a
-`-data` payload. They return Amino JSON, the standard encoding used by Gno's
-type system.
+`-data` payload. They return Amino JSON, except `vm/qobject_binary`, which
+returns Amino binary.
 
 ## Endpoints
 
@@ -15,7 +14,7 @@ type system.
 |---|---|---|
 | `vm/qeval_json` | `<pkgpath>.<Expr>` | Amino JSON of the evaluated expression |
 | `vm/qpkg_json` | `<pkgpath>` | Named top-level variables of a package |
-| `vm/qobject_json` | `<objectid>` | Children of a persisted object |
+| `vm/qobject_json` | `<objectid>` | A persisted object and its ObjectID in JSON |
 | `vm/qtype_json` | `<typeid>` | Type definition (struct fields, etc.) |
 | `vm/qobject_binary` | `<objectid>` | The same object as `vm/qobject_json`, in Amino binary |
 
@@ -61,24 +60,35 @@ with an `ObjectID` that can be drilled into with `vm/qobject_json`.
 
 ### `vm/qobject_json`
 
-Retrieves the fields or elements of a persisted object by its ObjectID. Use
-this to drill into values returned by `vm/qpkg_json` or other objects.
+Retrieves a persisted object by its ObjectID. Pass an ObjectID from a
+`RefValue` in the response to `vm/qpkg_json` or another object query.
 
 ```bash
-gnokey query vm/qobject_json --data '0186fce2acb457084a538e1c8b26f0f2b30e1d44:2'
+gnokey query vm/qobject_json --data '<objectid>'
 ```
 
 ```json
-[
-  {"N":"AQAAAAAAAAA=","T":{"@type":"/gno.PrimitiveType","value":"4"}},
-  {"T":{"@type":"/gno.PointerType", ...},"V":{"@type":"/gno.PointerValue", ...}},
-  {"T":{"@type":"/gno.PrimitiveType","value":"32"},"V":{"@type":"/gno.StringValue","value":"5"}}
-]
+{
+  "objectid": "0ae25e4d2c9158b5d67d7ef016a2c53980c20f33:12",
+  "value": {
+    "@type": "/gno.StructValue",
+    "Fields": [
+      {
+        "T": {"@type": "/gno.PrimitiveType", "value": "16"},
+        "V": {"@type": "/gno.StringValue", "value": "deepest"}
+      }
+    ]
+  }
+}
 ```
 
-The response is an array of `TypedValue` objects — one per field (for structs)
-or element (for arrays/slices). Struct fields are returned by index; use
-`vm/qtype_json` to resolve field names.
+The example omits object metadata. The `value` field holds the exported
+object as Amino JSON. A pointer query can return a `HeapItemValue` containing
+a `RefValue`. Query that reference's ObjectID to fetch the underlying object.
+
+For a named struct, keep the `RefType.ID` from the
+referring value's type (`T`, or `T.Elt` for a pointer). Pass that ID to
+`vm/qtype_json` and match the field names to the entries in `Fields` by index.
 
 ### `vm/qtype_json`
 
@@ -115,14 +125,17 @@ gnokey query vm/qtype_json --data 'gno.land/p/demo/avl.Node'
 
 ### `vm/qobject_binary`
 
-Takes the same ObjectID as `vm/qobject_json` and returns the object encoded as
-Amino binary. Reach for it from a client that already decodes Amino; to read a
-response by eye, use the JSON form.
+Takes the same ObjectID as `vm/qobject_json`. The response data is the raw
+Amino binary output of `amino.MarshalAny` for the exported object. Only the
+JSON form wraps the result in `objectid` and `value` fields. `gnokey query`
+prints the bytes in its `data:` output without decoding them. Use a client
+with Gno's Amino type registry to decode the payload.
 
 ## Amino JSON Format
 
-All JSON endpoints use Amino encoding — Gno's native type serialization. Each
-value is represented as a `TypedValue` with up to three fields:
+The JSON endpoints use Amino, Gno's native type serialization. Expression
+results, package variables, and struct fields use `TypedValue`, which can
+contain up to three fields.
 
 | Field | Description |
 |---|---|
@@ -201,7 +214,7 @@ A typical client traverses the state tree as follows:
 
 1. **`vm/qpkg_json`** — get named package variables
 2. For each variable with a `RefValue`, call **`vm/qobject_json`** with its `ObjectID`
-3. If the object's type is a `RefType`, call **`vm/qtype_json`** with its `ID` to get struct field names
+3. For a named struct, call **`vm/qtype_json`** with the `RefType.ID` from the value that supplied the ObjectID, then match fields by index
 4. Repeat step 2 recursively for nested `RefValue` references
 
 This lazy-loading pattern avoids transferring the entire object graph upfront.

@@ -331,23 +331,37 @@ denom := r.CoinDenom("blgcoin") // /gno.land/r/gnoland/blog:blgcoin
 
 ### Sub
 
-Mints a sub-realm identity for one of the realm's internal actors, a DAO in a
-registry or an account in a ledger. The returned value is a `realm` like any
-other: cross with it, hand it to a banker, or pass it to a token-style API.
+Mints a sub-realm identity for an actor within a realm, such as a DAO in a
+registry or an account in a ledger. Call `Sub` on `cur`. It belongs to the
+built-in `realm` type, separate from `runtime.Realm`. The result is a code
+realm. You can cross with it or pass it to an API that accepts a realm value.
+
+A callee that receives a live sub-realm value can create a
+`BankerTypeRealmSend` banker and retain it across transactions without an
+expiry. This is the only banker type the value can authorize. Pass the value
+only to code you trust to spend the sub-realm's coins.
+
+`Sub` panics unless the receiver is the live primary `cur` and execution is in
+its own realm. Ephemeral (`/e/`) realms cannot mint sub-realms.
 
 #### Parameters
 - `subpath` **string** - the actor's identifier, appended to the realm's path
-  after `#`, the sub-realm separator. No deployed package path can contain `#`,
-  so a synthesized identity never collides with a real one.
+  after `#`, a separator reserved for sub-realms. Use one or more segments
+  separated by `/`. Start and end each segment with a lowercase ASCII letter
+  or digit. The interior may also contain `_`, `.`, and `-`. The full
+  `host#subpath` must be at most 256 bytes. An invalid subpath or an overlong
+  path causes a panic.
 
 #### Usage
 ```go
+// in gno.land/r/nt/commondao/v0
 sub := cur.Sub("dao/42")
 sub.PkgPath()  // gno.land/r/nt/commondao/v0#dao/42
 sub.Address()  // the address derived from that path
+sub.Subpath()  // dao/42
 ```
 
-The [interrealm specification](gno-interrealm-v2.md#55-sub-realm-identities--cursubsubpath)
+The [interrealm specification](./gno-interrealm-v2.md#55-sub-realm-identities--cursubsubpath)
 covers how the identity behaves in crossing calls.
 
 ---
@@ -735,15 +749,30 @@ prevRealm := unsafe.PreviousRealm()
 ```go
 func OriginSend() chain.Coins
 ```
-Returns the coins attached to the transaction at its root. Every realm in the
-call chain reads the same envelope, and a realm between the user and yours can
-consume it after your check passes. Before you trust it for payment, pair it
-with `runtime.AssertOriginCall()` and `unsafe.PreviousRealm().IsUserCall()`.
+Returns the coins attached to the current message. Every realm in that
+message's call chain sees the same amount. To verify payment in a crossing
+function, check `cur.Previous().IsUserCall()` and compare the amount for the
+expected denomination. The stricter `runtime.AssertOriginCall()` guard
+requires a direct `MsgCall` into the package named by the message. Both
+caller checks reject `maketx run`. See the
+[security guide](./gno-security-guide.md#55-isuser-for-payment-guards).
+
+When a `MsgCall` carries coins, a call to `unsafe.OriginSend()` from the
+recipient realm acknowledges the payment. A send attempt from the
+recipient's address using its `BankerTypeOriginSend` banker also counts.
+An unacknowledged payment causes `UnobservedSendError`.
 
 ##### Usage
 ```go
-sent := unsafe.OriginSend()
-amount := sent.AmountOf("ugnot")
+func Buy(cur realm) {
+    if !cur.Previous().IsUserCall() {
+        panic("payment requires a direct user call")
+    }
+    if unsafe.OriginSend().AmountOf("ugnot") != price {
+        panic("incorrect payment amount")
+    }
+    // Deliver the purchase.
+}
 ```
 ---
 
@@ -912,15 +941,17 @@ schedule naming that denomination, the still-locked part cannot be removed, and
 ```go
 banker.RemoveCoin(addr, denom, amount)
 ```
+---
 
 ### IsCanonical
 ```go
 func IsCanonical(b Banker) bool
 ```
-Reports whether a `Banker` is one this package produced. A realm that accepts a
-`Banker` from its caller has no other way to tell a real one from a value that
-implements the interface and moves no coins, so check it before any state change
-depends on the transfer going through.
+Reports whether the banker has the concrete type produced by this package.
+Use this check on a banker supplied by a caller before relying on it to move
+coins. Read-only bankers from `NewReadonlyBanker()` and bankers bound to a
+different realm also pass. Whether a transfer succeeds depends on the
+banker's permissions and the transfer itself.
 
 ##### Usage
 ```go
@@ -932,15 +963,20 @@ if !banker.IsCanonical(b) {
 
 ## `chain/params`
 
-Per-realm key-value storage. Any realm can use it, and each one sees only its
-own keys: every key is stored under the calling realm's path.
+Per-realm key-value storage. This package reads and writes keys under the
+current realm's path in the form `vm:<realm>:<key>`. Anyone can read stored
+values with `gnokey query 'params/vm:<realm>:<key>'`. An approved GovDAO
+proposal executed through `gno.land/r/sys/params` can overwrite them.
 
 ```go
 func SetString(key string, val string)
 func GetString(key string) (string, bool)
+func UpdateParamStrings(key string, val []string, add bool)
 ```
 There is a `Set`/`Get` pair per type: `String`, `Bool`, `Int64`, `Uint64`,
 `Bytes`, and `Strings`. `Get` returns `false` when the key holds nothing.
+`UpdateParamStrings` appends values missing from the stored list when `add`
+is true. When `add` is false, it removes all occurrences of the supplied values.
 
 Read a key with the getter matching the setter that wrote it. Stored values
 carry no type tag, so a mismatched getter either panics or returns `true` with a
@@ -948,7 +984,7 @@ value that cannot be told apart from a correct read. `gno test` does not reprodu
 that: its param store keeps a Go value per key and type-asserts on read, so a
 mismatch returns `false` in a test and misbehaves on chain.
 
-### Usage
+##### Usage
 ```go
 params.SetInt64("threshold", 42)
 v, ok := params.GetInt64("threshold") // 42, true
