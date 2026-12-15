@@ -551,8 +551,9 @@ func (alloc *Allocator) AllocateHeapItem() {
 // Fires at composite literals (doOpStructLit/ArrayLit/MapLit/SliceLit*)
 // and the new()/make() uverse builtins; it also refuses an anonymous
 // struct/array type holding a foreign one inline (checkBirth). Zero values
-// for declarations, make and call result slots are checked by checkBirth;
-// short-lived ones (missed map reads, failed assertions) are not.
+// for declarations, make, call result slots and missed reads of a map made
+// outside the type's realm are checked by checkBirth (missedMapRead); a failed
+// assertion's zero is dropped or bound (checkCopy).
 //
 // nil t skips the check (anonymous sub-allocations); alloc is assumed
 // non-nil.
@@ -936,6 +937,16 @@ merge:
 func checkedDefaultTypedValue(alloc *Allocator, t Type) TypedValue {
 	alloc.checkBirth(t)
 	return defaultTypedValue(alloc, t)
+}
+
+// missedMapRead is the zero value of vt a missed read of a map of realm owner
+// yields: the map's own default when owner declares what vt holds, else a value
+// born here (checkBirth).
+func (alloc *Allocator) missedMapRead(owner PkgID, vt Type) TypedValue {
+	if !owner.IsRealmPkg() || firstForeignHeld(vt, owner) != nil {
+		alloc.checkBirth(vt)
+	}
+	return defaultTypedValue(alloc, vt)
 }
 
 // stampPkgID stamps PkgID on the given ObjectInfo. If t has a

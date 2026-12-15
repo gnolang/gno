@@ -15,13 +15,13 @@ gnoland start
 gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid=tendermint_test test1 $WORK/script/same.gno
 stdout OK!
 ! gnokey maketx call -pkgpath gno.land/r/demo/zwvictim -func RunHook -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid=tendermint_test test1
-stderr 'cannot modify object owned by another realm from library code'
+stderr 'code is read-only here'
 gnokey query vm/qeval --data 'gno.land/r/demo/zwvictim.Read()'
 stdout 'orig'
 
 ## the save and RunHook in one script transaction: refused, state unchanged
 ! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid=tendermint_test test1 $WORK/script/same_tx.gno
-stderr 'cannot modify object owned by another realm from library code'
+stderr 'code is read-only here'
 gnokey query vm/qeval --data 'gno.land/r/demo/zwvictim.Read()'
 stdout 'orig'
 
@@ -29,7 +29,7 @@ stdout 'orig'
 gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid=tendermint_test test1 $WORK/script/reg.gno
 stdout OK!
 ! gnokey maketx call -pkgpath gno.land/r/demo/zwvictim -func RunHook -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid=tendermint_test test1
-stderr 'cannot modify object owned by another realm from library code'
+stderr 'code is read-only here'
 gnokey query vm/qeval --data 'gno.land/r/demo/zwvictim.Read()'
 stdout 'orig'
 
@@ -37,7 +37,7 @@ stdout 'orig'
 gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid=tendermint_test test1 $WORK/script/mv.gno
 stdout OK!
 ! gnokey maketx call -pkgpath gno.land/r/demo/zwvictim -func RunHook -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid=tendermint_test test1
-stderr 'cannot modify object owned by another realm from library code'
+stderr 'code is read-only here'
 gnokey query vm/qeval --data 'gno.land/r/demo/zwvictim.Read()'
 stdout 'orig'
 

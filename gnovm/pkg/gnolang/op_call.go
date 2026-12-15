@@ -1039,9 +1039,13 @@ func (m *Machine) doOpReturnCallDefers() {
 		OpCPUSlopeCallCapture*int64(len(fv.Captures)))
 	bmv, bound := dfr.Callable.(*BoundMethodValue)
 	lazy := bound && bmv.IsLazy()
-	m.pushFrameCall(&dfr.Source.Call, fv, recv, bindPID, true, lazy)
+	// Another realm's value receiver, snapshotted at the defer as its owner
+	// (copyRecvAsOwner), is copied again under the callee, as a direct call.
+	uncopied := lazy || bound && isDirectValMethodCall(&dfr.Source.Call) &&
+		m.Alloc.refusedCopy(recv.T) != nil
+	m.pushFrameCall(&dfr.Source.Call, fv, recv, bindPID, true, uncopied)
 	if bound { // copied under the callee's realm, as in doOpPrecall
-		if lazy {
+		if uncopied {
 			recv = copyCallRecv(m.Alloc, m.Store, recv)
 		} else {
 			recv = m.copyBoundReceiver(bmv, recv)
@@ -1218,6 +1222,9 @@ func (m *Machine) doOpDefer() {
 		// deferred a nil func value; raised as call-of-nil at the deferred call.
 		m.PopValues(numArgs)
 	default:
+		// Returns before the pop below, so discard the func value and its
+		// arguments here.
+		m.PopValues(numArgs + 1)
 		m.pushPanic(typedString(fmt.Sprintf("invalid defer function call: %v", cv)))
 		return
 	}

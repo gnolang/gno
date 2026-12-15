@@ -11,5 +11,8 @@ func main(cur realm) {
 	println(get()[0].PkgPath())
 }
 
-// Error:
-// gno.land/r/t73/escape_lit_embed_nested/zrealm_cur_escape_lit_embed_nested.gno:10:9-41: a function literal's result cannot hold a realm value: []gno.land/r/t73/escape_lit_embed_nested.R2
+// Output:
+// gno.land/r/t73/escape_lit_embed_nested
+
+// TypeCheckError:
+// gno.land/r/t73/escape_lit_embed_nested/zrealm_cur_escape_lit_embed_nested.gno:10:16: a function literal's result cannot hold a realm value: []R2

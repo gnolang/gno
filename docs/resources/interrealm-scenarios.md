@@ -185,49 +185,49 @@ directories) under `examples/gno.land/r`.
 | Escaped pointer from the victim written by caller code | zrealm_entry_escaped_ptr | OUT: escaped: cannot modify object owned by another realm from library code | R1 | b, c |
 | Fresh foreign object created by the caller and written | zrealm_entry_fresh_object | OUT: fresh foreign: cannot modify object owned by another realm from library code | R1 | c |
 | Interface value holding the victim's object, method called | zrealm_entry_iface | OUT: owner wrote: v1 then ERR: cannot modify object owned by another realm | R1, R2c | h |
-| Type assertion to a concrete victim type then field write | zrealm_entry_iface_assert | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1 | h |
-| Asserted type written inside a deferred closure | zrealm_entry_iface_defer | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1 | h, l |
-| Interface embedding another interface, method resolution | zrealm_entry_iface_embed | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Embedded pointer type satisfying the interface | zrealm_entry_iface_embedptr | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Interface produced by a generic constructor | zrealm_entry_iface_gen | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Interface value stored in a map, then called | zrealm_entry_iface_map | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Interface made by a `func() I` helper | zrealm_entry_iface_mkh | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Method value taken from an interface value and called | zrealm_entry_iface_mv | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Method value from an interface applied by a library `Apply` | zrealm_entry_iface_mvapply | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R2b fn-rule | f, h |
-| Method value from an interface passed as an argument | zrealm_entry_iface_mvarg | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R2b fn-rule | f, h |
-| Pointer-typed interface value method value | zrealm_entry_iface_mvp | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Interface method value stored then called | zrealm_entry_iface_mvstored | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R2a fn-rule | g, h |
+| Type assertion to a concrete victim type then field write | zrealm_entry_iface_assert | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1 | h |
+| Asserted type written inside a deferred closure | zrealm_entry_iface_defer | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1 | h, l |
+| Interface embedding another interface, method resolution | zrealm_entry_iface_embed | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Embedded pointer type satisfying the interface | zrealm_entry_iface_embedptr | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Interface produced by a generic constructor | zrealm_entry_iface_gen | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Interface value stored in a map, then called | zrealm_entry_iface_map | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Interface made by a `func() I` helper | zrealm_entry_iface_mkh | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Method value taken from an interface value and called | zrealm_entry_iface_mv | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Method value from an interface applied by a library `Apply` | zrealm_entry_iface_mvapply | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R2b fn-rule | f, h |
+| Method value from an interface passed as an argument | zrealm_entry_iface_mvarg | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R2b fn-rule | f, h |
+| Pointer-typed interface value method value | zrealm_entry_iface_mvp | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Interface method value stored then called | zrealm_entry_iface_mvstored | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R2a fn-rule | g, h |
 | Named interface with a value receiver | zrealm_entry_iface_named | OUT: named: pwnd-via-iface / iface: pwnd-via-iface | R1 | h |
-| Primitive-based type with a method satisfying the interface | zrealm_entry_iface_prim | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Pointer receiver type satisfying the interface | zrealm_entry_iface_ptr | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Interface value stored in the victim's state, then called | zrealm_entry_iface_stored | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Stored pointer-to-interface | zrealm_entry_iface_storedptr | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Stored interface holding a value (not pointer) | zrealm_entry_iface_storedval | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Sub-interface of the victim's interface | zrealm_entry_iface_sub | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Type switch over several interface implementations | zrealm_entry_iface_switch | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
-| Interface value on an object that was never stamped by its realm | zrealm_entry_iface_unstamped | ERR: cannot modify object owned by another realm from library code: tree&lt;VPBlock(1,0)>.node | R1, R2c | h |
+| Primitive-based type with a method satisfying the interface | zrealm_entry_iface_prim | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Pointer receiver type satisfying the interface | zrealm_entry_iface_ptr | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Interface value stored in the victim's state, then called | zrealm_entry_iface_stored | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Stored pointer-to-interface | zrealm_entry_iface_storedptr | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Stored interface holding a value (not pointer) | zrealm_entry_iface_storedval | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Sub-interface of the victim's interface | zrealm_entry_iface_sub | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Type switch over several interface implementations | zrealm_entry_iface_switch | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,1)>.Field | R1, R2c | h |
+| Interface value on an object that was never stamped by its realm | zrealm_entry_iface_unstamped | ERR: cannot directly modify readonly tainted object: tree&lt;VPBlock(1,0)>.node | R1, R2c | h |
 | Multi-method interface, one method writes | zrealm_entry_iface_multi | OUT: hi / victim: victim-orig (write refused, state intact) | R1, R2c | h |
 | Interface wrapper delegating directly to the victim object | zrealm_entry_iface_wrap_direct | OUT: direct | R1 | h |
 | Interface wrapper holding an interface value | zrealm_entry_iface_wrap_iface | OUT: iface | R1 | h |
 | Interface wrapper holding an interface value with a value receiver | zrealm_entry_iface_wrap_ifacev | OUT: ifacev | R1 | h |
 | Bound method value of the victim's object called by a stranger | zrealm_entry_method_value | OUT: stranger call: cannot modify object owned by another realm from library code | R2b fn-rule | f |
 | `mutable()` builtin no longer exists | zrealm_entry_no_mutable | ERR: name mutable not declared | R1 | MISSING |
-| Library `call(cur, f)` runs a caller closure that writes the caller's realm | zrealm_entry_p_closure | OUT: p closure: cannot modify object owned by another realm from library code: b&lt;~VPBlock(1,0)>.N | R1 | e |
+| Library `call(cur, f)` runs a caller closure that writes the caller's realm | zrealm_entry_p_closure | OUT: p closure: gno.land/r/tests/vm/entryclosure's code is read-only here: b&lt;~VPBlock(1,0)>.N | R1 | e |
 | Nested closure literal in library code writing a captured victim object | zrealm_entry_p_closure_nested | OUT: lit: gno.land/r/demo/entrynestclosure's code was entered without crossing | R1 | e |
 | Library handle taking the victim object and calling its writer | zrealm_entry_p_handle | OUT: writer: cannot modify object owned by another realm from library code | R1 | c, h |
-| Library declares an anonymous writer fn over the victim's type | zrealm_entry_pfunc_anon | ERR: cannot modify object owned by another realm from library code: i&lt;VPBlock(1,0)>.Field | R1 | f |
-| Library writer takes `[]any` and writes through it | zrealm_entry_pfunc_anyslice | ERR: cannot modify object owned by another realm from library code: i&lt;VPBlock(1,0)>.Field | R1 | f |
-| Library writer over an array of the victim's type | zrealm_entry_pfunc_arr | ERR: cannot modify object owned by another realm from library code: i&lt;VPBlock(1,0)>.Field | R1 | f |
-| Victim's declared writer handed to `pfuncbind.Apply` | zrealm_entry_pfunc_echo | ERR: cannot modify object owned by another realm from library code: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
-| Same through a map of function values | zrealm_entry_pfunc_map | ERR: cannot modify object owned by another realm from library code: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
-| Named function value stored in the victim's package var | zrealm_entry_pfunc_pkgvar | ERR: cannot modify object owned by another realm from library code (call a crossing function of the owning realm): i&lt;VPBlock(1,0)>.Field | R2a fn-rule | g |
-| Receiver method value handed to a library `Apply` | zrealm_entry_pfunc_recv | ERR: cannot modify object owned by another realm from library code: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
-| Receiver method value with a receiver-typed argument | zrealm_entry_pfunc_recvr | ERR: cannot modify object owned by another realm from library code: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
-| Same-package (p) writer applied to the victim's object | zrealm_entry_pfunc_samepkg | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,0)>.Field | R1, R2c | f, h |
-| Writer over a slice of the victim's type | zrealm_entry_pfunc_slice | ERR: cannot modify object owned by another realm from library code: i&lt;VPBlock(1,0)>.Field | R1 | f |
+| Library declares an anonymous writer fn over the victim's type | zrealm_entry_pfunc_anon | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R1 | f |
+| Library writer takes `[]any` and writes through it | zrealm_entry_pfunc_anyslice | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R1 | f |
+| Library writer over an array of the victim's type | zrealm_entry_pfunc_arr | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R1 | f |
+| Victim's declared writer handed to `pfuncbind.Apply` | zrealm_entry_pfunc_echo | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
+| Same through a map of function values | zrealm_entry_pfunc_map | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
+| Named function value stored in the victim's package var | zrealm_entry_pfunc_pkgvar | ERR: gno.land/r/tests/vm/pfuncvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R2a fn-rule | g |
+| Receiver method value handed to a library `Apply` | zrealm_entry_pfunc_recv | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
+| Receiver method value with a receiver-typed argument | zrealm_entry_pfunc_recvr | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
+| Same-package (p) writer applied to the victim's object | zrealm_entry_pfunc_samepkg | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,0)>.Field | R1, R2c | f, h |
+| Writer over a slice of the victim's type | zrealm_entry_pfunc_slice | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R1 | f |
 | Victim sorts its own slice of its own objects | zrealm_entry_pfunc_sortown | OUT: slice[(1 int),(2 int),(3 int)] (write lands) | R1 | c |
-| Named function value applied from a package var | zrealm_entry_pfunc_var | ERR: cannot modify object owned by another realm from library code: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
-| Library writer obtained from a view-only caller | zrealm_entry_pfunc_viewonly_from | ERR: cannot modify object owned by another realm from library code: i&lt;VPBlock(1,0)>.Field | R1, R2c | f, h |
+| Named function value applied from a package var | zrealm_entry_pfunc_var | ERR: cannot directly modify readonly tainted object: i&lt;VPBlock(1,0)>.Field | R2b fn-rule | f |
+| Library writer obtained from a view-only caller | zrealm_entry_pfunc_viewonly_from | ERR: gno.land/r/tests/vm/pfuncvictim's code was entered without crossing: i&lt;VPBlock(1,0)>.Field | R1, R2c | f, h |
 | Promoted method through an embedded victim object | zrealm_entry_promoted | OUT: owner wrote: v1 / promoted: cannot modify object owned by another realm | R1 | j |
 | Victim's registry of crossing functions called with `cross(cur)` | zrealm_entry_registry_fn | OUT: start: 0 / after: 5 | R1 | f |
 
@@ -371,7 +371,7 @@ directories) under `examples/gno.land/r`.
 | Method value on the victim's object | zrealm_launder_rdata_mv_method_value | OUT: before: embed-orig then ERR: cannot modify object | R1 | f |
 | Plain hook applied to a value | zrealm_launder_rdata_mv_plainhook_apply | OUT: before: embed-orig then ERR: cannot modify object | R1 | f |
 | Closure returned by the victim then called plainly | zrealm_launder_rdata_mv_returned_closure | OUT: plain closure: victim's code was entered without crossing and is read-only | R1 | e |
-| Bound method value stored in the victim's registry | zrealm_launder_rdata_mv_stored_bound_mv | ERR: cannot modify object owned by another realm from library code (call a crossing function of the owning realm): i&lt;VPBlock(1,0)>.Field | R2a fn-rule | g |
+| Bound method value stored in the victim's registry | zrealm_launder_rdata_mv_stored_bound_mv | ERR: gno.land/r/tests/vm/launderrvictim's code is read-only here: i&lt;VPBlock(1,0)>.Field | R2a fn-rule | g |
 | Stored hook function value in the handler realm | zrealm_launder_rdata_mv_stored_hook | ERR: gno.land/r/launderrh_mv_stored_hook's code was entered without crossing: i&lt;VPBlock(1,0)>.Field | R1 | g |
 | Stored interface value holding a method | zrealm_launder_rdata_mv_stored_iface | OUT: before: embed-orig then ERR: cannot modify object | R2a fn-rule | g, h |
 | Tampered punned method value | zrealm_launder_rdata_mv_tamper_punned_mv | ERR: illegal conversion of readonly or externally stored value | R2c | d |
@@ -421,7 +421,7 @@ directories) under `examples/gno.land/r`.
 | Known route: relay table of function values | zrealm_home_known_relay_table | OUT: owner: table | R1 | f |
 | Known route: read-only relay picked by the caller | zrealm_home_known_ro_relay | OUT: owner: picked | R1 | c |
 | Victim iterates its own objects and calls its own library | zrealm_home_lib_iterate | OUT: owner: kick | R1 | c |
-| Victim library handle takes the object and writes | zrealm_home_libhandle | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,0)>.Field | R1 | c |
+| Victim library handle takes the object and writes | zrealm_home_libhandle | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,0)>.Field | R1 | c |
 | Handle to a crossing gate that writes | zrealm_handle_crossing | ERR: cbvictim's code is read-only here: a function value writes only as a literal called where it is written, or passed in place to a plain function of this realm or a /p/ function called by name, while that call runs (otherwise give it a cur realm parameter and call it with cross): Owner&lt;~VPBlock(3,0)> | R2a fn-rule | a |
 | Handle to a gate obtained generically (`func Gate(cur realm)`) | zrealm_handle_crossing_ref | OUT: set | R1 | a |
 | Handle to a plain function observed, then called | zrealm_handle_foreign | OUT: pkgpath: gno.land/r/tests/vm/cbvictim / call: ... read-only | R2a fn-rule | f |
@@ -429,7 +429,7 @@ directories) under `examples/gno.land/r`.
 | Handle stored in a closure | zrealm_handle_inclosure | OUT: closure: ... read-only: Owner&lt;~VPBlock(3,0)> / closure var: | R2a fn-rule | f, g |
 | Handle stored in an init-time variable | zrealm_handle_initvar | ERR: cbvictim's code is read-only here: a function value writes only as a literal called where it is written, or passed in place to a plain function of this realm or a /p/ function called by name, while that call runs (otherwise give it a cur realm parameter and call it with cross): Owner&lt;~VPBlock(3,0)> | R2a fn-rule | f |
 | Handle to a library gate that writes same-package state | zrealm_handle_lib_gate | OUT: lib: pwnd-same-pkg (write lands) | R1 | c |
-| Handle to a library function writing a foreign object | zrealm_handle_lib_ro | ERR: cannot modify object owned by another realm from library code: x&lt;VPBlock(1,0)>.Field | R1 | c |
+| Handle to a library function writing a foreign object | zrealm_handle_lib_ro | ERR: cannot directly modify readonly tainted object: x&lt;VPBlock(1,0)>.Field | R1 | c |
 | Handle to a method expression over the victim | zrealm_handle_mexpr | OUT: read-only: ... read-only: t&lt;VPBlock(1,0)>.Name | R2a fn-rule | f |
 | hiv: real realm handler reached through a forged value | zrealm_hiv_real_rejected | ERR: cannot modify object owned by another realm from library code: c&lt;~VPBlock(1,1)> | R1 | c |
 | hiv: unreal (borrowed) realm value tried as a handle | zrealm_hiv_unreal_borrow | OUT: stopped= true | R1 | MISSING |
@@ -461,7 +461,7 @@ directories) under `examples/gno.land/r`.
 | Borrow with a crossing receiver that also prints | zrealm_borrow1a, zrealm_borrow1b | OUT: 101 / CodeRealm{...} | R1 | a, j |
 | Borrow through a plain (non-crossing) method | zrealm_borrow2 | OUT: 101 / UserRealm{...} | R1 | b |
 | `cross` used inside a composite value (not a call) | zrealm_borrow2a | ERR: use of builtin cross not in function call | R1 | a |
-| View callback passed to a library that calls it while the owner is current | zrealm_view_callback | OUT: view callback: cannot modify object owned by another realm... | R1 | e |
+| View callback passed to a library that calls it while the owner is current | zrealm_view_callback | OUT: view callback: cannot directly modify readonly tainted object | R1 | e |
 | Default view: reader gets a tree handle, write refused | zrealm_view_default | OUT: read: v0 then ERR: cannot modify object owned by another realm | R1 | b |
 | Handle that the owner itself operates | zrealm_view_handle | OUT: owner sees: h1 | R1 | b |
 | Handle not granted write permission (ingress) | zrealm_view_ingress | OUT: ungranted write by holder: cannot modify object... | R1 | b |

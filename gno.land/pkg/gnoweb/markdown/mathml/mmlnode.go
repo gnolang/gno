@@ -50,6 +50,10 @@ type MMLNode struct {
 	Properties NodeProperties    // bitfield of NodeProperties
 	Attrib     map[string]string // key value pairs of XML attributes; nil until one is set
 	Children   []*MMLNode        // ordered list of child MathML elements
+
+	// variantSet is true once Text is in its font: a node keeps the font it
+	// got first, as an inner font command wins in TeX.
+	variantSet bool
 }
 
 func makeMMLError() *MMLNode {

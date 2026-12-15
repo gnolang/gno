@@ -14,7 +14,7 @@ below say who may write when code changes hands. Each section is a snippet, one
 sentence, and the exact error a test pins.
 
 The table below says, for each refusal of the write rule, when it fires and
-what to do (`…` is filled in at run time; `refusals_test.go` checks this table
+what to do (`…` is filled in at run time; `interrealm_refusals_test.go` checks this table
 against the code):
 
 | Refusal | When | What to do |
@@ -268,11 +268,15 @@ u := users.Get() // refused: a copy of another realm's struct
 
 A struct or array value of a realm's declared type is created and copied only
 by that realm's code; hold a pointer instead. Exceptions: the receiver copy of
-a direct call to a value-receiver method, and an unnamed struct whose fields
-are all exported and which holds no realm's struct or array: it may be passed
-and returned by value, and the copy belongs to whoever made it. Hand out
-errors as pointers, and write `defer func() { x.M() }()` where a direct
-`defer x.M()` would copy another realm's value. The type checker refuses a
+a direct call to a value-receiver method, `defer x.M()` included (the copy is
+taken at the defer and kept for that call only), and an unnamed struct whose
+fields are all exported and which holds no realm's struct or array: it may be
+passed and returned by value, and the copy belongs to whoever made it. Hand
+out errors as pointers; a method value `f := x.M` is a copy and is refused.
+A slice, map or channel of
+such values, named or not and also behind a pointer, holds them too, and a
+missed read of a map made outside the type's realm builds the zero value
+where it runs. The type checker refuses a
 declaration or copy first (`cannot hold a value of <T> outside its realm (use
 a pointer)`); a run-time allocation fails with `cannot allocate <T> in realm
 <R>`.
@@ -888,9 +892,11 @@ must not survive past the transaction:
     to the *value*, not the *type*. A function `func F(r realm) realm { ... }`
     is persistable; assigning its result into a persistent slot is not.
   - A function literal whose result type holds a realm value (`realm`, a type
-    built on it, or a slice, map, struct or pointer holding one) is refused
-    when the package is deployed: `a function literal's result cannot hold a
-    realm value`.
+    built on it, a slice, map, struct or pointer holding one, or a function or
+    interface method returning one) is refused when the package is deployed:
+    `a function literal's result cannot hold a realm value`. Parameters are
+    not checked there; a realm written out through one is stale once its call
+    ends (`zrealm_cur_escape_r_outparam.gno`).
 
 Code that needs to remember a caller realm across transactions should
 store its `Address()` or `PkgPath()` (plain strings) — not the realm value

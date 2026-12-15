@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -359,6 +360,15 @@ func (m *Machine) setCrossing(c *crossingCall) {
 	m.curCrossing = c
 }
 
+// actingRealm is the realm the running code acts for: m.Realm, or the realm
+// of a read-only stretch, which may write the objects it made.
+func (m *Machine) actingRealm() *Realm {
+	if m.Realm == nil && m.viewOnly {
+		return m.viewRealm
+	}
+	return m.Realm
+}
+
 // readOnlyOf reports whether m is running realm r's code read-only: called by
 // value, or r entered without crossing. Such a frame is still r's code for cur purposes.
 func (m *Machine) readOnlyOf(r *Realm) bool {
@@ -429,6 +439,14 @@ func assertBorrowedRealm(pkgPath string, r *Realm) {
 // NOTE: package paths not beginning with gno.land will be allowed to override,
 // to support cases of stdlibs processed through [RunMemPackagesWithOverrides].
 func (m *Machine) PreprocessAllFilesAndSaveBlockNodes() {
+	// Every stored package was admitted when it was deployed, and a cap here
+	// could only stop the node from starting: what preprocess charges stays
+	// in memory whether or not the node restarts. So the walk charges an
+	// uncapped allocator, and the store's own comes back unchanged, since
+	// BeginTransaction copies its cap into every transaction's allocator.
+	saved := m.Store.GetAllocator()
+	m.Store.SetAllocator(NewAllocator(math.MaxInt64))
+	defer m.Store.SetAllocator(saved)
 	ch := m.Store.IterMemPackage()
 	for mpkg := range ch {
 		// IterMemPackage never yields nil: its producer already skips
@@ -677,26 +695,28 @@ func (m *Machine) Stacktrace() (stacktrace Stacktrace) {
 		return
 	}
 
-	calls := make([]StacktraceCall, 0, len(m.Frames))
-	for i := len(m.Frames) - 1; i >= 0; i-- {
-		fr := &m.Frames[i]
-		if fr.IsCall() && fr.Func.Name != "panic" {
-			calls = append(calls, StacktraceCall{
-				CallExpr: fr.Source.(*CallExpr),
-				IsDefer:  fr.IsDefer,
-				FuncLoc:  fr.Func.GetSource(m.Store).GetLocation(),
-				FuncName: stacktraceFuncName(fr),
-			})
+	// Past maxStacktraceSize calls only the outermost and innermost halves are
+	// kept. Each kept call is found by a binary search on numTraceCalls.
+	const halfMax = maxStacktraceSize / 2
+	total := m.numTraceCalls()
+	listed := min(total, maxStacktraceSize)
+	stacktrace.NumFramesElided = total - listed
+	calls := make([]StacktraceCall, 0, listed)
+	for k := range listed {
+		n := listed - k
+		if k < halfMax {
+			n = total - k
 		}
-	}
-
-	// if the stacktrace is too long, we trim it down to maxStacktraceSize
-	if len(calls) > maxStacktraceSize {
-		const halfMax = maxStacktraceSize / 2
-
-		stacktrace.NumFramesElided = len(calls) - maxStacktraceSize
-		calls = append(calls[:halfMax], calls[len(calls)-halfMax:]...)
-		calls = calls[:len(calls):len(calls)] // makes remaining part of "calls" GC'able
+		i := sort.Search(len(m.Frames), func(j int) bool {
+			return m.Frames[j].numTraceCalls >= n
+		})
+		fr := &m.Frames[i]
+		calls = append(calls, StacktraceCall{
+			CallExpr: fr.Source.(*CallExpr),
+			IsDefer:  fr.IsDefer,
+			FuncLoc:  fr.Func.GetSource(m.Store).GetLocation(),
+			FuncName: stacktraceFuncName(fr),
+		})
 	}
 
 	stacktrace.Calls = calls
@@ -2703,11 +2723,21 @@ func (m *Machine) PushFrameBasic(s Stmt) {
 		NumExprs:  len(m.Exprs),
 		NumStmts:  len(m.Stmts),
 		NumBlocks: len(m.Blocks),
+
+		numTraceCalls: m.numTraceCalls(),
 	}
 	if debug {
 		m.Printf("+F %#v\n", fr)
 	}
 	m.Frames = append(m.Frames, fr)
+}
+
+// numTraceCalls returns how many frames on the stack a stacktrace lists.
+func (m *Machine) numTraceCalls() int {
+	if len(m.Frames) == 0 {
+		return 0
+	}
+	return m.Frames[len(m.Frames)-1].numTraceCalls
 }
 
 // TODO: track breaks/panics/returns on frame and
@@ -2761,6 +2791,11 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		Defers:         nil,
 		IsDefer:        isDefer,
 		LastException:  m.Exception,
+
+		numTraceCalls: m.numTraceCalls(),
+	}
+	if fv.Name != "panic" {
+		fr.numTraceCalls++
 	}
 	if debug {
 		if m.Package == nil {
@@ -2951,8 +2986,8 @@ func (m *Machine) foreignLib(fv *FuncValue, caller string, iface bool) bool {
 // realm; only its own frames answer the test flag.
 func (m *Machine) trustRoot() (string, bool) {
 	root := ""
-	if m.Realm != nil {
-		root = m.Realm.Path
+	if r := m.actingRealm(); r != nil {
+		root = r.Path
 	}
 	// _test.gno files only run under the test runner, so on chain the test
 	// flag is false and no frame is visited.
@@ -3385,7 +3420,7 @@ func panicIllegalPointerLHS(lx Expr) {
 func (m *Machine) PopAsPointer(lx Expr) PointerValue {
 	pv, ro := m.PopAsPointer2(lx)
 	if ro {
-		m.refuseWrite(lx)
+		m.refuseWrite(lx, pv.Base)
 	}
 	return pv
 }
@@ -3393,8 +3428,9 @@ func (m *Machine) PopAsPointer(lx Expr) PointerValue {
 // The "tainted" wording in the message is historical; the failure is the
 // cross-realm ownership check: the target is owned by a realm other than the
 // one writing. Only a crossing call into the owner lines them up.
-func (m *Machine) readonlyAccessPanic(x Expr) string {
-	if m.Package != nil && m.Package.PkgID.IsImmutablePkg() && !m.Package.PkgID.IsStdlibPkg() {
+func (m *Machine) readonlyAccessPanic(x Expr, target Value) string {
+	if m.Package != nil && m.Package.PkgID.IsImmutablePkg() && !m.Package.PkgID.IsStdlibPkg() &&
+		!m.viewHoldsOwn(target) {
 		// /p/ code writing an object another realm owns: only that realm's
 		// own functions may write it. Stdlib receivers never borrow.
 		return refuseLibWrite + x.String()
@@ -3408,6 +3444,17 @@ func (m *Machine) readonlyAccessPanic(x Expr) string {
 		return m.viewRealm.Path + refuseUncrossed + x.String()
 	}
 	return refuseTainted + x.String()
+}
+
+// viewHoldsOwn reports whether code running read-only or view-only writes
+// target, an object of the realm it runs for: refused for that mode.
+func (m *Machine) viewHoldsOwn(target Value) bool {
+	obj, ok := target.(Object)
+	if !m.viewOnly || !ok || obj == nil {
+		return false
+	}
+	hold, ok := m.Alloc.holdRealm()
+	return ok && hold.IsRealmPkg() && obj.GetObjectInfo().ID.PkgID == hold
 }
 
 // IsReadonly is the write-guard form, used at every mutation site
@@ -3578,7 +3625,7 @@ func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerV
 			ro = m.IsReadonly(xv)
 			if ro {
 				// Ensure we always panic, without expecting the caller to do it.
-				m.refuseWrite(lx)
+				m.refuseWrite(lx, xv.V)
 			}
 			pv = xv.GetPointerAtIndex(m, m.Realm, m.Alloc, m.Store, iv)
 		} else {
@@ -3887,12 +3934,15 @@ func (m *Machine) ExceptionStacktrace() string {
 
 // scratchOwn reports whether obj is an unreal object the active read-only
 // entry created; that entry may write it (rule: temporaries it made itself).
+// Nested entries share the stretch number, so the object must also belong
+// to the realm whose code runs now (none for view-only library code).
 func (m *Machine) scratchOwn(obj Object) bool {
 	if obj == nil || m.Alloc.scratch == 0 {
 		return false
 	}
 	oi := obj.GetObjectInfo()
-	return oi.scratch == m.Alloc.scratch && !oi.GetIsReal()
+	return oi.scratch == m.Alloc.scratch && !oi.GetIsReal() &&
+		oi.ID.PkgID == m.Alloc.currentRealmID
 }
 
 // unstoredWrite reports whether obj is the read-only realm's own object, not

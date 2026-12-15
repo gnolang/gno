@@ -28,6 +28,9 @@ func LeakCaptured(cur realm, set func(int, realm)) { set(0, cur) }
 
 func LeakDefer(cur realm, sink func(int, realm)) { defer sink(0, cur) }
 
+// LeakOut returns a callable that writes `cur` into a slot its caller owns.
+func LeakOut(cur realm) func(*realm) { return func(out *realm) { *out = cur } }
+
 // LeakClosure returns a closure that uses `cur` after this call ended.
 func LeakClosure(cur realm) func(string) {
 	return func(what string) {

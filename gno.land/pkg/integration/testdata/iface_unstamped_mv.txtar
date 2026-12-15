@@ -6,7 +6,7 @@ loadpkg gno.land/p/demo/tests/ifaceattack
 gnoland start
 
 ! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 20_000_000 -chainid=tendermint_test test1 $WORK/launder.gno
-stderr 'cannot modify object owned by another realm'
+stderr 'cannot directly modify readonly tainted object'
 
 gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 20_000_000 -chainid=tendermint_test test1 $WORK/read.gno
 stdout 'victim: victim-orig'

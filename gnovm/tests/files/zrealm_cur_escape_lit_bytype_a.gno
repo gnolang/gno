@@ -6,5 +6,8 @@ func main(cur realm) {
 	println(func() realm { return cur }().PkgPath())
 }
 
-// Error:
-// gno.land/r/t73/escape_lit_bytype_a/zrealm_cur_escape_lit_bytype_a.gno:6:10-37: a function literal's result cannot hold a realm value: .uverse.realm
+// Output:
+// gno.land/r/t73/escape_lit_bytype_a
+
+// TypeCheckError:
+// gno.land/r/t73/escape_lit_bytype_a/zrealm_cur_escape_lit_bytype_a.gno:6:17: a function literal's result cannot hold a realm value: realm

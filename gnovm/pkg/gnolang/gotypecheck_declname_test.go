@@ -44,6 +44,11 @@ func TestCheckDeclNames(t *testing.T) {
 		{"main param nested func result", "func main(_ func() (len int)) {}", "cannot be shadowed: len"},
 		{"main param nested cur int", "func main(_ func(cur int)) {}", "contextual keyword"},
 		{"main param nested interface", "func main(_ interface{ M(len int) }) {}", "cannot be shadowed: len"},
+		// A bodyless init is refused as in Go; a bodyless main(cur realm)
+		// passes like any bodyless func (preprocess wants a native body).
+		{"init cur realm no body", "func init(cur realm)", "func init must have a body"},
+		{"init no body", "func init()", "func init must have a body"},
+		{"main cur realm no body", "func main(cur realm)", ""},
 		// `:=` with one new variable ASSIGNS cur, so go/types records it in
 		// Uses, not Defs; checkDeclNames alone never sees this shape.
 		{"cur same-scope rebind", "func F(cur realm) string { cur, y := cur, 1; _ = y; return cur.PkgPath() }", "cannot reassign the crossing"},

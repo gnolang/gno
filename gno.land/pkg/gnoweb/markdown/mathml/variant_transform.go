@@ -25,6 +25,11 @@ func (n *MMLNode) transformByVariant(variant string) {
 }
 
 func (n *MMLNode) set_variants_from_context(context parseContext) {
+	// \class, \multirow, \multicolumn, \mathop and \operatorname can return
+	// their argument already in its font, and ProcessCommand calls this again.
+	if n.variantSet {
+		return
+	}
 	var variant string
 	switch isolateMathVariant(context) {
 	case ctxVarNormal:
@@ -56,6 +61,7 @@ func (n *MMLNode) set_variants_from_context(context parseContext) {
 		return
 	}
 	n.transformByVariant(variant)
+	n.variantSet = true
 	var variationselector rune
 	switch isolateMathVariant(context) {
 	case ctxVarScriptChancery:

@@ -948,6 +948,27 @@ func copyCallRecv(alloc *Allocator, store Store, recv TypedValue) TypedValue {
 	return rtv
 }
 
+// copyRecvAsOwner is copyCallRecv for a receiver kept for a deferred call:
+// a value of another realm's type is copied as that realm, the same copy a
+// direct call makes under the callee (R3), held only for the call.
+func copyRecvAsOwner(alloc *Allocator, store Store, recv TypedValue) TypedValue {
+	hr := heldRealmsOf(recv.T)
+	if alloc.refusedCopy(recv.T) == nil || len(hr) != 1 {
+		return copyCallRecv(alloc, store, recv)
+	}
+	owner := ""
+	switch t := hr[0].typ.(type) {
+	case *DeclaredType:
+		owner = t.PkgPath
+	case *StructType:
+		owner = t.PkgPath
+	}
+	id, path := alloc.currentRealmID, alloc.currentRealmPath
+	defer func() { alloc.currentRealmID, alloc.currentRealmPath = id, path }()
+	alloc.currentRealmID, alloc.currentRealmPath = hr[0].pid, owner
+	return copyCallRecv(alloc, store, recv)
+}
+
 func (bmv *BoundMethodValue) IsCrossing() bool {
 	// A lazy interface bind has no concrete Func until call time; crossing-ness
 	// is a property of the resolved method, determined then. An interface
@@ -3235,6 +3256,10 @@ func (b *Block) ExpandWith(alloc *Allocator, source BlockNode) {
 			len(b.Values), numNames,
 		))
 	}
+	// Update Source even when there is nothing to grow: otherwise new (or,
+	// after a fallthrough truncation, stale) variables would show in print
+	// or debugger.
+	b.Source = source
 	if numNames == len(b.Values) {
 		return // nothing to do
 	}
@@ -3258,7 +3283,6 @@ func (b *Block) ExpandWith(alloc *Allocator, source BlockNode) {
 		}
 	}
 	b.Values = bvalues
-	b.Source = source // otherwise new variables won't show in print or debugger.
 }
 
 // RefValue.PkgPath is set if the RefValue refers to a local package or an

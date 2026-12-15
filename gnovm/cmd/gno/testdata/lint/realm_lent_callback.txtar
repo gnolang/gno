@@ -149,6 +149,11 @@ func StoredSet(cur realm) { saved = func() { cv.Set() } }
 
 func StoredFresh(cur realm) { saved = func() { (&C{}).Inc() } }
 
+var factory func() func(realm)
+
+// Not flagged: the crossing literal writes when called with cross.
+func Factory(cur realm) { factory = func() func(realm) { return func(cur realm) { count++ } } }
+
 -- gnomod.toml --
 module = "gno.land/r/demo/lentcb"
 gno = "0.9"

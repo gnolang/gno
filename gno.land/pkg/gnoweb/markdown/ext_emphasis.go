@@ -98,6 +98,9 @@ func (s *boundedEmphasisParser) Parse(parent ast.Node, block text.Reader, pc par
 // strikethroughGuard counts the '~' runs extension.Strikethrough pushes against
 // the emphasis cap, and emits them as literal text once it is reached. Without
 // that extension the runs still count, so emphasis past the cap stays text.
+// Inside a long '~' run it returns the rest as text in one step, so the run
+// is not rescanned at every '~'; the first and last '~' still reach the
+// parsers, so the text around the run renders unchanged.
 type strikethroughGuard struct {
 	max int
 }
@@ -112,6 +115,10 @@ func (s *strikethroughGuard) Parse(parent ast.Node, block text.Reader, pc parser
 	before := block.PrecendingCharacter()
 	line, segment := block.PeekLine()
 	run := util.TrimLeftLength(line, []byte{'~'})
+	if before == '~' && run > 2 {
+		block.Advance(run - 1)
+		return ast.NewTextSegment(segment.WithStop(segment.Start + run - 1))
+	}
 	// The runs extension.Strikethrough pushes: one or two '~' after a non-'~'.
 	if run > 2 || before == '~' {
 		return nil
@@ -157,9 +164,9 @@ func NewExtEmphasis(maxDelimiters int) goldmark.Extender {
 // by this guard and must integrate with the cap instead of registering around
 // it. The strikethrough guard runs ahead of extension.Strikethrough (500) and
 // counts only the '~' runs that parser pushes. A delimiter extension on any
-// other byte, or on '~' runs Strikethrough rejects, is uncounted and relies
-// on its own parse cost staying linear. Call once per goldmark instance — a
-// second call registers a duplicate parser (harmless but wasteful).
+// other byte is uncounted and relies on its own parse cost staying linear. Call
+// once per goldmark instance — a second call registers a duplicate parser
+// (harmless but wasteful).
 func (e *emphasisGuardExtension) Extend(m goldmark.Markdown) {
 	m.Parser().AddOptions(
 		parser.WithInlineParsers(

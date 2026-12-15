@@ -156,7 +156,7 @@ stderr 'cannot cur-call to external realm function'
 ##       owned.TouchLib()
 ##   }
 ! gnokey maketx call -pkgpath gno.land/r/test/caller -func L2_PMethodOnOwnedReal -gas-fee 800001ugnot -gas-wanted 8_000_000 -chainid=tendermint_test test1
-stderr 'cannot modify object owned by another realm from library code'
+stderr 'entered without crossing'
 
 ## L2_PMethodOnOwnedUnreal: the owner's literal builds a fresh container and the /p/
 ## method writes it: a temporary of the current read-only stretch.
@@ -174,7 +174,7 @@ stdout OK!
 ##       neighbor.TouchLib()
 ##   }
 ! gnokey maketx call -pkgpath gno.land/r/test/caller -func L2_PMethodOnNeighborReceiver -gas-fee 800001ugnot -gas-wanted 8_000_000 -chainid=tendermint_test test1
-stderr 'cannot modify object owned by another realm from library code'
+stderr 'entered without crossing'
 
 ## L2_PMethodOnPrimitiveReceiver: primitive-receiver /p/-method; nothing stored is written.
 ##

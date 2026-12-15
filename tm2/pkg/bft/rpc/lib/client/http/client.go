@@ -27,6 +27,8 @@ const (
 var (
 	ErrRequestResponseIDMismatch = errors.New("http request / response ID mismatch")
 	ErrInvalidBatchResponse      = errors.New("invalid http batch response size")
+	ErrNullResponse              = errors.New("http response is null")
+	ErrResponseTooLarge          = errors.New("http response body too large")
 )
 
 // Client is an HTTP client implementation
@@ -34,10 +36,23 @@ type Client struct {
 	rpcURL string // the remote RPC URL of the node
 
 	client *http.Client
+
+	maxResponseBytes int64 // 0 or less reads any size
+}
+
+// Option configures a Client
+type Option func(*Client)
+
+// WithMaxResponseBytes makes the client refuse a response body longer than n
+// bytes, reading no more than n+1 of it. An n of 0 or less reads any size.
+func WithMaxResponseBytes(n int64) Option {
+	return func(c *Client) {
+		c.maxResponseBytes = n
+	}
 }
 
 // NewClient initializes and creates a new HTTP RPC client
-func NewClient(rpcURL string) (*Client, error) {
+func NewClient(rpcURL string, opts ...Option) (*Client, error) {
 	// Parse the RPC URL
 	address, err := toClientAddress(rpcURL)
 	if err != nil {
@@ -49,15 +64,24 @@ func NewClient(rpcURL string) (*Client, error) {
 		client: defaultHTTPClient(rpcURL),
 	}
 
+	for _, opt := range opts {
+		opt(c)
+	}
+
 	return c, nil
 }
 
 // SendRequest sends a single RPC request to the server
 func (c *Client) SendRequest(ctx context.Context, request types.RPCRequest) (*types.RPCResponse, error) {
 	// Send the request
-	response, err := sendRequestCommon[types.RPCRequest, *types.RPCResponse](ctx, c.client, c.rpcURL, request)
+	response, err := sendRequestCommon[types.RPCRequest, *types.RPCResponse](ctx, c.client, c.rpcURL, c.maxResponseBytes, request)
 	if err != nil {
 		return nil, err
+	}
+
+	// A `null` body decodes into a nil pointer with no error
+	if response == nil {
+		return nil, ErrNullResponse
 	}
 
 	// Make sure the ID matches
@@ -74,9 +98,14 @@ func (c *Client) SendRequest(ctx context.Context, request types.RPCRequest) (*ty
 // SendBatch sends a single RPC batch request to the server
 func (c *Client) SendBatch(ctx context.Context, requests types.RPCRequests) (types.RPCResponses, error) {
 	// Send the batch
-	responses, err := sendRequestCommon[types.RPCRequests, types.RPCResponses](ctx, c.client, c.rpcURL, requests)
+	responses, err := sendRequestCommon[types.RPCRequests, types.RPCResponses](ctx, c.client, c.rpcURL, c.maxResponseBytes, requests)
 	if err != nil {
 		return nil, err
+	}
+
+	// A `null` body decodes into a nil slice with no error
+	if responses == nil {
+		return nil, ErrNullResponse
 	}
 
 	// Make sure the length matches
@@ -117,6 +146,7 @@ func sendRequestCommon[T requestType, R responseType](
 	ctx context.Context,
 	client *http.Client,
 	rpcURL string,
+	maxResponseBytes int64,
 	request T,
 ) (R, error) {
 	// Marshal the request
@@ -151,7 +181,16 @@ func sendRequestCommon[T requestType, R responseType](
 	}
 
 	// Parse the response body
-	responseBytes, err := io.ReadAll(httpResponse.Body)
+	body := httpResponse.Body
+	if maxResponseBytes > 0 {
+		body = http.MaxBytesReader(nil, body, maxResponseBytes)
+	}
+
+	responseBytes, err := io.ReadAll(body)
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return nil, fmt.Errorf("%w: over %d bytes", ErrResponseTooLarge, maxResponseBytes)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("unable to read response body, %w", err)
 	}

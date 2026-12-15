@@ -3,7 +3,7 @@
 # today: "refuses" when the golden of gnovm/tests/files/zrealm_<fixture>.gno shows the
 # read-only refusal. Sites: line:col in the fixture, or pkgpath/file:line:col in a
 # realm it imports; "-" is none. Text after "#" says why. TestLendLintRows checks it.
-# Known miss: writes through /p/ methods, through pointers, or a local alias of a map or method value.
+# Known miss: writes through /p/ functions or methods other than a method writing its own pointer receiver, through pointers, or a local alias of a map or method value.
 # Known miss: _test.gno and filetest files are not checked.
 # Known miss: a method expression whose method writes only its receiver, e.g. f := (*V).M; f(pkgVar).
 # Known false hit: a kept literal whose copy into package state moves no elements.
@@ -50,7 +50,7 @@ fv_return_ptr caught refuses gno.land/r/tests/vm/cbvictim/v.gno:21:37,gno.land/r
 lend_any_battery partly refuses 15:49,18:41,21:57,23:47,24:70,25:63,27:51,28:56
 lend_lib_shapes partly refuses 15:40,24:46,29:16,34:54,37:64,39:66,41:50,41:70,45:64 # 41:70 inc goes to Branch as a value and is not called there; KeepCall, WrapKeepCall missed (a kept param of a lib callee)
 lend_values partly refuses 20:23,27:46,28:52,30:67,31:72,32:52,34:75,35:53,36:50,43:46,45:56,48:57,68:27
-lend_xrealm partly refuses gno.land/r/tests/vm/lendholdvictim/lendholdvictim.gno:23:73
+lend_xrealm partly refuses gno.land/r/tests/vm/lendholdvictim/lendholdvictim.gno:23:73,gno.land/r/tests/vm/lendholdvictim/lendholdvictim.gno:24:69,gno.land/r/tests/vm/lendholdvictim/lendholdvictim.gno:25:69,gno.land/r/tests/vm/lendholdvictim/lendholdvictim.gno:26:65,gno.land/r/tests/vm/lendholdvictim/lendholdvictim.gno:28:70
 ctw_owncb partly refuses gno.land/r/tests/vm/ctw/ctw.gno:114:29
 lend_attack_fieldbump missed refuses -
 lend_attack_ifacebump missed refuses -

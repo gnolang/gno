@@ -456,6 +456,9 @@ func prepareGoGno0p9(f *ast.File, prep *goPrep) (err error) {
 				prep.synthetic[curName] = struct{}{}
 				prep.stripped[f] = append(prep.stripped[f], gon.Type.Params.List[0])
 				gon.Type.Params.List = nil
+				if gon.Body == nil {
+					return true // go/types reports the missing body
+				}
 				decl := &ast.DeclStmt{Decl: &ast.GenDecl{
 					Tok:    token.VAR,
 					TokPos: insert,
@@ -588,8 +591,9 @@ func (gimp *gnoImporter) typeCheckMemPackage(mpkg *std.MemPackage, wtests *bool,
 		info.Selections = map[*ast.SelectorExpr]*types.Selection{}
 	}
 	pkg, _ = gimp.cfg.Check(mpkg.Path, gofset, pgofs, info)
-	if len(gimp.errors) == numErrs && mpkg.Path == gimp.pkgPath {
+	if len(gimp.errors) == numErrs && mpkg.Path == gimp.pkgPath && !gimp.onChain {
 		gimp.errors = append(gimp.errors, checkRealmValues(gofset, pgofs, info, pkg, mpkg.Path)...)
+		gimp.errors = append(gimp.errors, checkLitRealmResults(gofset, pgofs, info, pkg)...)
 	}
 	if gimp.lintInfo != nil && mpkg.Path == gimp.pkgPath && len(gimp.errors) == numErrs {
 		gimp.lintInfo(pkg, pgofs, info)
@@ -631,8 +635,9 @@ func (gimp *gnoImporter) typeCheckMemPackage(mpkg *std.MemPackage, wtests *bool,
 			info = newRealmValueInfo()
 		}
 		pkg, _ = gimp.cfg.Check(mpkg.Path, gofset, gofs, info)
-		if len(gimp.errors) == numErrs && mpkg.Path == gimp.pkgPath {
+		if len(gimp.errors) == numErrs && mpkg.Path == gimp.pkgPath && !gimp.onChain {
 			gimp.errors = append(gimp.errors, checkRealmValues(gofset, gofs, info, pkg, mpkg.Path)...)
+			gimp.errors = append(gimp.errors, checkLitRealmResults(gofset, gofs, info, pkg)...)
 		}
 		// Fail early: there's no point checking the others.
 		if len(gimp.errors) != numErrs {
@@ -678,8 +683,9 @@ func (gimp *gnoImporter) typeCheckMemPackage(mpkg *std.MemPackage, wtests *bool,
 		info := newRealmValueInfo()
 		tnumErrs := len(gimp.errors)
 		tpkg, _ := gimp.cfg.Check(mpkg.Path, gofset, tgofs2, info)
-		if len(gimp.errors) == tnumErrs { // a type error leaves info incomplete
+		if len(gimp.errors) == tnumErrs && !gimp.onChain { // a type error leaves info incomplete
 			gimp.errors = append(gimp.errors, checkRealmValues(gofset, tgofs2, info, tpkg, filetestPkgPath(tgof, mpkg.Path))...)
+			gimp.errors = append(gimp.errors, checkLitRealmResults(gofset, tgofs2, info, tpkg)...)
 		}
 		/* NOTE: Uncomment to fail earlier.
 		if len(gimp.errors) != numErrs {

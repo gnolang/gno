@@ -470,14 +470,13 @@ func initStaticBlocks2(store Store, ctx BlockNode, nn Node) {
 						if ln == blankIdentifier {
 							continue
 						}
-						if !isLocallyReserved(last, ln) {
-							// if loopvar, will promote to
-							// NameExprTypeHeapDefine later.
-							nx.Type = NameExprTypeDefine
-							last.Reserve(false, nx, n, NSDefine, i)
-						} else {
-							nx.Type = NameExprTypeDefine
-						}
+						// if loopvar, will promote to
+						// NameExprTypeHeapDefine later.
+						nx.Type = NameExprTypeDefine
+						// Reserve() no-ops if ln is already reserved here,
+						// except when the existing slot is a faux copy that
+						// this declaration shadows.
+						last.Reserve(false, nx, n, NSDefine, i)
 					}
 				}
 			case *ImportDecl:
@@ -919,14 +918,8 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 
 			// TRANS_BLOCK -----------------------
 			case *IfCaseStmt:
+				// copies anything declared in the parent if statement.
 				pushInitBlockAndCopy(n, &last, &stack)
-				// parent if statement.
-				ifs := ns[len(ns)-1].(*IfStmt)
-				// anything declared in ifs are copied.
-				for _, n := range ifs.GetBlockNames() {
-					tv := ifs.GetSlot(nil, n, false)
-					last.Define(n, *tv)
-				}
 
 			// TRANS_BLOCK -----------------------
 			case *RangeStmt:
@@ -1000,14 +993,6 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 			case *FuncLitExpr:
 				// retrieve cached function type.
 				ft := evalStaticType(store, last, &n.Type).(*FuncType)
-				// By type: a literal's result type may not name the realm type.
-				// This catches the plain mistake only; `any`, a method or a
-				// captured variable are covered at run time, not here.
-				for _, rf := range ft.Results {
-					if typeHoldsRealm(rf.Type, nil) {
-						panic(fmt.Sprintf("a function literal's result cannot hold a realm value: %v", rf.Type))
-					}
-				}
 				if n.GetAttribute(ATTR_PREPROCESS_SKIPPED) == AttrPreprocessFuncLitExpr {
 					// This preprocessing was initiated by predefineRecursively().
 					// When predefined from a package/file, the dependant names may
@@ -1069,13 +1054,17 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 
 			// TRANS_BLOCK -----------------------
 			case *SwitchClauseStmt:
+				// copies anything declared in ss.Init.
 				pushInitBlockAndCopy(n, &last, &stack)
 				// parent switch statement.
 				ss := ns[len(ns)-1].(*SwitchStmt)
-				// anything declared in ss.Init are copied.
-				for _, n := range ss.GetBlockNames() {
-					tv := ss.GetSlot(nil, n, false)
-					last.Define(n, *tv)
+				// the type switch variable sits in the slot right after
+				// the copies, and is defined once per clause with the
+				// type that clause narrows the tag to.
+				defineSwitchVar := func(t Type) {
+					csb := last.GetStaticBlock()
+					csb.defineFauxCopy(
+						csb.numFauxCopiedNames(), ss.VarName, anyValue(t))
 				}
 				if ss.IsTypeSwitch {
 					if len(n.Cases) == 0 {
@@ -1083,8 +1072,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 						if ss.VarName != "" {
 							// The type is the tag type.
 							tt := evalStaticTypeOf(store, last, ss.X)
-							last.Define(
-								ss.VarName, anyValue(tt))
+							defineSwitchVar(tt)
 						}
 					} else {
 						// evaluate case types.
@@ -1110,15 +1098,13 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 									// If there is only 1 case, the
 									// define applies with type.
 									// (re-definition).
-									last.Define(
-										ss.VarName, anyValue(ct))
+									defineSwitchVar(ct)
 								} else {
 									// If there are 2 or more
 									// cases, or the sole case is nil,
 									// the type is the tag type.
 									tt := evalStaticTypeOf(store, last, ss.X)
-									last.Define(
-										ss.VarName, anyValue(tt))
+									defineSwitchVar(tt)
 								}
 							}
 						}
@@ -4353,12 +4339,9 @@ func pushInitBlock(bn BlockNode, last *BlockNode, stack *[]BlockNode) {
 
 // like pushInitBlock(), but when the last block is a faux block,
 // namely after SwitchStmt and IfStmt.
-// Not idempotent, as it calls bn.Define with reference to last's TV value slot.
 func pushInitBlockAndCopy(bn BlockNode, last *BlockNode, stack *[]BlockNode) {
-	if _, ok := bn.(*IfCaseStmt); !ok {
-		if _, ok := bn.(*SwitchClauseStmt); !ok {
-			panic("should not happen")
-		}
+	if !fauxChildBlockNode(bn) {
+		panic("should not happen")
 	}
 	orig := *last
 	pushInitBlock(bn, last, stack)
@@ -4366,10 +4349,13 @@ func pushInitBlockAndCopy(bn BlockNode, last *BlockNode, stack *[]BlockNode) {
 }
 
 // anything declared in orig are copied.
+// They occupy bn's leading slots, in orig's order, so that bn and orig can
+// share one runtime block; see StaticBlock.numFauxCopiedNames.
 func copyFromFauxBlock(bn BlockNode, orig BlockNode) {
-	for _, n := range orig.GetBlockNames() {
+	sb := bn.GetStaticBlock()
+	for i, n := range orig.GetBlockNames() {
 		tv := orig.GetSlot(nil, n, false)
-		bn.Define(n, *tv)
+		sb.defineFauxCopy(uint16(i), n, *tv)
 	}
 }
 
@@ -4919,58 +4905,6 @@ func setPreprocessed(x Node) Node {
 		x.SetAttribute(ATTR_PREPROCESSED, true)
 	}
 	return x
-}
-
-// typeHoldsRealm reports whether t is the realm type under any name (it has
-// the realm's `.seal` method) or is made of it through declared types,
-// pointers, arrays, slices, maps, struct fields or func results.
-func typeHoldsRealm(t Type, seen map[Type]bool) bool {
-	if t == nil {
-		return false
-	}
-	if t == gRealmType {
-		return true
-	}
-	if seen[t] {
-		return false
-	}
-	if seen == nil {
-		seen = map[Type]bool{}
-	}
-	seen[t] = true
-	switch ct := t.(type) {
-	case *DeclaredType:
-		return typeHoldsRealm(ct.Base, seen)
-	case *InterfaceType:
-		// embedded interfaces are flattened, so an embedded realm shows
-		// up as its seal method
-		for _, m := range ct.Methods {
-			if m.Name == ".seal" {
-				return true
-			}
-		}
-	case *PointerType:
-		return typeHoldsRealm(ct.Elt, seen)
-	case *ArrayType:
-		return typeHoldsRealm(ct.Elt, seen)
-	case *SliceType:
-		return typeHoldsRealm(ct.Elt, seen)
-	case *MapType:
-		return typeHoldsRealm(ct.Key, seen) || typeHoldsRealm(ct.Value, seen)
-	case *StructType:
-		for _, f := range ct.Fields {
-			if typeHoldsRealm(f.Type, seen) {
-				return true
-			}
-		}
-	case *FuncType:
-		for _, r := range ct.Results {
-			if typeHoldsRealm(r.Type, seen) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func isRealm(ctx BlockNode) bool {
@@ -6949,12 +6883,6 @@ func isLocallyDefined(bn BlockNode, n Name) bool {
 	}
 	t := bn.GetStaticBlock().Types[idx]
 	return t != nil
-}
-
-// if name is is reserved.
-func isLocallyReserved(bn BlockNode, n Name) bool {
-	_, isLocal := bn.GetLocalIndex(n)
-	return isLocal
 }
 
 // ----------------------------------------
