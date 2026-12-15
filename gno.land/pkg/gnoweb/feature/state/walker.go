@@ -405,10 +405,9 @@ func (d decoder) decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode 
 		return nodes
 	case *gno.ArrayValue:
 		if cv.Data != nil {
-			n := len(cv.Data)
 			return []StateNode{{
 				Name: "data", Type: "[]byte", Kind: KindPrimitive,
-				Value: fmt.Sprintf("[%d]byte{...}", n),
+				Value: hexBytes(cv.Data),
 			}}
 		}
 		total := len(cv.List)
@@ -592,7 +591,7 @@ func (d decoder) decodeArray(depth int, name, tName string, av *gno.ArrayValue) 
 		n := len(av.Data)
 		node := StateNode{
 			Name: name, Type: tName, Kind: KindArray,
-			Value:  fmt.Sprintf("[%d]byte{...}", n),
+			Value:  hexBytes(av.Data),
 			Length: intPtr(n),
 		}
 		applyObjectInfo(&node, av.ObjectInfo)
@@ -626,9 +625,10 @@ func (d decoder) decodeSlice(depth int, name, tName string, sv *gno.SliceValue) 
 	}
 	if av, ok := sv.Base.(*gno.ArrayValue); ok {
 		if av.Data != nil {
+			offset, end := utils.ClampSliceWindow(sv.Offset, length, len(av.Data))
 			return StateNode{
 				Name: name, Type: tName, Kind: KindSlice,
-				Value:  fmt.Sprintf("[]byte (len=%d)", length),
+				Value:  hexBytes(av.Data[offset:end]),
 				Length: intPtr(length),
 			}
 		}
@@ -971,6 +971,18 @@ func quoteString(s string, limit int) string {
 		return strconv.Quote(s)
 	}
 	return strconv.Quote(cut) + fmt.Sprintf(CutMarker, len(cut), len(s))
+}
+
+// maxHexBytes caps the bytes hexBytes shows.
+const maxHexBytes = 128
+
+// hexBytes shows b in hex like the text form, such as 0x616263, cut to its
+// first maxHexBytes bytes with how much was cut.
+func hexBytes(b []byte) string {
+	if len(b) <= maxHexBytes {
+		return fmt.Sprintf("0x%X", b)
+	}
+	return fmt.Sprintf("0x%X"+CutMarker, b[:maxHexBytes], maxHexBytes, len(b))
 }
 
 const inlinePreviewMaxFields = 3

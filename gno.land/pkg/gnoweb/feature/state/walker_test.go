@@ -663,7 +663,7 @@ func TestDecodeClosureMultipleCaptures(t *testing.T) {
 }
 
 // TestDecodeArrayBytes covers byte arrays (Data field) — they should render
-// as a "[N]byte{...}" placeholder, not enumerate every byte.
+// in hex like the text form, not enumerate every byte.
 func TestDecodeArrayBytes(t *testing.T) {
 	t.Parallel()
 
@@ -684,8 +684,42 @@ func TestDecodeArrayBytes(t *testing.T) {
 	assert.Equal(t, "array", a.Kind)
 	require.NotNil(t, a.Length)
 	assert.Equal(t, 5, *a.Length)
-	assert.Equal(t, "[5]byte{...}", a.Value, "byte arrays summarized, not expanded")
+	assert.Equal(t, "0x68656C6C6F", a.Value, "byte arrays in hex, not expanded")
 	assert.False(t, a.Expandable)
+}
+
+// TestDecodeSliceBytes covers []byte("hello world")[6:]: a byte slice shows
+// its own window of the array's Data.
+func TestDecodeSliceBytes(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["data"],
+		"values": [
+			{"T": {"@type": "/gno.SliceType", "Elt": {"@type": "/gno.PrimitiveType", "value": "4096"}, "Vrd": false},
+			 "V": {"@type": "/gno.SliceValue", "Base": {"@type": "/gno.ArrayValue", "Data": "aGVsbG8gd29ybGQ="},
+				"Offset": "6", "Length": "5", "Maxcap": "5"}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+
+	s := nodes[0]
+	assert.Equal(t, "slice", s.Kind)
+	require.NotNil(t, s.Length)
+	assert.Equal(t, 5, *s.Length)
+	assert.Equal(t, "0x776F726C64", s.Value)
+}
+
+func TestHexBytes(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "0x", hexBytes([]byte{}))
+	assert.Equal(t, "0xDEAD", hexBytes([]byte{0xde, 0xad}))
+	b := []byte(strings.Repeat("\xab", maxHexBytes+2))
+	assert.Equal(t, "0x"+strings.Repeat("AB", maxHexBytes)+"… (truncated: first 128 of 130 bytes shown)", hexBytes(b))
 }
 
 // TestDecodePrimitives_Variants exercises every primitive type kind that
