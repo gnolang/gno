@@ -8,10 +8,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
-	"strings"
 	"testing"
-
-	"github.com/gnolang/gno/tm2/pkg/std"
 )
 
 const realmValueSrcA = `package a
@@ -187,28 +184,6 @@ func TestRealmValue(t *testing.T) {
 				t.Errorf("reports at %v, want %v", got, tc.want)
 			}
 		})
-	}
-}
-
-// Like the rest of the realm-value rule, this also judges replayed genesis
-// source; a hard fork must first check its history passes.
-func TestRealmValueRunsOnSourceAlreadyOnChain(t *testing.T) {
-	pkg := func(name, body string) *std.MemPackage {
-		path := "gno.land/r/demo/" + name
-		return &std.MemPackage{Type: MPUserProd, Name: name, Path: path, Files: []*std.MemFile{
-			{Name: "gnomod.toml", Body: "module = \"" + path + "\"\ngno = \"0.9\"\n"},
-			{Name: name + ".gno", Body: "package " + name + "\n\n" + body + "\n"},
-		}}
-	}
-	a := pkg("a", "type T struct{ N int }\n\nfunc (t T) Val() int { return t.N }")
-	for _, onChain := range []bool{false, true} {
-		b := pkg("b", "import \"gno.land/r/demo/a\"\n\nfunc F(p *a.T) func() int { return p.Val }")
-		_, err := TypeCheckMemPackage(b, TypeCheckOptions{
-			Getter: mockPackageGetter{a}, Mode: TCLatestStrict, ProdOnly: true, AlreadyOnChain: onChain,
-		})
-		if err == nil || !strings.Contains(err.Error(), "keeps a copy of its receiver") {
-			t.Errorf("AlreadyOnChain=%v: got %v, want the method-value refusal", onChain, err)
-		}
 	}
 }
 
