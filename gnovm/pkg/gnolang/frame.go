@@ -57,6 +57,13 @@ type Frame struct {
 	// numTraceCalls counts the frames up to and including this one that a
 	// stacktrace lists, so Stacktrace finds them without walking the stack.
 	numTraceCalls int
+
+	// enclosingPkg is the non-stdlib trusted caller package that directly
+	// entered this frame (inherited across same-package and stdlib->stdlib
+	// calls, cleared at realm/view/indirection boundaries). Enables O(1)
+	// R2c 2-hop trust (e.g. cford32->io, coinsort->sort, outer->ufmt) without
+	// walking m.Frames.
+	enclosingPkg string
 }
 
 // callerHold is the hold realm (Allocator.holdRealm) of the code that pushed

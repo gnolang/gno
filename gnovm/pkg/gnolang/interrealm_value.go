@@ -72,6 +72,18 @@ func checkRealmValues(fset *token.FileSet, files []*ast.File, info *types.Info, 
 				if t := foreignRealmValue(info.TypeOf(x.Type), self); t != nil {
 					report(x.Name.Pos(), t)
 				}
+			case *ast.ValueSpec:
+				// explicit `var _ victim.S` holds a zero value of another realm's type;
+				// non-blank names are already checked via info.Defs below.
+				if x.Type != nil {
+					for _, name := range x.Names {
+						if name.Name == "_" {
+							if t := foreignRealmValue(info.TypeOf(x.Type), self); t != nil {
+								report(name.Pos(), t)
+							}
+						}
+					}
+				}
 			case *ast.CaseClause:
 				if obj := info.Implicits[x]; obj != nil {
 					if t := foreignRealmValue(obj.Type(), self); t != nil {
@@ -131,19 +143,45 @@ func checkRealmValues(fset *token.FileSet, files []*ast.File, info *types.Info, 
 				}
 			}
 			if call, ok := n.(*ast.CallExpr); ok {
+				// new(T) allocates a zero value of T in the caller's realm.
+				if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok && id.Name == "new" &&
+					info.Types[call.Fun].IsBuiltin() && len(call.Args) == 1 {
+					if t := foreignRealmValue(info.TypeOf(call.Args[0]), self); t != nil {
+						report(call.Pos(), t)
+						return true
+					}
+				}
 				// an argument implicitly converted into another realm's value
-				// parameter is a value of that type built here
-				if sig, ok := types.Unalias(info.TypeOf(call.Fun)).(*types.Signature); ok {
-					for i, arg := range call.Args {
-						pt := paramType(sig, i, call.Ellipsis.IsValid())
-						if pt == nil || types.Identical(pt, info.TypeOf(arg)) {
-							continue
+				// parameter is a value of that type built here (including named
+				// func types and multi-return forwarding f(g())).
+				if funT := info.TypeOf(call.Fun); funT != nil {
+					if sig, ok := types.Unalias(funT).Underlying().(*types.Signature); ok {
+						if len(call.Args) == 1 {
+							if tup, isTup := info.TypeOf(call.Args[0]).(*types.Tuple); isTup {
+								for i := range tup.Len() {
+									pt := paramType(sig, i, call.Ellipsis.IsValid())
+									if pt == nil || types.Identical(pt, tup.At(i).Type()) {
+										continue
+									}
+									if t := foreignRealmValue(pt, self); t != nil {
+										report(call.Args[0].Pos(), t)
+									}
+								}
+								goto afterCallArgs
+							}
 						}
-						if t := foreignRealmValue(pt, self); t != nil {
-							report(arg.Pos(), t)
+						for i, arg := range call.Args {
+							pt := paramType(sig, i, call.Ellipsis.IsValid())
+							if pt == nil || types.Identical(pt, info.TypeOf(arg)) {
+								continue
+							}
+							if t := foreignRealmValue(pt, self); t != nil {
+								report(arg.Pos(), t)
+							}
 						}
 					}
 				}
+			afterCallArgs:
 			}
 			if x, ok := n.(ast.Expr); ok {
 				tv, ok := info.Types[x]
@@ -179,7 +217,11 @@ func exemptRealmValueUse(x ast.Expr, parent ast.Node, info *types.Info) bool {
 	case *ast.ParenExpr:
 		return true // judged at the outer expression
 	case *ast.UnaryExpr:
-		return p.Op == token.AND // &T{} or &x: a pointer
+		if p.Op == token.AND {
+			// &x takes a pointer to an existing value; &T{} allocates a new value of T.
+			_, isLit := ast.Unparen(x).(*ast.CompositeLit)
+			return !isLit
+		}
 	case *ast.CompositeLit:
 		return p.Type == x // the type expression itself
 	}

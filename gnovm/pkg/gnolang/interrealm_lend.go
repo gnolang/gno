@@ -47,6 +47,7 @@ func markNonEscParams(fn *FileNode) {
 		}
 		bad := map[int]bool{}
 		inPlace := map[*FuncLitExpr]bool{}
+		defSkip := map[*NameExpr]bool{}
 		TranscribeB(fn, fd, func(ns []Node, stack []BlockNode, last BlockNode, ftype TransField, index int, n Node, stage TransStage) (Node, TransCtrl) {
 			if stage != TRANS_ENTER {
 				return n, TRANS_CONTINUE
@@ -55,6 +56,9 @@ func markNonEscParams(fn *FileNode) {
 			case *FuncLitExpr:
 				inPlace[n] = len(ns) > 0 && (lendPlace(ns, ftype, index) || funcConvLendPlace(ns, ftype))
 			case *NameExpr:
+				if defSkip[n] {
+					break
+				}
 				if n.Path.Type != VPBlock {
 					break
 				}
@@ -73,7 +77,7 @@ func markNonEscParams(fn *FileNode) {
 					if !inPlace[fl] {
 						bad[pi] = true
 					}
-				} else if !lendUse(ns, ftype, index, vars, pi) {
+				} else if !lendUse(ns, last, ftype, index, vars, defSkip, pi) {
 					bad[pi] = true
 					break
 				}
@@ -107,7 +111,7 @@ func captureName(bn BlockNode, n *NameExpr) Name {
 // ns[len(ns)-1], is used where a lent value may be: a lend place, a func-type
 // conversion in one, the subject of a type switch (its variable is then
 // tracked too), or asserted and called at once. Any other use escapes.
-func lendUse(ns []Node, ftype TransField, index int, vars map[helperKey]int, pi int) bool {
+func lendUse(ns []Node, last BlockNode, ftype TransField, index int, vars map[helperKey]int, defSkip map[*NameExpr]bool, pi int) bool {
 	if lendPlace(ns, ftype, index) {
 		return true
 	}
@@ -125,11 +129,35 @@ func lendUse(ns []Node, ftype TransField, index int, vars map[helperKey]int, pi 
 		}
 		return true
 	case *TypeAssertExpr:
-		if ftype != TRANS_TYPEASSERT_X || p.HasOK || len(ns) < 2 {
+		if ftype != TRANS_TYPEASSERT_X || len(ns) < 2 {
 			return false
 		}
-		cx, ok := ns[len(ns)-2].(*CallExpr)
-		return ok && cx.Func == p
+		if !p.HasOK {
+			cx, ok := ns[len(ns)-2].(*CallExpr)
+			return ok && cx.Func == p
+		}
+		// Comma-ok type assertion defining a fresh local variable:
+		// `fn, ok := cb.(func())`. Require a brand-new variable (never a
+		// re-used local or named return) and track `fn` under the same
+		// non-escaping rules as `cb`.
+		as, ok := ns[len(ns)-2].(*AssignStmt)
+		if !ok || as.Op != DEFINE || len(as.Lhs) != 2 || len(as.Rhs) != 1 || as.Rhs[0] != p {
+			return false
+		}
+		lhs0, ok := as.Lhs[0].(*NameExpr)
+		if !ok || lhs0.Name == "" || lhs0.Name == blankIdentifier {
+			return false
+		}
+		if lhs0.Type != NameExprTypeDefine && lhs0.Type != NameExprTypeHeapDefine {
+			return false
+		}
+		if lhs0.Path.Type != VPBlock {
+			return false
+		}
+		lbn := last.GetBlockNodeForPath(nil, lhs0.Path)
+		vars[helperKey{lbn, lhs0.Name}] = pi
+		defSkip[lhs0] = true
+		return true
 	case *BinaryExpr:
 		// A func value compares only against nil; reading its nil-ness neither
 		// moves nor stores it, so `if fn != nil { fn() }` keeps the loan.
@@ -139,17 +167,29 @@ func lendUse(ns []Node, ftype TransField, index int, vars map[helperKey]int, pi 
 }
 
 // funcConvLendPlace reports whether the node whose parent is ns[len(ns)-1] is
-// the operand of a func-type conversion T(x) (the same value, retyped) that
-// itself sits in a lend place.
+// the operand of one or more nested func-type conversions T2(T1(x)) (the same
+// value, retyped) whose outermost conversion sits in a lend place.
 func funcConvLendPlace(ns []Node, ftype TransField) bool {
-	p, ok := ns[len(ns)-1].(*CallExpr)
-	if !ok || ftype != TRANS_CALL_ARG || len(p.Args) != 1 || len(ns) < 2 {
+	if ftype != TRANS_CALL_ARG {
 		return false
 	}
-	if ct := convType(p.Func); ct == nil || ct.Kind() != FuncKind {
-		return false
+	for i := len(ns) - 1; i >= 1; i-- {
+		p, ok := ns[i].(*CallExpr)
+		if !ok || len(p.Args) != 1 {
+			return false
+		}
+		if ct := convType(p.Func); ct == nil || ct.Kind() != FuncKind {
+			return false
+		}
+		if lendPlaceOf(ns[:i], p) {
+			return true
+		}
+		gp, ok := ns[i-1].(*CallExpr)
+		if !ok || len(gp.Args) != 1 || gp.Args[0] != p {
+			return false
+		}
 	}
-	return lendPlaceOf(ns[:len(ns)-1], p)
+	return false
 }
 
 // convType returns the type x names when x is a conversion's callee, else nil.
@@ -205,7 +245,7 @@ func lendPlace(ns []Node, ftype TransField, index int) bool {
 		return true
 	case *ConstExpr:
 		fv, ok := fx.V.(*FuncValue)
-		return ok && fv.PkgPath != uversePkgPath
+		return ok && (fv.PkgPath != uversePkgPath || fv.Name == "revive")
 	}
 	return false
 }
@@ -220,6 +260,7 @@ func (m *Machine) lendArgs(fr *Frame, fs BlockNode, args []TypedValue) {
 	if fd, ok := fs.(*FuncDecl); ok {
 		nonesc, _ = fd.GetAttribute(ATTR_NONESC_PARAMS).([]bool)
 	}
+	isRevive := fr.Func != nil && fr.Func.PkgPath == uversePkgPath && fr.Func.Name == "revive"
 	off := len(args) - len(nonesc)
 	var cargs []Expr
 	if cx != nil {
@@ -243,7 +284,7 @@ func (m *Machine) lendArgs(fr *Frame, fs BlockNode, args []TypedValue) {
 			continue
 		}
 		pi := i - off
-		okParam := nonesc != nil && pi >= 0 && pi < len(nonesc) && nonesc[pi]
+		okParam := (nonesc != nil && pi >= 0 && pi < len(nonesc) && nonesc[pi]) || (isRevive && i == 0)
 		if m.lends[afv] != nil {
 			if !okParam {
 				m.dropLend(afv)
@@ -349,13 +390,15 @@ func (m *Machine) lendLiveAs(fv *FuncValue, realm *Realm, viewOnly bool) bool {
 		m.Frames[l.depth].lendTok == l.tok
 }
 
-// isLitArg reports whether x is a function literal, possibly converted,
-// explicitly or by preprocess.
+// isLitArg reports whether x is a function literal, possibly converted one or
+// more times, explicitly or by preprocess.
 func isLitArg(x Expr) bool {
-	if cx, ok := x.(*CallExpr); ok && len(cx.Args) == 1 {
-		if convType(cx.Func) != nil {
-			x = cx.Args[0]
+	for {
+		cx, ok := x.(*CallExpr)
+		if !ok || len(cx.Args) != 1 || convType(cx.Func) == nil {
+			break
 		}
+		x = cx.Args[0]
 	}
 	_, ok := x.(*FuncLitExpr)
 	return ok

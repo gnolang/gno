@@ -42,12 +42,13 @@ type Machine struct {
 	viewS3    bool          // read-only stretch entered by a by-value call (own unsaved objects stay writable)
 	s3Written bool          // a by-value stretch marked some object s3Written this transaction
 	libMemo   struct {      // last foreignLib answer
-		fv      *FuncValue
-		root    string
-		caller  string
-		test    bool
-		iface   bool
-		foreign bool
+		fv        *FuncValue
+		root      string
+		caller    string
+		enclosing string
+		test      bool
+		iface     bool
+		foreign   bool
 	}
 	Alloc         *Allocator // memory allocations
 	Exception     *Exception // last exception
@@ -336,16 +337,15 @@ func (m *Machine) SetActivePackage(pv *PackageValue) {
 //
 // Accepts nil — clears currentRealmID to PkgID{} which matches
 // "no realm context."
-// setViewOnly drops write authority: the code runs under no realm, and the
-// write guard refuses every stored object instead of none.
+// setViewOnly drops write authority: the code runs under no realm, with a
+// fresh scratch number so allocations inside this view are stamped with
+// viewOnlyPkgID and isolated from enclosing stretches, while the write guard
+// refuses every stored object instead of none.
 func (m *Machine) setViewOnly() {
-	// Temporaries of an enclosing read-only entry stay writable: they are no
-	// realm's stored state yet.
-	scratch := m.Alloc.scratch
 	hold, _ := m.Alloc.holdRealm()
 	m.setRealm(nil)
 	m.viewOnly = true
-	m.Alloc.scratch = scratch
+	m.Alloc.scratch = nextScratch()
 	m.Alloc.viewHoldID = hold
 }
 
@@ -391,13 +391,15 @@ func (m *Machine) enterReadOnlyByS3(r *Realm) {
 }
 
 func (m *Machine) enterReadOnlyMode(r *Realm, s3 bool) {
+	prevScratch := m.Alloc.scratch
+	prevView := m.viewRealm
 	m.setViewOnly()
 	m.viewRealm = r
 	m.viewS3 = s3
 	m.Alloc.currentRealmID = r.ID
 	m.Alloc.currentRealmPath = r.Path
-	if m.Alloc.scratch == 0 {
-		m.Alloc.scratch = nextScratch()
+	if prevScratch != 0 && prevView != nil && prevView.Path == r.Path {
+		m.Alloc.scratch = prevScratch
 	}
 }
 
@@ -2744,15 +2746,16 @@ func (m *Machine) numTraceCalls() int {
 // ensure the counts are consistent, otherwise we mask
 // bugs with frame pops.
 func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, isDefer bool) {
-	m.pushFrameCall(cx, fv, recv, PkgID{}, isDefer, false)
+	m.pushFrameCall(cx, fv, recv, PkgID{}, 0, isDefer, false)
 }
 
-// pushFrameCall is PushFrameCall for a method value: bindPID is the realm
-// whose frame formed it (the BoundMethodValue's stamp), zero for a plain func
-// or a plain x.M(...) call.
+// pushFrameCall is PushFrameCall for a method value: bindPID and bindScratch
+// are the realm stamp and read-only stretch scratch of the frame that formed
+// it (the BoundMethodValue's stamp), zero for a plain func or a plain x.M(...)
+// call.
 // recvUncopied: recv is a value receiver the caller copies after this call
 // (copyCallRecv); it is looked at as that fresh copy would be.
-func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bindPID PkgID, isDefer, recvUncopied bool) {
+func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bindPID PkgID, bindScratch uint32, isDefer, recvUncopied bool) {
 	if cx.lentParams != nil {
 		m.assertLentParams(cx.lentParams, fv, recv.IsDefined()) // before the callee's frame
 	}
@@ -2812,6 +2815,10 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 	if isDefer && m.Exception == pfr.LastException {
 		m.Exception = nil
 	}
+	var callerEnclosing string
+	if pfr != nil {
+		callerEnclosing = pfr.enclosingPkg
+	}
 
 	// NOTE: fr cannot be mutated from hereon, as it is a value.
 	// If it must be mutated after append, use m.LastFrame() instead.
@@ -2828,8 +2835,12 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 
 	f := callFacts{cx: cx, fv: fv, pv: pv, withCross: withCross,
 		realmPkg: IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath),
-		last:     fr.LastPackage, recvSet: recv.IsDefined(), bindPID: bindPID,
-		v3Checked: isV3Call(m.Store, fr.LastPackage, fv)}
+		last:        fr.LastPackage,
+		enclosing:   callerEnclosing,
+		recvSet:     recv.IsDefined(),
+		bindPID:     bindPID,
+		bindScratch: bindScratch,
+		v3Checked:   isV3Call(m.Store, fr.LastPackage, fv)}
 	if !withCross && !fv.IsCrossing() && f.realmPkg {
 		assertBorrowedRealm(pv.PkgPath, pv.GetRealm())
 	} else if !withCross && !fv.IsCrossing() {
@@ -2889,6 +2900,14 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		m.setCrossing(&crossingCall{})
 	default:
 		m.applyCallStart(cs)
+		if cs.kind == startKeep && !cs.byValue && !cs.borrow && !f.realmPkg && fr.LastPackage != nil {
+			if pv.PkgPath == fr.LastPackage.PkgPath ||
+				(IsStdlib(pv.PkgPath) && IsStdlib(fr.LastPackage.PkgPath)) {
+				m.LastFrame().enclosingPkg = callerEnclosing
+			} else if !f.viaIface && !f.viaValue && (f.recvSet || f.cx.GetAttribute(ATTR_NAMED_CALLEE) == true) {
+				m.LastFrame().enclosingPkg = fr.LastPackage.PkgPath
+			}
+		}
 	}
 	// Another realm's code entered without crossing gets no write access to
 	// the caller's read-only stretch: it starts afresh under view-only rules.
@@ -2948,12 +2967,17 @@ func (m *Machine) applyCallStart(cs callStart) {
 // the realm or caller (the package making the call) imports its package
 // directly; a method value keeps the whole tree. The root is the current realm.
 func (m *Machine) foreignLib(fv *FuncValue, caller string, iface bool) bool {
+	return m.foreignLibWithEnclosing(fv, caller, "", iface)
+}
+
+func (m *Machine) foreignLibWithEnclosing(fv *FuncValue, caller, enclosing string, iface bool) bool {
 	root, test := m.trustRoot()
 	if !iface {
 		caller = ""
+		enclosing = ""
 	}
 	mm := &m.libMemo
-	if mm.fv == fv && mm.root == root && mm.caller == caller && mm.test == test && mm.iface == iface {
+	if mm.fv == fv && mm.root == root && mm.caller == caller && mm.enclosing == enclosing && mm.test == test && mm.iface == iface {
 		return mm.foreign
 	}
 	foreign := fv.PkgPath != uversePkgPath
@@ -2971,13 +2995,22 @@ func (m *Machine) foreignLib(fv *FuncValue, caller string, iface bool) bool {
 		default:
 			foreign = !pn.directImports(test)[fv.PkgPath]
 			if foreign && caller != root {
-				if cn, ok := m.Store.GetBlockNodeSafe(PackageNodeLocation(caller)).(*PackageNode); ok {
+				if caller == fv.PkgPath {
+					foreign = false
+				} else if cn, ok := m.Store.GetBlockNodeSafe(PackageNodeLocation(caller)).(*PackageNode); ok {
 					foreign = !cn.directImports(false)[fv.PkgPath]
+				}
+			}
+			if foreign && enclosing != "" && enclosing != root && enclosing != caller {
+				if enclosing == fv.PkgPath {
+					foreign = false
+				} else if en, ok := m.Store.GetBlockNodeSafe(PackageNodeLocation(enclosing)).(*PackageNode); ok {
+					foreign = !en.directImports(false)[fv.PkgPath]
 				}
 			}
 		}
 	}
-	mm.fv, mm.root, mm.caller, mm.test, mm.iface, mm.foreign = fv, root, caller, test, iface, foreign
+	mm.fv, mm.root, mm.caller, mm.enclosing, mm.test, mm.iface, mm.foreign = fv, root, caller, enclosing, test, iface, foreign
 	return foreign
 }
 
@@ -3158,6 +3191,11 @@ func (m *Machine) PopFrameAndReturn() {
 	}
 	m.Values = m.Values[:fr.NumValues+numRes]
 	m.Package = fr.LastPackage
+	if fr.Source != nil {
+		if line := fr.Source.GetLine(); line != 0 {
+			m.Lastline = line
+		}
+	}
 	hold, _ := m.Alloc.holdRealm()
 	m.restoreRealmState(&fr)
 	// Results handed to code with another hold are judged by the returning code.
@@ -3472,14 +3510,24 @@ func (m *Machine) viewHoldsOwn(target Value) bool {
 // trigger it; and NOT granted to /p/ — a /p/ package writing its own
 // immutable global must still be blocked.
 func (m *Machine) IsReadonly(tv *TypedValue) bool {
+	return m.isReadonlyCheck(tv, true)
+}
+
+// isReadonlyPure is IsReadonly without s3Written/markViewWrite side effects,
+// for pure-read checks (e.g. convertValue) that never mutate tv.
+func (m *Machine) isReadonlyPure(tv *TypedValue) bool {
+	return m.isReadonlyCheck(tv, false)
+}
+
+func (m *Machine) isReadonlyCheck(tv *TypedValue, recordWrite bool) bool {
 	var ownPkgID PkgID
 	if m.Package != nil && m.Package.PkgID.IsStdlibPkg() {
 		ownPkgID = m.Package.PkgID
 	}
-	return m.isReadonly(tv, ownPkgID)
+	return m.isReadonly(tv, ownPkgID, recordWrite)
 }
 
-func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
+func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID, recordWrite bool) bool {
 	//  m.Realm is nil → single user mode, nothing is readonly; unless
 	//  view-only, where rid stays zero and every stored object is.
 	var rid PkgID
@@ -3520,15 +3568,19 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
 		}
 	}
 	//  - by-value stretch: the read-only realm's own object, not finalized yet
-	if m.viewOnly && m.viewS3 && m.unstoredWrite(scratchObject(m.Store, tv)) {
-		m.recordS3Wrapper(tv)
+	if m.viewOnly && m.viewS3 && m.unstoredWrite(scratchObject(m.Store, tv), recordWrite) {
+		if recordWrite {
+			m.recordS3Wrapper(tv)
+		}
 		return false
 	}
 	//  - read-only code may write an unreal heap item (IsReadonlyBy exempts
 	//    it), but finalize refuses to store one it wrote.
-	if pv, ok := tv.V.(PointerValue); ok && m.viewOnly {
-		if hiv, ok := pv.Base.(*HeapItemValue); ok && !hiv.GetIsReal() {
-			m.markViewWrite(hiv)
+	if recordWrite {
+		if pv, ok := tv.V.(PointerValue); ok && m.viewOnly {
+			if hiv, ok := pv.Base.(*HeapItemValue); ok && !hiv.GetIsReal() {
+				m.markViewWrite(hiv)
+			}
 		}
 	}
 	//  - tv is a real object residing in external realm (unless it is the
@@ -3540,6 +3592,10 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
 // a different realm than m.Realm. Used for NameExpr cross-realm checks
 // where we have a Base (Block) rather than a TypedValue.
 func (m *Machine) isExternalRealm(base Value) bool {
+	return m.isExternalRealmCheck(base, true)
+}
+
+func (m *Machine) isExternalRealmCheck(base Value, recordWrite bool) bool {
 	if m.Realm == nil && !m.viewOnly {
 		return false
 	}
@@ -3564,15 +3620,17 @@ func (m *Machine) isExternalRealm(base Value) bool {
 	if m.viewOnly && m.scratchOwn(obj) {
 		return false
 	}
-	if hiv, ok := base.(*HeapItemValue); ok && !hiv.GetIsReal() && m.viewOnly {
-		m.markViewWrite(hiv) // before the zero-ID return: a /p/-made item has none
+	if recordWrite {
+		if hiv, ok := base.(*HeapItemValue); ok && !hiv.GetIsReal() && m.viewOnly {
+			m.markViewWrite(hiv) // before the zero-ID return: a /p/-made item has none
+		}
 	}
 	oid := obj.GetObjectID()
 	if oid.IsZero() {
 		return false // transient (local var, unreal block)
 	}
 	// By-value stretch: the read-only realm's own object, not finalized yet.
-	if m.viewOnly && m.viewS3 && m.unstoredWrite(obj) {
+	if m.viewOnly && m.viewS3 && m.unstoredWrite(obj, recordWrite) {
 		return false
 	}
 	// An unreal HIV (heap wrapper for an escaping local) is not a realm-owned
@@ -3598,19 +3656,20 @@ func (m *Machine) isExternalRealm(base Value) bool {
 // itself — the caller supplies them, so this resolver has no stack side effects.
 // lhsOperands are in stack order, oldest first: for an IndexExpr lhsOperands[0]
 // is X and lhsOperands[1] is Index. ro reports a readonly/cross-realm violation.
-// Shared by PopAsPointer2 (the stack wrapper) and doOpAssign (reads in place).
-func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerValue, ro bool) {
+// When forWrite is false (doOpRef), readonly checks never record s3Written.
+// Shared by PopAsPointer2 (the stack wrapper), PopAsPointerRead, and doOpAssign.
+func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue, forWrite bool) (pv PointerValue, ro bool) {
 	switch lx := lx.(type) {
 	case *NameExpr:
 		switch lx.Type {
 		case NameExprTypeNormal:
 			lb := m.LastBlock()
 			pv = lb.GetPointerTo(m.Store, lx.Path)
-			ro = m.isExternalRealm(pv.Base)
+			ro = m.isExternalRealmCheck(pv.Base, forWrite)
 		case NameExprTypeHeapUse:
 			lb := m.LastBlock()
 			pv = lb.GetPointerTo(m.Store, lx.Path)
-			ro = m.isExternalRealm(pv.Base)
+			ro = m.isExternalRealmCheck(pv.Base, forWrite)
 		case NameExprTypeHeapClosure:
 			panic("should not happen")
 		default:
@@ -3622,7 +3681,7 @@ func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerV
 		if xv.T.Kind() == MapKind {
 			// For maps, GetPointerAtIndex unconditionally creates a new entry for
 			// missing keys. Check readonly before this mutation.
-			ro = m.IsReadonly(xv)
+			ro = m.isReadonlyCheck(xv, forWrite)
 			if ro {
 				// Ensure we always panic, without expecting the caller to do it.
 				m.refuseWrite(lx, xv.V)
@@ -3630,12 +3689,20 @@ func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerV
 			pv = xv.GetPointerAtIndex(m, m.Realm, m.Alloc, m.Store, iv)
 		} else {
 			pv = xv.GetPointerAtIndex(m, m.Realm, m.Alloc, m.Store, iv)
-			ro = m.IsReadonly(xv)
+			ro = m.isExternalRealmCheck(pv.Base, forWrite)
 		}
 	case *SelectorExpr:
 		xv := &lhsOperands[0]
 		pv = xv.getPointerToFromTV(m.GasMeter, m.Alloc, m.Store, lx.Path, m.Package.PkgPath)
-		ro = m.IsReadonly(xv)
+		if rv, ok := xv.V.(RefValue); ok && rv.PkgPath != "" {
+			if rv.PkgPath != m.Package.PkgPath {
+				ro = m.Realm != nil || m.viewOnly
+			} else {
+				ro = m.isExternalRealmCheck(pv.Base, forWrite)
+			}
+		} else {
+			ro = m.isExternalRealmCheck(pv.Base, forWrite)
+		}
 	case *StarExpr:
 		xv := &lhsOperands[0]
 		var ok bool
@@ -3657,7 +3724,7 @@ func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerV
 			// unless the debugAssert build tag is set.
 			pv.assertBaseNotPoisoned()
 		}
-		ro = m.IsReadonly(xv)
+		ro = m.isReadonlyCheck(xv, forWrite)
 	case *CompositeLitExpr: // for *RefExpr
 		tv := lhsOperands[0]
 		// Heap-slot wrapper is anonymous; nil t skips the
@@ -3677,9 +3744,16 @@ func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerV
 }
 
 // Thin stack wrapper around resolvePointer: pops lx's operands off m.Values
-// and resolves from them.
+// and resolves from them for a write.
 func (m *Machine) PopAsPointer2(lx Expr) (pv PointerValue, ro bool) {
-	return m.resolvePointer(lx, m.PopValues(numStackValuesForPointer(lx)))
+	return m.resolvePointer(lx, m.PopValues(numStackValuesForPointer(lx)), true)
+}
+
+// PopAsPointerRead resolves lx to a PointerValue for taking its address
+// (&x, doOpRef) without recording s3Written side effects.
+func (m *Machine) PopAsPointerRead(lx Expr) PointerValue {
+	pv, _ := m.resolvePointer(lx, m.PopValues(numStackValuesForPointer(lx)), false)
+	return pv
 }
 
 // for testing.
@@ -3942,13 +4016,13 @@ func (m *Machine) scratchOwn(obj Object) bool {
 	}
 	oi := obj.GetObjectInfo()
 	return oi.scratch == m.Alloc.scratch && !oi.GetIsReal() &&
-		oi.ID.PkgID == m.Alloc.currentRealmID
+		oi.ID.PkgID == m.Alloc.allocPkgID()
 }
 
 // unstoredWrite reports whether obj is the read-only realm's own object, not
-// finalized yet; it records obj (and a heap wrapper's inner object) so finalize
-// can refuse if the write's target is then stored.
-func (m *Machine) unstoredWrite(obj Object) bool {
+// finalized yet; when recordWrite is true it records obj (and a heap wrapper's
+// inner object) so finalize can refuse if the write's target is then stored.
+func (m *Machine) unstoredWrite(obj Object, recordWrite bool) bool {
 	if obj == nil || m.viewRealm == nil {
 		return false
 	}
@@ -3956,9 +4030,15 @@ func (m *Machine) unstoredWrite(obj Object) bool {
 	if oi.ID.IsFinalized() || oi.ID.PkgID != m.viewRealm.ID {
 		return false
 	}
+	if !recordWrite {
+		return true
+	}
+	if oi.s3Written {
+		return true
+	}
 	oi.s3Written, m.s3Written = true, true
 	if hiv, ok := obj.(*HeapItemValue); ok {
-		m.unstoredWrite(scratchObject(m.Store, &hiv.Value))
+		m.unstoredWrite(scratchObject(m.Store, &hiv.Value), true)
 	}
 	return true
 }
@@ -3994,12 +4074,11 @@ func (m *Machine) viewOwns(tv *TypedValue) bool {
 
 // scratchObject returns the object a write through tv lands in, if any,
 // loading it from store when only its RefValue is in memory.
+// For PointerValue, returns cv.GetBase(store) directly without unwrapping a
+// *HeapItemValue's inner value: *p writes the HeapItemValue slot itself, not
+// its pointee (and unwrapping would confuse a real or pre-stretch HIV with a
+// fresh target allocated in the current stretch).
 func scratchObject(store Store, tv *TypedValue) Object {
-	if pv, ok := tv.V.(PointerValue); ok {
-		if hiv, ok := pv.Base.(*HeapItemValue); ok {
-			return scratchObject(store, &hiv.Value)
-		}
-	}
 	return baseObjectOfValue(store, tv.V)
 }
 

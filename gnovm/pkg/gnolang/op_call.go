@@ -18,7 +18,7 @@ func (m *Machine) doOpPrecall() {
 	switch fv := v.(type) {
 	case *FuncValue:
 		m.incrCPU(OpCPUPrecallFunc)
-		m.pushFrameCall(cx, fv, TypedValue{}, PkgID{}, false, false)
+		m.pushFrameCall(cx, fv, TypedValue{}, PkgID{}, 0, false, false)
 		m.PushOp(OpCall)
 		isCrossing := fv.IsCrossing()
 		if isCrossing {
@@ -41,7 +41,8 @@ func (m *Machine) doOpPrecall() {
 		// now, under the callee's realm (see getPointerToForCall). A stored
 		// bound value's receiver is copied there too (see copyBoundReceiver).
 		uncopied := fv.IsLazy() || isDirectValMethodCall(cx)
-		m.pushFrameCall(cx, fn, recv, methodValueBinder(cx, fv), false, uncopied)
+		bindPID, bindScratch := methodValueBinder(cx, fv)
+		m.pushFrameCall(cx, fn, recv, bindPID, bindScratch, false, uncopied)
 		if fr := m.LastFrame(); uncopied {
 			fr.Receiver = copyCallRecv(m.Alloc, m.Store, fr.Receiver)
 		} else {
@@ -548,12 +549,14 @@ func (m *Machine) installInheritedCur(fr *Frame, fv *FuncValue, b *Block) {
 		// not depend on that enumeration being complete, which is the only
 		// reason it is worth keeping.
 		//
-		// Skipped when there is no crossing caller (a bootstrap entry:
-		// main/init/origin, a top-level MsgRun/query, or a test harness
-		// seeding cur through non-crossing frames), when the cur was rebuilt
-		// from the preprocess-origin placeholder above, and when the caller is
-		// the testing stdlib dispatching a sub-test (see harnessSeedsCur).
-		if hasCallerCur && !rebuilt && !m.harnessSeedsCur() && !realmMatchesCurHIV(&fr.Cur, realmHIV(&callerCur)) {
+		// Skipped only when the cur was rebuilt from the preprocess-origin
+		// placeholder above (main/init/QueryEval) or when the caller is the
+		// testing stdlib dispatching a sub-test (see harnessSeedsCur). When
+		// neither applies, a non-cross entry into a crossing function MUST
+		// have a live crossing caller whose own cur matches fr.Cur — allowing
+		// !hasCallerCur would let a non-crossing function (e.g. a second
+		// init()) launder any stashed foreign realm value into fr.Cur.
+		if !rebuilt && !m.harnessSeedsCur() && (!hasCallerCur || !realmMatchesCurHIV(&fr.Cur, realmHIV(&callerCur))) {
 			// WORDED FOR THE PERSON MOST LIKELY TO SEE IT. The reachable
 			// source shape is a closure that captured `cur` in one crossing
 			// frame and is called from another, which is an ordinary mistake,
@@ -569,25 +572,22 @@ func (m *Machine) installInheritedCur(fr *Frame, fv *FuncValue, b *Block) {
 }
 
 // realmMatchesCurHIV reports whether the realm value tv is the same live cur
-// as the one identified by target, by HIV identity — mirroring the comparison
-// realmIsCurrentOnMachine makes against the topmost crossing frame, including
-// the sub-token relaxation (a sub-token matches iff its minting parent does).
+// as the one identified by target, by exact HIV identity. Sub-tokens minted
+// via cur.Sub(...) are rejected: a sub-token cannot be inherited as a frame's
+// cur without crossing (it would install a realm with IsCurrent() == false
+// or non-empty subpath as fr.Cur).
 func realmMatchesCurHIV(tv *TypedValue, target *HeapItemValue) bool {
 	if target == nil {
+		return false
+	}
+	if sv := derefRealmStruct(tv); realmSubpathOf(sv) != "" {
 		return false
 	}
 	recvHIV := realmHIV(tv)
 	if recvHIV == nil {
 		return false
 	}
-	checkHIV := recvHIV
-	if sv := derefRealmStruct(tv); realmSubpathOf(sv) != "" {
-		checkHIV = realmParentOf(sv)
-		if checkHIV == nil {
-			return false
-		}
-	}
-	return target == checkHIV
+	return target == recvHIV
 }
 
 // harnessSeedsCur reports whether the frame that called the function being
@@ -964,14 +964,21 @@ func isStructOrArrayValue(v Value) bool {
 	return false
 }
 
-// methodValueBinder returns the realm stamp of a method value being called,
-// or zero for a plain x.M(...) call: that one is bound and called in one
-// step by the current realm, so it has no earlier binder to return to.
-func methodValueBinder(cx *CallExpr, bmv *BoundMethodValue) PkgID {
+// methodValueBinder returns the realm stamp and read-only stretch scratch of a
+// method value being called, or zeroes for a plain x.M(...) call: that one is
+// bound and called in one step by the current realm, so it has no earlier
+// binder to return to.
+func methodValueBinder(cx *CallExpr, bmv *BoundMethodValue) (PkgID, uint32) {
 	if sx, ok := cx.Func.(*SelectorExpr); ok && sx.Path.IsMethod() {
-		return PkgID{}
+		return PkgID{}, 0
 	}
-	return bmv.ObjectInfo.ID.PkgID
+	if bmv.GetIsReal() {
+		// A persisted method value may have been stripped of a foreign binder
+		// before being stored under this realm's PkgID; never grant it its
+		// storage realm's binder authority on reload.
+		return viewOnlyPkgID, 0
+	}
+	return bmv.ObjectInfo.ID.PkgID, bmv.ObjectInfo.scratch
 }
 
 func (m *Machine) doOpReturnCallDefers() {
@@ -1014,11 +1021,12 @@ func (m *Machine) doOpReturnCallDefers() {
 	var fv *FuncValue
 	var recv TypedValue // receiver for PushFrameCall: the bound receiver, or zero for a plain func
 	var bindPID PkgID
+	var bindScratch uint32
 	switch cv := dfr.Callable.(type) {
 	case *FuncValue:
 		fv = cv // plain func: no receiver, recv stays zero
 	case *BoundMethodValue:
-		bindPID = methodValueBinder(&dfr.Source.Call, cv)
+		bindPID, bindScratch = methodValueBinder(&dfr.Source.Call, cv)
 		// A lazy interface bind resolves its concrete method + receiver now, at
 		// the deferred call — Go's call-time dispatch on the operand's current
 		// value (nil derefs raise within the walk, caught by the Run loop). A
@@ -1043,7 +1051,7 @@ func (m *Machine) doOpReturnCallDefers() {
 	// (copyRecvAsOwner), is copied again under the callee, as a direct call.
 	uncopied := lazy || bound && isDirectValMethodCall(&dfr.Source.Call) &&
 		m.Alloc.refusedCopy(recv.T) != nil
-	m.pushFrameCall(&dfr.Source.Call, fv, recv, bindPID, true, uncopied)
+	m.pushFrameCall(&dfr.Source.Call, fv, recv, bindPID, bindScratch, true, uncopied)
 	if bound { // copied under the callee's realm, as in doOpPrecall
 		if uncopied {
 			recv = copyCallRecv(m.Alloc, m.Store, recv)
@@ -1107,6 +1115,12 @@ func (m *Machine) doOpReturnCallDefers() {
 	// with no identity installed and no check, while the identical undeferred
 	// call was refused.
 	m.installInheritedCur(m.LastFrame(), fv, b)
+	// Match doOpPrecall: a deferred crossing call must run OpEnterCrossing
+	// before its body so fr.DidCrossing is set (making topCrossingCur see the
+	// deferred frame and verifying the crossing ancestor chain).
+	if fv.IsCrossing() {
+		m.PushOp(OpEnterCrossing)
+	}
 }
 
 // ft: the (bound) func type.

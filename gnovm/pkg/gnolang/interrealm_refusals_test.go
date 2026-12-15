@@ -309,7 +309,7 @@ var refusalSites = map[string]int{
 	"uverse.go:append":                1,
 	"uverse.go:copy":                  2,
 	"uverse.go:delete":                1,
-	"preprocess.go:preprocess1":       1,
+	"preprocess.go:preprocess1":       2,
 }
 
 func TestRefusalSites(t *testing.T) {

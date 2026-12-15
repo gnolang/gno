@@ -253,7 +253,7 @@ func (m *Machine) doOpStar() {
 // (Base, Index) route as any other. See PointerValue (values.go).
 func (m *Machine) doOpRef() {
 	rx := m.PopExpr().(*RefExpr)
-	xv, _ := m.PopAsPointer2(rx.X)
+	xv := m.PopAsPointerRead(rx.X)
 	elt, ok := rx.GetAttribute(ATTR_REF_ELEM_TYPE).(Type)
 	if !ok {
 		panic("ATTR_REF_ELEM_TYPE not set during preprocessing")
@@ -935,19 +935,15 @@ func (m *Machine) convertValue(xv *TypedValue, t Type) {
 	// any method dispatch. See zrealm_launder_g_typepun.gno.
 	// An interface target keeps the value's type and base object, so the
 	// readonly mark survives boxing: it behaves like an implicit assignment.
-	if t.Kind() != InterfaceKind &&
-		xv.T != nil && !xv.T.IsImmutable() && m.IsReadonly(xv) && !m.viewOwns(xv) {
-		if xvdt, ok := xv.T.(*DeclaredType); ok && m.Realm != nil &&
-			xvdt.PkgPath == m.Realm.Path {
-			// Except allow conversion when xv.T is m.Realm's own
-			// declared type — the converting realm already has
-			// write authority over its own values.
-		} else {
-			sliceType, ok := baseOf(xv.T).(*SliceType)
-			isBytesArray := ok && (sliceType.Elem().Kind() == Uint8Kind || sliceType.Elem().Kind() == Int32Kind)
-			if isBytesArray && t.Kind() == StringKind {
-				// Allow conversion from []byte to string
-				// As it does not modify the value stored in the slice.
+	if t.Kind() != InterfaceKind && xv.T != nil && !xv.T.IsImmutable() {
+		sliceType, isSlice := baseOf(xv.T).(*SliceType)
+		isBytesArray := isSlice && (sliceType.Elem().Kind() == Uint8Kind || sliceType.Elem().Kind() == Int32Kind)
+		if !(isBytesArray && t.Kind() == StringKind) && !m.viewOwns(xv) && m.isReadonlyPure(xv) {
+			if xvdt, ok := xv.T.(*DeclaredType); ok && m.Realm != nil &&
+				xvdt.PkgPath == m.Realm.Path {
+				// Except allow conversion when xv.T is m.Realm's own
+				// declared type — the converting realm already has
+				// write authority over its own values.
 			} else {
 				m.PanicString(refuseConvStored)
 			}

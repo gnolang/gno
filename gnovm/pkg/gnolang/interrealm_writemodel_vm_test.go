@@ -346,7 +346,7 @@ type wmObserver struct {
 	// Set by the random test: the generator's own marks and trust answers,
 	// in place of the VM's (nil: read them from the VM).
 	nonesc  func(pkg, name string) []bool
-	foreign func(root, caller, callee string, iface bool) bool
+	foreign func(root, caller, enclosing, callee string, iface bool) bool
 }
 
 // WMObserve runs the model beside every call start until stop; not concurrent.
@@ -358,7 +358,7 @@ func WMObserve() (setFile func(string), stop func() WMCounts) {
 }
 
 func (o *wmObserver) path(m *Machine, id PkgID) string {
-	if id.IsZero() {
+	if id.IsZero() || id.IsViewOnlyPkg() {
 		return ""
 	}
 	p, ok := o.paths[id]
@@ -453,12 +453,13 @@ func (o *wmObserver) see(m *Machine, f *callFacts, cs callStart) {
 	}
 	wf := wmFacts{cross: f.withCross, crossing: f.fv.IsCrossing(), callee: f.pv.PkgPath,
 		form: wmFormOf(f.cx), recv: f.recvSet, binder: o.path(m, f.bindPID),
-		fn: f.fv, foreign: f.haveForeign && f.foreign}
+		bindSameStretch: f.bindPID.IsZero() && f.bindScratch != 0 && f.bindScratch == m.Alloc.scratch,
+		fn:              f.fv, foreign: f.haveForeign && f.foreign}
 	if f.last != nil {
 		wf.caller = f.last.PkgPath
 	}
 	if o.foreign != nil {
-		wf.foreign = o.foreign(s.mode().realm, wf.caller, f.fv.PkgPath, wf.form == wmIface || !wf.recv)
+		wf.foreign = o.foreign(s.mode().realm, wf.caller, f.enclosing, f.fv.PkgPath, wf.form != wmMethod)
 	}
 	if !wf.cross && !wf.crossing {
 		wf.owner, wf.fresh = o.owner(m, f, callee)
@@ -514,7 +515,7 @@ func (o *wmObserver) owner(m *Machine, f *callFacts, fr *Frame) (string, bool) {
 	if copied && isStructOrArrayValue(fr.Receiver.V) {
 		return "", true
 	}
-	if obj := fr.Receiver.GetFirstObject(m.Store); obj != nil && !obj.GetObjectInfo().ID.IsZero() {
+	if obj := fr.Receiver.GetFirstObject(m.Store); obj != nil && !obj.GetObjectInfo().ID.IsZero() && !obj.GetObjectInfo().ID.PkgID.IsViewOnlyPkg() {
 		return o.path(m, obj.GetObjectInfo().ID.PkgID), false
 	}
 	return "", false
@@ -631,13 +632,14 @@ func wmArgsOf(m *Machine, f *callFacts, fr *Frame, nonescOf func(pkg, name strin
 	} else if ok {
 		nonesc, _ = fd.GetAttribute(ATTR_NONESC_PARAMS).([]bool)
 	}
+	isRevive := f.fv.PkgPath == uversePkgPath && f.fv.Name == "revive"
 	off, coff := len(args)-len(nonesc), 0
 	if fr.Receiver.IsDefined() {
 		coff = 1
 	}
 	for i := range args {
-		if pi := i - off; pi >= 0 && pi < len(nonesc) {
-			args[i].nonesc = nonesc[pi]
+		if pi := i - off; (pi >= 0 && pi < len(nonesc) && nonesc[pi]) || (isRevive && i == 0) {
+			args[i].nonesc = true
 		}
 		if ci := i - coff; ci >= 0 && ci < len(f.cx.Args) {
 			args[i].lit = isLitArg(f.cx.Args[ci])
