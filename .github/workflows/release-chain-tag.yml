@@ -57,6 +57,11 @@ jobs:
     container: ${{ matrix.container }}
     permissions:
       contents: read
+    # A fixed module cache, for every step: gnark-crypto's assembly keeps the
+    # cache's path in gnoland, so a rebuild must use the same one (see the
+    # build step), and the smoke check's go run reuses what the build fetched.
+    env:
+      GOMODCACHE: /tmp/gomod
     steps:
       # The image has no compiler, and Go turns cgo off by itself when it finds
       # none, which would drop lmdb, mdbx and Ledger support without failing
@@ -91,10 +96,18 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           # gnoland is built with -trimpath: it embeds its stdlibs and needs no
-          # checkout, so it depends on the source at the tag alone and can be
-          # rebuilt and compared with the checksums. The others still locate a
-          # tree, and gnoenv's last resort is the path they were built at, so
-          # they keep it.
+          # checkout, so it can be rebuilt from the tag and compared with the
+          # checksums. The others still locate a tree, and gnoenv's last
+          # resort is the path they were built at, so they keep it.
+          # -trimpath leaves three things that vary between builds of a tag,
+          # all pinned: libmdbx compiles __DATE__ and __TIME__ into the
+          # binary, which gcc takes from SOURCE_DATE_EPOCH; gnark-crypto's
+          # assembly keeps the module cache's path, fixed by the job's
+          # GOMODCACHE; and the Go build ID hashes cgo objects that carry Go's
+          # install path, which -buildid= empties. RELEASING.md gives the
+          # rebuild.
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           LDFLAGS="-w -s -X github.com/gnolang/gno/tm2/pkg/version.Version=${TAG}"
           SUFFIX="${GOOS}_${GOARCH}"
           mkdir -p dist
@@ -108,7 +121,7 @@ jobs:
             pkg="${target#*:}"
             echo "Building ${name}..."
             if [ "$name" = gnoland ]; then
-              go build -trimpath -ldflags "$LDFLAGS" -o "dist/${name}_${SUFFIX}" "$pkg"
+              go build -trimpath -ldflags "-buildid= $LDFLAGS" -o "dist/${name}_${SUFFIX}" "$pkg"
             else
               go build -ldflags "$LDFLAGS" -o "dist/${name}_${SUFFIX}" "$pkg"
             fi
@@ -262,6 +275,19 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      # The binaries job runs gno inside its own build checkout, where
+      # gnoenv's last resort, the path gno was built at, holds a tree. This
+      # job runs on another machine, where the linux/amd64 build path does not
+      # exist, as on a downloader's: a gno or gnodev that needs a root to
+      # start panics here on every command, as #6508's did.
+      - name: Assert gno and gnodev start where they were not built
+        run: |
+          cd "$(mktemp -d)"
+          install -m 0755 "${GITHUB_WORKSPACE}/dist/gno_linux_amd64" gno
+          install -m 0755 "${GITHUB_WORKSPACE}/dist/gnodev_linux_amd64" gnodev
+          env -i PATH=/usr/bin:/bin HOME="${PWD}" ./gno version
+          env -i PATH=/usr/bin:/bin HOME="${PWD}" ./gnodev --help >/dev/null
 
       - name: Generate combined checksums
         run: |
