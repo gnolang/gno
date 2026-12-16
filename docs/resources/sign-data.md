@@ -94,11 +94,10 @@ origin and a verifier compares it as a string:
 origins; `https://gno.land/`, `https://Gno.land` and `https://gno.land:443` are
 not, and are refused rather than rewritten.
 
-The hosts are narrower than a browser's on purpose. A browser also accepts a
-name with an underscore (`http://my_service:3000`) or a final dot
-(`https://example.com.`), and an IPv4-mapped IPv6 address
-(`http://[::ffff:c000:280]`). These are refused, so a service needs another host
-name to use sign-data.
+The hosts are narrower than a browser's on purpose. A browser also accepts, for
+instance, a name with an underscore (`my_service`) or a final dot
+(`example.com.`), and an IPv4-mapped IPv6 address (`[::ffff:c000:280]`). These
+are refused, so a service needs another host name to use sign-data.
 
 **A wallet takes the origin from the requester, never from the request.** For a
 web page that is the page's origin as the browser reports it. A requester that
