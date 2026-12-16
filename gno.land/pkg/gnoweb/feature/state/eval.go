@@ -51,6 +51,10 @@ func EvalTree(raw []byte, pkgPath string, maxString, maxBytes int) (html string,
 			return "", fmt.Errorf("result %d: no value to read for declared type %s", i, n.Type)
 		}
 	}
+	// The node sends a last result's Error() as @error.
+	if resp.Error != nil {
+		nodes[len(nodes)-1].Preview = strconv.Quote(*resp.Error)
+	}
 
 	w := &capWriter{room: maxBytes}
 	if err := FragNodeTemplate.ExecuteTemplate(w, "state/nodes", map[string]any{

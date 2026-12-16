@@ -187,6 +187,19 @@ func TestEvalTreeEmpty(t *testing.T) {
 	}
 }
 
+// TestEvalTreeError covers ErrAlreadyWhitelisted on r/sys/users: a stored
+// error, whose message comes as @error.
+func TestEvalTreeError(t *testing.T) {
+	t.Parallel()
+
+	const raw = `{"results":[{"T":{"@type":"/gno.PointerType","Elt":{"@type":"/gno.RefType","ID":"errors.errorString"}},` +
+		`"V":{"@type":"/gno.PointerValue","TV":null,"Base":{"@type":"/gno.RefValue","ObjectID":"0ed754d80e40da2645666583e74d4ab093970a6a:29","Hash":"d8236eac245511c94447de76789016fd9f5906a9"},"Index":"0"}}],` +
+		`"@error":"r/sys/users: already whitelisted"}`
+	html, err := EvalTree([]byte(raw), "/r/sys/users", 1000, 10_000)
+	require.NoError(t, err)
+	assert.Contains(t, html, `<span class="preview">&#34;r/sys/users: already whitelisted&#34;</span>`)
+}
+
 func TestEvalTreeNoResults(t *testing.T) {
 	t.Parallel()
 
