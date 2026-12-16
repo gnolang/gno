@@ -34,12 +34,16 @@ explorer (`feature/state`) already decodes and renders from `vm/qobject_json`.
    an inline value has nothing to expand to show the rest. The walker's decode
    helpers are methods of a `decoder` that carries the limit: `EvalTree`'s
    uses `maxString`, the explorer's keeps 256.
-5. The answer falls back to text, from a second query, when the JSON does not
-   decode (a node newer than gnoweb), the node has no `vm/qeval_json` (a node
-   older than it) or the tree exceeds `maxEvalTreeBytes`
-   (256 KiB; its markup repeats each value), where rendering stops. The
-   format is part of the cache key. With answers of up to 256 KiB, the 256-entry cache's bound grows
-   from 32 MiB to 80 MiB, counting each key's expression of up to 64 KiB.
+5. The answer falls back to text, from a second query, when the node has no
+   `vm/qeval_json` (a node older than gnoweb) or will not send it (a result
+   too large or nested too deep for its export), or when the tree cannot be
+   shown: the JSON does not decode (a node newer than gnoweb), a result of a
+   declared type comes with no `V` to read, or a result holds a nonzero such
+   value (see Consequences), or the tree exceeds `maxEvalTreeBytes` (256 KiB;
+   its markup repeats each value), where rendering stops. The format is part
+   of the cache key. With answers of up to 256 KiB, the 256-entry cache's
+   bound grows from 32 MiB to 80 MiB, counting each key's expression of up to
+   64 KiB.
 6. Three walker gaps that eval results hit far more often than stored state
    are fixed for both: a declared string type such as `address`, which comes
    as a `RefType`, showed `<gnolang.StringValue>`, and `address` was labeled
@@ -106,12 +110,14 @@ would start on it.
 - A fallback's text query gets its own `Timeout`, not what the tree's query
   left: its answer reaches the cache even when the reader who asked timed
   out, and an eval can hold its in-flight slot for two timeouts.
-- A declared number or bool type also comes as a `RefType`, and the walker
-  cannot tell its kind from its bytes: such a value (a `time.Duration`, a
-  `type Status int`) still shows `<zero>` in the explorer. Here a result
-  holding a nonzero one, such as `[]ProposalID{5}`, falls back to text; a
-  zero one, whose bytes are all zero, still shows `<zero>`. Telling its kind
-  would take a `vm/qtype_json` query per type.
+- A declared number or bool type also comes as a `RefType`, with no `V`, and
+  the walker cannot tell its kind from its bytes: such a value (a
+  `time.Duration`, a `type Status int`) still shows `<zero>` in the
+  explorer. Here a result of such a type, zero or not, such as
+  `ProposalID(5)`, falls back to text, and so does a result holding a
+  nonzero one, such as `[]ProposalID{5}`; only a zero one inside a result,
+  whose bytes are all zero, still shows `<zero>`. Telling its kind would
+  take a `vm/qtype_json` query per type.
 - `feature/playground` now imports `feature/state`.
 - The state explorer itself now shows addresses and inline pointer targets.
 - A stored pointer (e.g. `ResolveName("moul")` → `*UserData`) needs two expands
