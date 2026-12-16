@@ -44,7 +44,7 @@ func startDepthFor(cfg RenderConfig) int {
 
 // DecodeObject decodes one qobject_json payload into a root StateNode
 // whose Children are the decoded fields/elements, bounded by cfg.
-// Refs surface as KindRef; ExportRefValue cycle markers as KindCycle.
+// Refs surface as KindRef; an ExportRefValue repeat as KindRepeat.
 // A non-nil ptrIndex decodes only the value a pointer points to in the
 // object, as in DecodeObjectFull.
 // recoverToErr keeps amino's hard panics on hostile chain bytes inside

@@ -152,7 +152,7 @@ func TestDecodeObjectJSON_Struct(t *testing.T) {
 }
 
 // TestExportRefValueCycle ensures ExportRefValue produces a non-expandable
-// "<cycle :N>" placeholder while preserving the type's kind (pointer here),
+// "<same as :N>" placeholder while preserving the type's kind (pointer here),
 // mirroring TS testDecodeCycleRef behavior.
 func TestExportRefValueCycle(t *testing.T) {
 	t.Parallel()
@@ -172,7 +172,7 @@ func TestExportRefValueCycle(t *testing.T) {
 	assert.Equal(t, "self", nodes[0].Name)
 	assert.Equal(t, "pointer", nodes[0].Kind, "kind preserved from PointerType")
 	assert.False(t, nodes[0].Expandable)
-	assert.Equal(t, "<cycle :1>", nodes[0].Value)
+	assert.Equal(t, "<same as :1>", nodes[0].Value)
 }
 
 // TestPointerCycle covers n.next = n: the pointer's Base is the
@@ -194,7 +194,7 @@ func TestPointerCycle(t *testing.T) {
 
 	assert.Equal(t, "pointer", nodes[0].Kind)
 	assert.False(t, nodes[0].Expandable)
-	assert.Equal(t, "<cycle :1>", nodes[0].Value)
+	assert.Equal(t, "<same as :1>", nodes[0].Value)
 }
 
 // TestHeapItemValueUnwrap verifies that a HeapItemValue is transparently

@@ -29,7 +29,7 @@ const (
 	KindInterface = "interface"
 	KindPackage   = "package"
 	KindNil       = "nil"
-	KindCycle     = "cycle"
+	KindRepeat    = "repeat"
 	KindTruncated = "truncated"
 )
 
@@ -301,12 +301,12 @@ func (d decoder) decodeTypedValueAt(depth int, name string, tv gno.TypedValue) S
 		}
 	}
 
-	// ExportRefValue: cycle-breaking marker. Kind is preserved from the type
-	// (pointer, ref, …) — the value carries the cycle marker for styling.
+	// ExportRefValue: an object already shown earlier in the export. Kind is
+	// preserved from the type (pointer, ref, …).
 	if erv, ok := tv.V.(gno.ExportRefValue); ok {
 		return StateNode{
 			Name: name, Type: tName, Kind: kind,
-			Value: fmt.Sprintf("<cycle %s>", erv.ObjectID),
+			Value: fmt.Sprintf("<same as %s>", erv.ObjectID),
 		}
 	}
 
@@ -532,8 +532,8 @@ func (d decoder) decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode 
 		}}
 	case gno.ExportRefValue:
 		return []StateNode{{
-			Name: "(cycle)", Type: "(cycle)", Kind: KindCycle,
-			Value: fmt.Sprintf("<cycle %s>", cv.ObjectID),
+			Name: "(repeat)", Type: "(repeat)", Kind: KindRepeat,
+			Value: fmt.Sprintf("<same as %s>", cv.ObjectID),
 		}}
 	case gno.StringValue:
 		return []StateNode{{
@@ -698,7 +698,7 @@ func (d decoder) decodePointer(depth int, name, tName, typeID string, pv gno.Poi
 	if erv, ok := pv.Base.(gno.ExportRefValue); ok {
 		return StateNode{
 			Name: name, Type: tName, Kind: KindPointer,
-			Value: fmt.Sprintf("<cycle %s>", erv.ObjectID),
+			Value: fmt.Sprintf("<same as %s>", erv.ObjectID),
 		}
 	}
 	tv := pv.TV
