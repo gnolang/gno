@@ -50,6 +50,10 @@ type Machine struct {
 		iface     bool
 		foreign   bool
 	}
+	stretchMemo struct { // last enclosingStretch answer
+		from, to uint32
+		path     string
+	}
 	Alloc         *Allocator // memory allocations
 	Exception     *Exception // last exception
 	NumResults    int        // number of results returned
@@ -384,16 +388,50 @@ func (m *Machine) enterReadOnlyByS3(r *Realm) {
 }
 
 func (m *Machine) enterReadOnlyMode(r *Realm, s3 bool) {
-	prevScratch := m.Alloc.scratch
-	prevView := m.viewRealm
+	outer := m.enclosingStretch(r)
 	m.setViewOnly()
 	m.viewRealm = r
 	m.viewS3 = s3
 	m.Alloc.currentRealmID = r.ID
 	m.Alloc.currentRealmPath = r.Path
-	if prevScratch != 0 && prevView != nil && prevView.Path == r.Path {
-		m.Alloc.scratch = prevScratch
+	if outer != 0 {
+		m.Alloc.scratch = outer
 	}
+}
+
+// enclosingStretch returns the scratch number of r's read-only stretch that
+// encloses the running code with no writing call in between, or zero: r's
+// re-entry through other code (a callback it passed down) continues it.
+func (m *Machine) enclosingStretch(r *Realm) uint32 {
+	cur := m.Alloc.scratch
+	if cur == 0 {
+		return 0
+	}
+	if m.viewRealm != nil && m.viewRealm.Path == r.Path {
+		return cur
+	}
+	// Scratch numbers are unique per entry and entries nest, so the answer
+	// for one (cur, r) holds while cur is live.
+	mm := &m.stretchMemo
+	if mm.from == cur && mm.path == r.Path {
+		return mm.to
+	}
+	var found uint32
+	for i := len(m.Frames) - 1; i >= 0; i-- {
+		fr := &m.Frames[i]
+		if !fr.IsCall() {
+			continue
+		}
+		if fr.LastScratch == 0 {
+			break
+		}
+		if fr.LastViewRealm != nil && fr.LastViewRealm.Path == r.Path {
+			found = fr.LastScratch
+			break
+		}
+	}
+	mm.from, mm.path, mm.to = cur, r.Path, found
+	return found
 }
 
 func (m *Machine) setRealm(r *Realm) {
