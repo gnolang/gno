@@ -507,16 +507,9 @@ func containsBoundaryScopedType(t Type, seen map[Type]bool) bool {
 	}
 }
 
-// isROClonedDeclared reports whether t is a *DeclaredType synthesized by
-// ROProject (orig != nil && !isMut). Such clones exist only in static v3
-// checking and must never leak into runtime TypedValue.T or `mut any`.
-func isROClonedDeclared(t Type) bool {
-	dt, ok := t.(*DeclaredType)
-	return ok && dt.orig != nil && !dt.isMut
-}
-
 // containsROClonedDeclared reports whether t is or transitively contains an
-// ROProject-cloned *DeclaredType.
+// ROProject-cloned *DeclaredType (orig != nil && !isMut). Such clones exist
+// only in static v3 checking and must never leak into `mut any`.
 func containsROClonedDeclared(t Type) bool {
 	return containsROClonedDeclaredSeen(t, map[Type]bool{})
 }

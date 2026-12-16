@@ -32,17 +32,17 @@ type callStart struct {
 // calledBy, foreign and borrowTo cost gas or fill a cache: the caller computes
 // each only when an answer asks for it, as the call path always has.
 type callFacts struct {
-	cx        *CallExpr
-	fv        *FuncValue
-	pv        *PackageValue // the callee's package
-	withCross bool
-	realmPkg  bool          // the callee is /r/- or /e/-declared
+	cx          *CallExpr
+	fv          *FuncValue
+	pv          *PackageValue // the callee's package
+	withCross   bool
+	realmPkg    bool          // the callee is /r/- or /e/-declared
 	last        *PackageValue // the calling package; read only where a rule needs it
 	enclosing   string        // calling frame's trusted enclosing caller package (O(1) R2c 2-hop)
 	recvSet     bool          // a receiver is bound (method call or method value)
-	pOwned    bool          // the receiver is a /p/ package's object
-	recvPID     PkgID // the receiver's package, when pOwned
-	bindPID     PkgID // a method value's binder stamp
+	pOwned      bool          // the receiver is a /p/ package's object
+	recvPID     PkgID         // the receiver's package, when pOwned
+	bindPID     PkgID         // a method value's binder stamp
 	bindScratch uint32
 	viaIface    bool
 	viaValue    bool
