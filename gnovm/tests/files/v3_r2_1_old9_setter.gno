@@ -31,4 +31,4 @@ func main(cur realm) {
 }
 
 // Error:
-// gno.land/r/demo/v3r21old9/v3_r2_1_old9_setter.gno:24:1-60: interrealm v3 (Law B2): function/crossing signature Hook cannot return scoped type func(func())
+// gno.land/r/demo/v3r21old9/v3_r2_1_old9_setter.gno:24:1-60: interrealm v3 (Law B2): function/crossing signature Hook cannot return scoped type func(scoped func())

@@ -12,4 +12,4 @@ func Use(t It) {}
 func main(cur realm) {}
 
 // Error:
-// gno.land/r/demo/v3icb6/v3_iface_cb_scoped_result_refused.gno:10:1-18: interrealm v3: non-mut interface method Each cannot take mut or scoped parameter cb of type func() func() (use mut interface)
+// gno.land/r/demo/v3icb6/v3_iface_cb_scoped_result_refused.gno:10:1-18: interrealm v3: non-mut interface method Each cannot take mut or scoped parameter cb of type scoped func() scoped func() (use mut interface)

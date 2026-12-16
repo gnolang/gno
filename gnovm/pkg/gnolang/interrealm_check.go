@@ -262,7 +262,7 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 						panic(fmt.Sprintf(refuseV3BoundaryMutGlobal, nx.Name, vt.String()))
 					}
 					if ContainsBoundaryScopedType(vt) {
-						panic(fmt.Sprintf(refuseV3BoundaryScopedGlobal, nx.Name, vt.String()))
+						panic(fmt.Sprintf(refuseV3BoundaryScopedGlobal, nx.Name, qualTypeString(vt)))
 					}
 				}
 				checkCrossingFuncTypesInType(vt, pkgPath, string(nx.Name), map[Type]bool{})
@@ -308,7 +308,7 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 						}
 					}
 					if isBoundary && ContainsBoundaryScopedType(rt) {
-						panic(fmt.Sprintf(refuseV3BoundaryScopedRecv, decl.Name, rt.String()))
+						panic(fmt.Sprintf(refuseV3BoundaryScopedRecv, decl.Name, qualTypeString(rt)))
 					}
 					checkNonMutInterfaceTypes(rt, map[Type]bool{})
 				}
@@ -329,11 +329,11 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 				}
 				if isBoundary {
 					if mutBoundary && ContainsBoundaryMutType(pt) {
-						panic(fmt.Sprintf(refuseV3BoundaryMutParam, decl.Name, ft.Params[i].Name, pt.String()))
+						panic(fmt.Sprintf(refuseV3BoundaryMutParam, decl.Name, ft.Params[i].Name, qualTypeString(pt)))
 					}
 					checkNonMutInterfaceTypes(pt, map[Type]bool{})
 					if ContainsBoundaryScopedType(pt) {
-						panic(fmt.Sprintf(refuseV3BoundaryScopedParam, decl.Name, ft.Params[i].Name, pt.String()))
+						panic(fmt.Sprintf(refuseV3BoundaryScopedParam, decl.Name, ft.Params[i].Name, qualTypeString(pt)))
 					}
 				} else {
 					checkNonMutInterfaceTypes(pt, map[Type]bool{})
@@ -352,10 +352,10 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 				}
 				// No function may return a scoped type (realm or scoped func).
 				if !IsEscapableType(rt) || (isBoundary && ContainsBoundaryScopedType(rt)) {
-					panic(fmt.Sprintf(refuseV3BoundaryScopedRes, decl.Name, rt.String()))
+					panic(fmt.Sprintf(refuseV3BoundaryScopedRes, decl.Name, qualTypeString(rt)))
 				}
 				if mutBoundary && ContainsBoundaryMutType(rt) {
-					panic(fmt.Sprintf(refuseV3BoundaryMutResult, decl.Name, rt.String()))
+					panic(fmt.Sprintf(refuseV3BoundaryMutResult, decl.Name, qualTypeString(rt)))
 				}
 				checkCrossingFuncTypesInType(rt, pkgPath, string(decl.Name), map[Type]bool{})
 				checkNonMutInterfaceTypes(rt, map[Type]bool{})
@@ -378,10 +378,10 @@ func checkCrossingFuncTypesInType(t Type, pkgPath, ctxName string, seen map[Type
 			for i := 1; i < len(ct.Params); i++ {
 				pt := ct.Params[i].Type
 				if ContainsBoundaryMutType(pt) {
-					panic(fmt.Sprintf(refuseV3BoundaryMutParam, ctxName, ct.Params[i].Name, pt.String()))
+					panic(fmt.Sprintf(refuseV3BoundaryMutParam, ctxName, ct.Params[i].Name, qualTypeString(pt)))
 				}
 				if ContainsBoundaryScopedType(pt) {
-					panic(fmt.Sprintf(refuseV3BoundaryScopedParam, ctxName, ct.Params[i].Name, pt.String()))
+					panic(fmt.Sprintf(refuseV3BoundaryScopedParam, ctxName, ct.Params[i].Name, qualTypeString(pt)))
 				}
 				if bad, rpath := ForeignRealmPinnedType(pt, pkgPath); bad {
 					panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, pt.String()))
@@ -390,10 +390,10 @@ func checkCrossingFuncTypesInType(t Type, pkgPath, ctxName string, seen map[Type
 			for _, rf := range ct.Results {
 				rt := rf.Type
 				if ContainsBoundaryMutType(rt) {
-					panic(fmt.Sprintf(refuseV3BoundaryMutResult, ctxName, rt.String()))
+					panic(fmt.Sprintf(refuseV3BoundaryMutResult, ctxName, qualTypeString(rt)))
 				}
 				if ContainsBoundaryScopedType(rt) {
-					panic(fmt.Sprintf(refuseV3BoundaryScopedRes, ctxName, rt.String()))
+					panic(fmt.Sprintf(refuseV3BoundaryScopedRes, ctxName, qualTypeString(rt)))
 				}
 				if bad, rpath := ForeignRealmPinnedType(rt, pkgPath); bad {
 					panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, rt.String()))
@@ -455,7 +455,7 @@ func checkNonMutInterfaceTypes(t Type, seen map[Type]bool) {
 					for j := range mft.Params {
 						pt := mft.Params[j].Type
 						if plainIfaceParamNeedsMut(pt) {
-							panic(fmt.Sprintf(refuseV3NonMutIfaceParam, m.Name, mft.Params[j].Name, pt.String()))
+							panic(fmt.Sprintf(refuseV3NonMutIfaceParam, m.Name, mft.Params[j].Name, qualTypeString(pt)))
 						}
 					}
 					for j := range mft.Results {
@@ -1775,7 +1775,7 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 			panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, rt.String()))
 		}
 		if !IsEscapableType(rt) {
-			panic(fmt.Sprintf(refuseV3BoundaryScopedRes, "func literal", rt.String()))
+			panic(fmt.Sprintf(refuseV3BoundaryScopedRes, "func literal", qualTypeString(rt)))
 		}
 		checkNonMutInterfaceTypes(rt, map[Type]bool{})
 	}
@@ -1797,7 +1797,7 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 		for i := range ft.Params {
 			pt := ft.Params[i].Type
 			if ContainsBoundaryMutType(pt) || !IsEscapableType(pt) {
-				panic(fmt.Sprintf(refuseV3ROLitParam, ft.Params[i].Name, pt.String()))
+				panic(fmt.Sprintf(refuseV3ROLitParam, ft.Params[i].Name, qualTypeString(pt)))
 			}
 		}
 		fl.SetAttribute(ATTR_V3_READONLY, true)

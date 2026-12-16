@@ -13,4 +13,4 @@ func main(cur realm) {
 }
 
 // Error:
-// gno.land/r/demo/v3variadicmutb1/v3_variadic_mut_b1_refused.gno:6:1-9:2: interrealm v3 (Law B1): exported realm function/crossing signature Join cannot take mut parameter elem of type ...string
+// gno.land/r/demo/v3variadicmutb1/v3_variadic_mut_b1_refused.gno:6:1-9:2: interrealm v3 (Law B1): exported realm function/crossing signature Join cannot take mut parameter elem of type mut ...string

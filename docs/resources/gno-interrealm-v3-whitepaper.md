@@ -131,7 +131,7 @@ Exported functions and methods of a realm `/r/R`, and all crossing function type
 
 ### Law B2 — No `scoped` Across Realm Boundaries or Returns
 
-- Exported functions and methods of `/r/R` and all crossing function types **must not** accept `scoped` parameters (other than their own `cur realm` first parameter).
+- Exported functions and methods of `/r/R` and all crossing function types **must not** accept `scoped` parameters (other than their own `cur realm` first parameter). This reaches function types inside the signature: an exported realm function may neither take nor return `func(scoped func())`.
 - **No function** (in `/r/` or `/p/`) may return a `scoped` type (`realm` or `scoped func(...)`).
 - Only `/p/` libraries and same-realm unexported functions may take `scoped func(...)` parameters.
 

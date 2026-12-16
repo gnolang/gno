@@ -12,4 +12,4 @@ func main(cur realm) {
 }
 
 // Error:
-// gno.land/r/demo/zz3c2/zz3_c2.gno:8:9-35: interrealm v3: read-only func literal cannot take mut or scoped parameter b of type *gno.land/r/demo/zz3c2.Box (use scoped func)
+// gno.land/r/demo/zz3c2/zz3_c2.gno:8:9-35: interrealm v3: read-only func literal cannot take mut or scoped parameter b of type mut *gno.land/r/demo/zz3c2.Box (use scoped func)
