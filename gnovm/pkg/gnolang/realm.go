@@ -173,8 +173,8 @@ func (pid PkgID) IsInternalPkg() bool {
 }
 
 // viewOnlyPkgID is a non-zero, non-realm, non-immutable sentinel PkgID
-// stamped on objects allocated in pure startView frames (where
-// currentRealmID is zero) and on stripped foreign BoundMethodValues.
+// stamped on method values bound by view-only code and on stripped foreign
+// BoundMethodValues.
 // It uses bit 0x10 of the reserved flag nibble (cleared by PkgIDFromPkgPath)
 // so it can never collide with any real package path hash.
 var viewOnlyPkgID = PkgID{Hashlet: Hashlet{0x10}}

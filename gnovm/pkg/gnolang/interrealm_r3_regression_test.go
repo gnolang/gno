@@ -1,0 +1,163 @@
+package gnolang
+
+import (
+	"fmt"
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// A realm's read-only stretch spans its re-entries through other code: a
+// callback the realm passed down still writes the temporaries it made.
+func TestR3_6495_NestedStretchCallback(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3n/tab", "tab", `
+type Table struct{ Rows []int }
+func (t *Table) Append(x int) { t.Rows = append(t.Rows, x) }
+`)
+	e.deploy("gno.land/p/r3n/inner", "inner", `
+func Walk(xs []int, cb func(int) bool) {
+	for _, x := range xs {
+		if cb(x) {
+			return
+		}
+	}
+}
+`)
+	e.deploy("gno.land/p/r3n/impl", "impl", `
+import "gno.land/p/r3n/inner"
+type L struct{ xs []int }
+func New() *L { return &L{xs: []int{1, 2, 3}} }
+func (l *L) Each(fn func(int) bool) { inner.Walk(l.xs, func(x int) bool { return fn(x) }) }
+`)
+	e.deploy("gno.land/p/r3n/api", "api", `
+import "gno.land/p/r3n/impl"
+type Lister interface{ Each(fn func(int) bool) }
+func New() Lister { return impl.New() }
+`)
+	e.deploy("gno.land/r/r3n/helper", "helper", `
+func Each(n int, f func(int)) { for i := 0; i < n; i++ { f(i) } }
+func Apply(xs []int, f func([]int)) { f(xs) }
+`)
+	e.deploy("gno.land/r/r3n/app", "app", `
+import (
+	"gno.land/p/r3n/api"
+	"gno.land/p/r3n/tab"
+	"gno.land/r/r3n/helper"
+)
+type Acc struct{ N []int }
+var l = api.New()
+func Render() int {
+	t := &tab.Table{}
+	l.Each(func(x int) bool { t.Append(x); return false })
+	return len(t.Rows)
+}
+func CollectPtr() int { a := &Acc{}; helper.Each(3, func(i int) { a.N = append(a.N, i) }); return len(a.N) }
+func Fill() int { xs := make([]int, 3); helper.Apply(xs, func(s []int) { s[0] = 7 }); return xs[0] }
+`)
+	for fn, want := range map[string]int64{"Render": 3, "CollectPtr": 3, "Fill": 7} {
+		p := e.drive([]string{"gno.land/r/r3n/app"},
+			"if app."+fn+"() != "+strconv.FormatInt(want, 10)+" { panic(\"bad\") }")
+		require.Nil(t, p, fn)
+	}
+}
+
+// A fresh value made by library code the realm does not import, returned
+// through an interface, is the receiving realm's to write.
+func TestR3_6495_ViewReturnWritable(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3v/impl", "impl", `
+type Impl struct{}
+type Pt struct{ X int }
+func (Impl) Items() []int { return []int{1, 2, 3} }
+func (Impl) NewPt() *Pt { return &Pt{X: 1} }
+func (Impl) M() map[string]int { return map[string]int{"a": 1} }
+`)
+	e.deploy("gno.land/p/r3v/api", "api", `
+import "gno.land/p/r3v/impl"
+type I interface {
+	Items() []int
+	NewPt() *impl.Pt
+	M() map[string]int
+}
+func Get() I { return impl.Impl{} }
+`)
+	e.deploy("gno.land/r/r3v/app", "app", `
+import "gno.land/p/r3v/api"
+var total int
+var saved []int
+func WriteSlice(cur realm) { s := api.Get().Items(); s[0] = 10; total = s[0] }
+func SaveThenWrite(cur realm) { s := api.Get().Items(); saved = s; saved[1] = 20 }
+func WriteMap(cur realm) { m := api.Get().M(); m["b"] = 2; total = len(m) }
+func WritePt(cur realm) { p := api.Get().NewPt(); p.X = 5; total = p.X }
+`)
+	for _, c := range []string{"WriteSlice", "SaveThenWrite", "WriteMap", "WritePt"} {
+		require.Nil(t, e.drive([]string{"gno.land/r/r3v/app"}, "app."+c+"(cross(cur))"), c)
+	}
+	require.Nil(t, e.drive([]string{"gno.land/p/r3v/api"},
+		"s := api.Get().Items(); s[0] = 9; println(s[0])"), "MsgRunSlice")
+}
+
+// A method value bound by view-only code acts for no realm, even when called
+// back inside the read-only stretch that handed it the receiver.
+func TestR3_6495_ViewBoundMethodValueStaysForeign(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3m/box", "box", `
+type Box struct{ N int }
+func New(n int) *Box { return &Box{N: n} }
+func (b *Box) Set(n int) { b.N = n }
+`)
+	e.deploy("gno.land/p/r3m/other", "other", `
+import "gno.land/p/r3m/box"
+func Binder() func(*box.Box) func(int) { return func(b *box.Box) func(int) { return b.Set } }
+`)
+	e.deploy("gno.land/r/r3m/victim", "victim", `
+import "gno.land/p/r3m/box"
+func Own() int { b := box.New(1); set := b.Set; set(5); return b.N }
+func Run(f func(*box.Box) func(int)) int { b := box.New(1); set := f(b); set(5); return b.N }
+`)
+	require.Nil(t, e.drive([]string{"gno.land/r/r3m/victim"},
+		`if victim.Own() != 5 { panic("bad") }`))
+	require.NotNil(t, e.drive([]string{"gno.land/p/r3m/other", "gno.land/r/r3m/victim"},
+		`victim.Run(other.Binder())`))
+}
+
+// A crossing function entered by value without cross takes its caller's cur,
+// so with no crossing caller at all it has none to take.
+func TestR3_6495_InheritedCurNeedsCrossingCaller(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/r/r3c/victim", "victim", `
+type Box struct{ N int }
+var b = &Box{N: 1}
+func (x *Box) BumpMethod(cur realm) { x.N++ }
+func NoCaller() int { f := (*Box).BumpMethod; f(b, nil); return b.N }
+func Get() int { return b.N }
+`)
+	_, p := e.eval("gno.land/r/r3c/victim", "NoCaller")
+	require.Contains(t, fmt.Sprint(p), "was entered without cross()")
+	res, p := e.eval("gno.land/r/r3c/victim", "Get")
+	require.Nil(t, p)
+	require.Equal(t, int64(1), res[0].GetInt())
+}
+
+// A deferred crossing call checks its crossing ancestor like an undeferred
+// one: through a library borrow, neither finds the cross it needs.
+func TestR3_6495_DeferredCrossingCallEnters(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3d/hold", "hold", `
+type Holder struct{ n int }
+var H = &Holder{}
+func (h *Holder) Run(f func()) { f() }
+`)
+	e.deploy("gno.land/r/r3d/app", "app", `
+import "gno.land/p/r3d/hold"
+func F(cur realm) { println("F") }
+func Direct(cur realm)   { hold.H.Run(func() { F(cur) }) }
+func Deferred(cur realm) { hold.H.Run(func() { defer F(cur) }) }
+`)
+	for _, fn := range []string{"Direct", "Deferred"} {
+		p := e.drive([]string{"gno.land/r/r3d/app"}, "app."+fn+"(cross(cur))")
+		require.Contains(t, fmt.Sprint(p), "crossing could not find corresponding cross(fn)(...) call", fn)
+	}
+}

@@ -696,7 +696,9 @@ A function declared in a realm package (`/r/X`) when called:
    objects owned by `/r/X`, writes objects allocated during the current
    read-only stretch, and writes no stored object. This applies uniformly:
    top-level functions, methods on any receiver shape, and closures whose
-   construction site was `/r/X`. The realm-context does NOT change.
+   construction site was `/r/X`. The realm-context does NOT change. The
+   stretch lasts until a writing call: `/r/X` code re-entered through other
+   code (a callback it passed to a library) continues it.
 
 This prevents both directions of abuse. An attacker-supplied value's method,
 called by the victim, cannot write the victim's state; and an exported
