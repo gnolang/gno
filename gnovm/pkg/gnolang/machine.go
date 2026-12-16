@@ -3534,13 +3534,9 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID, recordWrite bool) b
 	return tv.IsReadonlyBy(rid, ownPkgID)
 }
 
-// isExternalRealm returns true if base is a real Object belonging to
-// a different realm than m.Realm. Used for NameExpr cross-realm checks
-// where we have a Base (Block) rather than a TypedValue.
-func (m *Machine) isExternalRealm(base Value) bool {
-	return m.isExternalRealmCheck(base, true)
-}
-
+// isExternalRealmCheck returns true if base is a real Object belonging to
+// a different realm than m.Realm, for checks that have a Base (Block) rather
+// than a TypedValue; recordWrite records a write by read-only code.
 func (m *Machine) isExternalRealmCheck(base Value, recordWrite bool) bool {
 	if m.Realm == nil && !m.viewOnly {
 		return false
