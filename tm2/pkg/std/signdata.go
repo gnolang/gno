@@ -56,28 +56,29 @@ type signDataValue struct {
 // SignedData is what a sign-data document says: on ChainID, Signer answers the
 // service at Origin, for Purpose, with Data.
 type SignedData struct {
+	// ChainID is the chain the proof is for (see checkSignDataName).
 	ChainID string
 	// Origin names the service the proof is for, as scheme://host[:port] (see
 	// checkSignDataOrigin). A wallet takes it from the requester, never from the
 	// request.
 	Origin string
 	// Purpose is what the proof is for, as the service names it, such as
-	// "username/Reserve" (see checkSignDataPurpose).
+	// "username/Reserve" (see checkSignDataName).
 	Purpose string
 	Signer  crypto.Address
 	// Data is a text the user reads before signing, typically the service's
 	// challenge: non-empty UTF-8 with no control character but the line feed,
-	// and no U+2028 or U+2029 (see checkSignDataData).
+	// and no U+2028, U+2029 or U+FFFD (see checkSignDataData).
 	Data string
 }
 
 // SignDataPayload returns the bytes a key signs to state d: the sign document
 // sorted by key, its fee an empty coin list (see signDocFee).
 func SignDataPayload(d SignedData) ([]byte, error) {
-	switch {
-	case d.ChainID == "":
-		return nil, errors.New("a sign-data document needs a chain id")
-	case d.Signer.IsZero():
+	if err := checkSignDataName("chain id", d.ChainID, maxSignDataChainID); err != nil {
+		return nil, err
+	}
+	if d.Signer.IsZero() {
 		return nil, errors.New("a sign-data document needs a signer")
 	}
 	if err := checkSignDataData(d.Data); err != nil {
@@ -86,7 +87,7 @@ func SignDataPayload(d SignedData) ([]byte, error) {
 	if err := checkSignDataOrigin(d.Origin); err != nil {
 		return nil, err
 	}
-	if err := checkSignDataPurpose(d.Purpose); err != nil {
+	if err := checkSignDataName("purpose", d.Purpose, maxSignDataPurpose); err != nil {
 		return nil, err
 	}
 
@@ -106,9 +107,12 @@ func SignDataPayload(d SignedData) ([]byte, error) {
 }
 
 // checkSignDataData checks that data is non-empty UTF-8 text with no control
-// character but the line feed, and no U+2028 or U+2029. Every JSON encoder then
-// writes it the same way (Go escapes those two, JavaScript does not), and a
-// wallet shows it as it is, with no control character acting on the screen.
+// character but the line feed, and no U+2028, U+2029 or U+FFFD.
+// Every JSON encoder that escapes <, > and & as Go does (JSON.stringify does
+// not) then writes it the same way, and a wallet shows it as it is, with no
+// control character acting on the screen.
+// Go decodes a lone surrogate and each malformed byte to U+FFFD, other parsers
+// may not: refusing it keeps a proof from reading differently in the two.
 func checkSignDataData(data string) error {
 	switch {
 	case data == "":
@@ -118,16 +122,17 @@ func checkSignDataData(data string) error {
 	}
 
 	for _, r := range data {
-		if (unicode.IsControl(r) && r != '\n') || r == '\u2028' || r == '\u2029' {
-			return fmt.Errorf("sign-data data holds %U: no control character but the line feed, and no U+2028 or U+2029", r)
+		if (unicode.IsControl(r) && r != '\n') || r == '\u2028' || r == '\u2029' || r == utf8.RuneError {
+			return fmt.Errorf("sign-data data holds %U: no control character but the line feed, and no U+2028, U+2029 or U+FFFD", r)
 		}
 	}
 
 	return nil
 }
 
-// maxSignDataOrigin and maxSignDataPurpose bound what a wallet shows the user.
+// These bound what a wallet shows the user. The chain id's is tm2's MaxChainIDLen.
 const (
+	maxSignDataChainID = 50
 	maxSignDataOrigin  = 256
 	maxSignDataPurpose = 64
 )
@@ -137,6 +142,8 @@ const (
 // (an internationalized one in its xn-- form) or an IP address, the port only
 // when it is not the scheme's default, and nothing after. One service then has
 // one origin, and a verifier compares it as a string.
+// Hosts are narrower than a browser's on purpose: a name with an underscore or a
+// final dot, and an IPv4-mapped IPv6 address, are refused.
 func checkSignDataOrigin(origin string) error {
 	switch {
 	case origin == "":
@@ -178,7 +185,7 @@ func checkSignDataOrigin(origin string) error {
 }
 
 // originDefaultPorts are the ports a browser leaves out of an origin.
-var originDefaultPorts = map[string]uint64{"http": 80, "https": 443, "ws": 80, "wss": 443}
+var originDefaultPorts = map[string]uint64{"ftp": 21, "http": 80, "https": 443, "ws": 80, "wss": 443}
 
 // isOriginScheme reports whether s is a URI scheme (RFC 3986) in lowercase.
 func isOriginScheme(s string) bool {
@@ -196,7 +203,7 @@ func isOriginScheme(s string) bool {
 }
 
 // isOriginHost reports whether host is a lowercase DNS name, an IPv4 address,
-// or a bracketed IPv6 address, each as a browser writes it.
+// or a bracketed IPv6 address that maps no IPv4 one, each as a browser writes it.
 func isOriginHost(host string) bool {
 	if strings.HasPrefix(host, "[") {
 		if !strings.HasSuffix(host, "]") {
@@ -230,22 +237,22 @@ func isOriginHost(host string) bool {
 	return true
 }
 
-// checkSignDataPurpose checks that purpose is a name of ASCII letters, digits
-// and . _ / -, at most maxSignDataPurpose bytes. A wallet shows it as it is, so
-// it holds no space, line break, control or look-alike character to reshape
-// the approval screen with.
-func checkSignDataPurpose(purpose string) error {
+// checkSignDataName checks that name, the document's field, is 1 to maxLen ASCII
+// letters, digits and . _ / -. Every JSON encoder writes it the same way, and a
+// wallet shows it as it is, so it holds no space, line break, control or
+// look-alike character to reshape the approval screen with.
+func checkSignDataName(field, name string, maxLen int) error {
 	switch {
-	case purpose == "":
-		return errors.New("a sign-data document needs a purpose")
-	case len(purpose) > maxSignDataPurpose:
-		return fmt.Errorf("sign-data purpose is over %d bytes", maxSignDataPurpose)
+	case name == "":
+		return fmt.Errorf("a sign-data document needs a %s", field)
+	case len(name) > maxLen:
+		return fmt.Errorf("sign-data %s is over %d bytes", field, maxLen)
 	}
 
-	for i := 0; i < len(purpose); i++ {
-		c := purpose[i]
+	for i := 0; i < len(name); i++ {
+		c := name[i]
 		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("._/-", c) >= 0) {
-			return fmt.Errorf("sign-data purpose %q may only hold ASCII letters, digits and . _ / -", purpose)
+			return fmt.Errorf("sign-data %s %q may only hold ASCII letters, digits and . _ / -", field, name)
 		}
 	}
 

@@ -65,7 +65,9 @@ signing and verifying enforce the same rule:
   service, and a verifier comparing strings would refuse a valid proof. A
   wallet uses the browser's own serialization, and gets this form. A custom
   scheme with an authority (`com.example.game://callback`) is accepted, for a
-  requester that is not a web page.
+  requester that is not a web page. Hosts are narrower than a browser's: a name
+  with an underscore or a final dot, and an IPv4-mapped IPv6 address, are
+  refused. They are rare, and accepting them later is compatible.
 - **`purpose`** is 1 to 64 ASCII letters, digits, and `.`, `_`, `/` or `-`.
   Every wallet shows it before signing, so a line break, control or bidi
   character, or a look-alike letter would let a requester reshape the approval
@@ -81,14 +83,19 @@ more wallets ship it, the same change would cost more.
 ### 3. Carry the data as text
 
 `data` is the text the user reads, written into the document as a JSON string.
-It is non-empty UTF-8 with no control character but the line feed, and neither
-U+2028 nor U+2029. JSON encoders disagree on how to write exactly those: Go
-writes U+2028 as `\u2028`, JavaScript and `@cosmjs/amino` leave it as it is.
+It is non-empty UTF-8 with no control character but the line feed, and none of
+U+2028, U+2029 and U+FFFD. JSON encoders disagree on how to write the first two:
+Go writes U+2028 as `\u2028`, JavaScript and `@cosmjs/amino` leave it as it is.
 Without them, Go and `serializeSignDoc` write the same bytes, which the pinned
 vectors check, `"`, `\`, a line break and `<`, `>`, `&` included.
 
 Refusing the other control characters, which encoders do write alike, keeps
 them off the approval screen too.
+
+U+FFFD is refused for the parsers' sake. Go decodes a lone surrogate (`\ud800`)
+and each malformed UTF-8 byte to it, so a signature over a text holding U+FFFD
+would also verify for documents written with those, which JavaScript reads
+differently. A challenge never needs the character.
 
 The field's type then says what the format allows: text, not any bytes. The
 Ledger Cosmos app, which shows values without decoding them, shows an ASCII
@@ -97,7 +104,10 @@ challenge as it is rather than its base64, and other characters as `\uXXXX`.
 ### 4. Keep the chain id
 
 ADR-036 leaves `chain_id` empty. Here it is required and signed, as Adena does,
-so a proof made on one network is refused on another.
+so a proof made on one network is refused on another. It is held to the
+characters of `purpose`, and to the 50 bytes of tm2's `MaxChainIDLen`: tm2 sets
+no character rule itself, and a chain id with U+2028 or U+FFFD in it would bring
+back the differences `data` avoids.
 
 ### 5. Verify against rebuilt bytes, and only the canonical document
 

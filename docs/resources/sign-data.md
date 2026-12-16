@@ -26,13 +26,12 @@ chain id and its single message, `sign/MsgSignData`:
 The bytes signed are that JSON with its keys sorted and no spaces. In its
 strings, `"`, `\` and the line feed are written `\"`, `\\` and `\n`, `<`, `>`
 and `&` are written `\u003c`, `\u003e` and `\u0026`, and every other character
-is written as itself, in UTF-8. (A chain id holding other characters is written
-as Go's `encoding/json` writes it; chain ids are ASCII in practice.) No other
-field may appear, and none may be left out.
+is written as itself, in UTF-8. No other field may appear, and none may be left
+out.
 
 | Field | Holds |
 |-------|-------|
-| `chain_id` | the chain the proof is for: a proof made on one network is none on another |
+| `chain_id` | the chain the proof is for: a proof made on one network is none on another (see below) |
 | `signer` | the address, in bech32 |
 | `data` | the text the user reads (see below) |
 | `origin` | the service the proof is for (see below) |
@@ -46,6 +45,12 @@ signs transactions in this JSON signs a proof the same way, and `origin` and
 `purpose` sit inside the message rather than at the root so that such a device
 does not refuse the document.
 
+### `chain_id`
+
+The chain id is 1 to 50 ASCII letters, digits, and `.`, `_`, `/` or `-`: the
+characters of a `purpose`, for the same reasons, and the length a genesis file
+allows. A proof cannot be made for a chain whose id holds anything else.
+
 ### `data`
 
 The data is the text the user reads before signing, typically the service's
@@ -54,19 +59,24 @@ bytes a requester chose. A service that needs a nonce or a hash in it writes
 them as text, in hex for instance.
 
 It is non-empty UTF-8 with no control character other than the line feed
-(U+000A), and neither U+2028 nor U+2029. JSON encoders disagree on how to write
-those: Go writes U+2028 as `\u2028` where JavaScript leaves it as it is, and
-encoders do not all write control characters alike. Without them, every
-encoder that escapes `<`, `>` and `&` as above writes the same bytes, and a
-wallet shows the text as it is, with no control character acting on the
+(U+000A), and none of U+2028, U+2029 and U+FFFD. JSON encoders disagree on how
+to write the first two: Go writes U+2028 as `\u2028` where JavaScript leaves it
+as it is, and encoders do not all write control characters alike. Without them,
+every encoder that escapes `<`, `>` and `&` as above writes the same bytes, and
+a wallet shows the text as it is, with no control character acting on the
 screen. A text holding a tab or a carriage return, such as one with Windows
 line endings, is refused rather than rewritten.
+
+U+FFFD is what some JSON parsers, Go's among them, put in place of a lone
+surrogate (`\ud800`) or a malformed UTF-8 byte, where others keep the surrogate
+or replace several bytes at once. Were it allowed, a verifier could accept a
+proof whose text another parser reads differently.
 
 ### `origin`
 
 The origin is written as a browser serializes a web page's origin
-(`location.origin`), so that one service has one origin and a verifier compares
-it as a string:
+(`location.origin`), for the hosts listed below, so that one service has one
+origin and a verifier compares it as a string:
 
 - `scheme://host[:port]`, and nothing after: no path, not even `/`, no query,
   no fragment, no user info;
@@ -77,12 +87,18 @@ it as a string:
   decimal or `0x` hex, is an IPv4 address to a browser, so it must be one in
   dotted decimal;
 - the port only when it is not the scheme's default (443 for `https` and
-  `wss`, 80 for `http` and `ws`), without leading zeros;
+  `wss`, 80 for `http` and `ws`, 21 for `ftp`), without leading zeros;
 - at most 256 bytes.
 
 `https://gno.land`, `http://localhost:8888` and `http://[::1]:26657` are
 origins; `https://gno.land/`, `https://Gno.land` and `https://gno.land:443` are
 not, and are refused rather than rewritten.
+
+The hosts are narrower than a browser's on purpose. A browser also accepts a
+name with an underscore (`http://my_service:3000`) or a final dot
+(`https://example.com.`), and an IPv4-mapped IPv6 address
+(`http://[::ffff:c000:280]`). These are refused, so a service needs another host
+name to use sign-data.
 
 **A wallet takes the origin from the requester, never from the request.** For a
 web page that is the page's origin as the browser reports it. A requester that

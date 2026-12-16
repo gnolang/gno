@@ -3,6 +3,7 @@ package std
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -91,25 +92,6 @@ func TestSignDataPayload_MatchesOtherImplementations(t *testing.T) {
 	}
 }
 
-// encodeCharacterSet (tm2-js-client) and serializeSignDoc (cosmjs) both escape
-// <, > and & in the payload; a verifier rebuilding the bytes must do the same.
-func TestSignDataPayload_EscapesHTMLCharacters(t *testing.T) {
-	t.Parallel()
-
-	d := signDataVectorDoc("hello")
-	d.ChainID = "a<b>c&d"
-	payload, err := SignDataPayload(d)
-	require.NoError(t, err)
-
-	// From cosmjs serializeSignDoc.
-	assert.Equal(t,
-		`{"account_number":"0","chain_id":"a\u003cb\u003ec\u0026d","fee":{"amount":[],"gas":"0"},"memo":"",`+
-			`"msgs":[{"type":"sign/MsgSignData","value":{"data":"hello","origin":"https://gno.land",`+
-			`"purpose":"auth/SignIn","signer":"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"}}],"sequence":"0"}`,
-		string(payload),
-	)
-}
-
 func TestSignDataPayload_Rejects(t *testing.T) {
 	t.Parallel()
 
@@ -154,6 +136,8 @@ func TestSignDataPayload_Origin(t *testing.T) {
 		"com.example.game://callback",
 		"wss://gno.land",
 		"ws://localhost:8080",
+		"ftp://gno.land",
+		"ftp://gno.land:2121",
 		"https://a.0xg",
 	}
 	invalid := []string{
@@ -176,6 +160,7 @@ func TestSignDataPayload_Origin(t *testing.T) {
 		"http://gno.land:80",
 		"wss://gno.land:443",
 		"ws://gno.land:80",
+		"ftp://gno.land:21",
 		"https://gno.land:",
 		"https://gno.land:0",
 		"https://gno.land:08443",
@@ -185,6 +170,7 @@ func TestSignDataPayload_Origin(t *testing.T) {
 		"https://a.0x10",
 		"https://a.0x",
 		"https://[::ffff:127.0.0.1]",
+		"https://[::ffff:7f00:1]",
 		"https://[2001:DB8::1]",
 		"https://[2001:db8:0:0:0:0:0:1]",
 		"https://[fe80::1%25en0]",
@@ -220,9 +206,31 @@ func TestSignDataPayload_Data(t *testing.T) {
 		"a\u0085b",
 		"a\u2028b",
 		"a\u2029b",
+		"a\ufffdb",
 	}
 
 	testSignDataField(t, "sign-data data", func(d *SignedData, v string) { d.Data = v }, valid, invalid)
+}
+
+// The chain id is written the same way by every JSON encoder, and shown as it is.
+func TestSignDataPayload_ChainID(t *testing.T) {
+	t.Parallel()
+
+	valid := []string{"gnoland-1", "test9.1", "dev", "my_chain", strings.Repeat("a", 50)}
+	invalid := []string{
+		"gnoland 1",
+		"a<b>c&d",
+		"gnoland-1\n",
+		"gnoland\x00",
+		"gnoland\u2028",
+		"gnoland\u202e",
+		"gnoland\ufffd",
+		"gnоland-1", // a Cyrillic о
+		"\xff\xfe",
+		strings.Repeat("a", 51),
+	}
+
+	testSignDataField(t, "chain id", func(d *SignedData, v string) { d.ChainID = v }, valid, invalid)
 }
 
 // A wallet shows the purpose as it is, so it holds nothing that could reshape
@@ -415,6 +423,38 @@ var signDataTestProof = `{
     "signature": "` + signDataVectors[0].sig + `"
   }
 }`
+
+// Go decodes a lone surrogate and each malformed byte to U+FFFD, and JavaScript
+// does not: were U+FFFD signed, a proof could read differently in the two.
+func TestVerifySignDataProof_RejectsReplacedCharacters(t *testing.T) {
+	t.Parallel()
+
+	priv := secp256k1.GenPrivKey()
+	pub := priv.PubKey().(secp256k1.PubKeySecp256k1)
+
+	for _, field := range []string{"data", "chain_id"} {
+		for _, written := range []string{"\ufffd", `\ufffd`, `\ud800`, `\udfff`, "\xff"} {
+			t.Run(fmt.Sprintf("%s %+q", field, written), func(t *testing.T) {
+				t.Parallel()
+
+				values := map[string]string{"data": "ok", "chain_id": "gnoland-1"}
+				values[field] += "\ufffd"
+				// SignDataPayload refuses to build it, so sign it by hand.
+				payload := fmt.Sprintf(`{"account_number":"0","chain_id":"%s","fee":{"amount":[],"gas":"0"},"memo":"",`+
+					`"msgs":[{"type":"sign/MsgSignData","value":{"data":"%s","origin":"https://gno.land",`+
+					`"purpose":"auth/SignIn","signer":"%s"}}],"sequence":"0"}`, values["chain_id"], values["data"], pub.Address())
+				sig, err := priv.Sign([]byte(payload))
+				require.NoError(t, err)
+
+				proof := fmt.Sprintf(`{"signed":%s,"signature":{"pubKey":{"typeUrl":"%s","value":"%s"},"signature":"%s"}}`,
+					strings.Replace(payload, "\ufffd", written, 1), SignDataPubKeyType,
+					base64.StdEncoding.EncodeToString(pub[:]), base64.StdEncoding.EncodeToString(sig))
+				_, err = VerifySignDataProof([]byte(proof))
+				assert.ErrorContains(t, err, strings.Replace(field, "_", " ", 1))
+			})
+		}
+	}
+}
 
 func TestVerifySignDataProof_AcceptsOtherImplementations(t *testing.T) {
 	t.Parallel()
