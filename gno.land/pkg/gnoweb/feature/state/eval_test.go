@@ -29,7 +29,7 @@ func TestEvalTree(t *testing.T) {
 	assert.Contains(t, html, `data-value="true"`)
 
 	_, err = EvalTree([]byte(resolveNameFixture), "/r/sys/users", 1000, 1000)
-	assert.ErrorIs(t, err, ErrTreeTooLarge)
+	assert.ErrorIs(t, err, errTreeTooLarge)
 }
 
 // TestEvalTreeSingleResult covers ResolveAddress on r/sys/users: its only

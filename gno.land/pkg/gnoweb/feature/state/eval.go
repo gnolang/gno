@@ -14,8 +14,8 @@ import (
 // CutMarker ends a value cut short, with the bytes kept and the total.
 const CutMarker = "… (truncated: first %d of %d bytes shown)"
 
-// ErrTreeTooLarge is what EvalTree fails with past its maxBytes.
-var ErrTreeTooLarge = errors.New("tree too large")
+// errTreeTooLarge is what EvalTree fails with past its maxBytes.
+var errTreeTooLarge = errors.New("tree too large")
 
 // EvalTree renders a vm/qeval_json answer as the explorer's tree in up to
 // maxBytes of HTML, one row per result, named by its index or, if it is the
@@ -83,7 +83,7 @@ type capWriter struct {
 
 func (w *capWriter) Write(p []byte) (int, error) {
 	if len(p) > w.room {
-		return 0, ErrTreeTooLarge
+		return 0, errTreeTooLarge
 	}
 	w.room -= len(p)
 	return w.b.Write(p)
