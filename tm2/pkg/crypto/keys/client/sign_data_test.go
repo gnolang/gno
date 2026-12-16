@@ -72,20 +72,30 @@ func newSignDataTest(t *testing.T) signDataTest {
 func runKeysCmd(t *testing.T, home, stdin string, args ...string) ([]byte, error) {
 	t.Helper()
 
+	out, _, err := runKeysCmdStderr(t, home, stdin, args...)
+
+	return out, err
+}
+
+// runKeysCmdStderr is runKeysCmd that also returns the standard error.
+func runKeysCmdStderr(t *testing.T, home, stdin string, args ...string) ([]byte, string, error) {
+	t.Helper()
+
 	ctx, cancelFn := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelFn()
 
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	io := commands.NewTestIO()
 	io.SetIn(strings.NewReader(stdin))
 	io.SetOut(commands.WriteNopCloser(&out))
+	io.SetErr(commands.WriteNopCloser(&errOut))
 
 	cmd := NewRootCmdWithBaseConfig(io, BaseOptions{Home: home})
 
 	cmdArgs := append([]string{args[0], "--home", home}, proofScopeArgs...)
 	err := cmd.ParseAndRun(ctx, append(cmdArgs, args[1:]...))
 
-	return out.Bytes(), err
+	return out.Bytes(), errOut.String(), err
 }
 
 // run runs sign-data with args (the key name last, if any) and returns its
@@ -232,6 +242,47 @@ func TestSignData(t *testing.T) {
 		doc, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Equal(t, "hello", verifySignDataOutput(t, doc).Data)
+	})
+
+	// Whoever holds a proof can present it.
+	t.Run("keeps the output document private", func(t *testing.T) {
+		t.Parallel()
+
+		st := newSignDataTest(t)
+		path := filepath.Join(t.TempDir(), "proof.json")
+		require.NoError(t, os.WriteFile(path, nil, 0o644))
+
+		_, err := st.run(t, "--chainid", "dev", "--data", "hello", "--output-document", path, st.keyName)
+		require.NoError(t, err)
+
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	})
+
+	// The user sees what is signed before giving the password, with no character
+	// of the text hidden or acting on the terminal.
+	t.Run("shows what it signs", func(t *testing.T) {
+		t.Parallel()
+
+		st := newSignDataTest(t)
+		path := filepath.Join(t.TempDir(), "data.txt")
+		require.NoError(t, os.WriteFile(path, []byte("line one\nline\u202e two\u200b"), 0o644))
+
+		args := []string{"sign-data", "--insecure-password-stdin", "--chainid", "dev", "--data-path", path}
+		out, shown, err := runKeysCmdStderr(t, st.kbHome, st.password+"\n", append(args, st.keyName)...)
+		require.NoError(t, err)
+		verifySignDataOutput(t, out)
+
+		shown, _, found := strings.Cut(shown, "Enter password")
+		require.True(t, found)
+		for _, want := range []string{testOrigin, testPurpose, "dev", st.address.String(), `"line one\nline\u202e two\u200b"`} {
+			assert.Contains(t, shown, want)
+		}
+
+		_, shown, err = runKeysCmdStderr(t, st.kbHome, st.password+"\n", append(args, "--quiet", st.keyName)...)
+		require.NoError(t, err)
+		assert.Empty(t, shown)
 	})
 
 	t.Run("wrong password", func(t *testing.T) {

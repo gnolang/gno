@@ -101,9 +101,10 @@ are refused, so a service needs another host name to use sign-data.
 
 **A wallet takes the origin from the requester, never from the request.** For a
 web page that is the page's origin as the browser reports it. A requester that
-is not a web page needs an equivalent the wallet establishes itself;
-[GnoConnect](gnoconnect.md) defines it for its launch links. A proof whose
-origin the requester chose binds nothing.
+is not a web page needs an equivalent the wallet establishes itself. A wallet
+that cannot see the requester, such as `gnokey`, has its user give the origin,
+and tells them to copy it from the browser's address bar. A proof whose origin
+the requester chose binds nothing.
 
 ### `purpose`
 
@@ -135,9 +136,13 @@ Only a secp256k1 key signs a proof.
 
 Before signing, a wallet shows the user the origin, the purpose, the chain, the
 signing address, and the whole text, and says that nothing goes on chain. The
-text is the requester's, so the wallet shows its bidirectional-override
-characters visibly rather than letting them act. It signs only a document built
-from those values, with the origin it established itself.
+text is the requester's, and may hold characters that reorder or hide part of
+it. The wallet shows them visibly rather than letting them act: every
+bidirectional control (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to
+U+2069), and the invisible characters, such as the zero-width ones and the tags
+(U+E0000 to U+E007F). They are not refused, since some languages and emoji need
+a few of them. The wallet signs only a document built from those values, with
+the origin it established itself.
 
 ## Verifying
 
@@ -150,7 +155,8 @@ spacing or string escaping. It then checks that:
   document passes for one;
 - the key is `signer`'s;
 - `chain_id`, `origin` and `purpose` are the ones it expects;
-- `data` is a challenge it handed out, has not expired and has not been used.
+- `data` is a challenge it handed out to this same session, has not expired and
+  has not been used.
 
 `std.VerifySignDataProof` makes the first two checks and returns the values for
 the service to compare. Checking the signature alone is not enough: any
@@ -158,8 +164,10 @@ signature the key ever made would then pass for a proof.
 
 A proof stays valid forever, and one proof can be written in many byte forms.
 A service therefore refuses a replay by its challenge, never by the proof's
-bytes: it hands out a fresh, unpredictable challenge, gives it an expiry, and
-accepts it once.
+bytes: it hands out a fresh, unpredictable challenge, ties it to the visitor's
+session, gives it an expiry, and accepts it once, from that session only.
+Otherwise whoever gets hold of an unused proof could present it from a session
+of their own.
 
 ## The earlier format
 

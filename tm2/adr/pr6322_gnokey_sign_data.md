@@ -145,7 +145,11 @@ the reader cannot drift apart.
   assumed. A file is signed as it is, a final
   newline included. Only secp256k1 keys can sign. A Ledger signs with whichever
   device is plugged in, so the signature is checked against the key's public
-  key before the proof is written.
+  key before the proof is written. gnokey cannot see who asks, so its user is
+  the only check on the origin: the help and the guide say to copy it from the
+  browser's address bar. Before the password, what is signed is shown on stderr
+  (not with `-quiet`), the text's invisible characters escaped. The file is
+  written `0600`, since whoever holds a proof can present it.
 - `gnokey verify-data -chainid <id> -origin <origin> -purpose <purpose>
   (-data <text> | -data-path <file>) -proof-path <file|-> <address or key-name>`
   requires every expectation and

@@ -40,6 +40,10 @@ key's address is yours. The signed document is ADR-036's sign/MsgSignData,
 bound to -chainid, -origin and -purpose: it is not a transaction, and can never be
 broadcast as one.
 
+A proof signs you in wherever -origin says. Copy the origin from the address bar
+of the site that asks, never from the command or the text it gives you, and sign
+nothing if the two differ.
+
 The output is the proof, as JSON: the signed document, the public key and the
 signature. Check it with gnokey verify-data, or with
 std.VerifySignDataProof.`,
@@ -63,7 +67,7 @@ func (c *SignDataCfg) RegisterFlags(fs *flag.FlagSet) {
 		&c.Origin,
 		"origin",
 		"",
-		"the service the proof is for, as scheme://host[:port] such as https://gno.land (required)",
+		"the site that asks for the proof, copied from your browser's address bar, as scheme://host[:port] such as https://gno.land (required)",
 	)
 
 	fs.StringVar(
@@ -127,6 +131,18 @@ func readSignDataText(data, dataPath string) (string, error) {
 	return data, nil
 }
 
+// showSignedData prints what d says on stderr, for the user to read before
+// signing. %q shows the text's invisible and bidirectional characters as
+// escapes; the other fields hold ASCII only.
+func showSignedData(d std.SignedData, io commands.IO) {
+	io.ErrPrintln("Signing a proof, off-chain (nothing is sent to the chain):")
+	io.ErrPrintfln("  Origin:  %s", d.Origin)
+	io.ErrPrintfln("  Purpose: %s", d.Purpose)
+	io.ErrPrintfln("  Chain:   %s", d.ChainID)
+	io.ErrPrintfln("  Address: %s", d.Signer)
+	io.ErrPrintfln("  Text:    %q", d.Data)
+}
+
 func execSignData(cfg *SignDataCfg, args []string, io commands.IO) error {
 	// Make sure the key name is provided
 	if len(args) != 1 {
@@ -159,15 +175,20 @@ func execSignData(cfg *SignDataCfg, args []string, io commands.IO) error {
 		return fmt.Errorf("sign-data needs a secp256k1 key, %s is a %T", args[0], info.GetPubKey())
 	}
 
-	payload, err := std.SignDataPayload(std.SignedData{
+	toSign := std.SignedData{
 		ChainID: cfg.ChainID,
 		Origin:  cfg.Origin,
 		Purpose: cfg.Purpose,
 		Signer:  info.GetAddress(),
 		Data:    data,
-	})
+	}
+	payload, err := std.SignDataPayload(toSign)
 	if err != nil {
 		return err
+	}
+
+	if !cfg.RootCfg.Quiet {
+		showSignedData(toSign, io)
 	}
 
 	var password string
@@ -210,7 +231,8 @@ func execSignData(cfg *SignDataCfg, args []string, io commands.IO) error {
 		return nil
 	}
 
-	if err := os.WriteFile(cfg.OutputDocument, proof, 0o644); err != nil {
+	// Whoever holds a proof can present it.
+	if err := writePrivateFile(cfg.OutputDocument, string(proof)); err != nil {
 		return fmt.Errorf("unable to write proof to %s, %w", cfg.OutputDocument, err)
 	}
 
