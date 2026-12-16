@@ -33,8 +33,8 @@
 #   misc/release/cut-release.sh v1.2.0 --commit 9c8eb132e
 #
 #   # a coordinated upgrade's final, cut once its candidate has passed on the
-#   # testnet, before the halt height is chosen; the commit is the code commit,
-#   # not the branch tip, which may carry deployment docs on top of it
+#   # testnet, without --halt-height; the commit is the code commit, not the
+#   # branch tip, which may carry deployment docs on top of it
 #   misc/release/cut-release.sh v1.3.0 --commit <code-commit> --push
 
 set -euo pipefail

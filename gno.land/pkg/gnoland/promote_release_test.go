@@ -145,8 +145,8 @@ func TestPromoteRelease(t *testing.T) {
 
 	// The floor is the highest full final release, the one misc/install.sh
 	// installs: not GitHub's "Latest" marker, which a chain/<name> genesis
-	// record created by hand can hold, and not the highest tag, since a patch
-	// to the running line is promoted while the next MINOR is held.
+	// record created by hand can hold, and not the highest tag, since a final
+	// mainnet skips stays a pre-release above the release the chain runs.
 	t.Run("a promotion only moves forward from the highest full release", func(t *testing.T) {
 		t.Parallel()
 

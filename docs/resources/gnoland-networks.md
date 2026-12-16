@@ -65,7 +65,7 @@ Two conventions to know:
 - The `chain/<name>` [release](https://github.com/gnolang/gno/releases)
   carries the network's `genesis.json`, its `.gz` and their checksums. Binaries
   and container images belong to version releases (`vX.Y.Z`): one per binary
-  the network has run, listed in that network's `UPGRADES.md`.
+  the network runs or has run, listed in that network's `UPGRADES.md`.
 
 Related infrastructure directories in the monorepo:
 
