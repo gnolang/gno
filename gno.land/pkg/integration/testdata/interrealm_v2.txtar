@@ -19,7 +19,8 @@
 #   ("cannot modify object owned by another realm from library code").
 #
 #   Construction-time: composite literals and new() of foreign
-#   /r/-declared types panic at the call site.
+#   /r/-declared types are refused when the package is deployed (and
+#   panic at the call site at run time).
 #
 #   Copy semantics: a copy of a /p/-init value is restamped to the copying
 #   realm, so a /p/ helper can mutate its own local copy.
@@ -205,23 +206,12 @@ stderr 'gno.land/r/test/owned.s code was entered without crossing and is read-on
 ## Construction-time (also covered by filetests; included for completeness)
 ## ============================================================
 
-## CONSTRUCT_CompositeLitFails: `&owned.Resource{Value: 1}` from caller.
-## doOpStructLit's construction-time check panics.
-##
-##   func CONSTRUCT_CompositeLitFails(cur realm) {
-##       _ = &owned.Resource{Value: 1}
-##   }
-! gnokey maketx call -pkgpath gno.land/r/test/caller -func CONSTRUCT_CompositeLitFails -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test test1
-stderr 'cannot allocate gno.land/r/test/owned.Resource in realm gno.land/r/test/caller'
-
-## CONSTRUCT_NewFails: `new(owned.Resource)` from caller. uverse `new`'s
-## construction-time check panics.
-##
-##   func CONSTRUCT_NewFails(cur realm) {
-##       _ = new(owned.Resource)
-##   }
-! gnokey maketx call -pkgpath gno.land/r/test/caller -func CONSTRUCT_NewFails -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test test1
-stderr 'cannot allocate gno.land/r/test/owned.Resource in realm gno.land/r/test/caller'
+## CONSTRUCT: `&owned.Resource{Value: 1}` and `new(owned.Resource)` in
+## another realm's code are refused at deploy. The run-time check is covered
+## by gnovm/tests/files/zrealm_v2_construction_*.gno.
+! gnokey maketx addpkg -pkgdir $WORK/fail_construct -pkgpath gno.land/r/test/fail_construct -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test test1
+stderr 'fail_construct.gno:6:7: cannot hold a value of gno.land/r/test/owned.Resource outside its realm'
+stderr 'fail_construct.gno:10:6: cannot hold a value of gno.land/r/test/owned.Resource outside its realm'
 
 
 ## ============================================================
@@ -584,16 +574,6 @@ func IFACE_DispatchTargetsDeclaring(cur realm) {
 	t.Touch()
 }
 
-// ----- Construction-time -----
-
-func CONSTRUCT_CompositeLitFails(cur realm) {
-	_ = &owned.Resource{Value: 1}
-}
-
-func CONSTRUCT_NewFails(cur realm) {
-	_ = new(owned.Resource)
-}
-
 // ----- Round-trip of a stored object -----
 
 func READONLY_RoundTripSucceeds(cur realm) {
@@ -650,4 +630,21 @@ import "gno.land/r/test/owned"
 
 func Trigger(cur realm) {
 	owned.PublicSet(cur, 99)
+}
+
+-- fail_construct/gnomod.toml --
+module = "gno.land/r/test/fail_construct"
+gno = "0.9"
+
+-- fail_construct/fail_construct.gno --
+package fail_construct
+
+import "gno.land/r/test/owned"
+
+func CompositeLit(cur realm) {
+	_ = &owned.Resource{Value: 1}
+}
+
+func New(cur realm) {
+	_ = new(owned.Resource)
 }

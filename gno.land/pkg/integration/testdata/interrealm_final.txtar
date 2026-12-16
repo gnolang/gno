@@ -44,33 +44,11 @@ stderr 'gno.land/r/test/bob.s code was entered without crossing and is read-only
 ! gnokey maketx call -pkgpath gno.land/r/test/callerrealm -func CASE_rB2 -gas-fee 5000000ugnot -gas-wanted 50000000 -chainid=tendermint_test runner
 stderr 'gno.land/r/test/bob.s code was entered without crossing and is read-only'
 
-## test CASE_rB3
-## new(alice.Object) in callerrealm body trips the construction-time
-## check (alice.Object is /r/alice-declared).
-! gnokey maketx call -pkgpath gno.land/r/test/callerrealm -func CASE_rB3 -gas-fee 5000000ugnot -gas-wanted 50000000 -chainid=tendermint_test runner
-stderr 'cannot allocate gno.land/r/test/alice.Object in realm gno.land/r/test/callerrealm'
-
-## test CASE_rB4
-! gnokey maketx call -pkgpath gno.land/r/test/callerrealm -func CASE_rB4 -gas-fee 5000000ugnot -gas-wanted 50000000 -chainid=tendermint_test runner
-stderr 'cannot allocate gno.land/r/test/alice.Object in realm gno.land/r/test/callerrealm'
-
-## test CASE_rC1
-## All CASE_rC* construct alice.Object via `new(alice.Object)` in
-## callerrealm body; the construction-time check rejects it first.
-! gnokey maketx call -pkgpath gno.land/r/test/callerrealm -func CASE_rC1 -gas-fee 5000000ugnot -gas-wanted 50000000 -chainid=tendermint_test runner
-stderr 'cannot allocate gno.land/r/test/alice.Object in realm gno.land/r/test/callerrealm'
-
-## test CASE_rC2
-! gnokey maketx call -pkgpath gno.land/r/test/callerrealm -func CASE_rC2 -gas-fee 5000000ugnot -gas-wanted 50000000 -chainid=tendermint_test runner
-stderr 'cannot allocate gno.land/r/test/alice.Object in realm gno.land/r/test/callerrealm'
-
-## test CASE_rC3
-! gnokey maketx call -pkgpath gno.land/r/test/callerrealm -func CASE_rC3 -gas-fee 5000000ugnot -gas-wanted 50000000 -chainid=tendermint_test runner
-stderr 'cannot allocate gno.land/r/test/alice.Object in realm gno.land/r/test/callerrealm'
-
-## test CASE_rC4
-! gnokey maketx call -pkgpath gno.land/r/test/callerrealm -func CASE_rC4 -gas-fee 5000000ugnot -gas-wanted 50000000 -chainid=tendermint_test runner
-stderr 'cannot allocate gno.land/r/test/alice.Object in realm gno.land/r/test/callerrealm'
+## test CASE_rB3, CASE_rB4, CASE_rC1~4
+## They build alice.Object with new(alice.Object) in another realm's code,
+## which is refused when the package is deployed (and at run time).
+! gnokey maketx addpkg -pkgdir $WORK/callerrealm_rnew -pkgpath gno.land/r/test/callerrealm_rnew -gas-fee 5000000ugnot -gas-wanted 200000000 -chainid=tendermint_test test1
+stderr 'cannot hold a value of gno.land/r/test/alice.Object outside its realm'
 
 ## test CASE_rD1
 ! gnokey maketx addpkg -pkgdir $WORK/callerrealm_rd1 -pkgpath gno.land/r/test/callerrealm_rd1 -gas-fee 5000000ugnot -gas-wanted 200000000 -chainid=tendermint_test test1
@@ -185,64 +163,7 @@ func CASE_rB2(cur realm) {
 	bob.Do((*alice.Object)(nil).Method)         // FAIL: caller != bob
 }
 
-func CASE_rB3(cur realm){
-	// CASE rB3: method has unreal receiver (inline) -- do not storage-cross
-	//   - in bob.Do:                           (storage:[], current:caller, previous:nil)
-	//   - in obj.Method:                       (storage:[], current:caller, previous:nil)
-	bob.Do(new(alice.Object).Method)            // FAIL: caller != bob
-}
-
-func CASE_rB4(cur realm){
-	// CASE rB4: method has unreal receiver (var) -- do not storage-cross
-	//   - in bob.Do:                           (storage:[], current:caller, previous:nil)
-	//   - in obj.Method:                       (storage:[], current:caller, previous:nil)
-	obj := new(alice.Object)
-	bob.Do(obj.Method)                          // FAIL: caller != bob
-}
-
-
-func CASE_rC1(cur realm) {
-	// CASE rC1: method has real receiver -- storage-cross to receiver
-	//  - in bob.Do:                            (storage:[],    current:caller, previous:nil)
-	//  - in obj.Method:                        (storage:[bob], current:caller, previous:nil)
-	obj := new(alice.Object)
-	bob.SetObject(cross(cur), obj)                   // obj persisted in bob
-	bob.Do(obj.Method)                          // FAIL: bob entered without crossing
-}
-
-func CASE_rC2(cur realm) {
-	// CASE rC2: method has real receiver (external) -- storage-cross to receiver
-	//  - in bob.Do:                            (storage:[],    current:caller, previous:nil)
-	//  - in obj.Method:                        (storage:[alice], current:caller, previous:nil)
-	obj := new(alice.Object)
-	alice.SetObject(cross(cur), obj)                 // obj persisted in alice
-	bob.Do(obj.Method)                          // FAIL: resides in alice (needs bob)
-}
-
-func CASE_rC3(cur realm) {
-	// CASE rC3: method has real receiver via closure -- storage-cross to receiver
-	obj := new(alice.Object)
-	cls := func() {
-		print(obj)
-	}
-	bob.SetClosure(cross(cur), cls)                  // obj persisted in bob via cls
-	//   - in bob.Do:                           (storage:[],    current:caller, previous:nil)
-	//   - in obj.Method:                       (storage:[bob], current:caller, previous:nil)
-	bob.Do(obj.Method)                          // FAIL: bob entered without crossing
-}
-
-func CASE_rC4(cur realm) {
-	// CASE rC4: method has real receiver via closure (external) -- storage-cross to receiver
-	obj := new(alice.Object)
-	cls := func() {
-		print(obj)
-	}
-	alice.SetClosure(cross(cur), cls)                // obj persisted in alice via cls
-	//   - in bob.Do:                           (storage:[],      current:caller, previous:nil)
-	//   - in obj.Method:                       (storage:[alice], current:caller, previous:nil)
-	bob.Do(obj.Method)                          // FAIL: alice != bob
-}
-
+// NOTE CASE_rB3, CASE_rB4, CASE_rC1~4 in callerrealm_rnew
 // NOTE CASE_rD1 in callerrealm_rd1
 
 // ================================================================================
@@ -339,6 +260,77 @@ func CASE_pC4(cur realm) {
 	//   - in bob.Do2:                          (storage:[],      current:caller, previous:nil)
 	//   - in obj.Method:                       (storage:[alice], current:caller, previous:nil)
 	bob.Do2(obj.Method, func() { bob.PrivateFunc() })        // FAIL: alice != bob
+}
+
+-- callerrealm_rnew/gnomod.toml --
+module = "gno.land/r/test/callerrealm_rnew"
+gno = "0.9"
+
+
+-- callerrealm_rnew/main.gno --
+package callerrealm_rnew
+
+import (
+	"gno.land/r/test/alice"
+	"gno.land/r/test/bob"
+)
+
+func CASE_rB3(cur realm){
+	// CASE rB3: method has unreal receiver (inline) -- do not storage-cross
+	//   - in bob.Do:                           (storage:[], current:caller, previous:nil)
+	//   - in obj.Method:                       (storage:[], current:caller, previous:nil)
+	bob.Do(new(alice.Object).Method)            // FAIL: caller != bob
+}
+
+func CASE_rB4(cur realm){
+	// CASE rB4: method has unreal receiver (var) -- do not storage-cross
+	//   - in bob.Do:                           (storage:[], current:caller, previous:nil)
+	//   - in obj.Method:                       (storage:[], current:caller, previous:nil)
+	obj := new(alice.Object)
+	bob.Do(obj.Method)                          // FAIL: caller != bob
+}
+
+
+func CASE_rC1(cur realm) {
+	// CASE rC1: method has real receiver -- storage-cross to receiver
+	//  - in bob.Do:                            (storage:[],    current:caller, previous:nil)
+	//  - in obj.Method:                        (storage:[bob], current:caller, previous:nil)
+	obj := new(alice.Object)
+	bob.SetObject(cross(cur), obj)                   // obj persisted in bob
+	bob.Do(obj.Method)                          // FAIL: bob entered without crossing
+}
+
+func CASE_rC2(cur realm) {
+	// CASE rC2: method has real receiver (external) -- storage-cross to receiver
+	//  - in bob.Do:                            (storage:[],    current:caller, previous:nil)
+	//  - in obj.Method:                        (storage:[alice], current:caller, previous:nil)
+	obj := new(alice.Object)
+	alice.SetObject(cross(cur), obj)                 // obj persisted in alice
+	bob.Do(obj.Method)                          // FAIL: resides in alice (needs bob)
+}
+
+func CASE_rC3(cur realm) {
+	// CASE rC3: method has real receiver via closure -- storage-cross to receiver
+	obj := new(alice.Object)
+	cls := func() {
+		print(obj)
+	}
+	bob.SetClosure(cross(cur), cls)                  // obj persisted in bob via cls
+	//   - in bob.Do:                           (storage:[],    current:caller, previous:nil)
+	//   - in obj.Method:                       (storage:[bob], current:caller, previous:nil)
+	bob.Do(obj.Method)                          // FAIL: bob entered without crossing
+}
+
+func CASE_rC4(cur realm) {
+	// CASE rC4: method has real receiver via closure (external) -- storage-cross to receiver
+	obj := new(alice.Object)
+	cls := func() {
+		print(obj)
+	}
+	alice.SetClosure(cross(cur), cls)                // obj persisted in alice via cls
+	//   - in bob.Do:                           (storage:[],      current:caller, previous:nil)
+	//   - in obj.Method:                       (storage:[alice], current:caller, previous:nil)
+	bob.Do(obj.Method)                          // FAIL: alice != bob
 }
 
 -- callerrealm_rd1/gnomod.toml --
