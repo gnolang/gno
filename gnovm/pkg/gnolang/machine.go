@@ -2935,7 +2935,7 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 			directOwn := fr.LastPackage == pv && cx != nil && cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true
 			mutIfaceOwn := cx != nil && cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true &&
 				cs.kind == startKeep && !m.viewOnly && m.Realm != nil && m.Realm == pv.GetRealm()
-			ro := src.GetAttribute(ATTR_V3_READONLY) == true ||
+			ro := src.GetAttribute(ATTR_V3_READONLY) == true || m.plainIfaceMutCall(cx, src, fr.LastPackage) ||
 				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV && !mutIfaceOwn)
 			if ro && !m.v3ReadOnly {
 				m.v3ReadOnly = true

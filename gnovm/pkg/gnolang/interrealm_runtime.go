@@ -276,6 +276,34 @@ func v3MethodFuncType(store Store, fv *FuncValue) *FuncType {
 	return fv.GetType(store)
 }
 
+// hasMutRecv reports whether src declares a method with a mut receiver, one a
+// plain interface holds only as a narrowed `mut I` or through gno 0.9 code.
+func hasMutRecv(src BlockNode) bool {
+	fd, ok := src.(*FuncDecl)
+	if !ok || !fd.IsMethod {
+		return false
+	}
+	rft, ok := getTypeSafe(&fd.Recv).(FieldType)
+	return ok && IsMutType(rft.Type)
+}
+
+// plainIfaceMutCall reports whether cx reaches src, a mut-receiver method,
+// through an interface not typed `mut I`: that call runs read-only. gno 0.9
+// code keeps #6495's rules while the current realm is gno 0.9 too.
+func (m *Machine) plainIfaceMutCall(cx *CallExpr, src BlockNode, caller *PackageValue) bool {
+	if cx == nil || cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true {
+		return false
+	}
+	sx, ok := cx.Func.(*SelectorExpr)
+	if !ok || (sx.Path.Type != VPInterface && sx.Path.Type != VPDerefInterface) || !hasMutRecv(src) {
+		return false
+	}
+	if caller != nil && !isPackageV3(m.Store, caller.PkgPath) {
+		return m.Realm != nil && isPackageV3(m.Store, m.Realm.Path)
+	}
+	return true
+}
+
 // assertLentParams refuses a checked call that hands a scoped value to a
 // function that is unchecked (gno 0.9) or declares that parameter unscoped:
 // the static rule that a lent callback is never kept does not bind such code.

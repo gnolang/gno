@@ -219,6 +219,7 @@ cd examples && go run ../gnovm/cmd/gno test -p 4 ./...
      * A crossing call (`withCross`) clears `m.v3ReadOnly = false` for that call.
      * Entering an `ATTR_V3_READONLY` body, or an `ATTR_V3_RO_IF_VALUE` body reached via an escapable function/method value or external/interface call, sets `m.v3ReadOnly = true` and stamps allocations in that stretch with `m.v3Epoch` (`ObjectInfo.v3Epoch`, packed into `IsEscaped`'s alignment padding so `ObjectInfo` size and gas are unchanged).
      * Entering a `/p/` or stdlib function, a direct own-realm call to an `ATTR_V3_RO_IF_VALUE` helper, or a `scoped` `mut`-receiver bound method value keeps the caller's `m.v3ReadOnly` unchanged.
+     * A call through an interface not typed `mut I` to a method with a `mut` receiver sets `m.v3ReadOnly = true`, from checked or `0.9` code alike; only `0.9` code running for a `0.9` realm keeps #6495's rules there.
 * **Enforcement:**
   * While `m.v3ReadOnly` (or `m.viewOnly`) is set, `checkMutAssertOwner` (`v.(mut *T)`) refuses every realm-owned object (`owner, owned := m.objectEffectiveOwner(obj); owned == true`) and allows only fresh (`!owned`) objects — directly implementing §7.1 (*"in read-only code, no realm is writable"*).
   * `IsReadonly` and `isExternalRealm` also refuse writes to stored realm objects while `m.v3ReadOnly` is set (allowing only fresh/scratch objects), closing any write-through when an opted-in read-only body calls into a legacy `0.9` `/p/` package.
