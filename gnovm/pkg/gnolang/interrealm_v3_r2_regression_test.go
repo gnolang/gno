@@ -554,7 +554,7 @@ func Do(cur realm) string {
 	return out
 }`}}, `ok: ("ba" string)`},
 
-		{"Q7: var s []int RO assign hints var s []int = nil", []icbPkg{{
+		{"Q7: var s []int RO assign hints declaring s from the value", []icbPkg{{
 			"gno.land/r/r2q6/q7c", "0.10", `
 func Bad(ro []int) int {
 	var s []int
@@ -562,7 +562,7 @@ func Bad(ro []int) int {
 	return len(s)
 }
 func Do(cur realm) int { return 1 }
-`}}, "declare `var s []int = nil` for a read-only slice"},
+`}}, "a local `var s []int` is mut; declare s from the read-only value instead"},
 
 		{"Q7: struct holding scoped func passed to unexported helper works", []icbPkg{{
 			"gno.land/p/r2q6/q7d", "0.10", `

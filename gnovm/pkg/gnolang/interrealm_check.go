@@ -820,11 +820,12 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 						}
 						c.checkMutCompat(rt, declType)
 						eff = declType
+						if _, isSlice := baseOf(declType).(*SliceType); isSlice && isNilLit(st.Values[i]) {
+							eff, autoPromoted = WithMut(declType), true // `var s []T = nil` is `var s []T`
+						}
 					} else if _, isSlice := baseOf(declType).(*SliceType); isSlice {
-						// A zero-initialized local `var s []T` starts as nil (cap == 0,
-						// no backing array), so appending allocates freshly unless a
-						// read-only slice is later assigned to s (checked at assignment).
-						// Write `var s []T = nil` to explicitly declare a read-only nil slice.
+						// A local `var s []T` holds no array: append allocates a fresh
+						// one, and a read-only slice assigned later is refused.
 						eff = WithMut(declType)
 						autoPromoted = true
 					} else {
@@ -1094,12 +1095,21 @@ func (c *v3Checker) checkAssignPair(lhs Expr, rhsType Type) {
 		}
 		if nx, ok := lhs.(*NameExpr); ok && IsMutType(lhsType) && !IsMutType(rhsType) {
 			if b, found, _ := c.lookupVar(nx.Name); found && b.autoPromotedSlice {
-				panic(fmt.Sprintf(refuseV3ROToMut+" (declare `var %s %s = nil` for a read-only slice)",
-					rhsType.String(), lhsType.String(), nx.Name, ROProject(lhsType).String()))
+				panic(fmt.Sprintf(refuseV3ROToMut+" (a local `var %s %s` is mut; declare %s from the read-only value instead)",
+					rhsType.String(), lhsType.String(), nx.Name, ROProject(lhsType).String(), nx.Name))
 			}
 		}
 		c.checkMutCompat(rhsType, lhsType)
 	}
+}
+
+// isNilLit reports whether x is the untyped nil, as written.
+func isNilLit(x Expr) bool {
+	if cx, ok := x.(*ConstExpr); ok {
+		x = cx.Source
+	}
+	nx, ok := x.(*NameExpr)
+	return ok && nx.Name == "nil"
 }
 
 // checkWritableLHS verifies that lhs is a legal write target and returns true
