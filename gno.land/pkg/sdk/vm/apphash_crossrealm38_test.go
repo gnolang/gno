@@ -259,7 +259,12 @@ import (
 //
 // Re-derived on the merge of master into the IBC branch, which carries both
 // sets of stdlib source changes.
-const expectedCrossrealm38Hash = "8d9b82ae7890652909960db234a93e1b49bf05c650d0e6e459bc984dad1c83d8"
+//
+// Bumped by the io.ReadAll port: editing the io stdlib (ReadAll and its
+// test) changes the io MemPackage committed into genesis, which shifts the
+// root. Behavior is unchanged (the zrealm_crossrealm38.gno filetest still
+// passes).
+const expectedCrossrealm38Hash = "defa6797a37e91de824485cae18d9096180f1d7b5ec06582e7620282215eb4e0"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()
