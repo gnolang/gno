@@ -713,7 +713,7 @@ func debugEvalExpr(m *Machine, node ast.Node) (tv TypedValue, err error) {
 		if !ok {
 			return tv, fmt.Errorf("not a pointer value: %v", x)
 		}
-		return pv.Deref(), nil
+		return pv.Deref(m.Store), nil
 	case *ast.SelectorExpr:
 		x, err := debugEvalExpr(m, n.X)
 		if err != nil {
@@ -733,7 +733,7 @@ func debugEvalExpr(m *Machine, node ast.Node) (tv TypedValue, err error) {
 		}
 		for _, vp := range tr {
 			// nil meter, "" callerPath: out-of-band debugger evaluation.
-			x = x.getPointerToFromTV(nil, m.Alloc, m.Store, vp, "").Deref()
+			x = x.getPointerToFromTV(nil, m.Alloc, m.Store, vp, "").Deref(m.Store)
 		}
 		return x, nil
 	case *ast.IndexExpr:
@@ -757,7 +757,7 @@ func debugEvalExpr(m *Machine, node ast.Node) (tv TypedValue, err error) {
 			}
 			return defaultTypedValue(m.Alloc, mt.Value), nil
 		}
-		return x.GetPointerAtIndex(m, nilRealm, m.Alloc, m.Store, &index).Deref(), nil
+		return x.GetPointerAtIndex(m, nilRealm, m.Alloc, m.Store, &index).Deref(m.Store), nil
 	default:
 		err = fmt.Errorf("expression not supported: %v", n)
 	}
@@ -790,7 +790,7 @@ func debugLookup(m *Machine, name string) (tv TypedValue, err error) {
 	if !ok {
 		return tv, fmt.Errorf("name %s not declared", name)
 	}
-	tv = block.GetPointerTo(m.Store, vp).Deref()
+	tv = block.GetPointerTo(m.Store, vp).Deref(m.Store)
 	return tv, err
 }
 
