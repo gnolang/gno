@@ -1,6 +1,7 @@
 package gnolang
 
 import (
+	"fmt"
 	"strconv"
 	"testing"
 
@@ -120,4 +121,43 @@ func Run(f func(*box.Box) func(int)) int { b := box.New(1); set := f(b); set(5);
 		`if victim.Own() != 5 { panic("bad") }`))
 	require.NotNil(t, e.drive([]string{"gno.land/p/r3m/other", "gno.land/r/r3m/victim"},
 		`victim.Run(other.Binder())`))
+}
+
+// A crossing function entered by value without cross takes its caller's cur,
+// so with no crossing caller at all it has none to take.
+func TestR3_6495_InheritedCurNeedsCrossingCaller(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/r/r3c/victim", "victim", `
+type Box struct{ N int }
+var b = &Box{N: 1}
+func (x *Box) BumpMethod(cur realm) { x.N++ }
+func NoCaller() int { f := (*Box).BumpMethod; f(b, nil); return b.N }
+func Get() int { return b.N }
+`)
+	_, p := e.eval("gno.land/r/r3c/victim", "NoCaller")
+	require.Contains(t, fmt.Sprint(p), "was entered without cross()")
+	res, p := e.eval("gno.land/r/r3c/victim", "Get")
+	require.Nil(t, p)
+	require.Equal(t, int64(1), res[0].GetInt())
+}
+
+// A deferred crossing call checks its crossing ancestor like an undeferred
+// one: through a library borrow, neither finds the cross it needs.
+func TestR3_6495_DeferredCrossingCallEnters(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3d/hold", "hold", `
+type Holder struct{ n int }
+var H = &Holder{}
+func (h *Holder) Run(f func()) { f() }
+`)
+	e.deploy("gno.land/r/r3d/app", "app", `
+import "gno.land/p/r3d/hold"
+func F(cur realm) { println("F") }
+func Direct(cur realm)   { hold.H.Run(func() { F(cur) }) }
+func Deferred(cur realm) { hold.H.Run(func() { defer F(cur) }) }
+`)
+	for _, fn := range []string{"Direct", "Deferred"} {
+		p := e.drive([]string{"gno.land/r/r3d/app"}, "app."+fn+"(cross(cur))")
+		require.Contains(t, fmt.Sprint(p), "crossing could not find corresponding cross(fn)(...) call", fn)
+	}
 }
