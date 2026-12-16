@@ -2059,14 +2059,21 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 				return []Type{gRealmType}
 			case "revive":
 				// `revive(fn)` invokes `fn` synchronously and never stores it;
-				// `defer revive(fn)` defers execution, so fn must be escapable.
+				// `defer revive(fn)` holds fn: a literal written there runs in place,
+				// as `defer func(){...}()` does; any other fn must be escapable.
 				if len(cx.Args) == 1 {
 					var exp Type = &FuncType{Scoped: true}
-					if isDefer {
+					fl, isLit := cx.Args[0].(*FuncLitExpr)
+					if isDefer && isLit {
+						c.inPlace, c.deferIn = fl, true
+					} else if isDefer {
 						exp = nil
 					}
 					at := c.checkExpr(cx.Args[0], exp)
-					checkDeferEsc(at)
+					c.inPlace = nil
+					if !isLit {
+						checkDeferEsc(at)
+					}
 				}
 				return []Type{&InterfaceType{}}
 			}
