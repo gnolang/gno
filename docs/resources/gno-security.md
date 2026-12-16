@@ -10,7 +10,9 @@ value, `IsCurrent()`).
 A `cur realm` value is a **language-enforced capability token**: the
 runtime mints one per crossing frame, refuses to persist it, and
 `rlm.IsCurrent()` returns true only for the topmost live crossing
-frame's cur (HIV pointer identity). All five threat classes below are
+frame's cur (HIV pointer identity). `rlm.Previous()` returns a copy of
+the caller's cur, which is never current, so a realm keeping it cannot
+present it as the caller later. All five threat classes below are
 ways an interface or API design lets agency leak past those built-in
 protections.
 
