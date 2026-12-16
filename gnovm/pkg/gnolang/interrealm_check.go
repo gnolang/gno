@@ -1634,7 +1634,7 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 			}
 		}
 		// Determine whether this method requires a mutable receiver.
-		needsMutRecv := c.methodRequiresMutReceiver(xt, sx)
+		needsMutRecv := c.methodRequiresMutReceiver(xt, sx, isCallCallee)
 		if !isCallCallee {
 			if lentRecv {
 				sx.SetAttribute(ATTR_V3_SCOPED_BMV, true) // keeps its caller's mode, as a lent callback
@@ -2071,7 +2071,7 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 			cx.SetAttribute(ATTR_V3_MUT_IFACE_CALL, true)
 		}
 		// If this is a non-crossing method call requiring a mut receiver, verify receiver mutability.
-		if calleeFT != nil && !cx.WithCross && c.methodRequiresMutReceiver(recvT, sx) {
+		if calleeFT != nil && !cx.WithCross && c.methodRequiresMutReceiver(recvT, sx, true) {
 			if !c.receiverIsMutable(sx, sx.X, recvT) {
 				if isDefer && !cx.GetSpan().IsZero() {
 					*c.curNode = cx
@@ -2372,10 +2372,6 @@ func (c *v3Checker) checkMutCompat(actual, expected Type) {
 					"interrealm v3: cannot satisfy interface %s with %s because method %s %s",
 					expected.String(), actual.String(), mname, reason))
 			}
-		} else if !IsMutType(expected) && (IsMutType(actual) || isROFromMutIface(actual)) {
-			panic(fmt.Sprintf(
-				"interrealm v3: cannot convert mutable interface %s to non-mut interface %s",
-				actual.String(), expected.String()))
 		}
 	}
 	if IsMutType(expected) && !IsMutType(actual) {
@@ -2589,14 +2585,17 @@ func valueViewLosesMutSeen(store Store, t Type, seen map[Type]bool) bool {
 	return false
 }
 
-func (c *v3Checker) methodRequiresMutReceiver(recvType Type, sx *SelectorExpr) bool {
+// methodRequiresMutReceiver reports whether calling (call) or binding method
+// sx of recvType needs a writable receiver.
+func (c *v3Checker) methodRequiresMutReceiver(recvType Type, sx *SelectorExpr, call bool) bool {
 	if recvType == nil {
 		return false
 	}
 	switch sx.Path.Type {
 	case VPInterface, VPDerefInterface:
-		// Option A interfaces: non-crossing methods on `mut I` / `ROProject(mut I)` or
-		// with `mut`/`scoped` parameters require a mutable interface receiver.
+		// Option A interfaces: a method a plain interface could not declare
+		// needs a `mut I` receiver. Any other may be called on a read-only
+		// view, as on the plain I it narrows to; its method value stays scoped.
 		if it, ok := baseOf(recvType).(*InterfaceType); ok {
 			for i := range it.Methods {
 				if it.Methods[i].Name == sx.Sel {
@@ -2604,13 +2603,20 @@ func (c *v3Checker) methodRequiresMutReceiver(recvType Type, sx *SelectorExpr) b
 					if ok && mft.IsCrossing() {
 						return false
 					}
-					if IsMutType(recvType) || isROFromMutIface(recvType) {
+					fromMut := IsMutType(recvType) || isROFromMutIface(recvType)
+					if !call && fromMut {
 						return true
 					}
 					if ok {
 						for j := range mft.Params {
-							pt := mft.Params[j].Type
-							if plainIfaceParamNeedsMut(pt) {
+							if plainIfaceParamNeedsMut(mft.Params[j].Type) {
+								return true
+							}
+						}
+						// A plain interface declares no mut or scoped result.
+						for j := 0; fromMut && j < len(mft.Results); j++ {
+							rt := mft.Results[j].Type
+							if ContainsBoundaryMutType(rt) || !IsEscapableType(rt) {
 								return true
 							}
 						}

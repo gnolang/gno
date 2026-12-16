@@ -1,5 +1,8 @@
 // PKGPATH: gno.land/p/demo/roie
 // GNO: 0.10
+
+// The view may call Bump, as the plain Bumper it narrows to; Ctr.Bump takes
+// a mut receiver, so it runs read-only and cannot write c.
 package roie
 
 type Bumper interface {
@@ -23,4 +26,4 @@ func main() {
 }
 
 // Error:
-// gno.land/p/demo/roie/v3_named_mut_iface_ro_view_plain_refused.gno:17:28-42: interrealm v3: cannot convert mutable interface gno.land/p/demo/roie.Bumper to non-mut interface gno.land/p/demo/roie.Bumper
+// cannot modify object owned by another realm from library code (call a crossing function of the owning realm): c<VPBlock(1,0)>.N
