@@ -107,6 +107,7 @@ func ParsePackage(fset *token.FileSet, root string, dir string) (Package, error)
 	data, err := os.ReadFile(modpath)
 	switch {
 	case os.IsNotExist(err):
+		isV3 = dirIsV3(dir)
 		if len(root) > 0 {
 			// Fallback on dir path trimmed from the root
 			pkgpath = strings.TrimPrefix(dir, filepath.Clean(root))

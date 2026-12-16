@@ -166,6 +166,24 @@ func (p *Processor) FormatFile(file string) ([]byte, error) {
 	return p.processAndFormat(nodefile, filename, pkgc.decls)
 }
 
+// AllowsTypeQualifiers reports whether the gno file at path may use mut and
+// scoped: it has the 0.10 directive, or its package is 0.10 (dirIsV3).
+func AllowsTypeQualifiers(path string, raw []byte) bool {
+	return gno.HasInterrealmV3Directive(string(raw)) || dirIsV3(filepath.Dir(path))
+}
+
+// dirIsV3 reports whether dir's gnomod.toml says gno 0.10; a filetests/
+// directory, which has none, takes its package's.
+func dirIsV3(dir string) bool {
+	modpath := filepath.Join(dir, "gnomod.toml")
+	modData, err := os.ReadFile(modpath)
+	if err != nil {
+		return filepath.Base(dir) == "filetests" && dirIsV3(filepath.Dir(dir))
+	}
+	mod, err := gnomod.ParseBytes(modpath, modData)
+	return err == nil && mod.GetGno() == gno.GnoVerInterrealmV3
+}
+
 func (p *Processor) parseFile(path string, src any) (file *ast.File, err error) {
 	return p.parseFileMode(path, src, false)
 }
@@ -190,15 +208,7 @@ func (p *Processor) parseFileMode(path string, src any, allowQuals bool) (file *
 		}
 	}
 	if raw != nil {
-		if !allowQuals && !gno.HasInterrealmV3Directive(string(raw)) && path != "" {
-			modpath := filepath.Join(filepath.Dir(path), "gnomod.toml")
-			if modData, merr := os.ReadFile(modpath); merr == nil {
-				if mod, perr := gnomod.ParseBytes(modpath, modData); perr == nil && mod.GetGno() == gno.GnoVerInterrealmV3 {
-					allowQuals = true
-				}
-			}
-		}
-		if allowQuals || gno.HasInterrealmV3Directive(string(raw)) {
+		if allowQuals || (path != "" && AllowsTypeQualifiers(path, raw)) {
 			raw, masked = gnoparser.MaskTypeQualifiersForFmt(raw)
 		}
 		src = raw

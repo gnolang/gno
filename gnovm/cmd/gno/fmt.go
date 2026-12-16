@@ -16,8 +16,6 @@ import (
 
 	"github.com/gnolang/gno/gnovm/pkg/gnoenv"
 	"github.com/gnolang/gno/gnovm/pkg/gnofmt"
-	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
-	"github.com/gnolang/gno/gnovm/pkg/gnomod"
 	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 	"github.com/gnolang/gno/gnovm/pkg/test"
 	"github.com/gnolang/gno/tm2/pkg/commands"
@@ -333,17 +331,8 @@ func fmtFormatFile(file string, io commands.IO) []byte {
 		io.ErrPrintfln("format error: %s", err.Error())
 		return nil
 	}
-	allowQuals := gno.HasInterrealmV3Directive(string(raw))
-	if !allowQuals {
-		modpath := filepath.Join(filepath.Dir(file), "gnomod.toml")
-		if modData, merr := os.ReadFile(modpath); merr == nil {
-			if mod, perr := gnomod.ParseBytes(modpath, modData); perr == nil && mod.GetGno() == gno.GnoVerInterrealmV3 {
-				allowQuals = true
-			}
-		}
-	}
 	masked := false
-	if allowQuals {
+	if gnofmt.AllowsTypeQualifiers(file, raw) {
 		raw, masked = gnoparser.MaskTypeQualifiersForFmt(raw)
 	}
 	fset := token.NewFileSet()

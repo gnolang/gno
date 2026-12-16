@@ -1,0 +1,31 @@
+# A filetests/ directory takes its package's gno version, so it may use mut.
+
+gno fmt -imports=false filetests/z_filetest.gno
+cmp stdout stdout.golden
+
+gno fmt filetests/z_filetest.gno
+cmp stdout stdout.golden
+
+-- gnomod.toml --
+module = "gno.land/p/demo/q"
+gno = "0.10"
+-- q.gno --
+package q
+
+type Node struct{ V int }
+-- filetests/z_filetest.gno --
+package test
+
+import "gno.land/p/demo/q"
+
+var node   mut *q.Node
+
+func main() { println(node) }
+-- stdout.golden --
+package test
+
+import "gno.land/p/demo/q"
+
+var node mut *q.Node
+
+func main() { println(node) }
