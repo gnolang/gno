@@ -1391,7 +1391,8 @@ body:has(#state-view-tree:checked) .b-state-toc .toc-tree {
 
 /* The tree shown inside another block, such as the evaluator's result. A
    row's preview of its children shows only while they are hidden, and only
-   a long value shrinks, not the labels before it. */
+   a long value shrinks, not the labels before it. On a small screen, a row
+   wraps instead, putting a long value on its own line. */
 .b-state-explorer--inline {
 	margin: 0;
 	padding: var(--g-space-4);
@@ -1400,6 +1401,14 @@ body:has(#state-view-tree:checked) .b-state-toc .toc-tree {
 
 	details[open] > summary .preview {
 		display: none;
+	}
+
+	.row {
+		flex-wrap: wrap;
+
+		@media (--md) {
+			flex-wrap: nowrap;
+		}
 	}
 
 	.row > :is(.name, .sep, .type, .meta) {
