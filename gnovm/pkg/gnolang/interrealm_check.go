@@ -290,7 +290,10 @@ func checkInterrealmV3Decls(store Store, pn *PackageNode, fn *FileNode, curNode 
 					}
 					// A non-crossing method of an unexported type (sort.Interface's
 					// Swap) runs read-only when another realm reaches it (D1).
-					if isBoundary && ContainsBoundaryMutType(rt) && (ft.IsCrossing() || !isUnexportedRecv(rt)) {
+					// A struct or array value receiver with mut fields is a copy its
+					// holder already writes through (D3); another realm reaches it read-only.
+					valRecv := !IsMutType(rt) && (rt.Kind() == StructKind || rt.Kind() == ArrayKind)
+					if isBoundary && ContainsBoundaryMutType(rt) && (ft.IsCrossing() || (!isUnexportedRecv(rt) && !valRecv)) {
 						// Law B1 exception: crossing method on own realm's receiver type may have mut receiver.
 						if !ft.IsCrossing() || recvNamedPkgPath(rt) != pkgPath {
 							if rt.Kind() != PointerKind {

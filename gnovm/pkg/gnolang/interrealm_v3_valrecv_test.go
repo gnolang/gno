@@ -15,12 +15,13 @@ func TestInterrealmV3ValueRecvMutField(t *testing.T) {
 	)
 	own := func(body string) icbPkg {
 		return icbPkg{rP, "0.10", `type T struct{ F int }
-type box struct{ P mut *T }
+type Box struct{ P mut *T }
 type PBox struct{ P mut *T }
 type W interface{ Bump() }
 var g = &T{}
-func (b box) Bump() { b.P.F++ }
+func (b Box) Bump() { b.P.F++ }
 func (b mut *PBox) bump() { b.P.F++ }
+func Get(cur realm) W { return Box{P: g} }
 func F() int { return g.F }
 ` + body}
 	}
@@ -29,13 +30,11 @@ func F() int { return g.F }
 		pkgs []icbPkg
 		want string
 	}{
-		{"value receiver, own call", []icbPkg{own("func Do(cur realm) int { b := box{P: g}; b.Bump(); return g.F }\n")}, "ok: (1 int)"},
+		{"value receiver, own call", []icbPkg{own("func Do(cur realm) int { b := Box{P: g}; b.Bump(); return g.F }\n")}, "ok: (1 int)"},
 		{"mut pointer receiver, own call", []icbPkg{own("func Do(cur realm) int { b := &PBox{P: g}; b.bump(); return g.F }\n")}, "ok: (1 int)"},
-		{"value receiver with mut field cannot satisfy plain interface", []icbPkg{own("func Get(cur realm) W { return box{P: g} }\n")}, "requires a mut receiver"},
-		{"exported value receiver with mut field refused by Law B1", []icbPkg{{rP, "0.10", `type T struct{ F int }
-type Box struct{ P mut *T }
-func (b Box) Bump() { b.P.F++ }
-`}}, "Law B1"},
+		{"exported value receiver with mut field deploys", []icbPkg{{rP, "0.10", "type T struct{ F int }\ntype Box struct{ P mut *T }\nfunc (b Box) Write(v int) { b.P.F = v }\n"}}, "ok: deployed"},
+		{"crossing value receiver with mut field stays refused", []icbPkg{{rP, "0.10", "type T struct{ F int }\ntype Box struct{ P mut *T }\nfunc (b Box) Write(cur realm, v int) { b.P.F = v }\n"}}, "Law B1"},
+		{"value receiver, other realm", []icbPkg{own(""), {eP, "0.10", "import \"" + rP + "\"\nfunc Do(cur realm) int { vrm.Get(cross(cur)).Bump(); return vrm.F() }\n"}}, "was entered without crossing and is read-only"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

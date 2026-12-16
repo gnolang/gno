@@ -406,7 +406,7 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 		if !mft.IsCrossing() {
 			for j := range mft.Params {
 				pt := mft.Params[j].Type
-				if (j == 0 && ContainsBoundaryMutType(pt)) || (j > 0 && plainIfaceParamNeedsMut(pt)) {
+				if (j == 0 && recvNeedsMutIface(pt)) || (j > 0 && plainIfaceParamNeedsMut(pt)) {
 					return im.Name, true
 				}
 			}
@@ -420,6 +420,16 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 	return "", false
 }
 
+// recvNeedsMutIface reports whether a method with receiver type rt fits only a
+// `mut` interface. A struct or array value receiver with mut fields fits a
+// plain one: whoever holds the value holds that write access (D3).
+func recvNeedsMutIface(rt Type) bool {
+	if !IsMutType(rt) && (rt.Kind() == StructKind || rt.Kind() == ArrayKind) {
+		return false
+	}
+	return ContainsBoundaryMutType(rt)
+}
+
 // ifaceMethodMutMismatch checks concrete xt against non-empty interface it,
 // for checked (0.10) code, for hidden mut/scoped methods (on non-mut it) and
 // receiver/param/result qualifier mismatches. rootMut is whether xt is mut.
@@ -431,6 +441,11 @@ func ifaceMethodMutMismatch(store Store, it *InterfaceType, xt Type, isMutIface,
 		if mname, hides := ifaceHidesMutMethod(store, it, xt); hides {
 			return mname, "requires a mut receiver or takes a mut/scoped parameter", true
 		}
+	}
+	// A struct or array value is held, not viewed (D3): only a pointer hop
+	// to the receiver can make it read-only.
+	if k := xt.Kind(); k == StructKind || k == ArrayKind {
+		rootMut = true
 	}
 	for i := range it.Methods {
 		im := &it.Methods[i]
