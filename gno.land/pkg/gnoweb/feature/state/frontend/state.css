@@ -1415,6 +1415,11 @@ body:has(#state-view-tree:checked) .b-state-toc .toc-tree {
 	&::before {
 		content: none;
 	}
+
+	/* A clamped value (--compact) is a block. */
+	.val {
+		display: inline;
+	}
 }
 
 .b-state-explorer--compact {
