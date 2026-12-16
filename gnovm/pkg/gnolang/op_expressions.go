@@ -316,17 +316,18 @@ func (m *Machine) doOpTypeAssert1() {
 				m.pushPanic(typedRuntimeError(ex))
 				return
 			}
-			callerIsV3 := m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath)
-			if mname, reason, bad := ifaceMethodMutMismatchChecked(m.Store, callerIsV3, it, xt, isMutAssert, isMutAssert); bad {
-				kind := "non-mut "
-				if IsMutType(it) {
-					kind = "" // the type's own text says mut
-				} else if isMutAssert {
-					kind = "mut "
+			if m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
+				if mname, reason, bad := ifaceMethodMutMismatch(m.Store, it, xt, isMutAssert, isMutAssert); bad {
+					kind := "non-mut "
+					if IsMutType(it) {
+						kind = "" // the type's own text says mut
+					} else if isMutAssert {
+						kind = "mut "
+					}
+					ex := fmt.Sprintf("%s doesn't implement %s%s (method %s %s)", xt.String(), kind, qualTypeString(it), mname, reason)
+					m.pushPanic(typedRuntimeError(ex))
+					return
 				}
-				ex := fmt.Sprintf("%s doesn't implement %s%s (method %s %s)", xt.String(), kind, qualTypeString(it), mname, reason)
-				m.pushPanic(typedRuntimeError(ex))
-				return
 			}
 			if isMutAssert && !checkMutAssertOwner(m, xv) {
 				m.pushPanic(typedRuntimeError(fmt.Sprintf(v3ErrMutAssertOwner, t.String())))
@@ -407,9 +408,8 @@ func (m *Machine) doOpTypeAssert2() {
 			// t is Gno interface.
 			// assert that x implements type (metered; see checkImplementedBy).
 			impl := it.checkImplementedBy(m.GasMeter, xt) == nil
-			callerIsV3 := m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath)
-			if impl {
-				if _, _, bad := ifaceMethodMutMismatchChecked(m.Store, callerIsV3, it, xt, isMutAssert, isMutAssert); bad {
+			if impl && m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
+				if _, _, bad := ifaceMethodMutMismatch(m.Store, it, xt, isMutAssert, isMutAssert); bad {
 					impl = false
 				}
 			}

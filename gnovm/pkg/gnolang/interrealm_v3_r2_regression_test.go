@@ -310,6 +310,34 @@ type Good struct{ N int }
 func NewGood(n int) mut *Good { return &Good{N: n} }
 func (g *Good) String() string { return "good" }
 `}
+	const roOther = "run: cannot modify object owned by another realm"
+	fakefmt := icbPkg{"gno.land/p/r2q4/fakefmt", "0.9", `
+type Stringer interface{ String() string }
+func SprintAssert(a any) string {
+	if s, ok := a.(Stringer); ok {
+		return s.String()
+	}
+	return "raw"
+}
+func SprintSwitch(a any) string {
+	switch s := a.(type) {
+	case Stringer:
+		return s.String()
+	default:
+		return "raw"
+	}
+}
+`}
+	sprintRealm := func(name, call string) icbPkg {
+		return icbPkg{"gno.land/r/r2q4/" + name, "0.10", `import (
+	"gno.land/p/r2q4/fakefmt"
+	"` + v3p + `"
+)
+var s = v3p.New(1)
+var good = v3p.NewGood(2)
+func ro() *v3p.Sneaky { return s }
+func Do(cur realm) string { return ` + call + ` }`}
+	}
 	cases := []gapCase{
 		{"R2-6580-6: plain interface method returning mut *int refused", []icbPkg{{
 			"gno.land/p/r2q4/g1", "0.10", `
@@ -331,51 +359,22 @@ func GetH() *Holder { return nil }
 func Do(cur realm) int { return 1 }
 `}}, "Law B1"},
 
-		{"R2-6580-8: 0.9 fmt.Sprint(ro) (assert & switch) does not invoke 0.10 mut String()", []icbPkg{v3Pkg, {
-			"gno.land/p/r2q4/fakefmt", "0.9", `
-type Stringer interface{ String() string }
-func SprintAssert(a any) string {
-	if s, ok := a.(Stringer); ok {
-		return s.String()
-	}
-	return "raw"
-}
-func SprintSwitch(a any) string {
-	switch s := a.(type) {
-	case Stringer:
-		return s.String()
-	default:
-		return "raw"
-	}
-}
-`}, {
-			"gno.land/r/r2q4/g4", "0.10", `import (
-	"gno.land/p/r2q4/fakefmt"
-	"` + v3p + `"
-)
-var s = v3p.New(1)
-var good = v3p.NewGood(2)
-func ro() *v3p.Sneaky { return s }
-func Do(cur realm) int {
-	if fakefmt.SprintAssert(ro()) != "raw" {
-		panic("mut Stringer matched assert")
-	}
-	if fakefmt.SprintSwitch(ro()) != "raw" {
-		panic("mut Stringer matched switch")
-	}
-	if fakefmt.SprintAssert(good) != "good" || fakefmt.SprintSwitch(good) != "good" {
-		panic("good Stringer broke")
-	}
-	return s.N
-}`}}, "ok: (1 int)"},
+		// 0.9 code may assert and switch to a plain interface as before; the
+		// mut-receiver method it then calls runs read-only and writes nothing.
+		{"R2-6580-8: 0.9 fmt.Sprint(ro) assert does not write through 0.10 mut String()", []icbPkg{v3Pkg, fakefmt, sprintRealm("g4a", "fakefmt.SprintAssert(ro())")}, roOther},
+		{"R2-6580-8: 0.9 fmt.Sprint(ro) switch does not write through 0.10 mut String()", []icbPkg{v3Pkg, fakefmt, sprintRealm("g4b", "fakefmt.SprintSwitch(ro())")}, roOther},
+		{"R2-6580-8: 0.9 fmt.Sprint of a read-only String() still works", []icbPkg{v3Pkg, fakefmt, sprintRealm("g4c", "fakefmt.SprintAssert(good) + fakefmt.SprintSwitch(good)")}, `ok: ("goodgood" string)`},
 
-		{"R2-6580-8: 0.9 Wrap09 embedding *v3p.Sneaky cannot assert to 0.9 Mutator", []icbPkg{v3Pkg, {
+		{"R2-6580-8: 0.9 Wrap09 embedding *v3p.Sneaky does not write through 0.9 Mutator", []icbPkg{v3Pkg, {
 			"gno.land/p/r2q4/wrap09", "0.9", `import "` + v3p + `"
 type Mutator interface{ Mutate() }
 type Wrap09 struct{ *v3p.Sneaky }
 func TryAssert(s *v3p.Sneaky) bool {
 	var a any = Wrap09{Sneaky: s}
-	_, ok := a.(Mutator)
+	m, ok := a.(Mutator)
+	if ok {
+		m.Mutate()
+	}
 	return ok
 }
 `}, {
@@ -385,7 +384,7 @@ func TryAssert(s *v3p.Sneaky) bool {
 )
 var s = v3p.New(1)
 func Do(cur realm) bool { return wrap09.TryAssert(s) }
-`}}, "ok: (false bool)"},
+`}}, roOther},
 
 		{"R2-6580-7: value-receiver Box{P mut *int} BMV cannot escape to global", []icbPkg{{
 			"gno.land/r/r2q4/g6", "0.10", `
