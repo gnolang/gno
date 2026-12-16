@@ -166,3 +166,11 @@ func TestEvalTreeMalformed(t *testing.T) {
 	_, err := EvalTree([]byte(`{"results":`), "/r/a", 1000, 10_000)
 	assert.Error(t, err)
 }
+
+func TestEvalTreeNoResults(t *testing.T) {
+	t.Parallel()
+
+	html, err := EvalTree([]byte(`{"results":[]}`), "/r/x", 1<<16, 1<<18)
+	require.NoError(t, err)
+	assert.Empty(t, html)
+}
