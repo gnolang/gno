@@ -2933,10 +2933,12 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 			// Cross-package calls already take decideCallStart's startReadOnly/borrow rules;
 			// fr.LastPackage == pv keeps direct-call inheritance scoped to the callee's package.
 			directOwn := fr.LastPackage == pv && cx != nil && cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true
-			mutIfaceOwn := cx != nil && cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true &&
+			// An own-realm call through `mut I`, or through a plain interface
+			// lending a callback (D5), keeps the writing caller's mode.
+			ifaceOwn := cx != nil && (cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true || (cx.lentParams != nil && isIfaceCall(cx))) &&
 				cs.kind == startKeep && !m.viewOnly && m.Realm != nil && m.Realm == pv.GetRealm()
 			ro := src.GetAttribute(ATTR_V3_READONLY) == true || m.plainIfaceMutCall(cx, src, fr.LastPackage) ||
-				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV && !mutIfaceOwn)
+				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV && !ifaceOwn)
 			if ro && !m.v3ReadOnly {
 				m.v3ReadOnly = true
 				m.v3Epoch = nextScratch()

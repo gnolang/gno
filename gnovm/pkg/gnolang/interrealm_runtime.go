@@ -287,6 +287,12 @@ func hasMutRecv(src BlockNode) bool {
 	return ok && IsMutType(rft.Type)
 }
 
+// isIfaceCall reports whether cx calls a method through an interface.
+func isIfaceCall(cx *CallExpr) bool {
+	sx, ok := cx.Func.(*SelectorExpr)
+	return ok && (sx.Path.Type == VPInterface || sx.Path.Type == VPDerefInterface)
+}
+
 // plainIfaceMutCall reports whether cx reaches src, a mut-receiver method,
 // through an interface not typed `mut I`: that call runs read-only. gno 0.9
 // code keeps #6495's rules while the current realm is gno 0.9 too.
@@ -294,8 +300,7 @@ func (m *Machine) plainIfaceMutCall(cx *CallExpr, src BlockNode, caller *Package
 	if cx == nil || cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true {
 		return false
 	}
-	sx, ok := cx.Func.(*SelectorExpr)
-	if !ok || (sx.Path.Type != VPInterface && sx.Path.Type != VPDerefInterface) || !hasMutRecv(src) {
+	if !isIfaceCall(cx) || !hasMutRecv(src) {
 		return false
 	}
 	if caller != nil && !isPackageV3(m.Store, caller.PkgPath) {
