@@ -335,9 +335,8 @@ func (m *Machine) SetActivePackage(pv *PackageValue) {
 // Accepts nil — clears currentRealmID to PkgID{} which matches
 // "no realm context."
 // setViewOnly drops write authority: the code runs under no realm, with a
-// fresh scratch number so allocations inside this view are stamped with
-// viewOnlyPkgID and isolated from enclosing stretches, while the write guard
-// refuses every stored object instead of none.
+// fresh scratch number so method values bound here never match an enclosing
+// stretch, while the write guard refuses every stored object instead of none.
 func (m *Machine) setViewOnly() {
 	hold, _ := m.Alloc.holdRealm()
 	m.setRealm(nil)

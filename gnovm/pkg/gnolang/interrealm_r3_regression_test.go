@@ -61,3 +61,63 @@ func Fill() int { xs := make([]int, 3); helper.Apply(xs, func(s []int) { s[0] = 
 		require.Nil(t, p, fn)
 	}
 }
+
+// A fresh value made by library code the realm does not import, returned
+// through an interface, is the receiving realm's to write.
+func TestR3_6495_ViewReturnWritable(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3v/impl", "impl", `
+type Impl struct{}
+type Pt struct{ X int }
+func (Impl) Items() []int { return []int{1, 2, 3} }
+func (Impl) NewPt() *Pt { return &Pt{X: 1} }
+func (Impl) M() map[string]int { return map[string]int{"a": 1} }
+`)
+	e.deploy("gno.land/p/r3v/api", "api", `
+import "gno.land/p/r3v/impl"
+type I interface {
+	Items() []int
+	NewPt() *impl.Pt
+	M() map[string]int
+}
+func Get() I { return impl.Impl{} }
+`)
+	e.deploy("gno.land/r/r3v/app", "app", `
+import "gno.land/p/r3v/api"
+var total int
+var saved []int
+func WriteSlice(cur realm) { s := api.Get().Items(); s[0] = 10; total = s[0] }
+func SaveThenWrite(cur realm) { s := api.Get().Items(); saved = s; saved[1] = 20 }
+func WriteMap(cur realm) { m := api.Get().M(); m["b"] = 2; total = len(m) }
+func WritePt(cur realm) { p := api.Get().NewPt(); p.X = 5; total = p.X }
+`)
+	for _, c := range []string{"WriteSlice", "SaveThenWrite", "WriteMap", "WritePt"} {
+		require.Nil(t, e.drive([]string{"gno.land/r/r3v/app"}, "app."+c+"(cross(cur))"), c)
+	}
+	require.Nil(t, e.drive([]string{"gno.land/p/r3v/api"},
+		"s := api.Get().Items(); s[0] = 9; println(s[0])"), "MsgRunSlice")
+}
+
+// A method value bound by view-only code acts for no realm, even when called
+// back inside the read-only stretch that handed it the receiver.
+func TestR3_6495_ViewBoundMethodValueStaysForeign(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3m/box", "box", `
+type Box struct{ N int }
+func New(n int) *Box { return &Box{N: n} }
+func (b *Box) Set(n int) { b.N = n }
+`)
+	e.deploy("gno.land/p/r3m/other", "other", `
+import "gno.land/p/r3m/box"
+func Binder() func(*box.Box) func(int) { return func(b *box.Box) func(int) { return b.Set } }
+`)
+	e.deploy("gno.land/r/r3m/victim", "victim", `
+import "gno.land/p/r3m/box"
+func Own() int { b := box.New(1); set := b.Set; set(5); return b.N }
+func Run(f func(*box.Box) func(int)) int { b := box.New(1); set := f(b); set(5); return b.N }
+`)
+	require.Nil(t, e.drive([]string{"gno.land/r/r3m/victim"},
+		`if victim.Own() != 5 { panic("bad") }`))
+	require.NotNil(t, e.drive([]string{"gno.land/p/r3m/other", "gno.land/r/r3m/victim"},
+		`victim.Run(other.Binder())`))
+}
