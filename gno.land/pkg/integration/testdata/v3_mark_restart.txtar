@@ -136,13 +136,11 @@ var box = &lib2.Box{V: 1}
 
 func touch(f scoped func()) { lnd.Launder(box) }
 
-var hook func(scoped func())
+var hook = func() { touch(func() {}) }
 
-func init() { hook = touch }
-
-func Hook() func(scoped func())             { return hook }
-func Each(cur realm, f func(scoped func())) { f(func() {}) }
-func V() int                                { return box.V }
+// Each calls the stored hook, a function value, which runs read-only.
+func Each(cur realm) { hook() }
+func V() int         { return box.V }
 -- rv9/gnomod.toml --
 module = "gno.land/r/zzr/rv9"
 gno = "0.10"
@@ -158,13 +156,11 @@ var box = &lib2.Box{V: 1}
 
 func touch(f scoped func()) { old9.Set(box, 779) }
 
-var hook func(scoped func())
+var hook = func() { touch(func() {}) }
 
-func init() { hook = touch }
-
-func Hook() func(scoped func())             { return hook }
-func Each(cur realm, f func(scoped func())) { f(func() {}) }
-func V() int                                { return box.V }
+// Each calls the stored hook, a function value, which runs read-only.
+func Each(cur realm) { hook() }
+func V() int         { return box.V }
 -- eve/gnomod.toml --
 module = "gno.land/r/zzr/eve"
 gno = "0.10"
@@ -179,15 +175,15 @@ import (
 
 func Plain(cur realm)      { rvs2.Each(cross(cur), rvs2.Hook()) }
 func Lit(cur realm)        { rvs2.Each(cross(cur), rvs2.Hook2()) }
-func Scoped(cur realm)     { rvs.Each(cross(cur), rvs.Hook()) }
-func Old9Setter(cur realm) { rv9.Each(cross(cur), rv9.Hook()) }
+func Scoped(cur realm)     { rvs.Each(cross(cur)) }
+func Old9Setter(cur realm) { rv9.Each(cross(cur)) }
 -- run/launder.gno --
 package main
 
 import "gno.land/r/zzr/rvs"
 
 func main(cur realm) {
-	rvs.Each(cross(cur), rvs.Hook())
+	rvs.Each(cross(cur))
 }
 -- run/old9.gno --
 package main
@@ -195,5 +191,5 @@ package main
 import "gno.land/r/zzr/rv9"
 
 func main(cur realm) {
-	rv9.Each(cross(cur), rv9.Hook())
+	rv9.Each(cross(cur))
 }
