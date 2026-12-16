@@ -328,7 +328,7 @@ func (d decoder) decodeTypedValueAt(depth int, name string, tv gno.TypedValue) S
 
 	// A declared string type, address among them, comes as a RefType.
 	if sv, ok := tv.V.(gno.StringValue); ok {
-		return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: quoteString(string(sv), d.strLimit)}
+		return StateNode{Name: name, Type: tName, Kind: kind, Value: quoteString(string(sv), d.strLimit)}
 	}
 
 	// Struct (inline).

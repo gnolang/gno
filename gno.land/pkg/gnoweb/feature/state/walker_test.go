@@ -916,7 +916,7 @@ func TestDecodeRefTypeString(t *testing.T) {
 	nodes, err := decodePkgJSON([]byte(fixture))
 	require.NoError(t, err)
 	require.Len(t, nodes, 2)
-	assert.Equal(t, KindPrimitive, nodes[0].Kind)
+	assert.Equal(t, KindRef, nodes[0].Kind, "as peekTopLevelKind has it")
 	assert.Equal(t, "address", nodes[0].Type, "a built-in type has no package")
 	assert.Equal(t, `"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"`, nodes[0].Value)
 	assert.Equal(t, "address", typeName(&gno.DeclaredType{PkgPath: uversePkgPath, Name: "address", Base: gno.StringType}))
