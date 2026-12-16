@@ -167,6 +167,26 @@ func TestEvalTreeMalformed(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// TestEvalTreeEmpty covers []int{}, map[string]int{} and struct{}{} on
+// r/sys/users: a row with no value still shows its length.
+func TestEvalTreeEmpty(t *testing.T) {
+	t.Parallel()
+
+	const info = `"ObjectInfo":{"ID":"0ed754d80e40da2645666583e74d4ab093970a6a:0","ModTime":"0","RefCount":"0","LastObjectSize":"0"}`
+	for _, result := range []string{
+		`{"T":{"@type":"/gno.SliceType","Elt":{"@type":"/gno.PrimitiveType","value":"32"},"Vrd":false},` +
+			`"V":{"@type":"/gno.SliceValue","Base":{"@type":"/gno.ArrayValue",` + info + `,"List":[],"Data":null},"Offset":"0","Length":"0","Maxcap":"0"}}`,
+		`{"T":{"@type":"/gno.MapType","Key":{"@type":"/gno.PrimitiveType","value":"16"},"Value":{"@type":"/gno.PrimitiveType","value":"32"}},` +
+			`"V":{"@type":"/gno.MapValue",` + info + `,"List":{"List":[]}}}`,
+		`{"T":{"@type":"/gno.StructType","PkgPath":"gno.land/r/sys/users","Fields":[]},` +
+			`"V":{"@type":"/gno.StructValue",` + info + `,"Fields":[]}}`,
+	} {
+		html, err := EvalTree([]byte(`{"results":[`+result+`]}`), "/r/sys/users", 1000, 10_000)
+		require.NoError(t, err)
+		assert.Contains(t, html, `(len=0)`, result)
+	}
+}
+
 func TestEvalTreeNoResults(t *testing.T) {
 	t.Parallel()
 
