@@ -110,6 +110,7 @@ func TestABCIQuery_CodeExecutionOverEveryTransport(t *testing.T) {
 
 	for _, policy := range []string{"master", "none", "no_code"} {
 		t.Run(policy, func(t *testing.T) {
+			t.Parallel()
 			env, conn := newCodeExecutionEnv(policy != "master")
 			evalMsg, simMsg := "rpc.allow_code_execution = false", "rpc.allow_code_execution = false"
 			if policy != "master" {
