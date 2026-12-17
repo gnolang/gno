@@ -304,7 +304,7 @@ Two cases where the swap is **wrong**, both found by making it:
 | [`gno-security.md`](./gno-security.md) | Numbered threat-class taxonomy |
 | [`gno-interrealm-v2.md`](./gno-interrealm-v2.md) | Current cross-realm call mechanics (`cur realm`, `IsCurrent()`, sub-realms) |
 | [`gnovm/adr/interrealm_v2.md`](../../gnovm/adr/interrealm_v2.md) | The v2 spec and the three borrow rules |
-| [`effective-gno.md`](./effective-gno.md) | Idiomatic Gno patterns including payment guards |
+| [`coins-and-tokens.md`](./coins-and-tokens.md) | Coins, GRC20 tokens and payment guards |
 | `gnovm/tests/files/zrealm_launder_*.gno` | Exploit-attempt filetest corpus, each annotated with the attack mechanism and outcome |
 
 This guide distills the above into the shortest checklist that catches the most critical issues.
