@@ -129,10 +129,18 @@ type simulationGasMeter struct {
 	expired *atomic.Bool
 }
 
+// An ante panic unwinds before runTx receives the replacement meter.
+type simulationTimeoutError struct {
+	store.DeadlineExceededError
+	gasUsed int64
+}
+
+func (e simulationTimeoutError) Unwrap() error { return e.DeadlineExceededError }
+
 func (m simulationGasMeter) ConsumeGas(amount store.Gas, descriptor string) {
 	m.GasMeter.ConsumeGas(amount, descriptor)
 	if m.expired.Load() {
-		panic(store.DeadlineExceededError{Descriptor: descriptor})
+		panic(simulationTimeoutError{store.DeadlineExceededError{Descriptor: descriptor}, m.GasConsumed()})
 	}
 }
 

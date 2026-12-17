@@ -37,7 +37,10 @@ accounting. Disabling every simulation would prevent ordinary wallet estimates.
 ## Consequences
 
 Existing nodes keep permissive RPC defaults. A slow simulation may now stop
-at the configured timeout. Successful `no_code` requests decode twice, once for
+at the configured timeout. The node reports that timeout as an ABCI query
+error so clients like `gpao` can fall back to configured gas. A transaction
+that ran and failed still returns its verdict in the simulation result.
+Successful `no_code` requests decode twice, once for
 classification and once in the transaction pipeline. CheckTx and DeliverTx
 keep their existing gas meters. The CLA helper requires public getters on the
 deployed CLA realm. Older deployments display a warning and a hash placeholder.

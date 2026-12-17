@@ -99,7 +99,6 @@ func TestBaseAppQueryDeadlineScope(t *testing.T) {
 				// Outlive the timeout, then charge the replacement tx meter.
 				time.Sleep(4 * timeout)
 				ctx.GasMeter().ConsumeGas(gas, "work")
-
 				return Result{}
 			},
 			query: func(ctx Context, req abci.RequestQuery) abci.ResponseQuery {
@@ -116,12 +115,16 @@ func TestBaseAppQueryDeadlineScope(t *testing.T) {
 	txBytes, err := amino.Marshal(newTxCounter(0, 0))
 	require.NoError(t, err)
 
-	res := app.Query(abci.RequestQuery{Path: ".app/simulate", Data: txBytes})
-	require.True(t, res.IsOK(), res.Log)
-	var simRes Result
-	require.NoError(t, amino.Unmarshal(res.Value, &simRes))
+	simRes := app.Simulate(txBytes)
 	require.IsType(t, std.QueryTimeoutError{}, simRes.Error, simRes.Log)
-	require.GreaterOrEqual(t, simRes.GasUsed, int64(gas))
+	require.EqualValues(t, gas, simRes.GasUsed)
+
+	res := app.Query(abci.RequestQuery{Path: ".app/simulate", Data: txBytes})
+	require.IsType(t, std.QueryTimeoutError{}, res.Error, res.Log)
+	require.Empty(t, res.Value)
+	var wire abci.ResponseQuery
+	require.NoError(t, amino.Unmarshal(amino.MustMarshal(res), &wire))
+	require.IsType(t, std.QueryTimeoutError{}, wire.Error)
 
 	require.True(t, app.CheckTx(abci.RequestCheckTx{Tx: txBytes}).IsOK())
 	app.BeginBlock(abci.RequestBeginBlock{Header: &bft.Header{ChainID: "test-chain", Height: 2}})
@@ -135,8 +138,40 @@ func TestBaseAppQueryDeadlineScope(t *testing.T) {
 	sim, check, deliver := RunTxModeSimulate, RunTxModeCheck, RunTxModeDeliver
 	require.Equal(t, []string{
 		fmt.Sprintf("ante/%d:true", sim), fmt.Sprintf("msg/%d:true", sim),
+		fmt.Sprintf("ante/%d:true", sim), fmt.Sprintf("msg/%d:true", sim),
 		fmt.Sprintf("ante/%d:false", check),
 		fmt.Sprintf("ante/%d:false", deliver), fmt.Sprintf("msg/%d:false", deliver),
 		"query:true", "query:false",
 	}, seen)
+}
+
+func TestSimulateAnteTimeoutGas(t *testing.T) {
+	for _, abort := range []bool{false, true} {
+		t.Run(fmt.Sprintf("abort=%t", abort), func(t *testing.T) {
+			app := setupBaseApp(t, func(app *BaseApp) {
+				app.SetAnteHandler(func(ctx Context, tx Tx, simulate bool) (Context, Result, bool) {
+					ctx = ctx.WithGasMeter(store.NewGasMeter(tx.Fee.GasWanted))
+					if abort {
+						ctx.GasMeter().ConsumeGas(1000, "ante")
+						res := ABCIResultFromError(std.ErrQueryTimeout("ante"))
+						res.GasWanted = tx.Fee.GasWanted
+						res.GasUsed = ctx.GasMeter().GasConsumed()
+						return ctx, res, true
+					}
+					QueryDeadline(ctx).Store(true)
+					ctx.GasMeter().ConsumeGas(1000, "ante")
+					panic("deadline did not fire")
+				})
+			})
+			app.SetQueryTimeout(time.Hour)
+			app.InitChain(abci.RequestInitChain{ChainID: "test-chain"})
+			app.Commit()
+			tx := newTxCounter(0, 0)
+			tx.Fee.GasWanted = 10000
+			res := app.Simulate(amino.MustMarshal(tx))
+			require.IsType(t, std.QueryTimeoutError{}, res.Error, res.Log)
+			require.Equal(t, tx.Fee.GasWanted, res.GasWanted)
+			require.EqualValues(t, 1000, res.GasUsed)
+		})
+	}
 }

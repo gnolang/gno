@@ -526,8 +526,12 @@ func handleQueryApp(app *BaseApp, path []string, req abci.RequestQuery) (res abc
 		switch path[1] {
 		case appQuerySimulate:
 			result = app.Simulate(req.Data)
-
 			res.Height = req.Height
+			// A local deadline gives callers no verdict on whether the tx would succeed.
+			if _, timeout := result.Error.(std.QueryTimeoutError); timeout {
+				res.Error, res.Log = result.Error, result.Log
+				return res
+			}
 
 			bytes, err := amino.Marshal(result)
 			if err != nil {
@@ -910,9 +914,8 @@ func (app *BaseApp) cacheTxContext(ctx Context) (Context, store.MultiStore) {
 // documentation.
 func (app *BaseApp) runTx(ctx Context, txBytes []byte) (result Result) {
 	var (
-		// NOTE: GasWanted should be returned by the AnteHandler. GasUsed is
-		// determined by the GasMeter. We need access to the context to get the gas
-		// meter so we initialize upfront.
+		// A timeout may interrupt ante before it returns GasWanted.
+		tx        Tx
 		gasWanted int64
 		mode      = ctx.Mode()
 	)
@@ -959,14 +962,16 @@ func (app *BaseApp) runTx(ctx Context, txBytes []byte) (result Result) {
 
 	defer func() {
 		if r := recover(); r != nil {
+			gasUsed := ctx.GasMeter().GasConsumed()
+			if timeout, ok := r.(simulationTimeoutError); ok {
+				gasUsed = timeout.gasUsed
+				r = timeout.DeadlineExceededError
+			}
 			switch ex := r.(type) {
 			case store.DeadlineExceededError:
 				result = ABCIResultFromError(std.ErrQueryTimeout(ex.Error()))
-				result.GasWanted = gasWanted
-				result.GasUsed = ctx.GasMeter().GasConsumed()
-				return
+				gasWanted = tx.Fee.GasWanted
 			case store.OutOfGasError:
-				gasUsed := ctx.GasMeter().GasConsumed()
 				maxGas := int64(-1)
 				if cp := ctx.ConsensusParams(); cp != nil && cp.Block != nil {
 					maxGas = cp.Block.MaxGas
@@ -974,26 +979,18 @@ func (app *BaseApp) runTx(ctx Context, txBytes []byte) (result Result) {
 				log := store.OutOfGasLog(gasUsed, gasWanted, maxGas, ex.Descriptor, true)
 				result.Error = ABCIError(std.ErrOutOfGas(log))
 				result.Log = log
-				result.GasWanted = gasWanted
-				result.GasUsed = gasUsed
-				if trace.StoreGasEnabled {
-					trace.TxEnd(result.GasUsed)
-				}
-				return
 			default:
-				// Defense in depth: clip in case `r` carries
-				// adversarial content from a code path that bypassed
-				// keeper-level bounding.
+				// Bound panic text even when a keeper did not clip it.
 				log := clipLog(fmt.Sprintf("recovered: %v\nstack:\n%v", r, string(debug.Stack())))
 				result.Error = ABCIError(std.ErrInternal(log))
 				result.Log = log
-				result.GasWanted = gasWanted
-				result.GasUsed = ctx.GasMeter().GasConsumed()
-				if trace.StoreGasEnabled {
-					trace.TxEnd(result.GasUsed)
-				}
-				return
 			}
+			result.GasWanted = gasWanted
+			result.GasUsed = gasUsed
+			if trace.StoreGasEnabled {
+				trace.TxEnd(result.GasUsed)
+			}
+			return
 		}
 		// Whether AnteHandler panics or not.
 		result.GasWanted = gasWanted
@@ -1030,7 +1027,6 @@ func (app *BaseApp) runTx(ctx Context, txBytes []byte) (result Result) {
 		}
 	}()
 
-	var tx Tx
 	if err := amino.Unmarshal(txBytes, &tx); err != nil {
 		result.Error, result.Log = txDecodeFailure(err)
 		return
@@ -1085,6 +1081,10 @@ func (app *BaseApp) runTx(ctx Context, txBytes []byte) (result Result) {
 			panic("result.Error should be set for abort")
 		}
 		if abort {
+			if _, timeout := result.Error.(std.QueryTimeoutError); mode == RunTxModeSimulate && timeout {
+				ctx = newCtx
+				gasWanted = tx.Fee.GasWanted
+			}
 			return result
 		}
 		// Carry forward ante handler's context (gas meter, params, etc.)

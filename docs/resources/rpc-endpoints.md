@@ -287,8 +287,10 @@ to `"none"`. The playground needs expression queries. For wallet gas estimates,
 use `"no_code"` or `"all"`. When simulation is disabled, supply explicit gas
 and fees with `gnokey maketx -simulate skip`. Signed broadcasts remain available.
 
-`application.query_timeout` also limits simulation at gas charges. It does
-not change the block gas limit, CheckTx or DeliverTx.
+`application.query_timeout` also limits simulation at gas charges. On timeout,
+the ABCI query returns `QueryTimeoutError` with no simulation result. A client
+can retry or use a fallback gas limit. The transaction outcome is unknown.
+CheckTx, DeliverTx and the block gas limit are unaffected.
 
 ### `abci_info`
 
