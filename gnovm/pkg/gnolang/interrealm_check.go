@@ -1979,8 +1979,24 @@ func (c *v3Checker) markDirectCall(cx *CallExpr) {
 			}
 		} else if fx.Path.IsMethod() && fx.Path.Type != VPInterface && fx.Path.Type != VPDerefInterface {
 			cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
+		} else if c.isConcreteMethodExpr(fx) {
+			cx.SetAttribute(ATTR_V3_DIRECT_CALL, true) // (*T).m(x, ...) names its method
 		}
 	}
+}
+
+// isConcreteMethodExpr reports whether sx is a method expression T.m or
+// (*T).m of a concrete type T.
+func (c *v3Checker) isConcreteMethodExpr(sx *SelectorExpr) bool {
+	if xt := evalStaticTypeOfSafe(c.store, c.curBlock(), sx.X); xt == nil || xt.Kind() != TypeKind {
+		return false
+	}
+	t := evalStaticTypeSafe(c.store, c.curBlock(), sx.X)
+	if pt, ok := baseOf(t).(*PointerType); ok {
+		t = pt.Elt
+	}
+	_, isIface := baseOf(t).(*InterfaceType)
+	return t != nil && !isIface
 }
 
 func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
