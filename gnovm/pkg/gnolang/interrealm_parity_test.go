@@ -115,6 +115,21 @@ func Trigger(cur realm) int {
 `}
 		warmColdGas(t, [][3]string{lib, app}, app[0], "Trigger()")
 	})
+	t.Run("stored_slice_through_cross", func(t *testing.T) {
+		relay := [3]string{"gno.land/r/par/relay", "relay", `
+func Bounce(cur realm, s []func() int, cb func(realm, []func() int) int) int { return cb(cross(cur), s) }
+`}
+		app := [3]string{"gno.land/r/par/alias", "alias", `
+import "gno.land/r/par/relay"
+var SliceA = []func() int{nil}
+var SliceB = SliceA
+func Trigger(cur realm) int {
+	return relay.Bounce(cross(cur), SliceB, func(cur realm, s []func() int) int { return len(s) })
+}
+`}
+		w, _ := warmColdGas(t, [][3]string{relay, app}, app[0], "Trigger()")
+		require.Equal(t, int64(1), w[0].GetInt())
+	})
 }
 
 // A missed read of a nil map held by another realm's variable or struct field
