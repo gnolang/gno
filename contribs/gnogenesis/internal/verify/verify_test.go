@@ -12,7 +12,6 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/commands"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
-	"github.com/gnolang/gno/tm2/pkg/crypto/mock"
 	"github.com/gnolang/gno/tm2/pkg/sdk/bank"
 	"github.com/gnolang/gno/tm2/pkg/std"
 	"github.com/gnolang/gno/tm2/pkg/testutils"
@@ -20,17 +19,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The genesis validators below are keyed with mock keys, which have to be
-// encodable for the genesis doc to marshal.
-func init() {
-	mock.UnsafeRegisterAminoPackage()
-}
-
 func TestGenesis_Verify(t *testing.T) {
 	t.Parallel()
 
 	getValidTestGenesis := func() *types.GenesisDoc {
-		key := mock.GenPrivKey().PubKey()
+		key := ed25519.GenPrivKey().PubKey()
 
 		return &types.GenesisDoc{
 			GenesisTime:     time.Now(),
@@ -493,7 +486,7 @@ func TestGenesis_Verify(t *testing.T) {
 		g := getValidTestGenesis()
 
 		// Add a second validator with a distinct pubkey.
-		secondKey := mock.GenPrivKey().PubKey()
+		secondKey := ed25519.GenPrivKey().PubKey()
 		g.Validators = append(g.Validators, types.GenesisValidator{
 			Address: secondKey.Address(),
 			PubKey:  secondKey,
@@ -784,7 +777,7 @@ func TestGenesis_VerifyAcceptsLegacySignedTxs(t *testing.T) {
 	tempFile, cleanup := testutils.NewTestFile(t)
 	t.Cleanup(cleanup)
 
-	key := mock.GenPrivKey().PubKey()
+	key := ed25519.GenPrivKey().PubKey()
 	g := &types.GenesisDoc{
 		GenesisTime:     time.Now(),
 		ChainID:         "valid-chain-id",

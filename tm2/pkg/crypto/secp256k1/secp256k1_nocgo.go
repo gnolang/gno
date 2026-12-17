@@ -60,3 +60,9 @@ func signatureFromBytes(sigStr []byte) (*ecdsa.Signature, bool) {
 
 	return ecdsa.NewSignature(&r, &s), true
 }
+
+// IsValid reports whether the compressed public key encodes a curve point.
+func (pubKey PubKeySecp256k1) IsValid() bool {
+	_, err := secp256k1.ParsePubKey(pubKey[:])
+	return err == nil
+}

@@ -111,6 +111,7 @@ func NewSysParamStringsPropRequestWithTitle(cur realm, module, submodule, name, 
 		title,
 	)
 }
+
 func NewSysParamStringsPropRequestAddWithTitle(cur realm, module, submodule, name, title string, value []string) dao.ProposalRequest {
 	return newPropRequest(cur, module, submodule, name,
 		func() { prms.UpdateSysParamStrings(module, submodule, name, value, true) },
@@ -130,6 +131,9 @@ func newPropRequest(cur realm, module, submodule, name string, fn func(), title 
 	// own request and never come here, which is what makes them the exception.
 	assertNotValsetKey(module, submodule)
 	assertNotRunSubmittersKey(module, submodule, name)
+	if module == nodeModulePrefix && submodule == "p" && name == validatorPubKeyTypesKey {
+		panic("validator_pubkey_types is reserved for NewSetValidatorPubKeyTypesRequest")
+	}
 
 	key := syskey(module, submodule, name)
 	callback := func(cur realm) error {

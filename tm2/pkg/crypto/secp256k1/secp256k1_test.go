@@ -119,3 +119,14 @@ func TestGenPrivKeySecp256k1(t *testing.T) {
 		})
 	}
 }
+
+func TestPubKeyIsValid(t *testing.T) {
+	valid := secp256k1.GenPrivKey().PubKey().(secp256k1.PubKeySecp256k1)
+	require.True(t, valid.IsValid())
+
+	badPrefix := valid
+	badPrefix[0] = 5
+	require.False(t, badPrefix.IsValid())
+	// At x=0, the curve equation requires a square root of 7, a non-residue.
+	require.False(t, (secp256k1.PubKeySecp256k1{2}).IsValid())
+}

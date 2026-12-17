@@ -343,7 +343,7 @@ func TestNodeParamsKeeperValsetProposedDryRun(t *testing.T) {
 			}
 		}()
 		npk := nodeParamsKeeper{prmk: newValsetMock(&valsetState{current: serializeUpdates(current)})}
-		npk.WillSetParam(sdk.Context{}, "valset:proposed", serializeUpdates(proposed))
+		npk.WillSetParam(sdk.Context{}.WithContext(t.Context()), "valset:proposed", serializeUpdates(proposed))
 		return ""
 	}
 
