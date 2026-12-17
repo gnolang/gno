@@ -26,7 +26,7 @@ function value that is not crossing writes only when it is:
    not a method value;
 3. a literal called in the expression that writes it (`func(){ n++ }()`).
 
-Anything else runs read-only and a write is refused with `<realm>'s code is
+Anything else runs read-only (it sets no `chain/params` param either) and a write is refused with `<realm>'s code is
 read-only here: a function value writes only as a literal called where it is written, or passed in place to a plain function of this realm or a /p/ function called by name, while that call runs (otherwise give it a cur realm parameter and call it with cross)`.
 The legal form for every other case is a crossing closure, `func(cur realm, …)`
 called with `cross`; it is the default for callbacks. The loan (clause 2) ends
