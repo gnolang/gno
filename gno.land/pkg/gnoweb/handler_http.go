@@ -1007,7 +1007,7 @@ func (h *HTTPHandler) resolveUser(ctx context.Context, input string) (userIdenti
 	// lookup error.
 	lookupCtx, cancel := context.WithTimeout(ctx, min(h.requestTimeout()/4, maxUserLookupTimeout))
 	defer cancel()
-	res, err := h.Client.ResolveAny(lookupCtx, UserRegistryPath, input)
+	res, err := h.Client.ResolveUser(lookupCtx, input)
 	switch {
 	case errors.Is(err, ErrClientPackageNotFound):
 		h.Logger.Debug("no user registry on this chain", "error", err)

@@ -295,10 +295,10 @@ func (p *pathsCaller) SendBatch(context.Context, rpctypes.RPCRequests) (rpctypes
 
 func (p *pathsCaller) Close() error { return nil }
 
-func TestResolveAnyQuery(t *testing.T) {
+func TestResolveUserQuery(t *testing.T) {
 	caller := &pathsCaller{listing: "(false bool)"}
 	c := NewRPCClientAdapter(newDiscardLogger(), client.NewRPCClient(caller), "gno.land", 0)
-	_, err := c.ResolveAny(context.Background(), UserRegistryPath, "alice")
+	_, err := c.ResolveUser(context.Background(), "alice")
 	require.NoError(t, err)
 	require.Equal(t, "vm/qcall", caller.gotPath)
 	require.JSONEq(t, `{"pkg_path":"gno.land/r/sys/users","func":"ResolveAny","args":["alice"]}`, string(caller.gotData))
@@ -420,7 +420,7 @@ func TestEvalSlotsStayUnderTheRPCCap(t *testing.T) {
 	defer cancel()
 	_, err = c.ListPaths(ctx, "gno.land/r/", 0)
 	require.NoError(t, err, "pages query while evals hold their slots")
-	_, err = c.ResolveAny(ctx, UserRegistryPath, "alice")
+	_, err = c.ResolveUser(ctx, "alice")
 	require.NoError(t, err, "user lookup works while readers hold the eval slots")
 }
 
