@@ -1055,6 +1055,8 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 				if len(cl.Cases) == 1 {
 					if ct, ok := cl.Cases[0].(*constTypeExpr); ok && ct.Type != nil {
 						caseT := ct.Type
+						*c.curNode = ct
+						checkAssertNoEscape(tagType, caseT)
 						// Only a top-level mut case is owner-checked at run time;
 						// mut below it is stripped, as `a.([1]mut *T)` does.
 						if !IsMutType(tagType) || !IsMutType(caseT) {
@@ -1716,6 +1718,14 @@ func (c *v3Checker) checkTypeSwitchMutCases(st *SwitchStmt, cl *SwitchClauseStmt
 	}
 }
 
+// checkAssertNoEscape refuses asserting a realm or scoped value to a type
+// that may escape (`cur.(any)`), as the conversion `any(cur)` is refused.
+func checkAssertNoEscape(xt, tt Type) {
+	if xt != nil && !IsEscapableType(xt) && IsEscapableType(tt) {
+		panic(fmt.Sprintf(refuseV3ScopedEscape, xt.String(), "type assertion to "+tt.String()))
+	}
+}
+
 func (c *v3Checker) checkTypeAssert(ta *TypeAssertExpr) Type {
 	xt := c.checkExpr(ta.X, nil)
 	tt := evalStaticTypeSafe(c.store, c.curBlock(), ta.Type)
@@ -1723,6 +1733,7 @@ func (c *v3Checker) checkTypeAssert(ta *TypeAssertExpr) Type {
 		return nil
 	}
 	checkNonMutInterfaceTypes(tt, map[Type]bool{})
+	checkAssertNoEscape(xt, tt)
 	// A named or alias type of `mut *T` asserts as `mut *T` does.
 	if !ta.IsMut() && IsMutType(tt) {
 		ta.SetMut(true)
