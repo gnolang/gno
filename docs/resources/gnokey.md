@@ -653,7 +653,9 @@ gnokey qcall -json -caller g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 gno.land/r/d
 The node discards writes. The optional caller is simulated and requires no
 signature. Use `-json` to receive [Amino results](../builders/query-state-api.md#vmqcall_json-and-vmqcall).
 The CLA signing helper uses the public `RequiredHash()` and `CLAURL()`
-getters. Older CLA realms need these getters to display the signing details.
+getters. If the node lacks `vm/qcall` or the realm lacks a getter, the helper
+tries `vm/qeval` for that field. With eval disabled, older realms need the
+getters to display signing details.
 
 ### `vm/qeval`
 

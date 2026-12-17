@@ -8,6 +8,7 @@ import (
 
 	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
 	"github.com/gnolang/gno/tm2/pkg/crypto/keys/client"
+	"github.com/gnolang/gno/tm2/pkg/std"
 )
 
 // These values should follow future evolution of the CLA realm.
@@ -15,8 +16,6 @@ const (
 	claErrorSubstring  = "has not signed the required CLA"
 	sysCLARealmDefault = "gno.land/r/sys/cla"
 	sysCLAParamPath    = "params/vm:p:syscla_pkgpath"
-	sysCLAHashFunc     = "RequiredHash"
-	sysCLAURLFunc      = "CLAURL"
 )
 
 // isCLAError checks whether the error indicates a CLA signing failure.
@@ -82,12 +81,12 @@ func queryCLARealmPath(remote string) (string, error) {
 func queryCLAInfo(remote, claRealmPath string) (hash, url string, err error) {
 	var errs []string
 
-	hash, hashErr := queryCallString(remote, claRealmPath, sysCLAHashFunc)
+	hash, hashErr := queryCLAString(remote, claRealmPath, "RequiredHash", "requiredHash")
 	if hashErr != nil {
 		errs = append(errs, hashErr.Error())
 	}
 
-	url, urlErr := queryCallString(remote, claRealmPath, sysCLAURLFunc)
+	url, urlErr := queryCLAString(remote, claRealmPath, "CLAURL", "claURL")
 	if urlErr != nil {
 		errs = append(errs, urlErr.Error())
 	}
@@ -98,8 +97,14 @@ func queryCLAInfo(remote, claRealmPath string) (hash, url string, err error) {
 	return
 }
 
-func queryCallString(remote, pkgPath, fn string) (string, error) {
-	res, err := queryCall(&client.BaseCfg{BaseOptions: client.BaseOptions{Remote: remote}}, vm.QueryCallRequest{PkgPath: pkgPath, Func: fn}, false)
+func queryCLAString(remote, pkgPath, fn, legacyField string) (string, error) {
+	root := &client.BaseCfg{BaseOptions: client.BaseOptions{Remote: remote}}
+	res, err := queryCall(root, vm.QueryCallRequest{PkgPath: pkgPath, Func: fn}, false)
+	// Older nodes lack qcall and older CLA realms lack the public getters.
+	if err == nil && (errors.Is(res.Response.Error, std.UnknownRequestError{}) ||
+		(errors.Is(res.Response.Error, vm.InvalidExprError{}) && strings.Contains(res.Response.Log, "function not declared"))) {
+		res, err = client.QueryHandler(&client.QueryCfg{RootCfg: root, Path: "vm/qeval", Data: pkgPath + "." + legacyField})
+	}
 	if err != nil {
 		return "", fmt.Errorf("evaluating %s.%s: %w", pkgPath, fn, err)
 	}

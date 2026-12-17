@@ -10,8 +10,10 @@ execution, but that disabled page rendering and wallet gas estimates too.
 ## Decision
 
 Expose `vm/qcall` and `vm/qcall_json` for exported functions in public realms
-and pure packages. Look up the function in the active package block, convert
-string arguments under the query allocator, and enter the VM at `OpPrecall`.
+and pure packages. Check the declaration kind in the active package before
+loading the function. Convert string arguments under the query allocator and
+enter the VM at `OpPrecall`. Crossing calls start from an empty package like
+`MsgCall` so the stack walk and `cur.Previous()` agree on the caller.
 The VM packs variadic arguments and installs the crossing realm. The call
 expression exists for traces. No caller text is parsed as Gno source.
 `vm/qrender` uses the same dispatch with a single string result.
@@ -42,5 +44,6 @@ error so clients like `gpao` can fall back to configured gas. A transaction
 that ran and failed still returns its verdict in the simulation result.
 Successful `no_code` requests decode twice, once for
 classification and once in the transaction pipeline. CheckTx and DeliverTx
-keep their existing gas meters. The CLA helper requires public getters on the
-deployed CLA realm. Older deployments display a warning and a hash placeholder.
+keep their existing gas meters. The CLA helper prefers public getters. Only a missing
+endpoint or getter triggers a `vm/qeval` lookup of the legacy field. If eval
+is disabled, older realms still need the getters to display signing details.
