@@ -177,6 +177,7 @@ func TestSignDataPayload_Origin(t *testing.T) {
 		"https://[::1",
 		"https://[::1]x",
 		"1https://gno.land",
+		"my_app://callback",
 		"https://" + strings.Repeat("a.", 130) + "land",
 	}
 

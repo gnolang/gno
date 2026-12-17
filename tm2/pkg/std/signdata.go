@@ -189,17 +189,7 @@ var originDefaultPorts = map[string]uint64{"ftp": 21, "http": 80, "https": 443, 
 
 // isOriginScheme reports whether s is a URI scheme (RFC 3986) in lowercase.
 func isOriginScheme(s string) bool {
-	if s == "" || s[0] < 'a' || s[0] > 'z' {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		c := s[i]
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.') {
-			return false
-		}
-	}
-
-	return true
+	return s != "" && onlyBytes(s[:1], lowerLetters) && onlyBytes(s, lowerLetters+digits+"+-.")
 }
 
 // isOriginHost reports whether host is a lowercase DNS name, an IPv4 address,
@@ -215,21 +205,16 @@ func isOriginHost(host string) bool {
 
 	labels := strings.Split(host, ".")
 	for _, label := range labels {
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' ||
+			!onlyBytes(label, lowerLetters+digits+"-") {
 			return false
-		}
-		for i := 0; i < len(label); i++ {
-			c := label[i]
-			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
-				return false
-			}
 		}
 	}
 
 	// A browser reads a name whose last label is a number, in decimal or 0x hex,
 	// as an IPv4 address, and ParseAddr takes only its dotted-decimal form.
 	last := labels[len(labels)-1]
-	if strings.Trim(last, "0123456789") == "" || strings.HasPrefix(last, "0x") && strings.Trim(last[2:], "0123456789abcdef") == "" {
+	if onlyBytes(last, digits) || strings.HasPrefix(last, "0x") && onlyBytes(last[2:], digits+"abcdef") {
 		_, err := netip.ParseAddr(host)
 		return err == nil
 	}
@@ -247,16 +232,22 @@ func checkSignDataName(field, name string, maxLen int) error {
 		return fmt.Errorf("a sign-data document needs a %s", field)
 	case len(name) > maxLen:
 		return fmt.Errorf("sign-data %s is over %d bytes", field, maxLen)
-	}
-
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("._/-", c) >= 0) {
-			return fmt.Errorf("sign-data %s %q may only hold ASCII letters, digits and . _ / -", field, name)
-		}
+	case !onlyBytes(name, lowerLetters+upperLetters+digits+"._/-"):
+		return fmt.Errorf("sign-data %s %q may only hold ASCII letters, digits and . _ / -", field, name)
 	}
 
 	return nil
+}
+
+const (
+	lowerLetters = "abcdefghijklmnopqrstuvwxyz"
+	upperLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	digits       = "0123456789"
+)
+
+// onlyBytes reports whether s, which may be empty, holds only bytes of chars, an ASCII set.
+func onlyBytes(s, chars string) bool {
+	return strings.Trim(s, chars) == ""
 }
 
 // signDataDoc reads the values of a sign-data document; VerifySignData checks
