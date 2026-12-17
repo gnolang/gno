@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"hash/adler32"
+	"math/u256"
 	"strconv"
 )
 
@@ -308,4 +309,49 @@ func main() {
 	runMerkle()
 	runBN254()
 	runBLS12381()
+	runU256()
+}
+
+func u256Hex(z [4]uint64) string {
+	out := ""
+	for i := 3; i >= 0; i-- {
+		h := strconv.FormatUint(z[i], 16)
+		out += "0000000000000000"[len(h):] + h
+	}
+	return out
+}
+
+// runU256 drives the math/u256 natives (math/big and math/bits underneath)
+// over edge values of every limb width, plus mixed-width generated ones.
+func runU256() {
+	const max = ^uint64(0)
+	vals := [][4]uint64{
+		{}, {1}, {max}, {0, 1}, {max, max}, {0, 0, 1}, {max, max, 1 << 63},
+		{max, max, 0x8000000000000001}, {0, 0, 0, 1}, {0, 0, 0, 1 << 63},
+		{max - 1, max, max, max}, {max, max, max, max},
+	}
+	s := uint64(0x9e3779b97f4a7c15) // xorshift64
+	for i := 0; i < 4; i++ {
+		var v [4]uint64
+		for j := 0; j <= i; j++ {
+			s ^= s << 13
+			s ^= s >> 7
+			s ^= s << 17
+			v[j] = s
+		}
+		vals = append(vals, v)
+	}
+	for i, x := range vals {
+		for j, y := range vals {
+			z, of := u256.Mul(x, y)
+			q, r := u256.DivMod(x, y)
+			emit("u256-mul-divmod", u256Hex(x), u256Hex(y), u256Hex(z), strconv.FormatBool(of), u256Hex(q), u256Hex(r))
+			for k := (i + j) % 4; k < len(vals); k += 4 {
+				d := vals[k]
+				mq, inexact, mof := u256.MulDiv(x, y, d)
+				emit("u256-mulmod-muldiv", u256Hex(x), u256Hex(y), u256Hex(d), u256Hex(u256.MulMod(x, y, d)),
+					u256Hex(mq), strconv.FormatBool(inexact), strconv.FormatBool(mof))
+			}
+		}
+	}
 }

@@ -422,6 +422,7 @@ The packages below are part of the Gno stdlib but have no Go counterpart.
 | `crypto/merkle`          | Merkle tree hashing and proofs (`HashFromByteSlices`, `LeafHash`, `VerifySimpleProof`).         |
 | `crypto/modexp`          | Big-integer modular exponentiation (`ModExp`).                                                  |
 | `math/overflow`          | Overflow-checked integer arithmetic (`Add`, `Sub`, `Mul`, `Div`, …).                            |
+| `math/u256`              | Native 256-bit multiply and divide on `[4]uint64` (`Mul`, `DivMod`, `MulMod`, `MulDiv`).        |
 | `sys/params`             | System-parameter setters and getters (`SetSysParam*`, `GetSysParam*`, `UpdateSysParamStrings`). |
 
 ## Tooling (`gno` binary)

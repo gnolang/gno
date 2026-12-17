@@ -14,7 +14,7 @@ output across CPU architectures.
   `crypto/sha256`, `crypto/keccak256`, `crypto/ed25519`,
   `crypto/chacha20`, `crypto/bech32`, `crypto/subtle`,
   `crypto/modexp`, `crypto/merkle`, `crypto/bn254`, `crypto/bls12381`,
-  `hash/adler32`,
+  `hash/adler32`, `math/u256`,
   ... and prints one canonical `<op> <args_hex...> <output>` line per
   case via gno's `println`.
 
