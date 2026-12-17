@@ -76,11 +76,7 @@ func TestBaseAppQueryTimeout(t *testing.T) {
 	}
 }
 
-// TestBaseAppQueryDeadlineOnlyCustom checks which paths carry the deadline
-// flag: a custom-route query when a timeout is set, and nothing else. A
-// simulate that runs well past the timeout still succeeds and reports all the
-// gas it used, and CheckTx and DeliverTx never see the flag either.
-func TestBaseAppQueryDeadlineOnlyCustom(t *testing.T) {
+func TestBaseAppQueryDeadlineScope(t *testing.T) {
 	t.Parallel()
 
 	const timeout = 5 * time.Millisecond
@@ -100,11 +96,10 @@ func TestBaseAppQueryDeadlineOnlyCustom(t *testing.T) {
 		bapp.Router().AddRoute(routeMsgCounter, testHandler{
 			process: func(ctx Context, msg Msg) Result {
 				record(fmt.Sprintf("msg/%d", ctx.Mode()), ctx)
-				// Outlive the timeout, then charge both the tx meter and a
-				// meter built the way a query's is: neither may stop.
+				// Outlive the timeout, then charge the replacement tx meter.
 				time.Sleep(4 * timeout)
 				ctx.GasMeter().ConsumeGas(gas, "work")
-				store.NewDeadlineGasMeter(1<<30, QueryDeadline(ctx)).ConsumeGas(1, "work")
+
 				return Result{}
 			},
 			query: func(ctx Context, req abci.RequestQuery) abci.ResponseQuery {
@@ -125,7 +120,7 @@ func TestBaseAppQueryDeadlineOnlyCustom(t *testing.T) {
 	require.True(t, res.IsOK(), res.Log)
 	var simRes Result
 	require.NoError(t, amino.Unmarshal(res.Value, &simRes))
-	require.True(t, simRes.IsOK(), simRes.Log)
+	require.IsType(t, std.QueryTimeoutError{}, simRes.Error, simRes.Log)
 	require.GreaterOrEqual(t, simRes.GasUsed, int64(gas))
 
 	require.True(t, app.CheckTx(abci.RequestCheckTx{Tx: txBytes}).IsOK())
@@ -139,7 +134,7 @@ func TestBaseAppQueryDeadlineOnlyCustom(t *testing.T) {
 
 	sim, check, deliver := RunTxModeSimulate, RunTxModeCheck, RunTxModeDeliver
 	require.Equal(t, []string{
-		fmt.Sprintf("ante/%d:false", sim), fmt.Sprintf("msg/%d:false", sim),
+		fmt.Sprintf("ante/%d:true", sim), fmt.Sprintf("msg/%d:true", sim),
 		fmt.Sprintf("ante/%d:false", check),
 		fmt.Sprintf("ante/%d:false", deliver), fmt.Sprintf("msg/%d:false", deliver),
 		"query:true", "query:false",

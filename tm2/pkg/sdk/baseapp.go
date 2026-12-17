@@ -83,9 +83,10 @@ type BaseApp struct {
 	// block height at which to halt the chain and gracefully shutdown
 	haltHeight uint64
 
-	// Wall-clock limit of one custom-route query, 0 disables it. Node-local,
+	// Wall-clock limit of one custom-route query or simulation, 0 disables it. Node-local,
 	// never consensus. See SetQueryTimeout.
-	queryTimeout time.Duration
+	queryTimeout        time.Duration
+	simulateCarriesCode func(std.Tx) bool
 
 	// Deferred commits during block sync (deferred.go). heldHeader is the
 	// header of the last held commit, published to queries once written.
@@ -490,6 +491,30 @@ func (app *BaseApp) QueryRunsCode(reqPath string) bool {
 	return ok && h.QueryRunsCode(reqPath)
 }
 
+func (app *BaseApp) QueryIsEval(reqPath string) bool {
+	path := splitPath(reqPath)
+	if len(path) == 0 {
+		return false
+	}
+	h, ok := app.router.Route(path[0]).(abci.EvalQuerier)
+	return ok && h.QueryIsEval(reqPath)
+}
+
+func (app *BaseApp) QueryIsSimulate(reqPath string) bool {
+	path := splitPath(reqPath)
+	return len(path) >= 2 && path[0] == ".app" && path[1] == appQuerySimulate
+}
+
+// SetSimulateCodeFilter registers the app's code classification for RPC.
+func (app *BaseApp) SetSimulateCodeFilter(carriesCode func(std.Tx) bool) {
+	app.simulateCarriesCode = carriesCode
+}
+
+func (app *BaseApp) CanSimulateWithoutCode(data []byte) bool {
+	var tx std.Tx
+	return app.simulateCarriesCode != nil && amino.Unmarshal(data, &tx) == nil && !app.simulateCarriesCode(tx)
+}
+
 // appQuerySimulate is the .app query that runs a whole transaction.
 const appQuerySimulate = "simulate"
 
@@ -627,15 +652,8 @@ func handleQueryCustom(app *BaseApp, path []string, req abci.RequestQuery) (res 
 	// cache wrap the commit-multistore for safety
 	// XXX RunTxModeQuery?
 	ctx := NewContext(RunTxModeCheck, cacheMS, app.getLastBlockHeader(), app.logger).WithMinGasPrices(app.minGasPrices)
-	// Arm the wall-clock deadline that a query gas meter built from ctx checks
-	// (see QueryDeadline). Only here: .app/simulate, store queries and
-	// transactions never carry it.
-	if app.queryTimeout > 0 {
-		expired := new(atomic.Bool)
-		t := time.AfterFunc(app.queryTimeout, func() { expired.Store(true) })
-		defer t.Stop()
-		ctx = WithQueryDeadline(ctx, expired)
-	}
+	ctx, stop := app.armQueryDeadline(ctx)
+	defer stop()
 
 	// Passes the query to the handler.
 	res = handler.Query(ctx, req)
@@ -942,6 +960,11 @@ func (app *BaseApp) runTx(ctx Context, txBytes []byte) (result Result) {
 	defer func() {
 		if r := recover(); r != nil {
 			switch ex := r.(type) {
+			case store.DeadlineExceededError:
+				result = ABCIResultFromError(std.ErrQueryTimeout(ex.Error()))
+				result.GasWanted = gasWanted
+				result.GasUsed = ctx.GasMeter().GasConsumed()
+				return
 			case store.OutOfGasError:
 				gasUsed := ctx.GasMeter().GasConsumed()
 				maxGas := int64(-1)
@@ -1188,19 +1211,28 @@ func (app *BaseApp) SetHaltHeight(height uint64) {
 	app.haltHeight = height
 }
 
-// SetQueryTimeout sets the wall-clock limit of one custom-route query, such as
+// SetQueryTimeout sets the wall-clock limit of one custom-route query or simulation, such as
 // vm/qeval. Zero disables it. A query is not consensus, so this is node-local;
-// .app/simulate, CheckTx and DeliverTx never see it.
+// CheckTx and DeliverTx never see it.
 func (app *BaseApp) SetQueryTimeout(d time.Duration) { app.queryTimeout = d }
 
 // QueryTimeout returns the limit SetQueryTimeout set.
 func (app *BaseApp) QueryTimeout() time.Duration { return app.queryTimeout }
 
+func (app *BaseApp) armQueryDeadline(ctx Context) (Context, func()) {
+	if app.queryTimeout <= 0 {
+		return ctx, func() {}
+	}
+	expired := new(atomic.Bool)
+	timer := time.AfterFunc(app.queryTimeout, func() { expired.Store(true) })
+	return WithQueryDeadline(ctx, expired), func() { timer.Stop() }
+}
+
 // queryDeadlineContextKey keys the expiry flag of a query in its Context.
 type queryDeadlineContextKey struct{}
 
 // QueryDeadline returns the expiry flag of the query ctx belongs to, or nil
-// outside a custom-route query or when no timeout is set. A handler that wants
+// outside a custom-route query or simulation, or when no timeout is set. A handler that wants
 // to stop at the deadline builds its gas meter with store.NewDeadlineGasMeter
 // from it.
 func QueryDeadline(ctx Context) *atomic.Bool {

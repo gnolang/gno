@@ -3,6 +3,7 @@ package sdk
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
@@ -122,7 +123,25 @@ func (c Context) WithVoteInfos(voteInfo []abci.VoteInfo) Context {
 	return c
 }
 
+// The ante handler replaces the simulation meter, including at height zero.
+type simulationGasMeter struct {
+	store.GasMeter
+	expired *atomic.Bool
+}
+
+func (m simulationGasMeter) ConsumeGas(amount store.Gas, descriptor string) {
+	m.GasMeter.ConsumeGas(amount, descriptor)
+	if m.expired.Load() {
+		panic(store.DeadlineExceededError{Descriptor: descriptor})
+	}
+}
+
 func (c Context) WithGasMeter(meter store.GasMeter) Context {
+	if c.mode == RunTxModeSimulate && meter != nil {
+		if expired := QueryDeadline(c); expired != nil {
+			meter = simulationGasMeter{meter, expired}
+		}
+	}
 	c.gasMeter = meter
 	return c
 }
