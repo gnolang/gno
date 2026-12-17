@@ -534,7 +534,7 @@ func wmDeferOf(m *Machine) Defer {
 func wmFormOf(cx *CallExpr) wmForm {
 	if sx, ok := cx.Func.(*SelectorExpr); ok && sx.Path.IsMethod() {
 		if sx.Path.Type == VPInterface || sx.Path.Type == VPDerefInterface ||
-			cx.GetAttribute(ATTR_PRINT_METHOD) == true {
+			cx.printMethod {
 			return wmIface
 		}
 		return wmMethod
