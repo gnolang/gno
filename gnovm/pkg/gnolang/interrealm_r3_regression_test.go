@@ -277,3 +277,38 @@ func State() int { return Ledger["pwned"] }
 	require.Nil(t, p)
 	require.Equal(t, int64(1), res[0].GetInt())
 }
+
+// A struct or array a by-value stretch wrote stays unstorable when copied.
+func TestR3_6495_CopyOfReadOnlyWriteNotStored(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3cp/lib", "lib", `
+func Call(fn func()) { fn() }
+`)
+	e.deploy("gno.land/r/r3cp/app", "app", `
+import "gno.land/p/r3cp/lib"
+type Box struct{ V int }
+var SavedBox Box
+var SavedArr [2]int
+func Struct(cur realm) {
+	b := Box{V: 1}
+	fn := func() { b.V = 99 }
+	lib.Call(fn)
+	SavedBox = b
+}
+func Array(cur realm) {
+	a := [2]int{1, 2}
+	fn := func() { a[0] = 99 }
+	lib.Call(fn)
+	SavedArr = a
+}
+func Get() int { return SavedBox.V + SavedArr[0] }
+`)
+	for _, fn := range []string{"Struct", "Array"} {
+		p := e.drive([]string{"gno.land/r/r3cp/app"}, "app."+fn+"(cross(cur))")
+		require.Contains(t, fmt.Sprint(p), "read-only code", fn)
+	}
+	e.coldReload()
+	res, p := e.eval("gno.land/r/r3cp/app", "Get")
+	require.Nil(t, p)
+	require.Equal(t, int64(0), res[0].GetInt())
+}

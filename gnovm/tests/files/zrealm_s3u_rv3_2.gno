@@ -1,5 +1,5 @@
 // PKGPATH: gno.land/r/zrealm_s3u_rv3_2
-// R2a-save rv3: the realm's own stored writer (R2a) writes a fresh entry; the realm stores a copy of it by value
+// R2a-save rv3: the realm's own stored writer (R2a) writes a fresh entry; a copy of it by value is refused too
 package zrealm_s3u_rv3_2
 
 type Entry struct{ Owner string }
@@ -15,5 +15,5 @@ func main(cur realm) {
 	println("owner:", entries[0].Owner)
 }
 
-// Output:
-// owner: stamped
+// Error:
+// gno.land/r/zrealm_s3u_rv3_2: an object written by read-only code would be stored (do the write in a crossing function of gno.land/r/zrealm_s3u_rv3_2, called with cross)

@@ -493,6 +493,8 @@ func (av *ArrayValue) Copy(alloc *Allocator, store Store, t Type, active map[Obj
 		copy(cp.Data, av.Data)
 	}
 	alloc.stampCopyOwner(&cp.ObjectInfo, t)
+	// A copy of what read-only code wrote is no more storable than the original.
+	cp.s3Written = av.s3Written
 	return cp
 }
 
@@ -643,6 +645,7 @@ func (sv *StructValue) Copy(alloc *Allocator, store Store, t Type, active map[Ob
 	cp := alloc.NewStruct(t, fields)
 	alloc.PopAnchor()
 	alloc.stampCopyOwner(&cp.ObjectInfo, t)
+	cp.s3Written = sv.s3Written // see ArrayValue.Copy
 	return cp
 }
 
