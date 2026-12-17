@@ -67,6 +67,11 @@ func TestABCIQuery_AllowCodeExecution(t *testing.T) {
 
 	for name, setup := range map[string]func(*Environment){
 		"true serves every path": func(*Environment) {},
+		"empty simulation policy allows all": func(env *Environment) {
+			env.Config.SimulatePolicy = ""
+			env.SimulateFilter = policyFilter{t, ""}
+			require.NoError(t, env.Config.ValidateBasic())
+		},
 		"false serves every path for an app that cannot tell": func(env *Environment) {
 			env.Config.AllowCodeExecution = false
 			env.QueryRunsCode = nil

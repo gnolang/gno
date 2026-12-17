@@ -491,6 +491,7 @@ func (app *BaseApp) QueryRunsCode(reqPath string) bool {
 	return ok && h.QueryRunsCode(reqPath)
 }
 
+// QueryIsEval reports whether the route accepts an expression.
 func (app *BaseApp) QueryIsEval(reqPath string) bool {
 	path := splitPath(reqPath)
 	if len(path) == 0 {
@@ -500,6 +501,7 @@ func (app *BaseApp) QueryIsEval(reqPath string) bool {
 	return ok && h.QueryIsEval(reqPath)
 }
 
+// QueryIsSimulate identifies the transaction simulation endpoint.
 func (app *BaseApp) QueryIsSimulate(reqPath string) bool {
 	path := splitPath(reqPath)
 	return len(path) >= 2 && path[0] == ".app" && path[1] == appQuerySimulate
@@ -510,6 +512,7 @@ func (app *BaseApp) SetSimulateCodeFilter(carriesCode func(std.Tx) bool) {
 	app.simulateCarriesCode = carriesCode
 }
 
+// CanSimulateWithoutCode reports whether the app can decode the transaction and classify it as code-free.
 func (app *BaseApp) CanSimulateWithoutCode(data []byte) bool {
 	var tx std.Tx
 	return app.simulateCarriesCode != nil && amino.Unmarshal(data, &tx) == nil && !app.simulateCarriesCode(tx)

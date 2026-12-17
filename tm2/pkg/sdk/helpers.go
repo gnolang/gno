@@ -130,6 +130,7 @@ func (app *BaseApp) Simulate(txBytes []byte) (result Result) {
 func (app *BaseApp) runSimulation(ctx Context, txBytes []byte) Result {
 	ctx, stop := app.armQueryDeadline(ctx)
 	defer stop()
+	// Reinstall the initial meter so WithGasMeter applies the newly armed deadline.
 	return app.runTx(ctx.WithGasMeter(ctx.GasMeter()), txBytes)
 }
 

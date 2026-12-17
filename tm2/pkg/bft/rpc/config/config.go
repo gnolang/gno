@@ -14,6 +14,13 @@ const (
 	defaultConfigDir = "config"
 )
 
+// Simulation policies for .app/simulate. An omitted policy allows all simulations.
+const (
+	SimulateAll    = "all"
+	SimulateNoCode = "no_code"
+	SimulateNone   = "none"
+)
+
 // RPCConfig defines the configuration options for the Tendermint RPC server
 type RPCConfig struct {
 	RootDir string `json:"home" toml:"home"`
@@ -126,7 +133,7 @@ func DefaultRPCConfig() *RPCConfig {
 		MaxBatchRequests:   1000,
 		AllowCodeExecution: true,
 		AllowEvalQueries:   true,
-		SimulatePolicy:     "all",
+		SimulatePolicy:     SimulateAll,
 
 		TLSCertFile: "",
 		TLSKeyFile:  "",
@@ -146,7 +153,7 @@ func TestRPCConfig() *RPCConfig {
 // returns an error if any check fails.
 func (cfg *RPCConfig) ValidateBasic() error {
 	switch cfg.SimulatePolicy {
-	case "all", "no_code", "none":
+	case "", SimulateAll, SimulateNoCode, SimulateNone:
 	default:
 		return errors.New("simulate_policy must be all, no_code or none")
 	}
