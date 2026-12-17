@@ -549,6 +549,7 @@ type v3FuncFrame struct {
 	isCrossing bool // true for xfn crossing closure/func body
 	deferred   bool // a literal deferred in place: holds no scoped capture
 	results    []FieldType
+	body       []Stmt
 }
 
 type v3Checker struct {
@@ -649,6 +650,39 @@ func (c *v3Checker) bindResults(results []FieldType, body []Stmt) {
 // freshNamedSlice reports whether body sets name only to fresh slices; an
 // address, method call or closure use of name answers false. A nested `:=`
 // declares a new variable; later uses of it are judged as if they were name's.
+// onlyModePreservingAssigns reports whether every assignment to name in body
+// is nil or a mode-preserving 0.10 /p/ function, and its address is never taken.
+func (c *v3Checker) onlyModePreservingAssigns(name Name, body []Stmt) bool {
+	ok := true
+	isName := func(x Expr) bool {
+		nx, is := x.(*NameExpr)
+		return is && nx.Name == name
+	}
+	for _, s := range body {
+		Transcribe(s, func(_ []Node, _ TransField, _ int, n Node, stage TransStage) (Node, TransCtrl) {
+			if !ok || stage != TRANS_ENTER {
+				return n, TRANS_CONTINUE
+			}
+			switch x := n.(type) {
+			case *RefExpr:
+				ok = !isName(x.X)
+			case *RangeStmt:
+				ok = !isName(x.Key) && !isName(x.Value)
+			case *AssignStmt:
+				for i, lx := range x.Lhs {
+					if isName(lx) {
+						_, isSel := x.Rhs[min(i, len(x.Rhs)-1)].(*SelectorExpr)
+						ok = ok && len(x.Lhs) == len(x.Rhs) && (isNilLit(x.Rhs[i]) ||
+							isSel && c.exprPreservesMode(x.Rhs[i], nil))
+					}
+				}
+			}
+			return n, TRANS_CONTINUE
+		})
+	}
+	return ok
+}
+
 func (c *v3Checker) freshNamedSlice(name Name, body []Stmt) bool {
 	ok := true
 	isName := func(x Expr) bool {
@@ -846,6 +880,7 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 		mode:       mode,
 		isCrossing: ft.IsCrossing(),
 		results:    ft.Results,
+		body:       fd.Body,
 	})
 
 	// Bind receiver, params, named results.
@@ -956,7 +991,11 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 				if eff == nil {
 					eff = evalStaticTypeOfSafe(c.store, c.curBlock(), &st.NameExprs[i])
 				}
-				c.bindWith(nx.Name, eff, autoPromoted, c.exprPreservesMode(rhs, rt))
+				pm := c.exprPreservesMode(rhs, rt)
+				if len(st.Values) == 0 && eff != nil && baseOf(eff).Kind() == FuncKind {
+					pm = c.onlyModePreservingAssigns(nx.Name, c.curFrame().body)
+				}
+				c.bindWith(nx.Name, eff, autoPromoted, pm)
 			}
 		}
 
@@ -1927,6 +1966,7 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 		isCrossing: isCrossing,
 		deferred:   deferred,
 		results:    ft.Results,
+		body:       fl.Body,
 	})
 	c.bindParams(ft)
 	c.bindResults(ft.Results, fl.Body)
