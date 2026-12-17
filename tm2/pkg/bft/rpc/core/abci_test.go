@@ -43,7 +43,7 @@ func (c *recordingQueryConn) received() []string {
 }
 
 // codeRunningPaths are the paths newCodeExecutionEnv's app runs code on.
-var codeRunningPaths = []string{".app/simulate", "vm/qeval", "vm/qeval_json"}
+var codeRunningPaths = []string{".app/simulate", "vm/qeval", "vm/qeval_json", "vm/qcall", "vm/qcall_json", "vm/qrender"}
 
 // newCodeExecutionEnv returns an Environment whose app runs code on
 // codeRunningPaths.
@@ -108,54 +108,92 @@ func TestABCIQuery_AllowCodeExecution(t *testing.T) {
 func TestABCIQuery_CodeExecutionOverEveryTransport(t *testing.T) {
 	t.Parallel()
 
-	const refusedMsg = "rpc.allow_code_execution = false"
+	for _, policy := range []string{"master", "none", "no_code"} {
+		t.Run(policy, func(t *testing.T) {
+			env, conn := newCodeExecutionEnv(policy != "master")
+			evalMsg, simMsg := "rpc.allow_code_execution = false", "rpc.allow_code_execution = false"
+			if policy != "master" {
+				env.Config.AllowEvalQueries = false
+				env.Config.SimulatePolicy = policy
+				env.EvalQuerier = policyFilter{t, policy}
+				env.SimulateFilter = policyFilter{t, policy}
+				evalMsg = "rpc.allow_eval_queries = false"
+				simMsg = "rpc.simulate_policy = " + policy
+			}
+			routes := env.Routes(false)
+			mux := http.NewServeMux()
+			wm := rpcserver.NewWebsocketManager(routes)
+			wm.SetLogger(log.NewNoopLogger())
+			mux.HandleFunc("/websocket", wm.WebsocketHandler)
+			rpcserver.RegisterRPCFuncs(mux, routes, log.NewNoopLogger(), 0)
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
 
-	env, conn := newCodeExecutionEnv(false)
-	routes := env.Routes(false)
-	mux := http.NewServeMux()
-	wm := rpcserver.NewWebsocketManager(routes)
-	wm.SetLogger(log.NewNoopLogger())
-	mux.HandleFunc("/websocket", wm.WebsocketHandler)
-	rpcserver.RegisterRPCFuncs(mux, routes, log.NewNoopLogger(), 0)
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
+			// URI GET.
+			resp, err := http.Get(srv.URL + `/abci_query?path="vm/qeval"`)
+			require.NoError(t, err)
+			resp.Body.Close()
+			assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 
-	// URI GET.
-	resp, err := http.Get(srv.URL + `/abci_query?path="vm/qeval"`)
-	require.NoError(t, err)
-	resp.Body.Close()
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+			// Single JSON-RPC request.
+			single, err := rpctypes.MapToRequest(rpctypes.JSONRPCIntID(1), "abci_query", map[string]any{"path": ".app/simulate"})
+			require.NoError(t, err)
+			payload, err := json.Marshal(single)
+			require.NoError(t, err)
+			resp, err = http.Post(srv.URL, "application/json", bytes.NewReader(payload))
+			require.NoError(t, err)
+			var answer rpctypes.RPCResponse
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&answer))
+			resp.Body.Close()
+			require.NotNil(t, answer.Error)
+			assert.Contains(t, answer.Error.Data, simMsg)
 
-	// One JSON-RPC batch holding a refused and a served call.
-	batch := make([]rpctypes.RPCRequest, 0, 2)
-	for i, path := range []string{".app/simulate", "vm/qfile"} {
-		req, err := rpctypes.MapToRequest(rpctypes.JSONRPCIntID(i), "abci_query", map[string]any{"path": path})
-		require.NoError(t, err)
-		batch = append(batch, req)
+			// One JSON-RPC batch holding a refused and a served call.
+			batch := make([]rpctypes.RPCRequest, 0, 2)
+			for i, path := range []string{".app/simulate", "vm/qfile"} {
+				req, err := rpctypes.MapToRequest(rpctypes.JSONRPCIntID(i), "abci_query", map[string]any{"path": path})
+				require.NoError(t, err)
+				batch = append(batch, req)
+			}
+			body, err := json.Marshal(batch)
+			require.NoError(t, err)
+			resp, err = http.Post(srv.URL, "application/json", bytes.NewReader(body))
+			require.NoError(t, err)
+			var answers rpctypes.RPCResponses
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&answers))
+			resp.Body.Close()
+			require.Len(t, answers, 2) // answered in request order
+			require.NotNil(t, answers[0].Error)
+			assert.Contains(t, answers[0].Error.Data, simMsg)
+			assert.Nil(t, answers[1].Error)
+
+			// WebSocket.
+			ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/websocket", nil)
+			require.NoError(t, err)
+			defer ws.Close()
+			req, err := rpctypes.MapToRequest(rpctypes.JSONRPCStringID("ws"), "abci_query", map[string]any{"path": "vm/qeval_json"})
+			require.NoError(t, err)
+			require.NoError(t, ws.WriteJSON(req))
+			var wsAnswer rpctypes.RPCResponse
+			require.NoError(t, ws.ReadJSON(&wsAnswer))
+			require.NotNil(t, wsAnswer.Error)
+			assert.Contains(t, wsAnswer.Error.Data, evalMsg)
+
+			assert.Equal(t, []string{"vm/qfile"}, conn.received())
+		})
 	}
-	body, err := json.Marshal(batch)
-	require.NoError(t, err)
-	resp, err = http.Post(srv.URL, "application/json", bytes.NewReader(body))
-	require.NoError(t, err)
-	var answers rpctypes.RPCResponses
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&answers))
-	resp.Body.Close()
-	require.Len(t, answers, 2) // answered in request order
-	require.NotNil(t, answers[0].Error)
-	assert.Contains(t, answers[0].Error.Data, refusedMsg)
-	assert.Nil(t, answers[1].Error)
+}
 
-	// WebSocket.
-	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/websocket", nil)
-	require.NoError(t, err)
-	defer ws.Close()
-	req, err := rpctypes.MapToRequest(rpctypes.JSONRPCStringID("ws"), "abci_query", map[string]any{"path": "vm/qeval_json"})
-	require.NoError(t, err)
-	require.NoError(t, ws.WriteJSON(req))
-	var wsAnswer rpctypes.RPCResponse
-	require.NoError(t, ws.ReadJSON(&wsAnswer))
-	require.NotNil(t, wsAnswer.Error)
-	assert.Contains(t, wsAnswer.Error.Data, refusedMsg)
+type policyFilter struct {
+	t      *testing.T
+	policy string
+}
 
-	assert.Equal(t, []string{"vm/qfile"}, conn.received())
+func (policyFilter) QueryIsEval(path string) bool {
+	return path == "vm/qeval" || path == "vm/qeval_json"
+}
+func (policyFilter) QueryIsSimulate(path string) bool { return path == ".app/simulate" }
+func (f policyFilter) CanSimulateWithoutCode([]byte) bool {
+	assert.Equal(f.t, "no_code", f.policy, "none must refuse before decoding")
+	return false
 }

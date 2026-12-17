@@ -214,8 +214,10 @@ type Node struct {
 	eventStoreService *eventstore.Service
 	firstBlockSignal  <-chan struct{}
 
-	earlyStart    bool                   // start RPC+P2P before genesis time, defer only consensus
-	queryRunsCode func(path string) bool // from an abci.CodeExecutionQuerier app; nil otherwise
+	earlyStart     bool // start RPC+P2P before genesis time, defer only consensus
+	evalQuerier    abci.EvalQuerier
+	simulateFilter abci.SimulateTxFilter
+	queryRunsCode  func(path string) bool // from an abci.CodeExecutionQuerier app; nil otherwise
 }
 
 // initDBs opens the block store's and the state's databases, wrapped so that
@@ -593,12 +595,16 @@ func NewNode(config *cfg.Config,
 	if err != nil {
 		return nil, errors.Wrap(err, "could not create blockchain reactor")
 	}
+	var evalQuerier abci.EvalQuerier
+	var simulateFilter abci.SimulateTxFilter
 	var queryRunsCode func(path string) bool
 	if local, ok := clientCreator.(interface{ LocalApp() abci.Application }); ok {
 		app := local.LocalApp()
 		if dc, ok := app.(abci.DeferredCommitter); ok {
 			bcReactor.SetDeferredWrites(dc)
 		}
+		evalQuerier, _ = app.(abci.EvalQuerier)
+		simulateFilter, _ = app.(abci.SimulateTxFilter)
 		if q, ok := app.(abci.CodeExecutionQuerier); ok {
 			queryRunsCode = q.QueryRunsCode
 		}
@@ -735,6 +741,8 @@ func NewNode(config *cfg.Config,
 		eventStoreService: eventStoreService,
 		firstBlockSignal:  cFirstBlock,
 		queryRunsCode:     queryRunsCode,
+		evalQuerier:       evalQuerier,
+		simulateFilter:    simulateFilter,
 	}
 	node.BaseService = *service.NewBaseService(logger, "Node", node)
 
@@ -889,20 +897,22 @@ func (n *Node) Ready() <-chan struct{} {
 // RPC handlers and by Local clients that don't need a network connection.
 func (n *Node) configureRPC() {
 	n.rpcEnv = &rpccore.Environment{
-		ProxyAppQuery: n.proxyApp.Query(),
-		StateDB:       n.stateDB,
-		BlockStore:    n.blockStore,
-		Consensus:     n.consensusState,
-		P2PPeers:      n.sw,
-		P2PTransport:  n,
-		PubKey:        n.privValidator.PubKey(),
-		GenDoc:        n.genesisDoc,
-		EventSwitch:   n.evsw,
-		Mempool:       n.mempool,
-		GetFastSync:   n.consensusReactor.FastSync,
-		Logger:        n.Logger.With("module", "rpc"),
-		Config:        *n.config.RPC,
-		QueryRunsCode: n.queryRunsCode,
+		ProxyAppQuery:  n.proxyApp.Query(),
+		StateDB:        n.stateDB,
+		BlockStore:     n.blockStore,
+		Consensus:      n.consensusState,
+		P2PPeers:       n.sw,
+		P2PTransport:   n,
+		PubKey:         n.privValidator.PubKey(),
+		GenDoc:         n.genesisDoc,
+		EventSwitch:    n.evsw,
+		Mempool:        n.mempool,
+		GetFastSync:    n.consensusReactor.FastSync,
+		Logger:         n.Logger.With("module", "rpc"),
+		Config:         *n.config.RPC,
+		QueryRunsCode:  n.queryRunsCode,
+		EvalQuerier:    n.evalQuerier,
+		SimulateFilter: n.simulateFilter,
 	}
 }
 

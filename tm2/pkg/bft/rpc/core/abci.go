@@ -28,6 +28,14 @@ func (env *Environment) ABCIQuery(ctx *rpctypes.Context, path string, data []byt
 	if !env.Config.AllowCodeExecution && env.QueryRunsCode != nil && env.QueryRunsCode(path) {
 		return nil, codeExecutionRefusedError(path)
 	}
+	if !env.Config.AllowEvalQueries && env.EvalQuerier != nil && env.EvalQuerier.QueryIsEval(path) {
+		return nil, rpctypes.NewHTTPStatusError(http.StatusForbidden, "expression queries disabled (rpc.allow_eval_queries = false)")
+	}
+	if filter := env.SimulateFilter; env.Config.SimulatePolicy != "all" && filter != nil && filter.QueryIsSimulate(path) {
+		if env.Config.SimulatePolicy == "none" || !filter.CanSimulateWithoutCode(data) {
+			return nil, rpctypes.NewHTTPStatusError(http.StatusForbidden, "simulation refused by rpc.simulate_policy = "+env.Config.SimulatePolicy)
+		}
+	}
 	resQuery, err := env.ProxyAppQuery.QuerySync(abci.RequestQuery{
 		Path:   path,
 		Data:   data,
