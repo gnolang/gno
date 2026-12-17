@@ -452,7 +452,8 @@ type CallExpr struct { // Func(Args<Varg?...>)
 	NumArgs   int   // len(Args) or len(Args[0].Results)
 	WithCross bool  // if cross-called with `cur`.
 
-	lentParams []int // gno 0.10 checker: parameters that receive a scoped value
+	lentParams []int     // gno 0.10 checker: parameters that receive a scoped value
+	valueFT    *FuncType // gno 0.10 checker: the callee's static type, for a call through a value or interface
 }
 
 // returns true if x is of form fn(cur, ...) or fn(cross(rlm), ...).

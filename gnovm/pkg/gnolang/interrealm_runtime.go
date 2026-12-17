@@ -355,6 +355,34 @@ func (m *Machine) plainIfaceMutCall(cx *CallExpr, src BlockNode, caller *Package
 	return true
 }
 
+// mutErasedCall reports whether checked code calls fv through a value or an
+// interface whose static type lacks a mut mark fv's parameters carry (laundered
+// by gno 0.9 code): the caller vouched for no such write, so the call runs read-only.
+func (m *Machine) mutErasedCall(cx *CallExpr, fv *FuncValue, bound bool) bool {
+	sft := cx.valueFT
+	if sft == nil || !(isIfaceCall(cx) || calledByValue(cx)) {
+		return false
+	}
+	dft := v3MethodFuncType(m.Store, fv)
+	if dft == nil || dft == sft || dft.IsCrossing() {
+		return false
+	}
+	off := 0
+	if fv.IsMethod && bound {
+		off = 1 // the receiver; plainIfaceMutCall judges it
+	}
+	if len(dft.Params)-off != len(sft.Params) {
+		return false
+	}
+	for i := range sft.Params {
+		sp, dp := sft.Params[i].Type, dft.Params[i+off].Type
+		if sp != dp && !v3TypeMutCompat(m.Store, sp, dp, false, nil) {
+			return true
+		}
+	}
+	return false
+}
+
 // assertLentParams refuses a checked call that hands a scoped value to a
 // function that is unchecked (gno 0.9) or declares that parameter unscoped:
 // the static rule that a lent callback is never kept does not bind such code.

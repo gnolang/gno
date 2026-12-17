@@ -2308,6 +2308,9 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 		}
 		return nil
 	}
+	if !inPlaceLit && !calleeFT.IsCrossing() {
+		cx.valueFT = calleeFT // see mutErasedCall
+	}
 
 	// Check call arguments against parameter types.
 	preservesMode := c.calleePreservesMode(cx, calleeRawFT)
