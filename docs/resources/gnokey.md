@@ -405,6 +405,7 @@ instead of the latest one. The available queries:
 - `vm/qfuncs` - the exported functions of a realm
 - `vm/qfile` - the file list or file contents of a package path
 - `vm/qdoc` - the documentation of a package path, as JSON
+- `vm/qcall` and `vm/qcall_json` - call an exported function with string arguments
 - `vm/qeval` - evaluate an expression in read-only mode
 - `vm/qrender` - call a realm's `Render` function and return its output
 - `vm/qpaths` - list existing package paths
@@ -635,6 +636,21 @@ data: {
   ]
 }
 ```
+
+### `vm/qcall` and `vm/qcall_json`
+
+Use `gnokey qcall [flags] <pkgpath> <func> [args...]` for a read-only call.
+Pass one argument per shell word and omit the crossing realm parameter.
+
+```bash
+gnokey qcall gno.land/r/demo/counter Render ""
+gnokey qcall -json -caller g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 gno.land/r/demo/counter Increment
+```
+
+The node discards writes. The optional caller is simulated and requires no
+signature. Use `-json` to receive [Amino results](../builders/query-state-api.md#vmqcall_json-and-vmqcall).
+The CLA signing helper uses the public `RequiredHash()` and `CLAURL()`
+getters. Older CLA realms need these getters to display the signing details.
 
 ### `vm/qeval`
 
