@@ -829,15 +829,15 @@ func (alloc *Allocator) checkCopy(t Type) {
 	case *StructType:
 		path = ft.PkgPath
 	}
-	panic(copyRefusal(fmt.Sprintf("cannot copy %s outside realm %s (use a pointer)", ft.String(), path)))
+	panic(copyRefusalError(fmt.Sprintf("cannot copy %s outside realm %s (use a pointer)", ft.String(), path)))
 }
 
-// copyRefusal is checkCopy's panic; Machine.runOnce turns it into a gno
+// copyRefusalError is checkCopy's panic; Machine.runOnce turns it into a gno
 // exception that recover() and revive() catch, like other run-time refusals.
-type copyRefusal string
+type copyRefusalError string
 
-func (r copyRefusal) Error() string  { return string(r) }
-func (r copyRefusal) String() string { return string(r) }
+func (r copyRefusalError) Error() string  { return string(r) }
+func (r copyRefusalError) String() string { return string(r) }
 
 func (alloc *Allocator) panicForeignAlloc(t Type) {
 	if st, ok := t.(*StructType); ok { // unnamed: say whose it is

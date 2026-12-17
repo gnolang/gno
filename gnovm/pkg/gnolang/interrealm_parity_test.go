@@ -30,12 +30,12 @@ func (e *r2Env) evalGas(pkgPath, expr string) (res []TypedValue, gas int64) {
 // warm store and on one with its object cache cleared; gas must match.
 func warmColdGas(t *testing.T, pkgs [][3]string, pkgPath, expr string) (warm, cold []TypedValue) {
 	t.Helper()
-	run := func(clear bool) ([]TypedValue, int64) {
+	run := func(cold bool) ([]TypedValue, int64) {
 		e := newR2Env(t)
 		for _, p := range pkgs {
 			e.deploy(p[0], p[1], p[2])
 		}
-		if clear {
+		if cold {
 			e.store.ClearObjectCache()
 		}
 		return e.evalGas(pkgPath, expr)
@@ -242,11 +242,11 @@ func Revive(cur realm) any { return revive(func() { rb.Fail(cross(cur)) }) }
 		require.Equal(t, want, w[0].GetString(), expr)
 		require.Equal(t, want, c[0].GetString(), expr)
 	}
-	run := func(clear bool) (string, int64) {
+	run := func(cold bool) (string, int64) {
 		e := newR2Env(t)
 		e.deploy(rb[0], rb[1], rb[2])
 		e.deploy(ra[0], ra[1], ra[2])
-		if clear {
+		if cold {
 			e.store.ClearObjectCache()
 		}
 		gm := storetypes.NewGasMeter(100_000_000)

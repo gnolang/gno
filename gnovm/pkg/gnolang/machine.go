@@ -2023,7 +2023,7 @@ func (m *Machine) runOnce() (caught *Exception) {
 		m.Alloc.TruncateAnchors(anchorDepth)
 		if ex, ok := r.(*Exception); ok {
 			caught = ex
-		} else if rc, ok := r.(copyRefusal); ok {
+		} else if rc, ok := r.(copyRefusalError); ok {
 			caught = &Exception{Value: typedString(string(rc))}
 		} else {
 			panic(r)
