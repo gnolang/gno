@@ -27,6 +27,8 @@ func everyQueryEndpoint(t *testing.T, env testEnv, pkgPath string) []struct{ pat
 	require.NotEmpty(t, oid)
 	return []struct{ path, data string }{
 		{"vm/qrender", pkgPath + ":"},
+		{"vm/qcall", `{"pkg_path":"` + pkgPath + `","func":"GetList"}`},
+		{"vm/qcall_json", `{"pkg_path":"` + pkgPath + `","func":"GetList"}`},
 		{"vm/qfuncs", pkgPath},
 		{"vm/qeval", pkgPath + ".List"},
 		{"vm/qeval_json", pkgPath + ".List"},

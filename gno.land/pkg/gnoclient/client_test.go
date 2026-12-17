@@ -1732,3 +1732,19 @@ func TestQueryBalanceAndSupply(t *testing.T) {
 		require.Empty(t, path, "an invalid denom must not reach the node")
 	})
 }
+
+func TestQCall(t *testing.T) {
+	req := vm.QueryCallRequest{PkgPath: "gno.land/r/test/view", Func: "Echo", Args: []string{"x"}}
+	var got string
+	c := Client{RPCClient: &mockRPCClient{abciQuery: func(_ context.Context, path string, data []byte) (*ctypes.ResultABCIQuery, error) {
+		got = path
+		require.JSONEq(t, `{"pkg_path":"gno.land/r/test/view","func":"Echo","args":["x"]}`, string(data))
+		return &ctypes.ResultABCIQuery{}, nil
+	}}}
+	_, _, err := c.QCall(req)
+	require.NoError(t, err)
+	require.Equal(t, "vm/qcall", got)
+	_, _, err = c.QCallJSON(req)
+	require.NoError(t, err)
+	require.Equal(t, "vm/qcall_json", got)
+}

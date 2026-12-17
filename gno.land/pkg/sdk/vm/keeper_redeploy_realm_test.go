@@ -131,7 +131,7 @@ func TestAddPackageRedeployKeepsTheRealmObjectClock(t *testing.T) {
 	// longer replaces the code. The package value lives at a reserved ObjectID
 	// that the chain resolves by path, so a re-deploy that mints it anywhere
 	// else leaves the previous deployment answering calls.
-	which, err := env.vmk.QueryEvalString(env.ctx, pkgPath, "Which()")
+	which, err := env.vmk.QueryCallString(env.ctx, pkgPath, "Which", nil)
 	require.NoError(t, err)
 	require.Equal(t, "v2", which, "the re-deployed source must be the one that answers calls")
 }
@@ -184,7 +184,7 @@ func TestEnablePackageRedeployKeepsTheRealmObjectClock(t *testing.T) {
 		"the app hash asserts escaped-object hashes at ObjectIDs %v, above the live realm's "+
 			"high-water mark of %d, so the realm will mint those ids again", stranded, second.Time)
 
-	which, err := env.vmk.QueryEvalString(env.ctx, pkgPath, "Which()")
+	which, err := env.vmk.QueryCallString(env.ctx, pkgPath, "Which", nil)
 	require.NoError(t, err)
 	require.Equal(t, "v2", which, "the re-deployed source must be the one that answers calls")
 }

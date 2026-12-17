@@ -1,0 +1,43 @@
+loadpkg gno.land/r/test/direct $WORK/realm
+gnoland start
+gnokey query vm/qcall --data "{\"pkg_path\":\"gno.land/r/test/direct\",\"func\":\"Echo\",\"args\":[\"hello\"]}"
+stdout 'hello'
+gnokey qcall -json gno.land/r/test/direct Echo hello
+stdout 'StringValue'
+stdout 'hello'
+gnokey qcall gno.land/r/test/direct Sum -- -1
+stdout '-1 int'
+gnokey qcall gno.land/r/test/direct Echo -- -hello
+stdout '"-hello" string'
+! gnokey query vm/qcall --data "{\"pkg_path\":\"gno.land/r/test/direct\",\"func\":\"hidden\"}"
+stdout 'exported function'
+
+gnokey qcall -caller g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0 gno.land/r/test/direct Render path
+stdout 'path:g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0:ok'
+gnokey query vm/qrender --data 'gno.land/r/test/direct:path'
+stdout 'path::ok'
+
+-- realm/gnomod.toml --
+module = "gno.land/r/test/direct"
+gno = "0.9"
+
+-- realm/direct.gno --
+package direct
+
+import "chain/runtime/unsafe"
+
+// Check the legacy stack walk against the explicit caller.
+func legacyCaller() string {
+	prev := unsafe.PreviousRealm()
+	return string(prev.Address()) + prev.PkgPath()
+}
+
+func Render(cur realm, path string) string {
+	caller := string(cur.Previous().Address())
+	if legacyCaller() != caller { return "inconsistent caller" }
+	return path + ":" + caller + ":ok"
+}
+
+func Echo(s string) string { return s }
+func Sum(n int) int { return n }
+func hidden() {}

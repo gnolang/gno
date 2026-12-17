@@ -101,7 +101,7 @@ network. Set them with `gnoland config set <key> <value>`.
 | `mempool.size` | Max transactions held in the mempool |
 | `application.prune_strategy` | `everything`, `nothing`, or `syncable` (default). `nothing` keeps all history — needed for historical queries |
 | `application.query_max_gas` / `application.query_max_alloc` | Gas and allocation (bytes) budget of one free VM query (`vm/qeval`, `vm/qrender`, ...). `0` (default) uses 3e9 gas / 1.5GB. Node-local, not consensus; a public RPC node can lower them |
-| `application.query_timeout` | Wall-clock limit of one free VM query, on top of its gas budget. `0` (default) derives it from `query_max_gas` at 2ns per gas, 6s for the default budget; set it on hardware slower than the gas calibration. A query past it fails with `QueryTimeoutError`. `.app/simulate` and transactions are not limited by it. Node-local, not consensus |
+| `application.query_timeout` | Wall-clock limit of one free VM query or simulation, on top of its gas budget. `0` (default) derives it from `query_max_gas` at 2ns per gas, 6s for the default budget; set it on hardware slower than the gas calibration. A query past it fails with `QueryTimeoutError`. CheckTx and DeliverTx are unaffected. Node-local, not consensus |
 | `consensus.timeout_commit` | Chain-wide; must match the network |
 | `halt_height` | Stop this node after committing that block. Normally left unset — a network-wide halt is scheduled by governance instead. See [UPGRADES.md](UPGRADES.md) |
 | `skip_upgrade_height` | Bypass both `halt_min_version` startup checks, before and after the halt, while it equals the governance `halt_height`. Set it back to `0` once past the halt. See [UPGRADES.md](UPGRADES.md#restart-gates) |

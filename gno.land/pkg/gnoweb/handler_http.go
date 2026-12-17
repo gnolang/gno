@@ -972,13 +972,13 @@ type userIdentity struct {
 	Registration components.UserRegistration
 }
 
-// reUserData reads the pair out of the value repr vm/qeval prints for a
+// reUserData reads the pair out of the value repr vm/qcall prints for a
 // *UserData:
 //
 //	(&(struct{("g1…" .uverse.address),("alice" string),(false bool)} gno.land/r/sys/users.UserData) *gno.land/r/sys/users.UserData)
 //
 // The realm exports no string-returning resolver, and .Name() on the returned
-// pointer panics when it is nil, so one qeval plus this match is the cheapest
+// pointer panics when it is nil, so one qcall plus this match is the cheapest
 // lookup that cannot fault. Matching on each field's type tag means a field
 // added before or after the pair does not shift the result (one inserted
 // between them, or swapping them, would), and an unrecognized shape is an
@@ -987,7 +987,7 @@ var reUserData = regexp.MustCompile(`\("(g1[a-z0-9]+)" \.uverse\.address\),\("([
 
 // resolveUser asks r/sys/users which name and address stand behind a /u/
 // segment, accepting either form as input. ResolveAny answers both questions
-// the page has in a single qeval: whether the user exists at all, which gates
+// the page has in a single qcall: whether the user exists at all, which gates
 // the page, and the other half of the pair, which the page prints.
 //
 // A chain without the registry answers the zero value and no error, which is
@@ -1007,7 +1007,7 @@ func (h *HTTPHandler) resolveUser(ctx context.Context, input string) (userIdenti
 	// lookup error.
 	lookupCtx, cancel := context.WithTimeout(ctx, min(h.requestTimeout()/4, maxUserLookupTimeout))
 	defer cancel()
-	res, err := h.Client.Eval(lookupCtx, UserRegistryPath, fmt.Sprintf("ResolveAny(%q)", input))
+	res, err := h.Client.ResolveUser(lookupCtx, input)
 	switch {
 	case errors.Is(err, ErrClientPackageNotFound):
 		h.Logger.Debug("no user registry on this chain", "error", err)

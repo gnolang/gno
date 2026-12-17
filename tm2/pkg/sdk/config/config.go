@@ -29,9 +29,9 @@ type AppConfig struct {
 	// VM budget of one query, set per node. 0 keeps the app default.
 	QueryMaxGas   int64 `json:"query_max_gas" toml:"query_max_gas" comment:"Gas limit of a single VM query (qeval, qrender, ...). 0 uses the app default"`
 	QueryMaxAlloc int64 `json:"query_max_alloc" toml:"query_max_alloc" comment:"Allocation limit in bytes of a single VM query. 0 uses the app default"`
-	// Wall-clock limit of one query, set per node. 0 derives it from the gas
+	// Wall-clock limit of one query or simulation, set per node. 0 derives it from the gas
 	// budget.
-	QueryTimeout time.Duration `json:"query_timeout" toml:"query_timeout" comment:"Wall-clock limit of a single VM query. 0 derives it from query_max_gas (2ns per gas). Raise it on hardware slower than the gas calibration"`
+	QueryTimeout time.Duration `json:"query_timeout" toml:"query_timeout" comment:"Wall-clock limit of a single VM query or simulation. 0 derives it from query_max_gas (2ns per gas). Raise it on hardware slower than the gas calibration"`
 }
 
 // DefaultAppConfig returns a default configuration for the application

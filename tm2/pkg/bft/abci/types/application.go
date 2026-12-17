@@ -109,3 +109,15 @@ func (BaseApplication) EndBlock(req RequestEndBlock) ResponseEndBlock {
 func (BaseApplication) Close() error {
 	return nil
 }
+
+// EvalQuerier identifies queries that evaluate caller-supplied expressions.
+type EvalQuerier interface {
+	QueryIsEval(path string) bool
+}
+
+// SimulateTxFilter lets RPC reject all simulations before decoding, or
+// selectively allow transactions that the application classifies as code-free.
+type SimulateTxFilter interface {
+	QueryIsSimulate(path string) bool
+	CanSimulateWithoutCode(data []byte) bool
+}

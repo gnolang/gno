@@ -2,9 +2,11 @@ package gnoclient
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoland"
+	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	rpcclient "github.com/gnolang/gno/tm2/pkg/bft/rpc/client"
 	ctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/core/types"
@@ -294,4 +296,26 @@ func (c *Client) LatestBlockHeight() (int64, error) {
 	}
 
 	return status.SyncInfo.LatestBlockHeight, nil
+}
+
+// QCall invokes an exported function in a disposable query context.
+func (c *Client) QCall(req vm.QueryCallRequest) (string, *ctypes.ResultABCIQuery, error) {
+	return c.qcall("vm/qcall", req)
+}
+
+// QCallJSON returns the call's Amino JSON results.
+func (c *Client) QCallJSON(req vm.QueryCallRequest) (string, *ctypes.ResultABCIQuery, error) {
+	return c.qcall("vm/qcall_json", req)
+}
+
+func (c *Client) qcall(path string, req vm.QueryCallRequest) (string, *ctypes.ResultABCIQuery, error) {
+	data, err := json.Marshal(req)
+	if err != nil {
+		return "", nil, err
+	}
+	res, err := c.queryHelper(path, data, "query "+path)
+	if err != nil {
+		return "", nil, err
+	}
+	return string(res.Response.Data), res, nil
 }

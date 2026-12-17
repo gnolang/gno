@@ -1,0 +1,16 @@
+loadpkg gno.land/p/test/direct $WORK/pack
+gnoland start
+gnokey query vm/qcall_json --data "{\"pkg_path\":\"gno.land/p/test/direct\",\"func\":\"GetString\"}"
+cmp stdout getstring.stdout.golden
+
+-- getstring.stdout.golden --
+height: 0
+data: {"results":[{"T":{"@type":"/gno.PrimitiveType","value":"16"},"V":{"@type":"/gno.StringValue","value":"hello"}}]}
+-- pack/gnomod.toml --
+module = "gno.land/p/test/direct"
+gno = "0.9"
+
+-- pack/direct.gno --
+package direct
+
+func GetString() string { return "hello" }

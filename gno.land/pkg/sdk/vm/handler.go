@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -94,6 +95,8 @@ func (vh vmHandler) handleMsgRejectPackage(ctx sdk.Context, msg MsgRejectPackage
 
 // query paths
 const (
+	QueryCall         = "qcall"
+	QueryCallJSON     = "qcall_json"
 	QueryRender       = "qrender"
 	QueryFuncs        = "qfuncs"
 	QueryEval         = "qeval"
@@ -125,15 +128,21 @@ func queryEndpoint(path string) (endpoint string, ok bool) {
 	return endpoint, ok
 }
 
+// QueryIsEval identifies only endpoints that accept Gno expressions.
+func (vh vmHandler) QueryIsEval(path string) bool {
+	endpoint, ok := queryEndpoint(path)
+	return ok && (endpoint == QueryEval || endpoint == QueryEvalJSON)
+}
+
 // QueryRunsCode implements abci.CodeExecutionQuerier: these endpoints run code
-// in a machine, through withQueryEvalMachine.
+// in a machine, through withQueryMachine.
 func (vh vmHandler) QueryRunsCode(path string) bool {
 	endpoint, ok := queryEndpoint(path)
 	if !ok {
 		return false
 	}
 	switch endpoint {
-	case QueryRender, QueryEval, QueryEvalJSON:
+	case QueryCall, QueryCallJSON, QueryRender, QueryEval, QueryEvalJSON:
 		return true
 	}
 	return false
@@ -146,6 +155,8 @@ func (vh vmHandler) Query(ctx sdk.Context, req abci.RequestQuery) (res abci.Resp
 	}
 	// A case that runs code in a machine also belongs in QueryRunsCode.
 	switch endpoint {
+	case QueryCall, QueryCallJSON:
+		res = vh.queryCall(ctx, req, endpoint == QueryCallJSON)
 	case QueryRender:
 		res = vh.queryRender(ctx, req)
 	case QueryFuncs:
@@ -208,10 +219,9 @@ func (vh vmHandler) queryRender(ctx sdk.Context, req abci.RequestQuery) (res abc
 	}
 
 	pkgPath, path := reqData[:dot], reqData[dot+1:]
-	expr := fmt.Sprintf("Render(%q)", path)
-	result, err := vh.vm.QueryEvalString(ctx, pkgPath, expr)
+	result, err := vh.vm.QueryCallString(ctx, pkgPath, "Render", []string{path})
 	if err != nil {
-		if strings.Contains(err.Error(), "Render not declared") {
+		if errors.Is(err, errFuncNotDeclared) {
 			err = NoRenderDeclError{}
 		}
 		res = sdk.ABCIResponseQueryFromError(err)
