@@ -945,6 +945,9 @@ func (m *Machine) convertValue(xv *TypedValue, t Type) {
 				// Except allow conversion when xv.T is m.Realm's own
 				// declared type — the converting realm already has
 				// write authority over its own values.
+			} else if m.v3ReadOnly {
+				// A 0.10 read-only stretch judges each write by the object, which
+				// the conversion keeps: reading is allowed, writes stay refused.
 			} else {
 				m.PanicString(refuseConvStored)
 			}
