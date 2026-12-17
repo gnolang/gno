@@ -258,6 +258,8 @@ the feature never switches off silently.
   one nothing mentions them.
 - Importers are exact as of the chain's current state.
 - An activity refresh reads a handful of bands, not the whole week.
+- Activity spans the blocks from seven days before the indexed tip through
+  the tip. See [the weekly users ADR](pr6623_gnoweb_weekly_users.md).
 
 ### Negative
 
@@ -266,8 +268,6 @@ the feature never switches off silently.
   `gno.land/p/nt/avl/v0` against the public RPC. The page says it is still
   looking, and a reload finds the cached answer.
 - Small tiles carry no label, only their accessible name and tooltip.
-- Activity spans a week estimated from the indexer's block times over the
-  last 20 000 blocks.
 - `$map` costs one more node read than the list, to check the parent before
   offering a way back out.
 - Importer scans and the activity refresh share the indexer client and its
