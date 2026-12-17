@@ -699,7 +699,7 @@ func (m *Machine) maybeFinalize(cfr *Frame) {
 		// that realm must never be persisted: skip finalization for it.
 		// isRealmBoundary still reports the frame as a boundary; we just
 		// don't run FinalizeRealmTransaction. Panics use isPanicBoundary.
-		m.Realm.FinalizeRealmTransaction(m.Store, m.s3Written)
+		m.Realm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 	}
 }
 
