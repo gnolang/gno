@@ -440,12 +440,7 @@ func TestEvalCall(t *testing.T) {
 func Count(xs ...string) int { return len(xs) }
 func Current(cur realm) string { return cur.PkgPath() }
 func Fail() { panic("boom") }`))
-	fn := func(name Name) *FuncValue {
-		b := m.LastBlock()
-		i, ok := b.GetSource(m.Store).GetStaticBlock().GetLocalIndex(name)
-		require.True(t, ok)
-		return b.GetPointerToInt(m.Store, int(i)).TV.V.(*FuncValue)
-	}
+	fn := m.LookupPackageFunc
 	s := TypedValue{T: StringType, V: StringValue("x")}
 	require.EqualValues(t, 2, m.EvalCall(fn("Count"), []TypedValue{s, s})[0].GetInt())
 	require.EqualValues(t, 0, m.EvalCall(fn("Count"), nil)[0].GetInt())

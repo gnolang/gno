@@ -3586,6 +3586,18 @@ func (m *Machine) ExceptionStacktrace() string {
 	return builder.String()
 }
 
+// LookupPackageFunc returns a function declared in the active package.
+// A variable holding a function is not a declaration of that function.
+func (m *Machine) LookupPackageFunc(name Name) *FuncValue {
+	b := m.Package.GetBlock(m.Store)
+	sb := b.GetSource(m.Store).GetStaticBlock()
+	idx, ok := sb.GetLocalIndex(name)
+	if !ok || sb.NameSources[idx].Type != NSFuncDecl {
+		return nil
+	}
+	return b.GetPointerToInt(m.Store, int(idx)).TV.GetFunc()
+}
+
 // EvalCall invokes a resolved function with already type-checked arguments.
 // A crossing call reserves an undefined first argument for installCrossingCur.
 func (m *Machine) EvalCall(fv *FuncValue, args []TypedValue) []TypedValue {
