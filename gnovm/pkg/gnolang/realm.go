@@ -1224,6 +1224,11 @@ func (rlm *Realm) removeDeletedObjects(store Store) {
 //----------------------------------------
 // clearMarks
 
+func (rlm *Realm) hasPendingMarks() bool {
+	return len(rlm.newCreated) > 0 || len(rlm.newDeleted) > 0 ||
+		len(rlm.newEscaped) > 0 || len(rlm.updated) > 0
+}
+
 func (rlm *Realm) clearMarks() {
 	// sanity check
 	if debugAssert {

@@ -165,3 +165,32 @@ func OwnField() int      { return mine.D[0].N() }
 		require.Contains(t, fmt.Sprint(p), "cannot allocate gno.land/r/nilm/vic.S in realm gno.land/r/nilm/caller", fn)
 	}
 }
+
+// A realm's cross call that panics under revive() run from its own view-only
+// code keeps its writes (revive does not roll back yet): they must be stored.
+func TestParity6495_ReviveKeepsUnwoundRealmWrites(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/r/rvk/ra", "ra", `
+var Secret int
+func MutateAndPanic(cur realm) { Secret += 999; panic("boom") }
+func ViewRevive(_ int, r realm) any { return revive(func() { MutateAndPanic(cross(r)) }) }
+func Read() int { return Secret }
+`)
+	e.deploy("gno.land/r/rvk/rb", "rb", `
+import "gno.land/r/rvk/ra"
+func FromView(cur realm) int { _ = ra.ViewRevive(0, cur); return ra.Read() }
+`)
+	run := func(expr string) int64 {
+		m := NewMachineWithOptions(MachineOptions{PkgPath: "gno.land/r/rvk/rb",
+			Store: e.store, Output: io.Discard, ReviveEnabled: true})
+		defer m.Release()
+		x := m.MustParseExpr(expr)
+		m.MaybeInjectCurForEval(x)
+		return m.Eval(x)[0].GetInt()
+	}
+	require.Equal(t, int64(999), run("FromView()"))
+	e.coldReload()
+	res, p := e.eval("gno.land/r/rvk/ra", "Read")
+	require.Nil(t, p)
+	require.Equal(t, int64(999), res[0].GetInt(), "cold node lost revived writes")
+}
