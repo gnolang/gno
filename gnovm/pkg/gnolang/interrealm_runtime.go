@@ -360,7 +360,9 @@ func (m *Machine) plainIfaceMutCall(cx *CallExpr, src BlockNode, caller *Package
 // by gno 0.9 code): the caller vouched for no such write, so the call runs read-only.
 func (m *Machine) mutErasedCall(cx *CallExpr, fv *FuncValue, bound bool) bool {
 	sft := cx.valueFT
-	if sft == nil || !(isIfaceCall(cx) || calledByValue(cx)) {
+	// Every call is judged, a named call too: a package variable of a 0.9
+	// library may hold such a function under a type without mut.
+	if sft == nil {
 		return false
 	}
 	dft := v3MethodFuncType(m.Store, fv)

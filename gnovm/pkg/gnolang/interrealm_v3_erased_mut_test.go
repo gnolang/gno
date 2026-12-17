@@ -170,3 +170,47 @@ func PoisonObs(cur realm) { ermvic.RegisterObs(cross(cur), erm.MutObs{}) }
 		}
 	}
 }
+
+// A 0.10 mut function held by a library's package variable under a type
+// without mut runs read-only too: a call through a variable is a value call.
+func TestInterrealmV3ErasedMutLibVar(t *testing.T) {
+	const (
+		libP = "gno.land/p/test/ermlv"
+		w9P  = "gno.land/p/test/ermlvw"
+		w10P = "gno.land/p/test/ermlv10"
+		vicP = "gno.land/r/test/ermlvvic"
+	)
+	pkgs := []icbPkg{
+		{libP, "0.10", "type Cell struct{ X int }\nfunc MutateCell(c mut *Cell) { c.X = 777 }\n"},
+		{w9P, "0.9", `import "` + libP + `"
+var Fn func(*ermlv.Cell) = ermlv.MutateCell
+var Fns = []func(*ermlv.Cell){ermlv.MutateCell}
+type T struct{ F func(*ermlv.Cell) }
+var S = T{F: ermlv.MutateCell}
+func Get() func(*ermlv.Cell) { return ermlv.MutateCell }
+`},
+		{w10P, "0.10", "import (\n\t\"" + libP + "\"\n\t\"" + w9P + "\"\n)\nvar Fn func(*ermlv.Cell) = ermlvw.Get()\n"},
+		{vicP, "0.10", "import (\n\t\"" + libP + "\"\n\t\"" + w9P + "\"\n\t\"" + w10P + "\"\n)\n" + `
+var gSecret = &ermlv.Cell{X: 123}
+func CallFn(cur realm) int  { ermlvw.Fn(gSecret); return gSecret.X }
+func CallFns(cur realm) int { ermlvw.Fns[0](gSecret); return gSecret.X }
+func CallS(cur realm) int   { ermlvw.S.F(gSecret); return gSecret.X }
+func L10(cur realm) int     { ermlv10.Fn(gSecret); return gSecret.X }
+func Secret(cur realm) int  { return gSecret.X }
+`},
+	}
+	var calls []string
+	for _, fn := range []string{"CallFn", "CallFns", "CallS", "L10"} {
+		calls = append(calls, vicP+"."+fn, "cold:"+vicP+"."+fn)
+	}
+	calls = append(calls, vicP+".Secret")
+	out := erasedRun(t, pkgs, calls...)
+	for i, r := range out[:len(out)-1] {
+		if !strings.Contains(r, "cannot modify object owned by another realm") {
+			t.Errorf("%s: want refused, got %s", calls[i], r)
+		}
+	}
+	if got := out[len(out)-1]; got != "ok: (123 int)" {
+		t.Errorf("secret after attacks: %s", got)
+	}
+}
