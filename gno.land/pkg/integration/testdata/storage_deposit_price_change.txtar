@@ -35,11 +35,11 @@ stdout 'storage: 503690, deposit: 50369000'
 
 # NOTE: this balance also carries the genesis cost of every package the harness
 # deploys, so changing the source bytes of ANY genesis package shifts it and
-# this line has to be re-derived (last: `p/onbloc/diff` `new` -> `newStr`,
-# +12 bytes at 100ugnot). The assertion that actually tests this file's subject
+# this line has to be re-derived (last: `r/sys/params` gains
+# NewSetHaltWithArtifactsRequest, +5146 bytes at 100ugnot). The assertion that actually tests this file's subject
 # is the storage/deposit pair above.
 gnokey query auth/accounts/$test1_user_addr
-stdout '"coins": "9999812990200ugnot"'
+stdout '"coins": "9999812475600ugnot"'
 
 gnokey query params/vm:p:storage_price
 stdout '100ugnot'
@@ -74,7 +74,7 @@ stdout 'storage: 3374, deposit: 337400'
 
 ## Verify user received a refund (balance should have increased despite gas fees)
 gnokey query auth/accounts/$test1_user_addr
-stdout '"coins": "9999850633700ugnot"'
+stdout '"coins": "9999850119100ugnot"'
 
 -- loader/load_govdao.gno --
 package loader
