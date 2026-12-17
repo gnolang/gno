@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -250,9 +251,50 @@ func (pkg *pkgData) docPackage() (*ast.Package, *doc.Package, error) {
 	// Assign to blank to ignore errors that can happen due to unresolved identifiers.
 	astpkg, _ := ast.NewPackage(pkg.fset, fileMap, simpleImporter, nil)
 	p := doc.New(astpkg, pkg.dir.importPath, mode)
+	restoreAddressResultFuncs(p, pkg.files)
 	// TODO: classifyExamples(p, Examples(testGoFiles...))
 
 	return astpkg, p, nil
+}
+
+// go/doc treats Gno's predeclared address as a potential package type and can
+// discard its associated functions when it finds no declaration for that type.
+func restoreAddressResultFuncs(p *doc.Package, files []*ast.File) {
+	documented := make(map[*ast.FuncDecl]bool, len(p.Funcs))
+	for _, fun := range p.Funcs {
+		documented[fun.Decl] = true
+	}
+	for _, typ := range p.Types {
+		for _, fun := range typ.Funcs {
+			documented[fun.Decl] = true
+		}
+	}
+
+	originalCount := len(p.Funcs)
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			fun, ok := decl.(*ast.FuncDecl)
+			if !ok || fun.Recv != nil || fun.Type.Results == nil || documented[fun] {
+				continue
+			}
+			returnsAddress := slices.ContainsFunc(fun.Type.Results.List, func(result *ast.Field) bool {
+				typ := deparenthesize(result.Type)
+				if array, ok := typ.(*ast.ArrayType); ok {
+					typ = deparenthesize(array.Elt)
+				}
+				for pointer, ok := typ.(*ast.StarExpr); ok; pointer, ok = typ.(*ast.StarExpr) {
+					typ = deparenthesize(pointer.X)
+				}
+				return typeExprString(typ) == "address"
+			})
+			if returnsAddress {
+				p.Funcs = append(p.Funcs, &doc.Func{Name: fun.Name.Name, Decl: fun, Doc: fun.Doc.Text()})
+			}
+		}
+	}
+	if len(p.Funcs) != originalCount {
+		slices.SortFunc(p.Funcs, func(a, b *doc.Func) int { return strings.Compare(a.Name, b.Name) })
+	}
 }
 
 func simpleImporter(imports map[string]*ast.Object, path string) (*ast.Object, error) {

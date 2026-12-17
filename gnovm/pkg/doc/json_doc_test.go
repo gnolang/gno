@@ -341,6 +341,41 @@ func TestJSONDocumentation_Imports(t *testing.T) {
 	require.Equal(t, []string{"gno.land/p/demo/avl", "strings"}, jdoc.Imports)
 }
 
+func TestJSONDocumentation_AddressResults(t *testing.T) {
+	mpkg := &std.MemPackage{
+		Name: "example",
+		Path: "gno.land/r/test/example",
+		Files: []*std.MemFile{{Name: "example.gno", Body: `package example
+
+// Entry returns the record owner and an optional error.
+func Entry() (owner address, err error) { return }
+func Recipient() (owner address) { return }
+func Recipients() []address { return nil }
+func Revision() int { return 1 }
+func Wrapped() (owner (address)) { return }
+func WrappedArray() (owners [2](address)) { return }
+
+type Record struct{}
+func NewRecord() Record { return Record{} }
+`}},
+	}
+	d, err := NewDocumentableFromMemPkg(mpkg, false, "", "")
+	require.NoError(t, err)
+	got, err := d.WriteJSONDocumentation(nil)
+	require.NoError(t, err)
+
+	var names []string
+	for _, fun := range got.Funcs {
+		names = append(names, fun.Name)
+	}
+	require.Equal(t, []string{
+		"Entry", "Recipient", "Recipients", "Revision", "Wrapped", "WrappedArray", "NewRecord",
+	}, names)
+	assert.Equal(t, "func Entry() (owner address, err error)", got.Funcs[0].Signature)
+	assert.Contains(t, got.Funcs[0].Doc, "Entry returns the record owner")
+	assert.Equal(t, "[]address", got.Funcs[2].Results[0].Type)
+}
+
 // TestJSONDocumentation_SharedFieldType checks that the names of one field
 // declaration share one formatted type: the type can be as long as the source,
 // and so can the list of names.
