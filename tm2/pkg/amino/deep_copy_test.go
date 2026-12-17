@@ -2,10 +2,12 @@ package amino_test
 
 import (
 	"errors"
+	"math/big"
 	"testing"
 
 	amino "github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type DCFoo1 struct{ a string }
@@ -227,4 +229,120 @@ func TestDeepCopyMap(t *testing.T) {
 
 	src["a"][0] = 999
 	assert.Equal(t, 1, cpy["a"][0])
+}
+
+// Exercise each value both directly and behind an interface. Replacing the
+// source entry must leave the copied container intact, even for shared values.
+func testDeepCopyElements[T any](t *testing.T, name string, value T, check func(*testing.T, T)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		testDeepCopyContainers(t, value, check)
+		t.Run("interface", func(t *testing.T) {
+			testDeepCopyContainers(t, any(value), func(t *testing.T, got any) {
+				t.Helper()
+				check(t, got.(T))
+			})
+		})
+	})
+}
+
+func testDeepCopyContainers[T any](t *testing.T, value T, check func(*testing.T, T)) {
+	t.Helper()
+	t.Run("map", func(t *testing.T) {
+		src := map[string]T{"a": value}
+		var cpy map[string]T
+		require.NotPanics(t, func() { cpy = amino.DeepCopy(src).(map[string]T) })
+		delete(src, "a")
+		require.Contains(t, cpy, "a")
+		check(t, cpy["a"])
+	})
+	t.Run("slice", func(t *testing.T) {
+		src := []T{value}
+		var cpy []T
+		require.NotPanics(t, func() { cpy = amino.DeepCopy(src).([]T) })
+		clear(src)
+		require.Len(t, cpy, 1)
+		check(t, cpy[0])
+	})
+}
+
+func TestDeepCopyElements(t *testing.T) {
+	t.Parallel()
+
+	n := big.NewInt(42)
+	testDeepCopyElements(t, "big.Int", n, func(t *testing.T, got *big.Int) {
+		t.Helper()
+		assert.Equal(t, big.NewInt(42), got)
+		n.SetInt64(43)
+		defer n.SetInt64(42)
+		assert.Equal(t, big.NewInt(42), got)
+	})
+	testDeepCopyElements(t, "amino", DCFoo2{"kept"}, func(t *testing.T, got DCFoo2) {
+		t.Helper()
+		assert.Equal(t, "kept", got.a)
+	})
+	testDeepCopyElements(t, "complex64", 1+2i, func(t *testing.T, got complex64) {
+		t.Helper()
+		assert.Equal(t, complex64(1+2i), got)
+	})
+	testDeepCopyElements(t, "complex128", 3+4i, func(t *testing.T, got complex128) {
+		t.Helper()
+		assert.Equal(t, 3+4i, got)
+	})
+	testDeepCopyElements(t, "uintptr", 42, func(t *testing.T, got uintptr) {
+		t.Helper()
+		assert.Equal(t, uintptr(42), got)
+	})
+
+	ch := make(chan int, 1)
+	testDeepCopyElements(t, "chan", ch, func(t *testing.T, got chan int) {
+		t.Helper()
+		require.Equal(t, ch, got)
+		ch <- 42
+		assert.Equal(t, 42, <-got)
+	})
+	calls := 0
+	testDeepCopyElements(t, "func", func() { calls++ }, func(t *testing.T, got func()) {
+		t.Helper()
+		before := calls
+		require.NotNil(t, got)
+		got()
+		assert.Equal(t, before+1, calls)
+	})
+}
+
+func TestDeepCopyNilElements(t *testing.T) {
+	t.Parallel()
+
+	values := []any{nil, (*big.Int)(nil), (chan int)(nil), (func())(nil)}
+	assert.Equal(t, values, amino.DeepCopy(values))
+	src := map[string]any{"nil": nil, "typed": (*big.Int)(nil)}
+	assert.Equal(t, src, amino.DeepCopy(src))
+}
+
+func TestDeepCopyBigIntFields(t *testing.T) {
+	t.Parallel()
+
+	type amount struct {
+		Value big.Int
+		Ptr   *big.Int
+	}
+	src := amount{Ptr: big.NewInt(42)}
+	src.Value.SetInt64(-42)
+	cpy := amino.DeepCopy(src).(amount)
+	src.Value.SetInt64(1)
+	src.Ptr.SetInt64(2)
+	assert.Equal(t, big.NewInt(-42), &cpy.Value)
+	assert.Equal(t, big.NewInt(42), cpy.Ptr)
+}
+
+func TestDeepCopyMapHooks(t *testing.T) {
+	t.Parallel()
+
+	// DeepCopy takes precedence over the Amino pair.
+	src := map[string]DCFoo5{"a": {"original"}}
+	assert.Equal(t, "good", amino.DeepCopy(src).(map[string]DCFoo5)["a"].a)
+	assert.PanicsWithError(t, "uh oh", func() {
+		amino.DeepCopy(map[string]DCFoo8{"a": {}})
+	})
 }
