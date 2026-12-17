@@ -1946,7 +1946,10 @@ func fillType(store Store, typ Type) Type {
 	case *TypeType:
 		return ct // nothing to do
 	case *DeclaredType:
-		// replace ct with store type.
+		// replace ct with store type, keeping a filled mut form mut.
+		if c := ct.Canonical(); ct.isMut && c != ct {
+			return WithMut(fillType(store, c))
+		}
 		tid := ct.TypeID()
 		ct = nil // defensive.
 		ct2 := store.GetType(tid).(*DeclaredType)
