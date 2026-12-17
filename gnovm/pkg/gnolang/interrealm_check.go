@@ -2435,28 +2435,43 @@ func (c *v3Checker) results09(cx *CallExpr, recvT Type, ft *FuncType, pure bool)
 }
 
 // pure09Arg reports whether a value of type t given to 0.9 code lets it hand
-// back nothing read-only: t holds no reference, or is mut, a realm or nil.
-func pure09Arg(t Type) bool {
+// back nothing read-only: every reference reachable in t is mut (0.9 fields
+// never are), or t holds none; a realm counts as pure.
+func pure09Arg(t Type) bool { return pure09Type(t, map[Type]bool{}) }
+
+func pure09Type(t Type, seen map[Type]bool) bool {
 	if t == nil {
 		return false
 	}
-	if t == gRealmType || IsMutType(t) {
+	if t == gRealmType {
 		return true
+	}
+	if dt, ok := t.(*DeclaredType); ok {
+		if seen[dt] {
+			return true // a cycle adds no new reference
+		}
+		seen[dt] = true
 	}
 	switch bt := baseOf(t).(type) {
 	case PrimitiveType:
 		return true
 	case *ArrayType:
-		return pure09Arg(bt.Elt)
+		return pure09Type(bt.Elt, seen)
 	case *StructType:
 		for _, f := range bt.Fields {
-			if !pure09Arg(f.Type) {
+			if !pure09Type(f.Type, seen) {
 				return false
 			}
 		}
 		return true
+	case *PointerType:
+		return bt.Mut && pure09Type(bt.Elt, seen)
+	case *SliceType:
+		return bt.Mut && pure09Type(bt.Elt, seen)
+	case *MapType:
+		return bt.Mut && pure09Type(bt.Key, seen) && pure09Type(bt.Value, seen)
 	}
-	return false
+	return false // an interface may hold anything
 }
 
 // nilIfaceConvType returns I for x the constant `I(nil)`, a nil interface
@@ -3000,8 +3015,10 @@ func (c *v3Checker) isPure09Call(x Expr) bool {
 		return false
 	}
 	for _, a := range cx.Args {
-		if !isNilLit(a) && !c.isFreshInit(a) && !c.isPure09Call(a) &&
-			!pure09Arg(evalStaticTypeOfSafe(c.store, c.pn, a)) {
+		at := evalStaticTypeOfSafe(c.store, c.pn, a)
+		// A fresh value is pure only if what it holds is (see pure09Arg).
+		if !isNilLit(a) && !(c.isFreshInit(a) && pure09Arg(WithMut(at))) &&
+			!c.isPure09Call(a) && !pure09Arg(at) {
 			return false
 		}
 	}

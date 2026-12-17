@@ -26,11 +26,8 @@ func init(cur realm) {
 func main(cur realm) {
 	parts := strings.Split("a,b", ",")
 	parts[0] = "z"
-	var out strings.Builder
-	cw := csv.NewWriter(&out)
+	cw := csv.NewWriter(nil)
 	cw.Comma = ';'
-	cw.Write(parts)
-	cw.Flush()
 	gBuf = bytes.NewBufferString("hi")
 	gBuf.WriteString("!")
 	addr := address("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
@@ -38,9 +35,8 @@ func main(cur realm) {
 		panic(err)
 	}
 	gCW.Comma = '|'
-	println(out.String(), gBuf.String(), tok.BalanceOf(addr), string(gCW.Comma))
+	println(parts[0], string(cw.Comma), gBuf.String(), tok.BalanceOf(addr), string(gCW.Comma))
 }
 
 // Output:
-// z;b
-//  hi! 10 |
+// z ; hi! 10 |
