@@ -55,6 +55,7 @@ Capstones that combine everything, and the Gno-specific reflexes that differ fro
 - [MiniSocial v1](/r/docs/minisocial/v1): a social feed backed by a slice.
 - [MiniSocial v2](/r/docs/minisocial/v2): same feed rewritten with avl + pager + ownable + sys/users.
 - [Factory pattern](/r/docs/factory): a constructor that returns different token types behind one interface.
+- [uint256 units](/r/docs/u256units): a demo token with no value, held as uint256 by the realm that owns it and handed out as int64 grc20 units (DEMO, mDEMO, uDEMO) with ^p/nt/units^.
 - [Common mistakes](/r/docs/mistakes): overflow, error-vs-panic reverts, middleman calls, address validation.
 - [Solidity patterns in Gno](/r/docs/soliditypatterns): porting [counter](/r/docs/soliditypatterns/counter), [ownable](/r/docs/soliditypatterns/ownable), [state-lock](/r/docs/soliditypatterns/statelock), [banker/payments](/r/docs/soliditypatterns/banker), and [reentrancy](/r/docs/soliditypatterns/reentrancy); why msg.sender does NOT map to a stack-walk.
 
