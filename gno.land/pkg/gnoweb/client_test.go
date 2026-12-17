@@ -264,6 +264,7 @@ func TestStateErrorSentinelPact(t *testing.T) {
 // pathsCaller is a JSON-RPC caller that records the abci_query path it is
 // sent and answers every query with listing as its data.
 type pathsCaller struct {
+	gotData []byte
 	gotPath string
 	listing string
 }
@@ -271,11 +272,13 @@ type pathsCaller struct {
 func (p *pathsCaller) SendRequest(_ context.Context, req rpctypes.RPCRequest) (*rpctypes.RPCResponse, error) {
 	var params struct {
 		Path string `json:"path"`
+		Data []byte `json:"data"`
 	}
 	if err := json.Unmarshal(req.Params, &params); err != nil {
 		return nil, err
 	}
 	p.gotPath = params.Path
+	p.gotData = params.Data
 
 	result, err := amino.MarshalJSON(&ctypes.ResultABCIQuery{
 		Response: abci.ResponseQuery{ResponseBase: abci.ResponseBase{Data: []byte(p.listing)}},
@@ -291,6 +294,15 @@ func (p *pathsCaller) SendBatch(context.Context, rpctypes.RPCRequests) (rpctypes
 }
 
 func (p *pathsCaller) Close() error { return nil }
+
+func TestResolveAnyQuery(t *testing.T) {
+	caller := &pathsCaller{listing: "(false bool)"}
+	c := NewRPCClientAdapter(newDiscardLogger(), client.NewRPCClient(caller), "gno.land", 0)
+	_, err := c.ResolveAny(context.Background(), UserRegistryPath, "alice")
+	require.NoError(t, err)
+	require.Equal(t, "vm/qcall", caller.gotPath)
+	require.JSONEq(t, `{"pkg_path":"gno.land/r/sys/users","func":"ResolveAny","args":["alice"]}`, string(caller.gotData))
+}
 
 // The node reads qpaths' cap off the query string and silently applies its
 // own default (1000) without one, so `limit` must reach it there.
@@ -408,8 +420,8 @@ func TestEvalSlotsStayUnderTheRPCCap(t *testing.T) {
 	defer cancel()
 	_, err = c.ListPaths(ctx, "gno.land/r/", 0)
 	require.NoError(t, err, "pages query while evals hold their slots")
-	_, err = c.Eval(ctx, UserRegistryPath, `ResolveAny("alice")`)
-	require.NoError(t, err, "gnoweb's own evals query while readers' hold their slots")
+	_, err = c.ResolveAny(ctx, UserRegistryPath, "alice")
+	require.NoError(t, err, "user lookup works while readers hold the eval slots")
 }
 
 // A failed public eval is the reader's input: it logs at Debug only,
