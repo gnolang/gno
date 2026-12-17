@@ -297,11 +297,11 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 		return nil, err
 	}
 
-	// Initialize the VMKeeper. It loads from the stdlibs embedded in the
-	// binary any stdlib the store, written by an earlier binary, lacks, but
-	// only when booting at a governance halt that names a version.
+	// Initialize the VMKeeper. It brings the stored stdlibs in line with the
+	// embedded ones, which a chain upgraded in place may lack, but only when
+	// booting right after a governance halt that names a version.
 	ms := baseApp.GetCacheMultiStore()
-	vmk.AtUpgradeHalt = atUpgradeHalt(prmk, ms, baseApp.LastBlockHeight())
+	vmk.SetStdlibs(gnovm.Stdlibs(), atUpgradeHalt(prmk, ms, baseApp.LastBlockHeight()))
 	vmk.Initialize(cfg.Logger, ms)
 	ms.MultiWrite() // XXX why was't this needed?
 
