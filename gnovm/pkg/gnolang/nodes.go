@@ -2412,7 +2412,7 @@ func (sb *StaticBlock) GetFuncNodeForExpr(store Store, fne Expr) (FuncNode, erro
 		case *DeclaredType:
 			switch fne.Path.Type {
 			case VPValMethod, VPPtrMethod:
-				mtv := fnsxt.Methods[fne.Path.Index]
+				mtv := fnsxt.Canonical().Methods[fne.Path.Index]
 				return mtv.V.(*FuncValue).GetSource(store).(FuncNode), nil
 			default:
 				return nil, fmt.Errorf("%v is not a method function", fne)

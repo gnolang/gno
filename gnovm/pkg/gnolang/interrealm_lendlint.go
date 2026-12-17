@@ -633,7 +633,7 @@ func (c *lendLint) declOf(last BlockNode, x Expr) (*FuncDecl, string) {
 }
 
 func (c *lendLint) methodDecl(dt *DeclaredType, sel Name) (*FuncDecl, string) {
-	for _, mv := range dt.Methods {
+	for _, mv := range dt.Canonical().Methods {
 		if fv, ok := mv.V.(*FuncValue); ok && fv.Name == sel {
 			fd, _ := fv.GetSource(c.store).(*FuncDecl)
 			return fd, dt.PkgPath

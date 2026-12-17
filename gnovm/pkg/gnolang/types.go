@@ -1817,7 +1817,7 @@ func reachableSurface(t Type, visited map[Type]struct{}) (structSurface, bool) {
 	for {
 		switch ct := t.(type) {
 		case *DeclaredType:
-			methods += len(ct.Methods)
+			methods += len(ct.Canonical().Methods)
 			t = ct.Base
 		case *PointerType:
 			t = ct.Elt
@@ -2196,7 +2196,7 @@ func (dt *DeclaredType) TryDefineMethod(fv *FuncValue) bool {
 func (dt *DeclaredType) GetPathForName(n Name) ValuePath {
 	// May be a method.
 	if i, ok := dt.lookupMethod(n); ok {
-		fv := dt.Methods[i].V.(*FuncValue)
+		fv := dt.Canonical().Methods[i].V.(*FuncValue)
 		// NOTE: makes code simple but requires preprocessor's
 		// Store to pre-load method types.
 		if fv.GetType(nil).HasPointerReceiver() {
@@ -3302,7 +3302,7 @@ func buildEmbeddedTrail(callerPath string, t Type, n Name, hops []uint16) (
 			// base, mirroring resolveEmbedNode.
 			if i, ok := ct.lookupMethod(n); ok &&
 				!isRestrictedName(n, ct.PkgPath, callerPath) {
-				fv := ct.Methods[i].V.(*FuncValue)
+				fv := ct.Canonical().Methods[i].V.(*FuncValue)
 				// NOTE: makes code simple but requires preprocessor's
 				// Store to pre-load method types.
 				mt := fv.GetType(nil)

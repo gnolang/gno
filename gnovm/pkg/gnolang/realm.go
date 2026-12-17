@@ -1393,7 +1393,7 @@ func (rlm *Realm) assertTypeIsPublic(store Store, t Type, visited map[TypeID]str
 		}
 	case *DeclaredType:
 		rlm.assertTypeIsPublic(store, tt.Base, visited)
-		for _, method := range tt.Methods {
+		for _, method := range tt.Canonical().Methods {
 			rlm.assertTypeIsPublic(store, method.T, visited)
 			if mv, ok := method.V.(*FuncValue); ok {
 				rlm.assertTypeIsPublic(store, mv.Type, visited)

@@ -2287,6 +2287,9 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 							case *DeclaredType:
 								dt = ct
 							}
+							if dt != nil {
+								dt = dt.Canonical()
+							}
 							if dt != nil && int(sx.Path.Index) < len(dt.Methods) {
 								if fv, ok := dt.Methods[sx.Path.Index].V.(*FuncValue); ok && fv.IsCrossing() {
 									if fv.PkgPath != ctxpn.PkgPath {
@@ -6854,7 +6857,7 @@ func resolveDeclDep(name Name, pn *PackageNode) Decl {
 		if !ok {
 			panic(fmt.Sprintf("method %s not found in type %s", sel, id))
 		}
-		return dt.Methods[idx].V.(*FuncValue).Source.(*FuncDecl)
+		return dt.Canonical().Methods[idx].V.(*FuncValue).Source.(*FuncDecl)
 	}
 	li, found := pn.GetLocalIndex(name)
 	if !found {

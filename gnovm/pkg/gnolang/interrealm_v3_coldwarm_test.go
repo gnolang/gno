@@ -98,3 +98,46 @@ func Poke(cur realm) int { return cwlib.Poke(cwvic.Get()) }
 		}
 	}
 }
+
+// A `mut` alias declared before the type's methods must see them: a crossing
+// method called through another realm's alias is refused at deploy, as the
+// node does when it re-reads the stored package at start.
+func TestV3MutAliasMethodsWarmColdAgree(t *testing.T) {
+	db := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{})
+	warm := NewStore(nil, db, db)
+	for _, p := range []icbPkg{
+		{"gno.land/r/demo/cwma", "0.10", `
+type MySlice []int
+type MutSlice = mut MySlice
+func (s MySlice) Cross(cur realm) string { return cur.PkgPath() }
+func (s MySlice) Len() int { return len(s) }
+var S = MySlice{1, 2}
+`},
+		{"gno.land/r/demo/cwmok", "0.10", `
+import "gno.land/r/demo/cwma"
+func Len(cur realm) int { return cwma.MutSlice.Len(cwma.S) }
+`},
+	} {
+		if e := cwDeploy(warm, p); e != "" {
+			t.Fatalf("deploy %s: %s", p.path, firstLine(e))
+		}
+	}
+	bad := icbPkg{"gno.land/r/demo/cwmbad", "0.10", `
+import "gno.land/r/demo/cwma"
+func Call(cur realm) string { s := make(cwma.MySlice, 0); return cwma.MutSlice.Cross(s, cur) }
+`}
+	const want = "cannot cur-call to external realm function"
+	if e := cwDeploy(warm, bad); !strings.Contains(e, want) {
+		t.Fatalf("warm deploy: got %q, want %q", firstLine(e), want)
+	}
+	cold := NewStore(nil, db, db)
+	m := NewMachineWithOptions(MachineOptions{Store: cold, Output: io.Discard})
+	m.PreprocessAllFilesAndSaveBlockNodes()
+	m.Release()
+	if e := cwDeploy(cold, bad); !strings.Contains(e, want) {
+		t.Fatalf("cold deploy: got %q, want %q", firstLine(e), want)
+	}
+	if r := cwCall(cold, "gno.land/r/demo/cwmok", "Len"); r != "(2 int)" {
+		t.Fatalf("cold Len = %s", r)
+	}
+}
