@@ -13,7 +13,7 @@ Extension of [`gno.land/p/nt/ownable/v0`](../..) that adds a second permission l
 package myrealm
 
 import (
-    "chain/runtime"
+    "chain/runtime/unsafe"
 
     "gno.land/p/nt/ownable/v0"
     "gno.land/p/nt/ownable/exts/authorizable/v0"
@@ -24,7 +24,7 @@ import (
 var auth *authorizable.Authorizable
 
 func init() {
-    caller := runtime.PreviousRealm()
+    caller := unsafe.PreviousRealm()
     if !caller.IsUserCall() {
         panic("must be deployed by a user")
     }
