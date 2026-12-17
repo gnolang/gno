@@ -539,6 +539,7 @@ type v3VarBinding struct {
 	isLocal           bool
 	autoPromotedSlice bool
 	preservesMode     bool
+	isCur             bool // the crossing function's cur parameter
 }
 
 type v3FuncFrame struct {
@@ -616,6 +617,18 @@ func (c *v3Checker) defineWith(lhs Expr, rt Type, rhs Expr) {
 		rt = evalStaticTypeOfSafe(c.store, c.curBlock(), nx)
 	}
 	c.bindWith(nx.Name, rt, false, pm)
+}
+
+// bindParams binds ft's parameters; a crossing function's first is its cur.
+func (c *v3Checker) bindParams(ft *FuncType) {
+	for i, p := range ft.Params {
+		c.bind(p.Name, p.Type)
+		if i == 0 && ft.IsCrossing() && p.Name != "" && p.Name != blankIdentifier {
+			b := c.scopes[len(c.scopes)-1][p.Name]
+			b.isCur = true
+			c.scopes[len(c.scopes)-1][p.Name] = b
+		}
+	}
 }
 
 // bindResults binds named results. A slice result body sets only to fresh
@@ -839,9 +852,7 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 	if fd.IsMethod && fd.Recv.Name != "" && recvType != nil {
 		c.bind(fd.Recv.Name, recvType)
 	}
-	for _, p := range ft.Params {
-		c.bind(p.Name, p.Type)
-	}
+	c.bindParams(ft)
 	c.bindResults(ft.Results, fd.Body)
 
 	c.checkBody(fd.Body)
@@ -1231,7 +1242,7 @@ func (c *v3Checker) checkWritableLHS(lhs Expr) bool {
 			return false
 		}
 		if b, found, defScope := c.lookupVar(lx.Name); found {
-			if b.typ == gRealmType {
+			if b.isCur {
 				panic("cannot reassign the crossing `cur` parameter")
 			}
 			_, fromOuter, canWriteVar := c.captureVarInfo(lx.Name, b, defScope, true)
@@ -1917,9 +1928,7 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 		deferred:   deferred,
 		results:    ft.Results,
 	})
-	for _, p := range ft.Params {
-		c.bind(p.Name, p.Type)
-	}
+	c.bindParams(ft)
 	c.bindResults(ft.Results, fl.Body)
 	c.checkBody(fl.Body)
 	c.frames = c.frames[:len(c.frames)-1]
