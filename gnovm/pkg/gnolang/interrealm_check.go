@@ -539,6 +539,7 @@ type v3VarBinding struct {
 	isLocal           bool
 	autoPromotedSlice bool
 	preservesMode     bool
+	isCur             bool // the crossing function's cur parameter
 }
 
 type v3FuncFrame struct {
@@ -548,6 +549,7 @@ type v3FuncFrame struct {
 	isCrossing bool // true for xfn crossing closure/func body
 	deferred   bool // a literal deferred in place: holds no scoped capture
 	results    []FieldType
+	body       []Stmt
 }
 
 type v3Checker struct {
@@ -616,6 +618,158 @@ func (c *v3Checker) defineWith(lhs Expr, rt Type, rhs Expr) {
 		rt = evalStaticTypeOfSafe(c.store, c.curBlock(), nx)
 	}
 	c.bindWith(nx.Name, rt, false, pm)
+}
+
+// bindParams binds ft's parameters; a crossing function's first is its cur.
+func (c *v3Checker) bindParams(ft *FuncType) {
+	for i, p := range ft.Params {
+		c.bind(p.Name, p.Type)
+		if i == 0 && ft.IsCrossing() && p.Name != "" && p.Name != blankIdentifier {
+			b := c.scopes[len(c.scopes)-1][p.Name]
+			b.isCur = true
+			c.scopes[len(c.scopes)-1][p.Name] = b
+		}
+	}
+}
+
+// bindResults binds named results. A slice result body sets only to fresh
+// slices is a fresh local, mut like `var s []T`.
+func (c *v3Checker) bindResults(results []FieldType, body []Stmt) {
+	for _, r := range results {
+		if r.Name == "" || strings.HasPrefix(string(r.Name), ".") {
+			continue
+		}
+		if _, ok := baseOf(r.Type).(*SliceType); ok && !IsMutType(r.Type) && c.freshNamedSlice(r.Name, body) {
+			c.bindWith(r.Name, WithMut(r.Type), true, false)
+			continue
+		}
+		c.bind(r.Name, r.Type)
+	}
+}
+
+// freshNamedSlice reports whether body sets name only to fresh slices; an
+// address, method call or closure use of name answers false. A nested `:=`
+// declares a new variable; later uses of it are judged as if they were name's.
+// onlyModePreservingAssigns reports whether every assignment to name in body
+// is nil or a mode-preserving 0.10 /p/ function, and its address is never taken.
+func (c *v3Checker) onlyModePreservingAssigns(name Name, body []Stmt) bool {
+	ok := true
+	isName := func(x Expr) bool {
+		nx, is := x.(*NameExpr)
+		return is && nx.Name == name
+	}
+	for _, s := range body {
+		Transcribe(s, func(_ []Node, _ TransField, _ int, n Node, stage TransStage) (Node, TransCtrl) {
+			if !ok || stage != TRANS_ENTER {
+				return n, TRANS_CONTINUE
+			}
+			switch x := n.(type) {
+			case *RefExpr:
+				ok = !isName(x.X)
+			case *RangeStmt:
+				ok = !isName(x.Key) && !isName(x.Value)
+			case *AssignStmt:
+				for i, lx := range x.Lhs {
+					if isName(lx) {
+						_, isSel := x.Rhs[min(i, len(x.Rhs)-1)].(*SelectorExpr)
+						ok = ok && len(x.Lhs) == len(x.Rhs) && (isNilLit(x.Rhs[i]) ||
+							isSel && c.exprPreservesMode(x.Rhs[i], nil))
+					}
+				}
+			}
+			return n, TRANS_CONTINUE
+		})
+	}
+	return ok
+}
+
+func (c *v3Checker) freshNamedSlice(name Name, body []Stmt) bool {
+	ok := true
+	isName := func(x Expr) bool {
+		nx, is := x.(*NameExpr)
+		return is && nx.Name == name
+	}
+	var top Stmt
+	visit := func(_ []Node, _ TransField, _ int, n Node, stage TransStage) (Node, TransCtrl) {
+		if !ok {
+			return n, TRANS_EXIT
+		}
+		if stage != TRANS_ENTER {
+			return n, TRANS_CONTINUE
+		}
+		switch x := n.(type) {
+		case *FuncLitExpr:
+			Transcribe(x, func(_ []Node, _ TransField, _ int, n Node, _ TransStage) (Node, TransCtrl) {
+				if nx, is := n.(*NameExpr); is && nx.Name == name {
+					ok = false
+				}
+				return n, TRANS_CONTINUE
+			})
+			return n, TRANS_SKIP
+		case *RefExpr:
+			ok = !isName(x.X)
+		case *SelectorExpr:
+			ok = !isName(x.X)
+		case *RangeStmt:
+			ok = x.Op == DEFINE || !isName(x.Key) && !isName(x.Value)
+		case *AssignStmt:
+			if x.Op == DEFINE && n != top {
+				break // a new variable in a nested block
+			}
+			for i, lx := range x.Lhs {
+				if isName(lx) {
+					ok = ok && len(x.Lhs) == len(x.Rhs) && c.isFreshSlice(x.Rhs[i], name)
+				}
+			}
+		}
+		return n, TRANS_CONTINUE
+	}
+	for _, s := range body {
+		if !ok {
+			break
+		}
+		top = s
+		Transcribe(s, visit)
+	}
+	return ok
+}
+
+// isFreshSlice reports whether x, set to named result self, is a new slice or
+// self resliced or appended to.
+func (c *v3Checker) isFreshSlice(x Expr, self Name) bool {
+	if isNilLit(x) {
+		return true
+	}
+	switch ex := x.(type) {
+	case *ConstExpr:
+		return ex.V == nil && ex.T != nil && ex.T.Kind() == SliceKind
+	case *NameExpr:
+		return ex.Name == self
+	case *CompositeLitExpr:
+		return true
+	case *SliceExpr:
+		return c.isFreshSlice(ex.X, self)
+	case *CallExpr:
+		if k, ok := ex.Func.(*ConstExpr); ok {
+			if fv := k.GetFunc(); fv != nil && fv.PkgPath == uversePkgPath {
+				switch fv.Name {
+				case "make":
+					return true
+				case "append":
+					return len(ex.Args) > 0 && c.isFreshSlice(ex.Args[0], self)
+				}
+				return false
+			}
+		}
+		if len(ex.Args) == 1 && isNilLit(ex.Args[0]) {
+			if ft := evalStaticTypeOfSafe(c.store, c.curBlock(), ex.Func); ft != nil && ft.Kind() == TypeKind {
+				_, ok := baseOf(evalStaticTypeSafe(c.store, c.curBlock(), ex.Func)).(*SliceType)
+				return ok // []T(nil)
+			}
+		}
+		return c.isStringToSliceConv(ex)
+	}
+	return false
 }
 
 // define handles one left side of `:=`. A name this block already declares
@@ -726,20 +880,15 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 		mode:       mode,
 		isCrossing: ft.IsCrossing(),
 		results:    ft.Results,
+		body:       fd.Body,
 	})
 
 	// Bind receiver, params, named results.
 	if fd.IsMethod && fd.Recv.Name != "" && recvType != nil {
 		c.bind(fd.Recv.Name, recvType)
 	}
-	for _, p := range ft.Params {
-		c.bind(p.Name, p.Type)
-	}
-	for _, r := range ft.Results {
-		if r.Name != "" && !strings.HasPrefix(string(r.Name), ".") {
-			c.bind(r.Name, r.Type)
-		}
-	}
+	c.bindParams(ft)
+	c.bindResults(ft.Results, fd.Body)
 
 	c.checkBody(fd.Body)
 }
@@ -842,7 +991,11 @@ func (c *v3Checker) checkStmtInner(s Stmt) {
 				if eff == nil {
 					eff = evalStaticTypeOfSafe(c.store, c.curBlock(), &st.NameExprs[i])
 				}
-				c.bindWith(nx.Name, eff, autoPromoted, c.exprPreservesMode(rhs, rt))
+				pm := c.exprPreservesMode(rhs, rt)
+				if len(st.Values) == 0 && eff != nil && baseOf(eff).Kind() == FuncKind {
+					pm = c.onlyModePreservingAssigns(nx.Name, c.curFrame().body)
+				}
+				c.bindWith(nx.Name, eff, autoPromoted, pm)
 			}
 		}
 
@@ -1132,7 +1285,7 @@ func (c *v3Checker) checkWritableLHS(lhs Expr) bool {
 			return false
 		}
 		if b, found, defScope := c.lookupVar(lx.Name); found {
-			if b.typ == gRealmType {
+			if b.isCur {
 				panic("cannot reassign the crossing `cur` parameter")
 			}
 			_, fromOuter, canWriteVar := c.captureVarInfo(lx.Name, b, defScope, true)
@@ -1826,15 +1979,10 @@ func (c *v3Checker) checkFuncLit(fl *FuncLitExpr, expected Type) Type {
 		isCrossing: isCrossing,
 		deferred:   deferred,
 		results:    ft.Results,
+		body:       fl.Body,
 	})
-	for _, p := range ft.Params {
-		c.bind(p.Name, p.Type)
-	}
-	for _, r := range ft.Results {
-		if r.Name != "" && !strings.HasPrefix(string(r.Name), ".") {
-			c.bind(r.Name, r.Type)
-		}
-	}
+	c.bindParams(ft)
+	c.bindResults(ft.Results, fl.Body)
 	c.checkBody(fl.Body)
 	c.frames = c.frames[:len(c.frames)-1]
 	c.popScope()
@@ -1884,8 +2032,24 @@ func (c *v3Checker) markDirectCall(cx *CallExpr) {
 			}
 		} else if fx.Path.IsMethod() && fx.Path.Type != VPInterface && fx.Path.Type != VPDerefInterface {
 			cx.SetAttribute(ATTR_V3_DIRECT_CALL, true)
+		} else if c.isConcreteMethodExpr(fx) {
+			cx.SetAttribute(ATTR_V3_DIRECT_CALL, true) // (*T).m(x, ...) names its method
 		}
 	}
+}
+
+// isConcreteMethodExpr reports whether sx is a method expression T.m or
+// (*T).m of a concrete type T.
+func (c *v3Checker) isConcreteMethodExpr(sx *SelectorExpr) bool {
+	if xt := evalStaticTypeOfSafe(c.store, c.curBlock(), sx.X); xt == nil || xt.Kind() != TypeKind {
+		return false
+	}
+	t := evalStaticTypeSafe(c.store, c.curBlock(), sx.X)
+	if pt, ok := baseOf(t).(*PointerType); ok {
+		t = pt.Elt
+	}
+	_, isIface := baseOf(t).(*InterfaceType)
+	return t != nil && !isIface
 }
 
 func (c *v3Checker) checkCallMulti(cx *CallExpr) []Type {
@@ -2156,6 +2320,12 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 		}
 		return nil
 	}
+	// pure stays true while every value the callee is given holds no
+	// reference it could hand back read-only (see results09).
+	pure := true
+	if sx, ok := cx.Func.(*SelectorExpr); ok && sx.Path.IsMethod() {
+		pure = pure09Arg(recvT)
+	}
 	// checkArg applies the argument rules to one value bound to a parameter of type paramT.
 	checkArg := func(at, paramT Type) {
 		if isDefer && !IsEscapableType(at) {
@@ -2202,10 +2372,11 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 				if i == 0 && calleeFT.IsCrossing() {
 					continue
 				}
+				pure = pure && pure09Arg(at)
 				checkArg(at, paramAt(i))
 			}
 			setLent()
-			return FieldTypeList(calleeFT.Results).Types()
+			return c.results09(cx, recvT, calleeFT, pure)
 		}
 	}
 	for i, arg := range cx.Args {
@@ -2227,10 +2398,65 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 		} else {
 			at = c.checkExpr(arg, paramT)
 		}
+		pure = pure && (pure09Arg(at) || at == nil && isNilLit(arg))
 		checkArg(at, paramT)
 	}
 	setLent()
-	return FieldTypeList(calleeFT.Results).Types()
+	return c.results09(cx, recvT, calleeFT, pure)
+}
+
+// results09 returns the result types of call cx. A gno 0.9 function or method
+// called by name with pure arguments returns only what it made, its package's
+// data or another realm's: a reference result is mut (the run-time realm
+// rules still guard data that is not the caller's).
+func (c *v3Checker) results09(cx *CallExpr, recvT Type, ft *FuncType, pure bool) []Type {
+	rts := FieldTypeList(ft.Results).Types()
+	if !pure || cx.WithCross || ft.IsCrossing() {
+		return rts
+	}
+	if pkg := c.knownCalleePkg(cx, recvT); pkg == "" || IsRealmPath(pkg) || isPackageV3(c.store, pkg) {
+		return rts
+	}
+	for i, rt := range rts {
+		switch bt := baseOf(rt).(type) {
+		case *InterfaceType:
+			if bt.IsEmptyInterface() {
+				continue
+			}
+		case *PointerType, *SliceType, *MapType:
+		default:
+			continue
+		}
+		if !IsMutType(rt) && IsEscapableType(rt) {
+			rts[i] = WithMut(rt)
+		}
+	}
+	return rts
+}
+
+// pure09Arg reports whether a value of type t given to 0.9 code lets it hand
+// back nothing read-only: t holds no reference, or is mut, a realm or nil.
+func pure09Arg(t Type) bool {
+	if t == nil {
+		return false
+	}
+	if t == gRealmType || IsMutType(t) {
+		return true
+	}
+	switch bt := baseOf(t).(type) {
+	case PrimitiveType:
+		return true
+	case *ArrayType:
+		return pure09Arg(bt.Elt)
+	case *StructType:
+		for _, f := range bt.Fields {
+			if !pure09Arg(f.Type) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // nilIfaceConvType returns I for x the constant `I(nil)`, a nil interface
@@ -2702,7 +2928,13 @@ func (c *v3Checker) ownGlobalType(name Name, gt Type) Type {
 		return gt
 	}
 	vd, ok := (*d).(*ValueDecl)
-	if !ok || vd.Type != nil || len(vd.Values) != len(vd.NameExprs) {
+	if !ok || vd.Type != nil {
+		return gt
+	}
+	if len(vd.Values) == 1 && c.isPure09Call(vd.Values[0]) {
+		return WithMut(gt) // `var a, b = lib09.New()` too
+	}
+	if len(vd.Values) != len(vd.NameExprs) {
 		return gt
 	}
 	for i := range vd.NameExprs {
@@ -2735,17 +2967,81 @@ func (c *v3Checker) isFreshInit(x Expr) bool {
 	case *CallExpr:
 		switch fx := ex.Func.(type) {
 		case *NameExpr: // not preprocessed yet
-			if fx.Name != "make" && fx.Name != "new" {
-				return false
+			if fx.Name == "make" || fx.Name == "new" {
+				_, _, shadowed := c.pn.FileSet.GetDeclForSafe(fx.Name)
+				return !shadowed
 			}
-			_, _, shadowed := c.pn.FileSet.GetDeclForSafe(fx.Name)
-			return !shadowed
 		case *ConstExpr:
-			fv, ok := fx.V.(*FuncValue)
-			return ok && fv.PkgPath == uversePkgPath && (fv.Name == "make" || fv.Name == "new")
+			if fv, ok := fx.V.(*FuncValue); ok {
+				return fv.PkgPath == uversePkgPath && (fv.Name == "make" || fv.Name == "new")
+			}
 		}
+		return c.isStringToSliceConv(ex)
 	}
 	return false
+}
+
+// isPure09Call reports whether preprocessed package initializer x calls a gno
+// 0.9 function by name with pure arguments: its results are mut (results09).
+func (c *v3Checker) isPure09Call(x Expr) bool {
+	cx, ok := x.(*CallExpr)
+	if !ok || cx.WithCross {
+		return false
+	}
+	sx, ok := cx.Func.(*SelectorExpr)
+	if !ok || sx.Path.Type != VPBlock {
+		return false
+	}
+	pn := c.selectorPackageNode(sx)
+	if pn == nil || !isDeclaredFuncAt(pn, sx.Path.Index) || IsRealmPath(pn.PkgPath) || isPackageV3(c.store, pn.PkgPath) {
+		return false
+	}
+	if ft, ok := baseOf(evalStaticTypeOfSafe(c.store, c.pn, sx)).(*FuncType); !ok || ft.IsCrossing() {
+		return false
+	}
+	for _, a := range cx.Args {
+		if !isNilLit(a) && !c.isFreshInit(a) && !c.isPure09Call(a) &&
+			!pure09Arg(evalStaticTypeOfSafe(c.store, c.pn, a)) {
+			return false
+		}
+	}
+	return true
+}
+
+// isStringToSliceConv reports whether cx is `[]byte(s)` or `[]rune(s)` (any
+// slice type) of a string, which copies into a new array.
+func (c *v3Checker) isStringToSliceConv(cx *CallExpr) bool {
+	if len(cx.Args) != 1 {
+		return false
+	}
+	var ct Type
+	switch fx := cx.Func.(type) {
+	case *SliceTypeExpr:
+		return c.isStringExpr(cx.Args[0])
+	case *constTypeExpr:
+		ct = fx.Type
+	case *ConstExpr:
+		if tv, ok := fx.V.(TypeValue); ok {
+			ct = tv.Type
+		}
+	case *NameExpr, *SelectorExpr:
+		if t := evalStaticTypeOfSafe(c.store, c.curBlock(), fx); t == nil || t.Kind() != TypeKind {
+			return false
+		}
+		ct = evalStaticTypeSafe(c.store, c.curBlock(), fx)
+	}
+	if _, ok := baseOf(ct).(*SliceType); !ok {
+		return false
+	}
+	return c.isStringExpr(cx.Args[0])
+}
+
+func (c *v3Checker) isStringExpr(x Expr) bool {
+	if bl, ok := x.(*BasicLitExpr); ok {
+		return bl.Kind == STRING
+	}
+	t := evalStaticTypeOfSafe(c.store, c.curBlock(), x)
+	return t != nil && t.Kind() == StringKind
 }
 
 // viewThrough returns inner as read through holder. An array value is its own

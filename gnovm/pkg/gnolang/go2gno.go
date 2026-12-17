@@ -537,7 +537,12 @@ func (st *go2gnoState) go2gno(gon ast.Node, fileComments []*ast.CommentGroup) (n
 		}
 		return ix
 	case *ast.SelectorExpr:
-		q, off := st.qualAt(gon)
+		// Only `mut pkg.T` qualifies the selector; in `mut I(x).M()` or
+		// `mut T{...}.M()` the qualifier belongs to the operand.
+		q, off := parser.TypeQualNone, -1
+		if _, isIdent := gon.X.(*ast.Ident); isIdent {
+			q, off = st.qualAt(gon)
+		}
 		prevSuppress := st.suppressOffset
 		if q == parser.TypeQualMut {
 			st.suppressOffset = off
