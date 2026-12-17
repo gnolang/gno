@@ -988,10 +988,12 @@ func (m *Machine) doOpReturnCallDefers() {
 					panic(m.makeUnhandledPanicError())
 				}
 				m.PopFrameAndReturn()
-				// assign exception as return of revive().
+				// assign exception as return of revive(); reset first, so a
+				// refused copy of it is a new panic, not chained to it.
 				resx := m.PeekValue(1)
-				resx.Assign(m.Alloc, m.Store, m.Exception.Value, false)
-				m.Exception = nil // reset
+				ex := m.Exception
+				m.Exception = nil
+				resx.Assign(m.Alloc, m.Store, ex.Value, false)
 				return
 			}
 			// Handle panic by calling OpReturnCallDefers on
