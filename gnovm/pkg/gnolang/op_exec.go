@@ -460,6 +460,11 @@ func (m *Machine) doOpExec(op Op) {
 					// done with range.
 					m.PopFrameAndReset()
 					return
+				} else if nnext.Prev == nnext {
+					// A detached item can still point to a removed successor.
+					// Stay at the end of the body to meter each skipped link.
+					bs.NextItem = nnext
+					return
 				} else {
 					// set up next assign if needed.
 					switch bs.Op {
