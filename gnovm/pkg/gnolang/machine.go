@@ -3585,3 +3585,21 @@ func (m *Machine) ExceptionStacktrace() string {
 	}
 	return builder.String()
 }
+
+// EvalCall invokes a resolved function with already type-checked arguments.
+// A crossing call reserves an undefined first argument for installCrossingCur.
+func (m *Machine) EvalCall(fv *FuncValue, args []TypedValue) []TypedValue {
+	start := len(m.Values)
+	m.PushValue(TypedValue{T: fv.GetType(m.Store), V: fv})
+	// Keep the expression for stack traces even though OpEval is skipped.
+	cx := &CallExpr{Func: Nx(fv.Name), Args: make(Exprs, len(args)), NumArgs: len(args), WithCross: fv.IsCrossing()}
+	for i, arg := range args {
+		cx.Args[i] = &ConstExpr{TypedValue: arg}
+		m.PushValue(arg)
+	}
+	m.PushOp(OpHalt)
+	m.PushExpr(cx)
+	m.PushOp(OpPrecall)
+	m.Run(StageRun)
+	return m.ReapValues(start)
+}

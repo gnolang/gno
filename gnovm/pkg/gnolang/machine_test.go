@@ -432,3 +432,27 @@ func main() { run() }`))
 	m.RunMain()
 	assert.Less(t, cap(m.Values), 1000, "value stack grew with the nil defers' arguments")
 }
+
+func TestEvalCall(t *testing.T) {
+	m := NewMachineWithOptions(MachineOptions{PkgPath: "gno.land/r/test/direct", Output: io.Discard})
+	defer m.Release()
+	m.RunFiles(m.MustParseFile("direct.gno", `package direct
+func Count(xs ...string) int { return len(xs) }
+func Current(cur realm) string { return cur.PkgPath() }
+func Fail() { panic("boom") }`))
+	fn := func(name Name) *FuncValue {
+		b := m.LastBlock()
+		i, ok := b.GetSource(m.Store).GetStaticBlock().GetLocalIndex(name)
+		require.True(t, ok)
+		return b.GetPointerToInt(m.Store, int(i)).TV.V.(*FuncValue)
+	}
+	s := TypedValue{T: StringType, V: StringValue("x")}
+	require.EqualValues(t, 2, m.EvalCall(fn("Count"), []TypedValue{s, s})[0].GetInt())
+	require.EqualValues(t, 0, m.EvalCall(fn("Count"), nil)[0].GetInt())
+	require.Equal(t, "gno.land/r/test/direct", m.EvalCall(fn("Current"), []TypedValue{{}})[0].GetString())
+	defer func() {
+		require.Equal(t, "boom", fmt.Sprint(recover()))
+		require.Contains(t, m.ExceptionStacktrace(), "Fail")
+	}()
+	m.EvalCall(fn("Fail"), nil)
+}
