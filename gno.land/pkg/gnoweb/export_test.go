@@ -28,6 +28,22 @@ func (h *HTTPHandler) SitemapLocs(ctx context.Context) []string {
 	return locs
 }
 
+// The store realm's answers, built as in handler_store_test.go, for the
+// external tests.
+var (
+	GnoStr        = gnoStr
+	GnoStruct     = gnoStruct
+	GnoSlice      = gnoSlice
+	StoreHome     = storeHome
+	StoreEvalJSON = evalJSON
+)
+
+// NewStoreClient answers the store realm's reads from reads, by expression,
+// and every other query as mock does.
+func NewStoreClient(mock *MockClient, reads map[string]string) ClientAdapter {
+	return storeClient{MockClient: mock, reads: reads}
+}
+
 // SetOverviewRenderBudget sets how long h's overview pages spend rendering
 // signatures and doc comments.
 func (h *HTTPHandler) SetOverviewRenderBudget(d time.Duration) { h.overviewRenderBudget = d }

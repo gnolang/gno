@@ -63,6 +63,10 @@ func (s *stubClient) PublicEval(ctx context.Context, pkgPath, expr string) ([]by
 	return s.Eval(ctx, pkgPath, expr)
 }
 
+func (s *stubClient) EvalJSON(ctx context.Context, pkgPath, expr string) ([]byte, error) {
+	return s.Eval(ctx, pkgPath, expr)
+}
+
 func (s *stubClient) LatestHeight(context.Context) (int64, error) {
 	return 0, errors.New("stubClient: LatestHeight not implemented")
 }
