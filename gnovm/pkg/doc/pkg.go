@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
+	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 	"github.com/gnolang/gno/tm2/pkg/std"
 )
 
@@ -24,6 +25,7 @@ type pkgData struct {
 	testFiles []*ast.File
 	symbols   []symbolData
 	pkgV3     bool
+	quals     map[token.Pos]gnoparser.TypeQual // gno 0.10 type qualifiers
 }
 
 const (
@@ -125,12 +127,21 @@ func (pkg *pkgData) imports() []string {
 
 func (pkg *pkgData) parseFile(fileName string, body string, unexported bool) error {
 	var src any = body
+	var quals map[int]gnoparser.TypeQual
 	if pkg.pkgV3 || gno.EnableInterrealmV3Check || gno.DirIsInterrealmV3(pkg.dir.dir) {
-		src = gno.StripInterrealmV3Qualifiers([]byte(body))
+		src, quals = gnoparser.ScanTypeQualifiers([]byte(body))
 	}
 	astf, err := parser.ParseFile(pkg.fset, fileName, src, parser.ParseComments)
 	if err != nil {
 		return err
+	}
+	// Qualifiers are blanked, so offsets hold; they are put back for printing.
+	base := pkg.fset.File(astf.Pos()).Base()
+	for off, q := range quals {
+		if pkg.quals == nil {
+			pkg.quals = make(map[token.Pos]gnoparser.TypeQual)
+		}
+		pkg.quals[token.Pos(base+off)] = q
 	}
 	if strings.HasSuffix(fileName, "_test.gno") {
 		// add test files separately - we should not add their symbols to the package.
