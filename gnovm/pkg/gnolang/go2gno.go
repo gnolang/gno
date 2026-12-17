@@ -79,11 +79,6 @@ func (m *Machine) MustParseFileVersion(fname string, body string, v3 bool) *File
 	return n
 }
 
-// StripInterrealmV3Qualifiers strips mut and scoped type qualifiers from src.
-func StripInterrealmV3Qualifiers(src []byte) []byte {
-	return parser.StripTypeQualifiers(src)
-}
-
 func (m *Machine) ReadFile(path string) (*FileNode, error) {
 	bz, err := os.ReadFile(path)
 	if err != nil {
@@ -540,7 +535,7 @@ func (st *go2gnoState) go2gno(gon ast.Node, fileComments []*ast.CommentGroup) (n
 		// Only `mut pkg.T` qualifies the selector; in `mut I(x).M()` or
 		// `mut T{...}.M()` the qualifier belongs to the operand.
 		q, off := parser.TypeQualNone, -1
-		if _, isIdent := gon.X.(*ast.Ident); isIdent {
+		if parser.QualBindsSelector(gon) {
 			q, off = st.qualAt(gon)
 		}
 		prevSuppress := st.suppressOffset

@@ -358,31 +358,51 @@ func (m *Machine) plainIfaceMutCall(cx *CallExpr, src BlockNode, caller *Package
 // mutErasedCall reports whether checked code calls fv through a value or an
 // interface whose static type lacks a mut mark fv's parameters carry (laundered
 // by gno 0.9 code): the caller vouched for no such write, so the call runs read-only.
-func (m *Machine) mutErasedCall(cx *CallExpr, fv *FuncValue, bound bool) bool {
+func (m *Machine) mutErasedCall(cx *CallExpr, fv *FuncValue, src BlockNode, bound bool) bool {
 	sft := cx.valueFT
-	// Every call is judged, a named call too: a package variable of a 0.9
-	// library may hold such a function under a type without mut.
 	if sft == nil {
 		return false
 	}
-	dft := v3MethodFuncType(m.Store, fv)
-	if dft == nil || dft == sft || dft.IsCrossing() {
+	sps := sft.Params
+	var dps []FieldType
+	if fd, ok := src.(*FuncDecl); ok && fd.IsMethod {
+		bft, ok := getTypeSafe(&fd.Type).(*FuncType)
+		if !ok || bft == nil || bft.IsCrossing() {
+			return false
+		}
+		dps = bft.Params
+		if !bound { // a method expression: its first parameter is the receiver
+			rft, ok := getTypeSafe(&fd.Recv).(FieldType)
+			if !ok || len(sps) == 0 {
+				return false
+			}
+			if !v3ParamCompat(m.Store, sps[0].Type, rft.Type) {
+				return true
+			}
+			sps = sps[1:]
+		} // bound: plainIfaceMutCall judges the receiver
+	} else {
+		dft := fv.GetType(m.Store)
+		if dft == nil || dft == sft || dft.IsCrossing() {
+			return false
+		}
+		dps = dft.Params
+	}
+	if len(dps) != len(sps) {
 		return false
 	}
-	off := 0
-	if fv.IsMethod && bound {
-		off = 1 // the receiver; plainIfaceMutCall judges it
-	}
-	if len(dft.Params)-off != len(sft.Params) {
-		return false
-	}
-	for i := range sft.Params {
-		sp, dp := sft.Params[i].Type, dft.Params[i+off].Type
-		if sp != dp && !v3TypeMutCompat(m.Store, sp, dp, false, nil) {
+	for i := range sps {
+		if !v3ParamCompat(m.Store, sps[i].Type, dps[i].Type) {
 			return true
 		}
 	}
 	return false
+}
+
+// v3ParamCompat reports whether a parameter of static type sp may receive
+// what the declared parameter type dp asks for, marks included.
+func v3ParamCompat(store Store, sp, dp Type) bool {
+	return sp == dp || v3TypeMutCompat(store, sp, dp, false, nil)
 }
 
 // assertLentParams refuses a checked call that hands a scoped value to a

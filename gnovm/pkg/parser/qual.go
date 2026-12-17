@@ -312,10 +312,16 @@ func qualOnOperand(n ast.Node) bool {
 		*ast.BinaryExpr, *ast.IndexExpr, *ast.SliceExpr:
 		return true
 	case *ast.SelectorExpr:
-		_, ok := n.X.(*ast.Ident)
-		return !ok
+		return !QualBindsSelector(n)
 	}
 	return false
+}
+
+// QualBindsSelector reports whether a qualifier before sx belongs to sx
+// itself (`mut pkg.T`) rather than to its operand (`mut I(x).M()`).
+func QualBindsSelector(sx *ast.SelectorExpr) bool {
+	_, ok := sx.X.(*ast.Ident)
+	return ok
 }
 
 // WrapTypeQualifiers wraps the expressions of a tree parsed from

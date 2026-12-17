@@ -137,10 +137,10 @@ func (pkg *pkgData) parseFile(fileName string, body string, unexported bool) err
 	}
 	// Qualifiers are blanked, so offsets hold; they are put back for printing.
 	base := pkg.fset.File(astf.Pos()).Base()
+	if len(quals) > 0 && pkg.quals == nil {
+		pkg.quals = make(map[token.Pos]gnoparser.TypeQual, len(quals))
+	}
 	for off, q := range quals {
-		if pkg.quals == nil {
-			pkg.quals = make(map[token.Pos]gnoparser.TypeQual)
-		}
 		pkg.quals[token.Pos(base+off)] = q
 	}
 	if strings.HasSuffix(fileName, "_test.gno") {

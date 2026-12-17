@@ -612,9 +612,9 @@ func (gimp *gnoImporter) typeCheckMemPackage(mpkg *std.MemPackage, wtests *bool,
 		err := checkDeclNames(pkg, gofset, pgofs, gmgof, info, prep)
 		if err == nil && memPackageReadsQualifiers(mpkg) {
 			err = checkQualifierNames(gofset, pgofs, gmgof, prep)
-		}
-		if err == nil && memPackageReadsQualifiers(mpkg) {
-			err = checkMutOnValues(gofset, pgofs, info, mpkg)
+			if err == nil {
+				err = checkMutOnValues(gofset, pgofs, info, mpkg)
+			}
 		}
 		if err != nil {
 			gimp.Error(err)
@@ -1161,10 +1161,8 @@ func checkMutOnValues(fset *token.FileSet, files []*ast.File, info *types.Info, 
 			stack = append(stack, suppress)
 			switch x := n.(type) {
 			case *ast.Ident, *ast.SelectorExpr:
-				if sx, ok := x.(*ast.SelectorExpr); ok {
-					if _, isIdent := sx.X.(*ast.Ident); !isIdent {
-						break // as go2gno: the qualifier belongs to the operand
-					}
+				if sx, ok := x.(*ast.SelectorExpr); ok && !gnoparser.QualBindsSelector(sx) {
+					break // as go2gno: the qualifier belongs to the operand
 				}
 				off := tf.Offset(x.Pos())
 				if off == suppress || quals[off] != gnoparser.TypeQualMut {

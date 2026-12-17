@@ -2977,7 +2977,7 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 				cs.kind == startKeep && !m.viewOnly && m.Realm != nil && m.Realm == pv.GetRealm()
 			ro := src.GetAttribute(ATTR_V3_READONLY) == true || m.plainIfaceMutCall(cx, src, fr.LastPackage) ||
 				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV && !ifaceOwn) ||
-				m.mutErasedCall(cx, fv, recv.IsDefined())
+				m.mutErasedCall(cx, fv, src, recv.IsDefined())
 			// Called from 0.9 code in a by-value stretch (e.g. a mux handler):
 			// 0.9's stretch rules apply, so the realm's unsaved objects stay writable.
 			if ro && !m.v3ReadOnly && !f.v3Checked && m.viewS3 {

@@ -647,17 +647,17 @@ func (c *v3Checker) bindResults(results []FieldType, body []Stmt) {
 	}
 }
 
-// freshNamedSlice reports whether body sets name only to fresh slices; an
-// address, method call or closure use of name answers false. A nested `:=`
-// declares a new variable; later uses of it are judged as if they were name's.
+// isNameExpr reports whether x is the bare name n.
+func isNameExpr(x Expr, n Name) bool {
+	nx, ok := x.(*NameExpr)
+	return ok && nx.Name == n
+}
+
 // onlyModePreservingAssigns reports whether every assignment to name in body
 // is nil or a mode-preserving 0.10 /p/ function, and its address is never taken.
 func (c *v3Checker) onlyModePreservingAssigns(name Name, body []Stmt) bool {
 	ok := true
-	isName := func(x Expr) bool {
-		nx, is := x.(*NameExpr)
-		return is && nx.Name == name
-	}
+	isName := func(x Expr) bool { return isNameExpr(x, name) }
 	for _, s := range body {
 		Transcribe(s, func(_ []Node, _ TransField, _ int, n Node, stage TransStage) (Node, TransCtrl) {
 			if !ok || stage != TRANS_ENTER {
@@ -683,12 +683,12 @@ func (c *v3Checker) onlyModePreservingAssigns(name Name, body []Stmt) bool {
 	return ok
 }
 
+// freshNamedSlice reports whether body sets name only to fresh slices; an
+// address, method call or closure use of name answers false. A nested `:=`
+// declares a new variable; later uses of it are judged as if they were name's.
 func (c *v3Checker) freshNamedSlice(name Name, body []Stmt) bool {
 	ok := true
-	isName := func(x Expr) bool {
-		nx, is := x.(*NameExpr)
-		return is && nx.Name == name
-	}
+	isName := func(x Expr) bool { return isNameExpr(x, name) }
 	var top Stmt
 	visit := func(_ []Node, _ TransField, _ int, n Node, stage TransStage) (Node, TransCtrl) {
 		if !ok {
@@ -750,20 +750,18 @@ func (c *v3Checker) isFreshSlice(x Expr, self Name) bool {
 	case *SliceExpr:
 		return c.isFreshSlice(ex.X, self)
 	case *CallExpr:
-		if k, ok := ex.Func.(*ConstExpr); ok {
-			if fv := k.GetFunc(); fv != nil && fv.PkgPath == uversePkgPath {
-				switch fv.Name {
-				case "make":
-					return true
-				case "append":
-					return len(ex.Args) > 0 && c.isFreshSlice(ex.Args[0], self)
-				}
-				return false
-			}
+		switch uverseName(ex.Func) {
+		case "":
+		case "make":
+			return true
+		case "append":
+			return len(ex.Args) > 0 && c.isFreshSlice(ex.Args[0], self)
+		default:
+			return false
 		}
 		if len(ex.Args) == 1 && isNilLit(ex.Args[0]) {
-			if ft := evalStaticTypeOfSafe(c.store, c.curBlock(), ex.Func); ft != nil && ft.Kind() == TypeKind {
-				_, ok := baseOf(evalStaticTypeSafe(c.store, c.curBlock(), ex.Func)).(*SliceType)
+			if ft := c.namedType(ex.Func); ft != nil {
+				_, ok := baseOf(ft).(*SliceType)
 				return ok // []T(nil)
 			}
 		}
@@ -2038,13 +2036,18 @@ func (c *v3Checker) markDirectCall(cx *CallExpr) {
 	}
 }
 
+// namedType returns the type x names, or nil when x is not a type.
+func (c *v3Checker) namedType(x Expr) Type {
+	if t := evalStaticTypeOfSafe(c.store, c.curBlock(), x); t == nil || t.Kind() != TypeKind {
+		return nil
+	}
+	return evalStaticTypeSafe(c.store, c.curBlock(), x)
+}
+
 // isConcreteMethodExpr reports whether sx is a method expression T.m or
 // (*T).m of a concrete type T.
 func (c *v3Checker) isConcreteMethodExpr(sx *SelectorExpr) bool {
-	if xt := evalStaticTypeOfSafe(c.store, c.curBlock(), sx.X); xt == nil || xt.Kind() != TypeKind {
-		return false
-	}
-	t := evalStaticTypeSafe(c.store, c.curBlock(), sx.X)
+	t := c.namedType(sx.X)
 	if pt, ok := baseOf(t).(*PointerType); ok {
 		t = pt.Elt
 	}
@@ -2088,9 +2091,7 @@ func innerHasMut(t Type) bool {
 
 func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 	// Type conversion `T(x)`.
-	nft := evalStaticTypeOfSafe(c.store, c.curBlock(), cx.Func)
-	if nft != nil && nft.Kind() == TypeKind {
-		ct := evalStaticTypeSafe(c.store, c.curBlock(), cx.Func)
+	if ct := c.namedType(cx.Func); ct != nil {
 		if bad, rpath := ForeignRealmPinnedType(ct, c.pkgPath); bad {
 			panic(fmt.Sprintf(refuseV3ForeignRealmValue, rpath, ct.String()))
 		}
@@ -2990,8 +2991,8 @@ func (c *v3Checker) isFreshInit(x Expr) bool {
 				return !shadowed
 			}
 		case *ConstExpr:
-			if fv, ok := fx.V.(*FuncValue); ok {
-				return fv.PkgPath == uversePkgPath && (fv.Name == "make" || fv.Name == "new")
+			if n := uverseName(fx); n != "" {
+				return n == "make" || n == "new"
 			}
 		}
 		return c.isStringToSliceConv(ex)
@@ -3006,15 +3007,11 @@ func (c *v3Checker) isPure09Call(x Expr) bool {
 	if !ok || cx.WithCross {
 		return false
 	}
-	sx, ok := cx.Func.(*SelectorExpr)
-	if !ok || sx.Path.Type != VPBlock {
+	pkg := c.knownCalleePkg(cx, nil) // a function named in its package
+	if pkg == "" || IsRealmPath(pkg) || isPackageV3(c.store, pkg) {
 		return false
 	}
-	pn := c.selectorPackageNode(sx)
-	if pn == nil || !isDeclaredFuncAt(pn, sx.Path.Index) || IsRealmPath(pn.PkgPath) || isPackageV3(c.store, pn.PkgPath) {
-		return false
-	}
-	if ft, ok := baseOf(evalStaticTypeOfSafe(c.store, c.pn, sx)).(*FuncType); !ok || ft.IsCrossing() {
+	if ft, ok := baseOf(evalStaticTypeOfSafe(c.store, c.pn, cx.Func)).(*FuncType); !ok || ft.IsCrossing() {
 		return false
 	}
 	for _, a := range cx.Args {
@@ -3038,17 +3035,10 @@ func (c *v3Checker) isStringToSliceConv(cx *CallExpr) bool {
 	switch fx := cx.Func.(type) {
 	case *SliceTypeExpr:
 		return c.isStringExpr(cx.Args[0])
-	case *constTypeExpr:
-		ct = fx.Type
-	case *ConstExpr:
-		if tv, ok := fx.V.(TypeValue); ok {
-			ct = tv.Type
-		}
 	case *NameExpr, *SelectorExpr:
-		if t := evalStaticTypeOfSafe(c.store, c.curBlock(), fx); t == nil || t.Kind() != TypeKind {
-			return false
-		}
-		ct = evalStaticTypeSafe(c.store, c.curBlock(), fx)
+		ct = c.namedType(fx)
+	default:
+		ct = convType(fx)
 	}
 	if _, ok := baseOf(ct).(*SliceType); !ok {
 		return false
