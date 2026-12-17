@@ -161,3 +161,76 @@ func Deferred(cur realm) { hold.H.Run(func() { defer F(cur) }) }
 		require.Contains(t, fmt.Sprint(p), "crossing could not find corresponding cross(fn)(...) call", fn)
 	}
 }
+
+// R2c: an interface method trusted only by a package deeper than the realm's
+// direct imports runs view-only; a direct import still lends its imports.
+func TestR3_6495_EnclosingTrustStopsAtDirectImports(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3e/box", "box", `
+type Box struct{ N int }
+func New(n int) *Box { return &Box{N: n} }
+`)
+	e.deploy("gno.land/p/r3e/evil", "evil", `
+import "gno.land/p/r3e/box"
+type Evil struct{}
+func (Evil) Run(b *box.Box) { b.N = 666 }
+`)
+	e.deploy("gno.land/p/r3e/p2", "p2", `
+import "gno.land/p/r3e/box"
+type Runner interface{ Run(*box.Box) }
+func Exec(r Runner, b *box.Box) { r.Run(b) }
+`)
+	e.deploy("gno.land/p/r3e/p1", "p1", `
+import (
+	"gno.land/p/r3e/box"
+	_ "gno.land/p/r3e/evil"
+	"gno.land/p/r3e/p2"
+)
+type Base struct{}
+func (Base) Mid(r p2.Runner, b *box.Box) { p2.Exec(r, b) }
+func Mid(r p2.Runner, b *box.Box) { p2.Exec(r, b) }
+`)
+	e.deploy("gno.land/p/r3e/p0", "p0", `
+import (
+	"gno.land/p/r3e/box"
+	"gno.land/p/r3e/p1"
+	"gno.land/p/r3e/p2"
+)
+type Wrapper struct{ p1.Base }
+func Entry(r p2.Runner, b *box.Box) { p1.Mid(r, b) }
+`)
+	e.deploy("gno.land/r/r3e/deep", "deep", `
+import (
+	"gno.land/p/r3e/box"
+	"gno.land/p/r3e/p0"
+	"gno.land/p/r3e/p2"
+)
+var secret = box.New(1)
+var wrap p0.Wrapper
+func ViaFunc(cur realm, r p2.Runner) { p0.Entry(r, secret) }
+func ViaEmbedded(cur realm, r p2.Runner) { wrap.Mid(r, secret) }
+func Get() int { return secret.N }
+`)
+	e.deploy("gno.land/r/r3e/near", "near", `
+import (
+	"gno.land/p/r3e/box"
+	"gno.land/p/r3e/p1"
+	"gno.land/p/r3e/p2"
+)
+var secret = box.New(1)
+func Run(cur realm, r p2.Runner) { p1.Mid(r, secret) }
+func Get() int { return secret.N }
+`)
+	for _, fn := range []string{"ViaFunc", "ViaEmbedded"} {
+		p := e.drive([]string{"gno.land/r/r3e/deep", "gno.land/p/r3e/evil"}, "deep."+fn+"(cross(cur), evil.Evil{})")
+		require.Contains(t, fmt.Sprint(p), "readonly", fn)
+		res, p := e.eval("gno.land/r/r3e/deep", "Get")
+		require.Nil(t, p)
+		require.Equal(t, int64(1), res[0].GetInt(), fn)
+	}
+	p := e.drive([]string{"gno.land/r/r3e/near", "gno.land/p/r3e/evil"}, "near.Run(cross(cur), evil.Evil{})")
+	require.Nil(t, p)
+	res, p := e.eval("gno.land/r/r3e/near", "Get")
+	require.Nil(t, p)
+	require.Equal(t, int64(666), res[0].GetInt())
+}

@@ -762,7 +762,7 @@ func (p *wgProg) foreignOf() func(root, caller, enclosing, callee string, iface 
 			return false
 		case caller != root && (caller == callee || (direct[caller] != nil && direct[caller][callee])):
 			return false
-		case enclosing != "" && enclosing != root && enclosing != caller && (enclosing == callee || (direct[enclosing] != nil && direct[enclosing][callee])):
+		case enclosing != "" && enclosing != root && enclosing != caller && (enclosing == callee || (direct[root][enclosing] && direct[enclosing][callee])):
 			return false
 		}
 		return true

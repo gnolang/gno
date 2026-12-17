@@ -2970,10 +2970,14 @@ func (m *Machine) foreignLibWithEnclosing(fv *FuncValue, caller, enclosing strin
 				}
 			}
 			if foreign && enclosing != "" && enclosing != root && enclosing != caller {
+				// The enclosing package lends its imports only when the realm
+				// imports it directly; deeper, only its own methods are trusted.
 				if enclosing == fv.PkgPath {
 					foreign = false
-				} else if en, ok := m.Store.GetBlockNodeSafe(PackageNodeLocation(enclosing)).(*PackageNode); ok {
-					foreign = !en.directImports(false)[fv.PkgPath]
+				} else if pn.directImports(test)[enclosing] {
+					if en, ok := m.Store.GetBlockNodeSafe(PackageNodeLocation(enclosing)).(*PackageNode); ok {
+						foreign = !en.directImports(false)[fv.PkgPath]
+					}
 				}
 			}
 		}
