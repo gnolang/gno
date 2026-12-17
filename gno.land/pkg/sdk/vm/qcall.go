@@ -30,11 +30,24 @@ func (vh vmHandler) queryCall(ctx sdk.Context, req abci.RequestQuery, asJSON boo
 	if len(req.Data) > maxQueryCallDataBytes {
 		return sdk.ABCIResponseQueryFromError(ErrInvalidExpr("qcall request exceeds 256 KiB"))
 	}
-	var call QueryCallRequest
+	// Preserve null elements for validation and distinguish an omitted array from null.
+	input := struct {
+		QueryCallRequest
+		Args []*string `json:"args"`
+	}{Args: []*string{}}
+
 	dec := json.NewDecoder(bytes.NewReader(req.Data))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&call); err != nil || dec.Decode(new(any)) != io.EOF {
+	if err := dec.Decode(&input); err != nil || input.Args == nil || dec.Decode(new(any)) != io.EOF {
 		return sdk.ABCIResponseQueryFromError(ErrInvalidExpr("invalid qcall JSON"))
+	}
+	call := input.QueryCallRequest
+	call.Args = make([]string, len(input.Args))
+	for i, arg := range input.Args {
+		if arg == nil {
+			return sdk.ABCIResponseQueryFromError(ErrInvalidExpr("qcall arguments must be strings"))
+		}
+		call.Args[i] = *arg
 	}
 	run := vh.vm.QueryCall
 	if asJSON {

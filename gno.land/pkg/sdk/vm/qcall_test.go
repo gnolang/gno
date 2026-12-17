@@ -48,6 +48,19 @@ func Other() interface{} { return failed{} }
 		require.NoError(t, err)
 		require.Equal(t, fn == "Err", strings.Contains(result, `"@error":"failed"`), result)
 	}
+	for _, endpoint := range []string{"vm/qcall", "vm/qcall_json"} {
+		t.Run(endpoint, func(t *testing.T) {
+			const prefix = `{"pkg_path":"gno.land/r/test/direct","func":"Echo","args":`
+			for _, arg := range []string{`[null]`, `["",null]`, `[1]`, `null`, `[""]`} {
+				res := env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: endpoint, Data: []byte(prefix + arg + "}")})
+				if arg == `[""]` {
+					require.NoError(t, res.Error, res.Log)
+				} else {
+					require.IsType(t, InvalidExprError{}, res.Error, arg)
+				}
+			}
+		})
+	}
 	const valid = `{"pkg_path":"gno.land/r/test/direct","func":"Who"}`
 	const prefix = `{"pkg_path":"gno.land/r/test/direct","func":"Who",`
 	for _, bad := range []string{
