@@ -182,6 +182,12 @@ func (app *BaseApp) LastCommitID() store.CommitID {
 	return app.cms.LastCommitID()
 }
 
+// LatestCommittedMultiStore returns a read-only view pinned to the last
+// committed height; call release when done.
+func (app *BaseApp) LatestCommittedMultiStore() (store.MultiStore, func(), error) {
+	return app.cms.MultiImmutableCacheWrapWithVersion(app.cms.LastCommitID().Version)
+}
+
 // LastBlockHeight returns the last committed block height.
 func (app *BaseApp) LastBlockHeight() int64 {
 	return app.cms.LastCommitID().Version
