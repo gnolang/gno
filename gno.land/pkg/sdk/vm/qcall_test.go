@@ -14,13 +14,15 @@ func TestQueryCall(t *testing.T) {
 	const path = "gno.land/r/test/direct"
 	env := setupSizeGuardRealm(t, "direct", path, `package direct
 var Count int
+var Alias = private
+var Closure = func() {}
 func Who(cur realm) string { Count++; return string(cur.Previous().Address()) }
 func Echo(s string, n ...int) string { return s }
 func Size(b []byte) int { return cap(b) }
 func private() {}
 type failed struct{}
 func (failed) Error() string { return "failed" }
-func Err() error { return failed{} }
+func Err(cur realm) error { return failed{} }
 func Other() interface{} { return failed{} }
 `)
 	query := func(data string) abci.ResponseQuery {
@@ -50,8 +52,13 @@ func Other() interface{} { return failed{} }
 	}
 	for _, endpoint := range []string{"vm/qcall", "vm/qcall_json"} {
 		t.Run(endpoint, func(t *testing.T) {
+			for _, fn := range []string{"Missing", "Alias", "Closure"} {
+				data := `{"pkg_path":"gno.land/r/test/direct","func":"` + fn + `"}`
+				res := env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: endpoint, Data: []byte(data)})
+				require.IsType(t, InvalidExprError{}, res.Error, fn)
+			}
 			const prefix = `{"pkg_path":"gno.land/r/test/direct","func":"Echo","args":`
-			for _, arg := range []string{`[null]`, `["",null]`, `[1]`, `null`, `[""]`} {
+			for _, arg := range []string{`[""],"caller":null`, `[null]`, `["",null]`, `[1]`, `null`, `[""]`} {
 				res := env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: endpoint, Data: []byte(prefix + arg + "}")})
 				if arg == `[""]` {
 					require.NoError(t, res.Error, res.Log)
@@ -61,6 +68,8 @@ func Other() interface{} { return failed{} }
 			}
 		})
 	}
+	render := env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: "vm/qrender", Data: []byte(path + ":")})
+	require.IsType(t, NoRenderDeclError{}, render.Error)
 	const valid = `{"pkg_path":"gno.land/r/test/direct","func":"Who"}`
 	const prefix = `{"pkg_path":"gno.land/r/test/direct","func":"Who",`
 	for _, bad := range []string{

@@ -1990,10 +1990,12 @@ func (vm *VMKeeper) QueryEval(ctx sdk.Context, pkgPath, expr string) (string, er
 	return vm.withQueryEvalMachine(ctx, pkgPath, expr, queryText)
 }
 
+// QueryEvalString evaluates an expression and extracts a single string.
 func (vm *VMKeeper) QueryEvalString(ctx sdk.Context, pkgPath, expr string) (string, error) {
 	return vm.withQueryEvalMachine(ctx, pkgPath, expr, queryString)
 }
 
+// QueryEvalJSON evaluates an expression and returns Amino JSON.
 func (vm *VMKeeper) QueryEvalJSON(ctx sdk.Context, pkgPath, expr string) (string, error) {
 	return vm.withQueryEvalMachine(ctx, pkgPath, expr, queryJSON)
 }

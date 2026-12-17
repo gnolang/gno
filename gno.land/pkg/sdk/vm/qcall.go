@@ -3,7 +3,6 @@ package vm
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"go/token"
 	"io"
 
@@ -16,7 +15,7 @@ import (
 
 const maxQueryCallDataBytes = 256 << 10
 
-var errFuncNotDeclared = errors.New("function not declared")
+var errFuncNotDeclared = ErrInvalidExpr("function not declared")
 
 // QueryCallRequest describes a read-only call. Caller is unauthenticated.
 type QueryCallRequest struct {
@@ -30,18 +29,20 @@ func (vh vmHandler) queryCall(ctx sdk.Context, req abci.RequestQuery, asJSON boo
 	if len(req.Data) > maxQueryCallDataBytes {
 		return sdk.ABCIResponseQueryFromError(ErrInvalidExpr("qcall request exceeds 256 KiB"))
 	}
-	// Preserve null elements for validation and distinguish an omitted array from null.
+	// Non-nil defaults distinguish omitted fields from explicit null.
 	input := struct {
 		QueryCallRequest
-		Args []*string `json:"args"`
-	}{Args: []*string{}}
+		Args   []*string `json:"args"`
+		Caller *string   `json:"caller"`
+	}{Args: []*string{}, Caller: new(string)}
 
 	dec := json.NewDecoder(bytes.NewReader(req.Data))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&input); err != nil || input.Args == nil || dec.Decode(new(any)) != io.EOF {
+	if err := dec.Decode(&input); err != nil || input.Args == nil || input.Caller == nil || dec.Decode(new(any)) != io.EOF {
 		return sdk.ABCIResponseQueryFromError(ErrInvalidExpr("invalid qcall JSON"))
 	}
 	call := input.QueryCallRequest
+	call.Caller = *input.Caller
 	call.Args = make([]string, len(input.Args))
 	for i, arg := range input.Args {
 		if arg == nil {
@@ -62,14 +63,17 @@ func (vh vmHandler) queryCall(ctx sdk.Context, req abci.RequestQuery, asJSON boo
 	return res
 }
 
+// QueryCall calls an exported function and returns typed text.
 func (vm *VMKeeper) QueryCall(ctx sdk.Context, req QueryCallRequest) (string, error) {
 	return vm.withQueryCallMachine(ctx, req, queryText)
 }
 
+// QueryCallJSON calls an exported function and returns Amino JSON.
 func (vm *VMKeeper) QueryCallJSON(ctx sdk.Context, req QueryCallRequest) (string, error) {
 	return vm.withQueryCallMachine(ctx, req, queryJSON)
 }
 
+// QueryCallString calls an exported function and extracts a single string.
 func (vm *VMKeeper) QueryCallString(ctx sdk.Context, pkgPath, fn string, args []string) (string, error) {
 	return vm.withQueryCallMachine(ctx, QueryCallRequest{PkgPath: pkgPath, Func: fn, Args: args}, queryString)
 }
@@ -90,15 +94,9 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 		caller = addr.Bech32()
 	}
 	return vm.withQueryMachine(ctx, req.PkgPath, caller, func(m *gno.Machine) (string, error) {
-		b := m.LastBlock()
-		idx, ok := b.GetSource(m.Store).GetStaticBlock().GetLocalIndex(gno.Name(req.Func))
-		if !ok {
+		fv := m.LookupPackageFunc(gno.Name(req.Func))
+		if fv == nil {
 			return "", errFuncNotDeclared
-		}
-		tv := b.GetPointerToInt(m.Store, int(idx)).TV
-		fv, ok := tv.V.(*gno.FuncValue)
-		if !ok || fv.IsMethod || tv.T.Kind() != gno.FuncKind {
-			return "", ErrInvalidExpr("expected a function")
 		}
 		ft := fv.GetType(m.Store)
 		offset := 0
@@ -115,6 +113,11 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 		if n < fixed || (variadic == nil && n != fixed) {
 			return "", ErrInvalidExpr("wrong number of arguments")
 		}
+		target := m.Package
+		if fv.IsCrossing() {
+			// Like MsgCall, enter from an empty package so the stack walk sees the origin caller.
+			m.SetActivePackage(gno.NewPackageNode("main", "", nil).NewPackage(m.Alloc))
+		}
 		args := make([]gno.TypedValue, n)
 		// A later conversion can trigger GC before EvalCall pushes these values.
 		m.Alloc.PushAnchor(args)
@@ -127,6 +130,10 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 			args[j] = convertArgToGnoWithAlloc(m.Alloc, s, typ)
 		}
 		m.Alloc.PopAnchor()
-		return format(m, m.EvalCall(fv, args), ft)
+		results := m.EvalCall(fv, args)
+		if fv.IsCrossing() {
+			m.SetActivePackage(target) // JSON formatting may evaluate Error() in the target.
+		}
+		return format(m, results, ft)
 	})
 }
