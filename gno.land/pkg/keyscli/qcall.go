@@ -25,8 +25,9 @@ func newQCallCmd(root *client.BaseCfg, io commands.IO) *commands.Command {
 	cfg := &qCallCfg{}
 	return commands.NewCommand(commands.Metadata{
 		Name:       "qcall",
-		ShortUsage: "qcall [flags] <pkgpath> <func> [args...]",
+		ShortUsage: "qcall [flags] <pkgpath> <func> [--] [args...]",
 		ShortHelp:  "query an exported Gno function",
+		LongHelp:   "Place -- before arguments that start with a dash, including negative numbers.",
 	}, cfg, func(_ context.Context, args []string) error {
 		if len(args) < 2 {
 			return flag.ErrHelp

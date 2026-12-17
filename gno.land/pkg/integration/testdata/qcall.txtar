@@ -5,6 +5,10 @@ stdout 'hello'
 gnokey qcall -json gno.land/r/test/direct Echo hello
 stdout 'StringValue'
 stdout 'hello'
+gnokey qcall gno.land/r/test/direct Sum -- -1
+stdout '-1 int'
+gnokey qcall gno.land/r/test/direct Echo -- -hello
+stdout '"-hello" string'
 ! gnokey query vm/qcall --data "{\"pkg_path\":\"gno.land/r/test/direct\",\"func\":\"hidden\"}"
 stdout 'exported function'
 
@@ -16,4 +20,5 @@ gno = "0.9"
 package direct
 
 func Echo(s string) string { return s }
+func Sum(n int) int { return n }
 func hidden() {}

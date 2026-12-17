@@ -639,8 +639,11 @@ data: {
 
 ### `vm/qcall` and `vm/qcall_json`
 
-Use `gnokey qcall [flags] <pkgpath> <func> [args...]` for a read-only call.
+Use `gnokey qcall [flags] <pkgpath> <func> [--] [args...]` for a read-only call.
 Pass one argument per shell word and omit the crossing realm parameter.
+Place `--` before the first argument that starts with a dash, including
+negative numbers. For example, `gnokey qcall gno.land/r/test/direct Sum -- -1`
+passes the integer `-1` to `Sum`. Put all command flags before `--`.
 
 ```bash
 gnokey qcall gno.land/r/demo/counter Render ""
