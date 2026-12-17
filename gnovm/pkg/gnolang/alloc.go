@@ -952,6 +952,43 @@ func checkedDefaultTypedValue(alloc *Allocator, t Type) TypedValue {
 	return defaultTypedValue(alloc, t)
 }
 
+// nilMapOwner returns the realm whose package variable, or realm-declared
+// struct's field, x names; zero for any other place (a local, a call result).
+// A nil map there has that realm as owner for a missed read.
+func nilMapOwner(store Store, last BlockNode, x Expr) PkgID {
+	switch x := x.(type) {
+	case *NameExpr:
+		if x.Path.Type == VPBlock {
+			if pn, ok := last.GetBlockNodeForPath(store, x.Path).(*PackageNode); ok {
+				return PkgIDFromPkgPath(pn.PkgPath)
+			}
+		}
+	case *SelectorExpr:
+		switch x.Path.Type {
+		case VPBlock:
+			switch px := x.X.(type) {
+			case *NameExpr:
+				if pp, ok := px.GetAttribute(ATTR_PACKAGE_PATH).(string); ok {
+					return PkgIDFromPkgPath(pp)
+				}
+			case *ConstExpr:
+				if pv, ok := px.V.(*PackageValue); ok {
+					return PkgIDFromPkgPath(pv.PkgPath)
+				}
+			}
+		case VPField, VPDerefField:
+			t := evalStaticTypeOf(store, last, x.X)
+			if pt, ok := baseOf(t).(*PointerType); ok {
+				t = pt.Elt
+			}
+			if dt, ok := t.(*DeclaredType); ok {
+				return dt.GetPkgID()
+			}
+		}
+	}
+	return PkgID{}
+}
+
 // missedMapRead is the zero value of vt a missed read of a map of realm owner
 // yields: the map's own default when owner declares what vt holds, else a value
 // born here (checkBirth).

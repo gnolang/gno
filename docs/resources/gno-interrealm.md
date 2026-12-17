@@ -281,7 +281,8 @@ out errors as pointers; a method value `f := x.M` is a copy and is refused.
 A slice, map or channel of
 such values, named or not and also behind a pointer, holds them too, and a
 missed read of a map made outside the type's realm builds the zero value
-where it runs. The type checker refuses a
+where it runs (a nil map read from a realm's package variable, or from a field
+of its struct type, counts as that realm's). The type checker refuses a
 declaration or copy first (`cannot hold a value of <T> outside its realm (use
 a pointer)`); a run-time allocation fails with `cannot allocate <T> in realm
 <R>`.

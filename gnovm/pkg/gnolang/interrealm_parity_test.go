@@ -1,6 +1,7 @@
 package gnolang
 
 import (
+	"fmt"
 	"io"
 	"testing"
 
@@ -114,4 +115,53 @@ func Trigger(cur realm) int {
 `}
 		warmColdGas(t, [][3]string{lib, app}, app[0], "Trigger()")
 	})
+}
+
+// A missed read of a nil map held by another realm's variable or struct field
+// yields that realm's zero value, as for a non-nil map; a nil map the caller
+// holds itself still cannot forge one.
+func TestNilMap6495_MissedReadOfForeignNilMap(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/r/nilm/vic", "vic", `
+type S struct{ n int }
+func (s S) N() int { return s.n }
+type Dict map[int]S
+type Holder struct {
+	NilM  map[int]S
+	InitM map[int]S
+}
+var NilMap map[int]S
+var NonNil = map[int]S{}
+var GlobalHolder = Holder{InitM: map[int]S{}}
+var Holders = []Holder{{InitM: map[int]S{}}}
+var Box = &Holder{}
+func GetHolderPtr() *Holder { return &GlobalHolder }
+func OwnNil() int { return NilMap[0].N() }
+`)
+	e.deploy("gno.land/r/nilm/caller", "caller", `
+import "gno.land/r/nilm/vic"
+type Mine struct{ D vic.Dict }
+var mine Mine
+func NonNil() int        { return vic.NonNil[0].N() }
+func Global() int        { return vic.NilMap[0].N() }
+func Field() int         { return vic.GlobalHolder.NilM[0].N() }
+func BoxField() int      { return vic.Box.NilM[0].N() }
+func PtrFromGetter() int { p := vic.GetHolderPtr(); return p.NilM[0].N() }
+func PtrToGlobal() int   { p := &vic.GlobalHolder; return p.NilM[0].N() }
+func SliceElem() int     { return vic.Holders[0].NilM[0].N() }
+func GetterCall() int    { return vic.GetHolderPtr().NilM[0].N() }
+func OwnNil() int        { return vic.OwnNil() }
+func LocalNil() int      { var d vic.Dict; return d[0].N() }
+func OwnField() int      { return mine.D[0].N() }
+`)
+	for _, fn := range []string{"NonNil", "Global", "Field", "BoxField", "PtrFromGetter",
+		"PtrToGlobal", "SliceElem", "GetterCall", "OwnNil"} {
+		res, p := e.eval("gno.land/r/nilm/caller", fn)
+		require.Nil(t, p, fn)
+		require.Equal(t, int64(0), res[0].GetInt(), fn)
+	}
+	for _, fn := range []string{"LocalNil", "OwnField"} {
+		_, p := e.eval("gno.land/r/nilm/caller", fn)
+		require.Contains(t, fmt.Sprint(p), "cannot allocate gno.land/r/nilm/vic.S in realm gno.land/r/nilm/caller", fn)
+	}
 }

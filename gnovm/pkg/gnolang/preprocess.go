@@ -2450,6 +2450,11 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				case MapKind:
 					mt := baseOf(dt).(*MapType)
 					checkOrConvertType(store, last, n, &n.Index, mt.Key)
+					if len(heldRealmsOf(mt.Value)) > 0 {
+						if owner := nilMapOwner(store, last, n.X); owner.IsRealmPkg() {
+							n.SetAttribute(ATTR_NILMAP_OWNER, owner)
+						}
+					}
 				default:
 					panic(fmt.Sprintf(
 						"unexpected index base kind for type %s",
