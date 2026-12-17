@@ -839,8 +839,7 @@ func (alloc *Allocator) checkCopy(t Type) {
 // exception that recover() and revive() catch, like other run-time refusals.
 type copyRefusalError string
 
-func (r copyRefusalError) Error() string  { return string(r) }
-func (r copyRefusalError) String() string { return string(r) }
+func (r copyRefusalError) Error() string { return string(r) }
 
 func (alloc *Allocator) panicForeignAlloc(t Type) {
 	if st, ok := t.(*StructType); ok { // unnamed: say whose it is

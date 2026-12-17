@@ -571,7 +571,7 @@ func (tv *TypedValue) Fprint(w io.Writer, m *Machine) {
 // the call is judged as one through an interface (R2c).
 func printMethodCall(tv *TypedValue, name Name) *CallExpr {
 	cx := Call(Sel(&ConstExpr{TypedValue: *tv}, name))
-	cx.SetAttribute(ATTR_PRINT_METHOD, true)
+	cx.printMethod = true
 	return cx
 }
 

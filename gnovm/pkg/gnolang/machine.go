@@ -2859,7 +2859,7 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		f.viaValue = recv.IsDefined()
 		if sx, ok := cx.Func.(*SelectorExpr); ok && sx.Path.IsMethod() {
 			f.viaIface = sx.Path.Type == VPInterface || sx.Path.Type == VPDerefInterface ||
-				cx.GetAttribute(ATTR_PRINT_METHOD) == true
+				cx.printMethod
 			f.viaValue = false
 		}
 	}
