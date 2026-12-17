@@ -1069,6 +1069,65 @@ func main() {
 	}
 }
 
+// A run script keeps its gnomod.toml gno version: 0.9 code may name a
+// variable mut, and 0.10 code runs under the 0.10 rules it was checked with.
+func TestVMKeeperRunGnoVersion(t *testing.T) {
+	env := setupTestEnv()
+	addr := crypto.AddressFromPreimage([]byte("addr1"))
+	env.acck.SetAccount(env.ctx, env.acck.NewAccountWithAddress(env.ctx, addr))
+	const pkgPath = "gno.land/r/test"
+	for _, tc := range []struct {
+		name, mod, body, want, wantErr string
+	}{
+		{"0.9", gnolang.GenGnoModLatest(pkgPath), `package main
+
+func main() {
+	mut := 1
+	println(mut)
+}
+`, "1\n", ""},
+		{"0.10", gnolang.GenGnoModV3(pkgPath), `package main
+
+func bump(p mut *int) { *p = 42 }
+
+func apply(f scoped func()) { f() }
+
+func main() {
+	x := 1
+	bump(&x)
+	apply(func() { x++ })
+	println(x)
+}
+`, "43\n", ""},
+		{"0.10 write through plain pointer", gnolang.GenGnoModV3(pkgPath), `package main
+
+func set(p *int) { *p = 99 }
+
+func main() {
+	x := 1
+	set(&x)
+	println(x)
+}
+`, "", "read-only"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
+			msg := NewMsgRun(addr, std.Coins{}, []*std.MemFile{
+				{Name: "gnomod.toml", Body: tc.mod},
+				{Name: "script.gno", Body: tc.body},
+			})
+			res, err := env.vmk.Run(ctx, msg)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, res)
+		})
+	}
+}
+
 // Ephemeral (/e/) run realms cannot mint sub-realm identities.
 func TestVMKeeperRunSubEphemeral(t *testing.T) {
 	env := setupTestEnv()

@@ -8,6 +8,8 @@ import (
 	"go/token"
 	"sort"
 	"strings"
+
+	"golang.org/x/tools/go/ast/astutil"
 )
 
 // TypeQual identifies a Gno Interrealm v3 type qualifier immediately preceding
@@ -245,6 +247,9 @@ func MaskTypeQualifiersForFmt(src []byte) ([]byte, bool) {
 		if id, ok := n.(*ast.Ident); ok && strings.HasPrefix(id.Name, fmtWrapLead) {
 			clash = true
 		}
+		if qualOnOperand(n) {
+			return true
+		}
 		x, ok := n.(ast.Expr)
 		if !ok || x == nil {
 			return true
@@ -298,6 +303,85 @@ func MaskTypeQualifiersForFmt(src []byte) ([]byte, bool) {
 	return out.Bytes(), true
 }
 
+// qualOnOperand reports whether n starts with an operand that owns a
+// qualifier at n's position, so the operand is wrapped, not all of n
+// (`ᵍᵐ[any](p).(type)`, `defer ᵍˢᶜᵒᵖ[func(){}]()`).
+func qualOnOperand(n ast.Node) bool {
+	switch n := n.(type) {
+	case *ast.KeyValueExpr, *ast.TypeAssertExpr, *ast.CallExpr,
+		*ast.BinaryExpr, *ast.IndexExpr, *ast.SliceExpr:
+		return true
+	case *ast.SelectorExpr:
+		_, ok := n.X.(*ast.Ident)
+		return !ok
+	}
+	return false
+}
+
+// WrapTypeQualifiers wraps the expressions of a tree parsed from
+// StripTypeQualifiers output as MaskTypeQualifiersForFmt would, given the
+// qualifiers by position; printed nodes then unmask. undo restores the tree.
+func WrapTypeQualifiers(root ast.Node, quals map[token.Pos]TypeQual) (undo func()) {
+	if len(quals) == 0 {
+		return func() {}
+	}
+	wrap := func(name string, x ast.Expr) ast.Expr {
+		id := &ast.Ident{NamePos: x.Pos(), Name: name}
+		return &ast.IndexExpr{X: id, Lbrack: x.Pos(), Index: x, Rbrack: x.End()}
+	}
+	seen := make(map[token.Pos]bool, len(quals))
+	astutil.Apply(root, func(c *astutil.Cursor) bool {
+		x, ok := c.Node().(ast.Expr)
+		if !ok || qualOnOperand(x) || seen[x.Pos()] {
+			return true
+		}
+		if id, ok := x.(*ast.Ident); ok && strings.HasPrefix(id.Name, fmtWrapLead) {
+			return false // our wrap, placed at its operand's position
+		}
+		q, ok := quals[x.Pos()]
+		if !ok {
+			return true
+		}
+		seen[x.Pos()] = true
+		if el, ok := x.(*ast.Ellipsis); ok && el.Elt != nil && q == TypeQualMut {
+			el.Elt = wrap(fmtMutVarWrap, el.Elt) // walked next, as el's child
+		} else if q == TypeQualScoped {
+			c.Replace(wrap(fmtScopedWrap, x))
+		} else {
+			c.Replace(wrap(fmtMutWrap, x))
+		}
+		return true
+	}, nil)
+	return func() {
+		astutil.Apply(root, nil, func(c *astutil.Cursor) bool {
+			if x, ok := c.Node().(ast.Expr); ok {
+				if inner, q := UnwrapFmtQualExpr(x); q != TypeQualNone {
+					c.Replace(inner)
+				}
+			}
+			return true
+		})
+	}
+}
+
+// UnwrapFmtQualExpr returns the expression inside a wrap and its qualifier,
+// or e and TypeQualNone if e is not a wrap.
+func UnwrapFmtQualExpr(e ast.Expr) (ast.Expr, TypeQual) {
+	ix, ok := e.(*ast.IndexExpr)
+	if !ok {
+		return e, TypeQualNone
+	}
+	if id, ok := ix.X.(*ast.Ident); ok {
+		switch id.Name {
+		case fmtMutWrap, fmtMutVarWrap:
+			return ix.Index, TypeQualMut
+		case fmtScopedWrap:
+			return ix.Index, TypeQualScoped
+		}
+	}
+	return e, TypeQualNone
+}
+
 // UnmaskTypeQualifiersFromFmt undoes MaskTypeQualifiersForFmt on formatted
 // output. It reads tokens, so strings and comments are never changed.
 func UnmaskTypeQualifiersFromFmt(src []byte) []byte {
@@ -316,6 +400,7 @@ func UnmaskTypeQualifiersFromFmt(src []byte) []byte {
 	var stack []bool // per open '[': is it a wrap's bracket
 	prevTok, prevPos := token.ILLEGAL, -1
 	pendingWrap, pendingFrom, pendingEnd, pendingText := false, 0, 0, ""
+	pendingDots := -1
 	for {
 		pos, tok, lit := s.Scan()
 		if tok == token.EOF {
@@ -324,7 +409,7 @@ func UnmaskTypeQualifiersFromFmt(src []byte) []byte {
 		off := file.Offset(pos)
 		switch tok {
 		case token.IDENT:
-			pendingWrap = false
+			pendingWrap, pendingDots = false, -1
 			switch lit {
 			case fmtMutWrap, fmtScopedWrap, fmtMutVarWrap:
 				pendingWrap, pendingFrom, pendingEnd = true, off, off+len(lit)
@@ -332,12 +417,16 @@ func UnmaskTypeQualifiersFromFmt(src []byte) []byte {
 				if lit == fmtScopedWrap {
 					pendingText = "scoped "
 				} else if lit == fmtMutVarWrap && prevTok == token.ELLIPSIS {
-					pendingFrom, pendingText = prevPos, "mut ..."
+					// Put "mut " before "..."; a comment after "..." stays.
+					pendingDots, pendingText = prevPos, ""
 				}
 			}
 		case token.LBRACK:
 			isWrap := pendingWrap && off == pendingEnd
 			if isWrap {
+				if pendingDots >= 0 {
+					spans = append(spans, span{pendingDots, pendingDots, "mut "})
+				}
 				spans = append(spans, span{pendingFrom, off + 1, pendingText})
 			}
 			stack = append(stack, isWrap)

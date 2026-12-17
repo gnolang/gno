@@ -230,6 +230,37 @@ func h(a mut *Base, cb scoped func(), xs mut ...int) (mut any, error) {
 	}
 }
 
+// A qualifier on a call, assertion, index or key operand wraps only the
+// operand's type, and a comment after a variadic `mut ...` stays put.
+func TestFmtQualifiedOperands(t *testing.T) {
+	src := `package p
+
+func f(p mut *int, xs mut ... /* c */ mut *int) {
+	_ = map[any]struct{}{mut any(p): {}}
+	_ = map[any]int{mut any(p): 1}
+	switch x := 1; v := mut any(p).(type) {
+	case mut *int:
+		_, _ = v, x
+	}
+	switch v := mut any(p).(type) {
+	default:
+		_ = v
+	}
+	defer scoped func() {
+		_ = 1
+	}()
+	_ = scoped func() int { return 1 }() + 2
+	_ = mut []int{1, 2}[0] + 3
+	_ = mut any(p).(mut *int)
+	_ = mut []byte("ab")[0:1]
+}
+`
+	got := fmtWithQualifiers(t, src)
+	if got != src {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, src)
+	}
+}
+
 // Text that only looks like a wrap is left alone, in files without qualifiers too.
 func TestUnmaskLeavesStringsAndComments(t *testing.T) {
 	src := "package p\n\nvar s = \"ᵍᵐ[x] /*__gno_qual_mut__*/x\" // ᵍᵐ[y]\n"
