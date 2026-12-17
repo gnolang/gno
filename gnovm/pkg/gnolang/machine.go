@@ -364,7 +364,7 @@ func (m *Machine) setCrossing(c *crossingCall) {
 // WritesNoState reports whether the running code is read-only or view-only:
 // it may write no realm state, a chain param included.
 func (m *Machine) WritesNoState() bool {
-	return m.viewOnly
+	return m.viewOnly || m.v3ReadOnly
 }
 
 // actingRealm is the realm the running code acts for: m.Realm, or the realm
