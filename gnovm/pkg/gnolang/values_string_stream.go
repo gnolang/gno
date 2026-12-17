@@ -555,18 +555,26 @@ func (tv *TypedValue) Fprint(w io.Writer, m *Machine) {
 	// fall through to raw value formatting.
 	if m != nil {
 		if isImplementedBy(m.GasMeter, gStringerType, tv.T) && !tv.IsNilInterface() {
-			res := m.Eval(Call(Sel(&ConstExpr{TypedValue: *tv}, "String")))
+			res := m.Eval(printMethodCall(tv, "String"))
 			mw.WriteString(res[0].GetString())
 			return
 		}
 		if isImplementedBy(m.GasMeter, gErrorType, tv.T) {
-			res := m.Eval(Call(Sel(&ConstExpr{TypedValue: *tv}, "Error")))
+			res := m.Eval(printMethodCall(tv, "Error"))
 			mw.WriteString(res[0].GetString())
 			return
 		}
 	}
 
 	writeProtectedSprint(mw, *tv, newSeenValues(), true)
+}
+
+// printMethodCall builds tv.<name>(): print got tv as an interface value, so
+// the call is judged as one through an interface (R2c).
+func printMethodCall(tv *TypedValue, name Name) *CallExpr {
+	cx := Call(Sel(&ConstExpr{TypedValue: *tv}, name))
+	cx.SetAttribute(ATTR_PRINT_METHOD, true)
+	return cx
 }
 
 // writeRefOrPut emits the "ref@N" cycle-output or installs v in the

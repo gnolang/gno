@@ -48,6 +48,7 @@ func markNonEscParams(fn *FileNode) {
 		bad := map[int]bool{}
 		inPlace := map[*FuncLitExpr]bool{}
 		defSkip := map[*NameExpr]bool{}
+		defs := localDefs(fn, fd)
 		TranscribeB(fn, fd, func(ns []Node, stack []BlockNode, last BlockNode, ftype TransField, index int, n Node, stage TransStage) (Node, TransCtrl) {
 			if stage != TRANS_ENTER {
 				return n, TRANS_CONTINUE
@@ -77,7 +78,7 @@ func markNonEscParams(fn *FileNode) {
 					if !inPlace[fl] {
 						bad[pi] = true
 					}
-				} else if !lendUse(ns, last, ftype, index, vars, defSkip, pi) {
+				} else if !lendUse(ns, last, ftype, index, vars, defSkip, defs, pi) {
 					bad[pi] = true
 					break
 				}
@@ -96,6 +97,55 @@ func markNonEscParams(fn *FileNode) {
 	}
 }
 
+// localDefs counts, per block and name, the declarations in fd: parameters,
+// results, receiver, var, :=, range and type-switch variables, also in literals.
+func localDefs(fn *FileNode, fd *FuncDecl) map[helperKey]int {
+	defs := map[helperKey]int{}
+	fields := func(bn BlockNode, fs ...[]FieldTypeExpr) {
+		for _, l := range fs {
+			for _, f := range l {
+				defs[helperKey{bn, f.Name}]++
+			}
+		}
+	}
+	fields(fd, []FieldTypeExpr{fd.Recv}, fd.Type.Params, fd.Type.Results)
+	name := func(last BlockNode, x Expr) {
+		if nx, ok := x.(*NameExpr); ok && nx.Path.Type == VPBlock && nx.Path.Depth > 0 {
+			defs[helperKey{last.GetBlockNodeForPath(nil, nx.Path), nx.Name}]++
+		}
+	}
+	TranscribeB(fn, fd, func(ns []Node, stack []BlockNode, last BlockNode, ftype TransField, index int, n Node, stage TransStage) (Node, TransCtrl) {
+		if stage != TRANS_ENTER {
+			return n, TRANS_CONTINUE
+		}
+		switch n := n.(type) {
+		case *FuncLitExpr:
+			fields(n, n.Type.Params, n.Type.Results)
+		case *AssignStmt:
+			if n.Op == DEFINE {
+				for _, x := range n.Lhs {
+					name(last, x)
+				}
+			}
+		case *ValueDecl:
+			for i := range n.NameExprs {
+				name(last, &n.NameExprs[i])
+			}
+		case *RangeStmt:
+			if n.Op == DEFINE {
+				name(n, n.Key)
+				name(n, n.Value)
+			}
+		case *SwitchStmt:
+			for i := range n.Clauses {
+				defs[helperKey{&n.Clauses[i], n.VarName}]++
+			}
+		}
+		return n, TRANS_CONTINUE
+	})
+	return defs
+}
+
 // captureName is the block name n refers to in bn when it is a literal's
 // capture ("~x"), else n.Name.
 func captureName(bn BlockNode, n *NameExpr) Name {
@@ -111,7 +161,7 @@ func captureName(bn BlockNode, n *NameExpr) Name {
 // ns[len(ns)-1], is used where a lent value may be: a lend place, a func-type
 // conversion in one, the subject of a type switch (its variable is then
 // tracked too), or asserted and called at once. Any other use escapes.
-func lendUse(ns []Node, last BlockNode, ftype TransField, index int, vars map[helperKey]int, defSkip map[*NameExpr]bool, pi int) bool {
+func lendUse(ns []Node, last BlockNode, ftype TransField, index int, vars map[helperKey]int, defSkip map[*NameExpr]bool, defs map[helperKey]int, pi int) bool {
 	if lendPlace(ns, ftype, index) {
 		return true
 	}
@@ -155,6 +205,9 @@ func lendUse(ns []Node, last BlockNode, ftype TransField, index int, vars map[he
 			return false
 		}
 		lbn := last.GetBlockNodeForPath(nil, lhs0.Path)
+		if defs[helperKey{lbn, lhs0.Name}] != 1 {
+			return false // redeclared, a parameter or a named result: may escape unseen
+		}
 		vars[helperKey{lbn, lhs0.Name}] = pi
 		defSkip[lhs0] = true
 		return true
@@ -236,7 +289,7 @@ func lendPlace(ns []Node, ftype TransField, index int) bool {
 		return false
 	}
 	if len(ns) > 1 {
-		if _, ok := ns[len(ns)-2].(*DeferStmt); ok {
+		if _, ok := ns[len(ns)-2].(*DeferStmt); ok && uverseName(cx.Func) != "revive" {
 			return false
 		}
 	}
@@ -349,13 +402,15 @@ func (m *Machine) dropLend(fv *FuncValue) {
 // dropCapturedLends ends the loan of every lent value fv reaches through
 // captures, at any depth: a value that escapes carries all of them with it.
 func (m *Machine) dropCapturedLends(fv *FuncValue) {
-	if len(m.lends) == 0 {
+	if len(m.lends) == 0 || fv.GetIsReal() {
 		return
 	}
 	m.walkCaptures(fv, map[*FuncValue]bool{fv: true})
 }
 
 // walkCaptures is dropCapturedLends' walk, skipping values already in seen.
+// Stored objects are skipped, loaded or not, so the gas charged never depends
+// on what the store has loaded; a loan is only ever made on a fresh literal.
 func (m *Machine) walkCaptures(fv *FuncValue, seen map[*FuncValue]bool) {
 	todo := []*FuncValue{fv}
 	for len(todo) > 0 && len(m.lends) > 0 {
@@ -364,10 +419,10 @@ func (m *Machine) walkCaptures(fv *FuncValue, seen map[*FuncValue]bool) {
 		m.incrCPU(OpCPUSlopeMapLit + OpCPUSlopeCallCapture*int64(len(cur.Captures))) // per value and capture
 		for i := range cur.Captures {
 			hiv, ok := cur.Captures[i].V.(*HeapItemValue)
-			if !ok {
+			if !ok || hiv.GetIsReal() {
 				continue
 			}
-			if cfv, ok := hiv.Value.V.(*FuncValue); ok && !seen[cfv] {
+			if cfv, ok := hiv.Value.V.(*FuncValue); ok && !cfv.GetIsReal() && !seen[cfv] {
 				seen[cfv] = true
 				delete(m.lends, cfv)
 				todo = append(todo, cfv)
@@ -427,8 +482,8 @@ func (m *Machine) dropSliceLends(sv *SliceValue) {
 		return
 	}
 	av, ok := sv.Base.(*ArrayValue)
-	if !ok {
-		return
+	if !ok || av.GetIsReal() {
+		return // stored: skipped (see walkCaptures)
 	}
 	end := min(sv.Offset+sv.Length, len(av.List))
 	if end <= sv.Offset {
@@ -438,7 +493,7 @@ func (m *Machine) dropSliceLends(sv *SliceValue) {
 	var seen map[*FuncValue]bool
 	for i := sv.Offset; i < end && len(m.lends) > 0; i++ {
 		fv, ok := av.List[i].V.(*FuncValue)
-		if !ok || seen[fv] {
+		if !ok || fv.GetIsReal() || seen[fv] {
 			continue
 		}
 		delete(m.lends, fv)

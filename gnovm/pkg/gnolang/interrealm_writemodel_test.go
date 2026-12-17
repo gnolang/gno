@@ -259,7 +259,7 @@ func (s *wmState) hold() string {
 }
 
 // enter pushes a call that starts in a. Its arguments then hand over loans
-// (rule 7) and, unless the call was deferred, lend (rule 8).
+// (rule 7) and, unless the call was deferred (but for revive), lend (rule 8).
 func (s *wmState) enter(callee string, a wmAnswer, args []wmArg, deferred bool) {
 	caller, callerHold, callerX := s.mode(), s.hold(), s.crossing
 	fr := wmFrame{pkg: callee, mode: a.mode, crossing: callerX, hold: a.mode.realm}

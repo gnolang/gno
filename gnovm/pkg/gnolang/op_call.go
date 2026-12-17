@@ -999,10 +999,12 @@ func (m *Machine) doOpReturnCallDefers() {
 					panic(m.makeUnhandledPanicError())
 				}
 				m.PopFrameAndReturn()
-				// assign exception as return of revive().
+				// assign exception as return of revive(); reset first, so a
+				// refused copy of it is a new panic, not chained to it.
 				resx := m.PeekValue(1)
-				resx.Assign(m.Alloc, m.Store, m.Exception.Value, false)
-				m.Exception = nil // reset
+				ex := m.Exception
+				m.Exception = nil
+				resx.Assign(m.Alloc, m.Store, ex.Value, false)
 				return
 			}
 			// Handle panic by calling OpReturnCallDefers on
@@ -1101,6 +1103,10 @@ func (m *Machine) doOpReturnCallDefers() {
 		m.PushOp(OpCallDeferNativeBody)
 	}
 	m.handOffLends(m.LastFrame(), dfr.Args)
+	if fv.PkgPath == uversePkgPath && fv.Name == "revive" {
+		// defer revive(func(){...}) runs its literal in place, as revive does.
+		m.lendArgs(m.LastFrame(), nil, dfr.Args)
+	}
 	// Assign parameters in forward order.
 	for i, arg := range dfr.Args {
 		// We need to define, but b was already populated

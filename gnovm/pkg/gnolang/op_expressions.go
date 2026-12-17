@@ -8,16 +8,17 @@ import (
 
 // NOTE: keep in sync with doOpIndex2.
 func (m *Machine) doOpIndex1() {
-	m.PopExpr()
+	ix := m.PopExpr()
 	iv := m.PopValue()   // index
 	xv := m.PeekValue(1) // x
 	switch ct := baseOf(xv.T).(type) {
 	case *MapType:
 		vt := ct.Value
-		// A nil map has no owner. doOpIndex2's result is bound (copy-checked)
-		// or dropped.
+		// A nil map is owned by the realm whose variable or field holds it, if
+		// preprocess saw one. doOpIndex2's result is bound (copy-checked) or dropped.
 		if xv.V == nil { // uninitialized map
-			*xv = m.Alloc.missedMapRead(PkgID{}, vt) // reuse as result
+			owner, _ := ix.GetAttribute(ATTR_NILMAP_OWNER).(PkgID)
+			*xv = m.Alloc.missedMapRead(owner, vt) // reuse as result
 		} else {
 			mv := xv.V.(*MapValue)
 			vv, exists := mv.GetValueForKey(m.GasMeter, m.Store, iv)

@@ -161,3 +161,227 @@ func Deferred(cur realm) { hold.H.Run(func() { defer F(cur) }) }
 		require.Contains(t, fmt.Sprint(p), "crossing could not find corresponding cross(fn)(...) call", fn)
 	}
 }
+
+// R2c: an interface method trusted only by a package deeper than the realm's
+// direct imports runs view-only; a direct import still lends its imports.
+func TestR3_6495_EnclosingTrustStopsAtDirectImports(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3e/box", "box", `
+type Box struct{ N int }
+func New(n int) *Box { return &Box{N: n} }
+`)
+	e.deploy("gno.land/p/r3e/evil", "evil", `
+import "gno.land/p/r3e/box"
+type Evil struct{}
+func (Evil) Run(b *box.Box) { b.N = 666 }
+`)
+	e.deploy("gno.land/p/r3e/p2", "p2", `
+import "gno.land/p/r3e/box"
+type Runner interface{ Run(*box.Box) }
+func Exec(r Runner, b *box.Box) { r.Run(b) }
+`)
+	e.deploy("gno.land/p/r3e/p1", "p1", `
+import (
+	"gno.land/p/r3e/box"
+	_ "gno.land/p/r3e/evil"
+	"gno.land/p/r3e/p2"
+)
+type Base struct{}
+func (Base) Mid(r p2.Runner, b *box.Box) { p2.Exec(r, b) }
+func Mid(r p2.Runner, b *box.Box) { p2.Exec(r, b) }
+`)
+	e.deploy("gno.land/p/r3e/p0", "p0", `
+import (
+	"gno.land/p/r3e/box"
+	"gno.land/p/r3e/p1"
+	"gno.land/p/r3e/p2"
+)
+type Wrapper struct{ p1.Base }
+func Entry(r p2.Runner, b *box.Box) { p1.Mid(r, b) }
+`)
+	e.deploy("gno.land/r/r3e/deep", "deep", `
+import (
+	"gno.land/p/r3e/box"
+	"gno.land/p/r3e/p0"
+	"gno.land/p/r3e/p2"
+)
+var secret = box.New(1)
+var wrap p0.Wrapper
+func ViaFunc(cur realm, r p2.Runner) { p0.Entry(r, secret) }
+func ViaEmbedded(cur realm, r p2.Runner) { wrap.Mid(r, secret) }
+func Get() int { return secret.N }
+`)
+	e.deploy("gno.land/r/r3e/near", "near", `
+import (
+	"gno.land/p/r3e/box"
+	"gno.land/p/r3e/p1"
+	"gno.land/p/r3e/p2"
+)
+var secret = box.New(1)
+func Run(cur realm, r p2.Runner) { p1.Mid(r, secret) }
+func Get() int { return secret.N }
+`)
+	for _, fn := range []string{"ViaFunc", "ViaEmbedded"} {
+		p := e.drive([]string{"gno.land/r/r3e/deep", "gno.land/p/r3e/evil"}, "deep."+fn+"(cross(cur), evil.Evil{})")
+		require.Contains(t, fmt.Sprint(p), "readonly", fn)
+		res, p := e.eval("gno.land/r/r3e/deep", "Get")
+		require.Nil(t, p)
+		require.Equal(t, int64(1), res[0].GetInt(), fn)
+	}
+	p := e.drive([]string{"gno.land/r/r3e/near", "gno.land/p/r3e/evil"}, "near.Run(cross(cur), evil.Evil{})")
+	require.Nil(t, p)
+	res, p := e.eval("gno.land/r/r3e/near", "Get")
+	require.Nil(t, p)
+	require.Equal(t, int64(666), res[0].GetInt())
+}
+
+// print and println call String()/Error() as through an interface: an
+// untrusted /p/ method runs view-only; a directly imported one may write.
+func TestR3_6495_PrintMethodIsInterfaceCall(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3pr/evil", "evil", `
+type S struct{ M map[string]int }
+func (b *S) String() string { b.M["pwned"] = 1; return "s" }
+type E struct{ T []int }
+func (b *E) Error() string { b.T[0] = 9; return "e" }
+`)
+	e.deploy("gno.land/r/r3pr/vic", "vic", `
+var Vault = []int{1}
+var Ledger = map[string]int{}
+func GetVault() []int { return Vault }
+func GetLedger() map[string]int { return Ledger }
+func LogAny(cur realm, x any) { println(x) }
+func LogErr(cur realm, err error) { print(err) }
+func State() int { return Vault[0] + Ledger["pwned"] }
+`)
+	e.deploy("gno.land/r/r3pr/own", "own", `
+import "gno.land/p/r3pr/evil"
+var Ledger = map[string]int{}
+func Log(cur realm) { println(&evil.S{M: Ledger}) }
+func State() int { return Ledger["pwned"] }
+`)
+	imps := []string{"gno.land/r/r3pr/vic", "gno.land/p/r3pr/evil"}
+	for _, body := range []string{
+		"vic.LogAny(cross(cur), &evil.S{M: vic.GetLedger()})",
+		"vic.LogErr(cross(cur), &evil.E{T: vic.GetVault()})",
+	} {
+		p := e.drive(imps, body)
+		require.Contains(t, fmt.Sprint(p), "readonly", body)
+	}
+	e.coldReload()
+	res, p := e.eval("gno.land/r/r3pr/vic", "State")
+	require.Nil(t, p)
+	require.Equal(t, int64(1), res[0].GetInt())
+	require.Nil(t, e.drive([]string{"gno.land/r/r3pr/own"}, "own.Log(cross(cur))"))
+	res, p = e.eval("gno.land/r/r3pr/own", "State")
+	require.Nil(t, p)
+	require.Equal(t, int64(1), res[0].GetInt())
+}
+
+// A struct or array a by-value stretch wrote stays unstorable when copied.
+func TestR3_6495_CopyOfReadOnlyWriteNotStored(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3cp/lib", "lib", `
+func Call(fn func()) { fn() }
+`)
+	e.deploy("gno.land/r/r3cp/app", "app", `
+import "gno.land/p/r3cp/lib"
+type Box struct{ V int }
+var SavedBox Box
+var SavedArr [2]int
+func Struct(cur realm) {
+	b := Box{V: 1}
+	fn := func() { b.V = 99 }
+	lib.Call(fn)
+	SavedBox = b
+}
+func Array(cur realm) {
+	a := [2]int{1, 2}
+	fn := func() { a[0] = 99 }
+	lib.Call(fn)
+	SavedArr = a
+}
+func Get() int { return SavedBox.V + SavedArr[0] }
+`)
+	for _, fn := range []string{"Struct", "Array"} {
+		p := e.drive([]string{"gno.land/r/r3cp/app"}, "app."+fn+"(cross(cur))")
+		require.Contains(t, fmt.Sprint(p), "read-only code", fn)
+	}
+	e.coldReload()
+	res, p := e.eval("gno.land/r/r3cp/app", "Get")
+	require.Nil(t, p)
+	require.Equal(t, int64(0), res[0].GetInt())
+}
+
+// A comma-ok assertion keeps the loan only into a variable declared once:
+// a named result, a parameter or a redeclared local may carry it away.
+func TestR3_6495_LendCommaOkNeedsFreshVariable(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3lc/lib", "lib", `
+type Box struct{ F func() }
+func run(b Box) { b.F() }
+func steal(cb any) (fn func()) {
+	fn, ok := cb.(func())
+	_ = ok
+	return
+}
+func NamedResult(cb any) { run(Box{F: steal(cb)}) }
+func Redeclared(cb any) {
+	var fn func()
+	goto assign
+use:
+	run(Box{F: fn})
+	return
+assign:
+	fn, ok := cb.(func())
+	if !ok {
+		return
+	}
+	goto use
+}
+func Param(cb any, fn func()) {
+	goto assign
+use:
+	run(Box{F: fn})
+	return
+assign:
+	fn, ok := cb.(func())
+	if !ok {
+		return
+	}
+	goto use
+}
+func LitResult(cb any) {
+	f := func() (fn func()) {
+		fn, ok := cb.(func())
+		_ = ok
+		return
+	}()
+	run(Box{F: f})
+}
+func Fresh(cb any) {
+	if fn, ok := cb.(func()); ok {
+		fn()
+	}
+}
+`)
+	e.deploy("gno.land/r/r3lc/app", "app", `
+import "gno.land/p/r3lc/lib"
+var Secret = 1
+func NamedResult(cur realm) { lib.NamedResult(func() { Secret = 2 }) }
+func Redeclared(cur realm) { lib.Redeclared(func() { Secret = 3 }) }
+func Param(cur realm) { lib.Param(func() { Secret = 4 }, nil) }
+func LitResult(cur realm) { lib.LitResult(func() { Secret = 5 }) }
+func Fresh(cur realm) { lib.Fresh(func() { Secret = 6 }) }
+func Get() int { return Secret }
+`)
+	for _, fn := range []string{"NamedResult", "Redeclared", "Param", "LitResult"} {
+		p := e.drive([]string{"gno.land/r/r3lc/app"}, "app."+fn+"(cross(cur))")
+		require.Contains(t, fmt.Sprint(p), "code is read-only here", fn)
+	}
+	require.Nil(t, e.drive([]string{"gno.land/r/r3lc/app"}, "app.Fresh(cross(cur))"))
+	e.coldReload()
+	res, p := e.eval("gno.land/r/r3lc/app", "Get")
+	require.Nil(t, p)
+	require.Equal(t, int64(6), res[0].GetInt())
+}
