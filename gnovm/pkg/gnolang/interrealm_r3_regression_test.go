@@ -312,3 +312,76 @@ func Get() int { return SavedBox.V + SavedArr[0] }
 	require.Nil(t, p)
 	require.Equal(t, int64(0), res[0].GetInt())
 }
+
+// A comma-ok assertion keeps the loan only into a variable declared once:
+// a named result, a parameter or a redeclared local may carry it away.
+func TestR3_6495_LendCommaOkNeedsFreshVariable(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3lc/lib", "lib", `
+type Box struct{ F func() }
+func run(b Box) { b.F() }
+func steal(cb any) (fn func()) {
+	fn, ok := cb.(func())
+	_ = ok
+	return
+}
+func NamedResult(cb any) { run(Box{F: steal(cb)}) }
+func Redeclared(cb any) {
+	var fn func()
+	goto assign
+use:
+	run(Box{F: fn})
+	return
+assign:
+	fn, ok := cb.(func())
+	if !ok {
+		return
+	}
+	goto use
+}
+func Param(cb any, fn func()) {
+	goto assign
+use:
+	run(Box{F: fn})
+	return
+assign:
+	fn, ok := cb.(func())
+	if !ok {
+		return
+	}
+	goto use
+}
+func LitResult(cb any) {
+	f := func() (fn func()) {
+		fn, ok := cb.(func())
+		_ = ok
+		return
+	}()
+	run(Box{F: f})
+}
+func Fresh(cb any) {
+	if fn, ok := cb.(func()); ok {
+		fn()
+	}
+}
+`)
+	e.deploy("gno.land/r/r3lc/app", "app", `
+import "gno.land/p/r3lc/lib"
+var Secret = 1
+func NamedResult(cur realm) { lib.NamedResult(func() { Secret = 2 }) }
+func Redeclared(cur realm) { lib.Redeclared(func() { Secret = 3 }) }
+func Param(cur realm) { lib.Param(func() { Secret = 4 }, nil) }
+func LitResult(cur realm) { lib.LitResult(func() { Secret = 5 }) }
+func Fresh(cur realm) { lib.Fresh(func() { Secret = 6 }) }
+func Get() int { return Secret }
+`)
+	for _, fn := range []string{"NamedResult", "Redeclared", "Param", "LitResult"} {
+		p := e.drive([]string{"gno.land/r/r3lc/app"}, "app."+fn+"(cross(cur))")
+		require.Contains(t, fmt.Sprint(p), "code is read-only here", fn)
+	}
+	require.Nil(t, e.drive([]string{"gno.land/r/r3lc/app"}, "app.Fresh(cross(cur))"))
+	e.coldReload()
+	res, p := e.eval("gno.land/r/r3lc/app", "Get")
+	require.Nil(t, p)
+	require.Equal(t, int64(6), res[0].GetInt())
+}
