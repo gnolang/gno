@@ -31,6 +31,10 @@ func (r *Request) GetVar(key string) string {
 		handlerPart := handlerParts[handlerIndex]
 		switch {
 		case handlerPart == "*":
+			if key != "*" {
+				return ""
+			}
+
 			// If a wildcard "*" is found, consume all remaining segments
 			wildcardParts := reqParts[reqIndex:]
 			reqIndex = len(reqParts)                // Consume all remaining segments

@@ -31,6 +31,8 @@ func TestRequest_GetVar(t *testing.T) {
 
 		// wildcards and parameters
 		{"api/{version}/*", "api/v1/user/settings", "version", "v1"},
+		{"api/{version}/*", "api/v1/user/settings", "nonexistent", ""},
+		{"users/*", "users/john/posts", "id", ""},
 	}
 	for _, tt := range cases {
 		name := ufmt.Sprintf("%s-%s", tt.handlerPath, tt.reqPath)
