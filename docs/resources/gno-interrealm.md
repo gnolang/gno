@@ -30,7 +30,7 @@ against the code):
 | `cannot append to readonly tainted slice` | append writes into a slice the running code may not write | Another realm's slice: call a crossing function of that realm. Your realm's own slice, made read-only because a function value or a library you passed it to does the write: do the write in your own named function, pass the callback in place, or import the writing method's package directly. |
 | `cannot copy to readonly tainted slice` | copy writes into a slice the running code may not write | Another realm's slice: call a crossing function of that realm. Your realm's own slice, made read-only because a function value or a library you passed it to does the write: do the write in your own named function, pass the callback in place, or import the writing method's package directly. |
 | `cannot delete from readonly tainted map` | delete writes into a map the running code may not write | Another realm's map: call a crossing function of that realm. Your realm's own map, made read-only because a function value or a library you passed it to does the write: do the write in your own named function, pass the callback in place, or import the writing method's package directly. |
-| `illegal conversion of readonly or externally stored value` | another realm's stored value is converted to another mutable type | Convert it inside a crossing function of the realm that stores it, or copy the value first and convert the copy. |
+| `illegal conversion of readonly or externally stored value` | a stored value the running code may not write (another realm's, or your realm's own in read-only code) is converted to another mutable type, even only to read it | Convert it inside a crossing function of the realm that stores it, or in your realm's own named function, or copy the value first and convert the copy. |
 | `illegal conversion to external realm type` | a value is converted to a type another realm declares | Call a function of the realm that declares the type to make it. |
 | `cannot mutate …: package is immutable post-init` | a /p/ package's own state is written after its init | Keep state that changes in a realm. |
 
@@ -524,8 +524,9 @@ as a stub but not yet implemented for the initial release of Gno.land.)
 
 **A real object can only be directly mutated through dot-selectors and
 index-expressions if the object resides in the same realm as the current
-realm-storage-context. Unreal objects can always be directly mutated if their
-elements are directly exposed.**
+realm-storage-context. Unreal objects can be directly mutated if their
+elements are directly exposed, by the realm that allocated them (see Storage =
+Authority below); read-only code writes only objects it allocated itself.**
 
 Exposed values accessed through dot-selectors and index-expressions from
 external realm logic are tainted read-only. For the full rules see
