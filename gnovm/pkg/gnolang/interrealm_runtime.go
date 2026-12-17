@@ -255,7 +255,53 @@ func v3AssertMarksOK(m *Machine, xt, t Type, isMutAssert bool) bool {
 	if isMutAssert {
 		return v3TypeMutCompat(m.Store, WithMut(xt), WithMut(t), false, nil)
 	}
-	return v3TypeMutCompat(m.Store, xt, t, true, nil)
+	return !v3AssertAddsMark(xt, t, map[[2]Type]bool{}) && v3TypeMutCompat(m.Store, xt, t, true, nil)
+}
+
+// v3AssertAddsMark reports whether t marks `mut` a reference that xt, the
+// value's own type, leaves plain: a read-only assertion may drop a mark but
+// never add one (D4). Func types are compared by v3TypeMutCompat.
+func v3AssertAddsMark(xt, t Type, seen map[[2]Type]bool) bool {
+	if xt == nil || t == nil || xt == t || seen[[2]Type{xt, t}] {
+		return false
+	}
+	seen[[2]Type{xt, t}] = true
+	if v3OwnMark(t) && !v3OwnMark(xt) {
+		return true
+	}
+	switch et := t.(type) {
+	case *PointerType:
+		at, ok := xt.(*PointerType)
+		return ok && v3AssertAddsMark(at.Elt, et.Elt, seen)
+	case *SliceType:
+		at, ok := xt.(*SliceType)
+		return ok && v3AssertAddsMark(at.Elt, et.Elt, seen)
+	case *ArrayType:
+		at, ok := xt.(*ArrayType)
+		return ok && v3AssertAddsMark(at.Elt, et.Elt, seen)
+	case *MapType:
+		at, ok := xt.(*MapType)
+		return ok && (v3AssertAddsMark(at.Key, et.Key, seen) || v3AssertAddsMark(at.Value, et.Value, seen))
+	case *StructType:
+		at, ok := xt.(*StructType)
+		if !ok || len(at.Fields) != len(et.Fields) {
+			return false
+		}
+		for i := range et.Fields {
+			if v3AssertAddsMark(at.Fields[i].Type, et.Fields[i].Type, seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// v3OwnMark is t's own `mut` mark; a named type's is its mut form, not its base's.
+func v3OwnMark(t Type) bool {
+	if dt, ok := t.(*DeclaredType); ok {
+		return dt.isMut
+	}
+	return IsMutType(t)
 }
 
 // v3MethodFuncType returns fv's unbound *FuncType with 0.10 mut/scoped
