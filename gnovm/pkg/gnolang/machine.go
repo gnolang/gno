@@ -40,7 +40,6 @@ type Machine struct {
 	viewOnly  bool          // no realm's stored objects may be written; implies Realm == nil
 	viewRealm *Realm        // realm whose code runs read-only (constructs its objects)
 	viewS3    bool          // read-only stretch entered by a by-value call (own unsaved objects stay writable)
-	s3Written bool          // a by-value stretch marked some object s3Written this transaction
 	libMemo   struct {      // last foreignLib answer
 		fv        *FuncValue
 		root      string
@@ -228,7 +227,6 @@ func NewMachineWithOptions(opts MachineOptions) *Machine {
 	// The message entry into a realm (main(cur realm)) is the tx's first
 	// crossing call: give it a fresh marker.
 	mm.curCrossing = &crossingCall{}
-	mm.s3Written = false // a transaction starts with no by-value-stretch writes (kept across calls)
 	alloc.store = store
 	if !isPreprocessing {
 		// Skip GC fn and gas-meter installation when the alloc is the
@@ -814,7 +812,7 @@ func (m *Machine) RunFiles(fns ...*FileNode) {
 	}
 	m.runInitFromUpdates(pv, updates)
 	if rlm != nil {
-		rlm.FinalizeRealmTransaction(m.Store, m.s3Written)
+		rlm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 	}
 }
 
@@ -1088,13 +1086,13 @@ func (m *Machine) saveNewPackageValuesAndTypes() (throwaway *Realm) {
 	if pv.IsRealm() {
 		rlm := pv.Realm
 		rlm.MarkNewReal(pv)
-		rlm.FinalizeRealmTransaction(m.Store, m.s3Written)
+		rlm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 		// save package realm info.
 		m.Store.SetPackageRealm(rlm)
 	} else { // use a throwaway realm.
 		rlm := NewRealm(pv.PkgPath)
 		rlm.MarkNewReal(pv)
-		rlm.FinalizeRealmTransaction(m.Store, m.s3Written)
+		rlm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 		throwaway = rlm
 	}
 	// save declared types — only those that belong to this package.
@@ -1122,11 +1120,11 @@ func (m *Machine) resavePackageValues(rlm *Realm) {
 	pv := m.Package
 	if pv.IsRealm() {
 		rlm = pv.Realm
-		rlm.FinalizeRealmTransaction(m.Store, m.s3Written)
+		rlm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 		// re-save package realm info.
 		m.Store.SetPackageRealm(rlm)
 	} else { // use the throwaway realm.
-		rlm.FinalizeRealmTransaction(m.Store, m.s3Written)
+		rlm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 	}
 	// types were already saved, and should not change
 	// even after running the init function.
@@ -3481,7 +3479,7 @@ func (m *Machine) finalizeRevivedRealms(reviveIdx int) {
 			continue
 		}
 		done = append(done, r)
-		r.FinalizeRealmTransaction(m.Store, m.s3Written)
+		r.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 	}
 }
 
@@ -4120,7 +4118,7 @@ func (m *Machine) unstoredWrite(obj Object, recordWrite bool) bool {
 	if oi.s3Written {
 		return true
 	}
-	oi.s3Written, m.s3Written = true, true
+	oi.s3Written, m.Alloc.s3Written = true, true
 	if hiv, ok := obj.(*HeapItemValue); ok {
 		m.unstoredWrite(scratchObject(m.Store, &hiv.Value), true)
 	}
@@ -4131,7 +4129,7 @@ func (m *Machine) unstoredWrite(obj Object, recordWrite bool) bool {
 // finalize refuses to store it.
 func (m *Machine) markViewWrite(hiv *HeapItemValue) {
 	if !m.scratchOwn(hiv) {
-		hiv.GetObjectInfo().s3Written, m.s3Written = true, true
+		hiv.GetObjectInfo().s3Written, m.Alloc.s3Written = true, true
 	}
 }
 
@@ -4139,7 +4137,7 @@ func (m *Machine) markViewWrite(hiv *HeapItemValue) {
 func (m *Machine) recordS3Wrapper(tv *TypedValue) {
 	if pv, ok := tv.V.(PointerValue); ok {
 		if hiv, ok := pv.Base.(*HeapItemValue); ok {
-			hiv.GetObjectInfo().s3Written, m.s3Written = true, true
+			hiv.GetObjectInfo().s3Written, m.Alloc.s3Written = true, true
 		}
 	}
 }

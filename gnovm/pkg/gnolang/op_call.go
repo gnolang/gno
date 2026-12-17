@@ -704,7 +704,7 @@ func (m *Machine) maybeFinalize(cfr *Frame) {
 		// that realm must never be persisted: skip finalization for it.
 		// isRealmBoundary still reports the frame as a boundary; we just
 		// don't run FinalizeRealmTransaction. Panics use isPanicBoundary.
-		m.Realm.FinalizeRealmTransaction(m.Store, m.s3Written)
+		m.Realm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 	}
 }
 
@@ -981,6 +981,24 @@ func methodValueBinder(cx *CallExpr, bmv *BoundMethodValue) (PkgID, uint32) {
 	return bmv.ObjectInfo.ID.PkgID, bmv.ObjectInfo.scratch
 }
 
+// assignRevived sets revive()'s result to v, or to the refusal message when
+// v holds another realm's value that cannot be copied here, so revive still
+// returns instead of the refusal escaping past it.
+func (m *Machine) assignRevived(resx *TypedValue, v TypedValue) {
+	depth := m.Alloc.AnchorDepth()
+	defer func() {
+		if r := recover(); r != nil {
+			rc, ok := r.(copyRefusalError)
+			if !ok {
+				panic(r)
+			}
+			m.Alloc.TruncateAnchors(depth)
+			*resx = typedString(string(rc))
+		}
+	}()
+	resx.Assign(m.Alloc, m.Store, v, false)
+}
+
 func (m *Machine) doOpReturnCallDefers() {
 	cfr := m.MustPeekCallFrame(1)
 	dfr, ok := cfr.PopDefer()
@@ -999,12 +1017,11 @@ func (m *Machine) doOpReturnCallDefers() {
 					panic(m.makeUnhandledPanicError())
 				}
 				m.PopFrameAndReturn()
-				// assign exception as return of revive(); reset first, so a
-				// refused copy of it is a new panic, not chained to it.
+				// assign exception as return of revive(), reset first.
 				resx := m.PeekValue(1)
 				ex := m.Exception
 				m.Exception = nil
-				resx.Assign(m.Alloc, m.Store, ex.Value, false)
+				m.assignRevived(resx, ex.Value)
 				return
 			}
 			// Handle panic by calling OpReturnCallDefers on

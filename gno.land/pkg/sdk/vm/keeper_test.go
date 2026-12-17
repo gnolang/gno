@@ -4080,3 +4080,50 @@ func TestVMKeeperAddPackage_ReplayedCopies(t *testing.T) {
 	replayCtx := ctx.WithValue(auth.GenesisReplayKey{}, true)
 	require.NoError(t, env.vmk.AddPackage(replayCtx, NewMsgAddPackage(addr, pkgPath, files)))
 }
+
+// MsgRun runs init on one Machine and main on another: an object written by
+// read-only code in init must still be refused when main stores it.
+func TestVMKeeperRunInitReadOnlyWriteStoredInMain(t *testing.T) {
+	env := setupTestEnv()
+	ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
+	addr := crypto.AddressFromPreimage([]byte("addr1"))
+	env.acck.SetAccount(ctx, env.acck.NewAccountWithAddress(ctx, addr))
+	env.bankk.SetCoins(ctx, addr, initialBalance)
+
+	for _, pkg := range []struct{ path, body string }{
+		{"gno.land/p/s3run/lib", "package lib\n\ntype Box struct{ N int }\n"},
+		{"gno.land/r/s3run/vic", `package vic
+
+import "gno.land/p/s3run/lib"
+
+var Saved *lib.Box
+
+func StoreBox(cur realm, b *lib.Box) { Saved = b }
+`},
+	} {
+		files := []*std.MemFile{
+			{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(pkg.path)},
+			{Name: "pkg.gno", Body: pkg.body},
+		}
+		require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, pkg.path, files)))
+	}
+	files := []*std.MemFile{{Name: "main.gno", Body: `package main
+
+import (
+	"gno.land/p/s3run/lib"
+	"gno.land/r/s3run/vic"
+)
+
+var (
+	dirtyBox = &lib.Box{N: 1}
+	mutFn    = func(b *lib.Box) { b.N = 999 }
+)
+
+func init() { mutFn(dirtyBox) }
+
+func main(cur realm) { vic.StoreBox(cross(cur), dirtyBox) }
+`}}
+	_, err := env.vmk.Run(ctx, NewMsgRun(addr, std.Coins{}, files))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "an object written by read-only code would be stored")
+}

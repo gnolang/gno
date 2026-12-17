@@ -46,6 +46,9 @@ type Allocator struct {
 	// viewHoldID is the realm whose values code may hold while view-only
 	// (setViewOnly clears currentRealmID): the realm current on entry.
 	viewHoldID PkgID
+	// s3Written: a by-value stretch marked some object s3Written this
+	// transaction; here, not on the Machine, as MsgRun's init and main share it.
+	s3Written bool
 	// handHold, while handOver is set, is the realm handing arguments over:
 	// function values are judged against it instead of holdRealm.
 	handHold PkgID

@@ -211,7 +211,7 @@ func FromView(cur realm) int { _ = ra.ViewRevive(0, cur); return ra.Read() }
 }
 
 // A refused copy of another realm's value is a gno panic: recover() catches
-// it, and an uncaught one reads and costs the same warm or cold.
+// it, revive() returns its message, and both read and cost the same warm or cold.
 func TestParity6495_CopyRefusalIsGnoPanic(t *testing.T) {
 	rb := [3]string{"gno.land/r/cpr/rb", "rb", `
 type E struct{ Msg string }
@@ -219,6 +219,7 @@ func (e E) Error() string { return e.Msg }
 func Plain() error { return E{"boom"} }
 func Cross(cur realm) error { return E{"boom"} }
 func Fail(cur realm) { panic(E{"boom"}) }
+func FailWrap(cur realm) { panic([1]any{E{"boom"}}) }
 `}
 	ra := [3]string{"gno.land/r/cpr/ra", "ra", `
 import "gno.land/r/cpr/rb"
@@ -235,6 +236,7 @@ func RecoverCross(cur realm) (got string) {
 	return "none"
 }
 func Revive(cur realm) any { return revive(func() { rb.Fail(cross(cur)) }) }
+func ReviveWrap(cur realm) any { return revive(func() { rb.FailWrap(cross(cur)) }) }
 `}
 	want := "cannot copy gno.land/r/cpr/rb.E outside realm gno.land/r/cpr/rb (use a pointer)"
 	for _, expr := range []string{"Recover()", "RecoverCross()"} {
@@ -242,7 +244,7 @@ func Revive(cur realm) any { return revive(func() { rb.Fail(cross(cur)) }) }
 		require.Equal(t, want, w[0].GetString(), expr)
 		require.Equal(t, want, c[0].GetString(), expr)
 	}
-	run := func(cold bool) (string, int64) {
+	run := func(expr string, cold bool) (string, int64) {
 		e := newR2Env(t)
 		e.deploy(rb[0], rb[1], rb[2])
 		e.deploy(ra[0], ra[1], ra[2])
@@ -253,20 +255,16 @@ func Revive(cur realm) any { return revive(func() { rb.Fail(cross(cur)) }) }
 		m := NewMachineWithOptions(MachineOptions{PkgPath: ra[0], Store: e.store,
 			Output: io.Discard, GasMeter: gm, ReviveEnabled: true})
 		defer m.Release()
-		var p any
-		func() {
-			defer func() { p = recover() }()
-			x := m.MustParseExpr("Revive()")
-			m.MaybeInjectCurForEval(x)
-			m.Eval(x)
-		}()
-		up, ok := p.(UnhandledPanicError)
-		require.True(t, ok, "revive delivery: %#v", p)
-		return up.Descriptor, gm.GasConsumed()
+		x := m.MustParseExpr(expr)
+		m.MaybeInjectCurForEval(x)
+		res := m.Eval(x)
+		return res[0].GetString(), gm.GasConsumed()
 	}
-	dw, gw := run(false)
-	dc, gc := run(true)
-	require.Equal(t, want, dw)
-	require.Equal(t, dw, dc)
-	require.Equal(t, gw, gc)
+	for _, expr := range []string{"Revive()", "ReviveWrap()"} {
+		dw, gw := run(expr, false)
+		dc, gc := run(expr, true)
+		require.Equal(t, want, dw, expr)
+		require.Equal(t, dw, dc, expr)
+		require.Equal(t, gw, gc, expr)
+	}
 }

@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"slices"
 )
 
 // Realm value rule: outside realm a, no value of a's struct or array types
@@ -274,16 +273,29 @@ func (rs realmSelf) isForeignRealm(pkg *types.Package) bool {
 // foreignRealmValue returns the first realm-declared struct/array type that
 // t holds by value and that is not declared in self.
 func foreignRealmValue(t types.Type, self realmSelf) types.Type {
-	return foreignHeld(t, self, false, nil)
+	return foreignHeld(t, self, false, map[heldKey]bool{})
+}
+
+// heldKey is a (type, behindPtr) pair foreignHeld has entered.
+type heldKey struct {
+	t         types.Type
+	behindPtr bool
 }
 
 // foreignHeld is foreignRealmValue; behindPtr means t is a pointer's target,
 // whose own struct or array value is not held (only what its maps, slices and
-// channels hold is); seen stops a named type that contains itself.
-func foreignHeld(t types.Type, self realmSelf, behindPtr bool, seen []*types.Named) types.Type {
-	switch u := types.Unalias(t).(type) { // aliases: same verdict whatever gotypesalias says
+// channels hold is). A pair entered before answered nil (the walk stops at the
+// first hit), so seen keeps shared and self-containing types linear.
+func foreignHeld(t types.Type, self realmSelf, behindPtr bool, seen map[heldKey]bool) types.Type {
+	t = types.Unalias(t) // aliases: same verdict whatever gotypesalias says
+	k := heldKey{t, behindPtr}
+	if seen[k] {
+		return nil
+	}
+	seen[k] = true
+	switch u := t.(type) {
 	case *types.Named:
-		if !self.isForeignRealm(u.Obj().Pkg()) || slices.Contains(seen, u) {
+		if !self.isForeignRealm(u.Obj().Pkg()) {
 			return nil // own or library named types: checked where declared
 		}
 		switch u.Underlying().(type) {
@@ -294,7 +306,7 @@ func foreignHeld(t types.Type, self realmSelf, behindPtr bool, seen []*types.Nam
 			return nil
 		}
 		// a named slice, map, chan or pointer holds what its elements hold
-		return foreignHeld(u.Underlying(), self, false, append(seen, u))
+		return foreignHeld(u.Underlying(), self, false, seen)
 	case *types.Pointer:
 		return foreignHeld(u.Elem(), self, true, seen)
 	case *types.Array:
