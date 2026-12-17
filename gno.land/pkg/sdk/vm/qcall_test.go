@@ -18,6 +18,10 @@ func Who(cur realm) string { Count++; return string(cur.Previous().Address()) }
 func Echo(s string, n ...int) string { return s }
 func Size(b []byte) int { return cap(b) }
 func private() {}
+type failed struct{}
+func (failed) Error() string { return "failed" }
+func Err() error { return failed{} }
+func Other() interface{} { return failed{} }
 `)
 	query := func(data string) abci.ResponseQuery {
 		return env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: "vm/qcall", Data: []byte(data)})
@@ -39,8 +43,26 @@ func private() {}
 	size, err := env.vmk.QueryCall(queryCtx(env), QueryCallRequest{PkgPath: path, Func: "Size", Args: []string{"YQ=="}})
 	require.NoError(t, err)
 	require.Equal(t, "(1 int)", size)
+	for _, fn := range []string{"Err", "Other"} {
+		result, err := env.vmk.QueryCallJSON(queryCtx(env), QueryCallRequest{PkgPath: path, Func: fn})
+		require.NoError(t, err)
+		require.Equal(t, fn == "Err", strings.Contains(result, `"@error":"failed"`), result)
+	}
 	const valid = `{"pkg_path":"gno.land/r/test/direct","func":"Who"}`
-	for _, bad := range []string{valid + "{}", valid + "!", valid + strings.Repeat(" ", maxQueryCallDataBytes), valid[:len(valid)-1] + `,"send":[]}`, strings.Replace(valid, "Who", "private", 1), strings.Replace(valid, "Who", "Who()", 1), strings.Replace(valid, "Who", "Count", 1), strings.Replace(valid, "Who", "Echo", 1), strings.Replace(valid, "test", "internal", 1), valid[:len(valid)-1] + `,"caller":"alice"}`, valid[:len(valid)-1] + `,"caller":"` + strings.ToUpper(caller) + `"}`} {
+	const prefix = `{"pkg_path":"gno.land/r/test/direct","func":"Who",`
+	for _, bad := range []string{
+		valid + "{}",
+		valid + "!",
+		valid + strings.Repeat(" ", maxQueryCallDataBytes),
+		prefix + `"send":[]}`,
+		strings.Replace(valid, "Who", "private", 1),
+		strings.Replace(valid, "Who", "Who()", 1),
+		strings.Replace(valid, "Who", "Count", 1),
+		strings.Replace(valid, "Who", "Echo", 1),
+		strings.Replace(valid, "test", "internal", 1),
+		prefix + `"caller":"alice"}`,
+		prefix + `"caller":"` + strings.ToUpper(caller) + `"}`,
+	} {
 		require.Error(t, query(bad).Error)
 	}
 }

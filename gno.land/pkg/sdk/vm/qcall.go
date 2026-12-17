@@ -84,7 +84,7 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 		}
 		tv := b.GetPointerToInt(m.Store, int(idx)).TV
 		fv, ok := tv.V.(*gno.FuncValue)
-		if !ok || tv.T.Kind() != gno.FuncKind {
+		if !ok || fv.IsMethod || tv.T.Kind() != gno.FuncKind {
 			return "", ErrInvalidExpr("expected a function")
 		}
 		ft := fv.GetType(m.Store)
@@ -103,6 +103,8 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 			return "", ErrInvalidExpr("wrong number of arguments")
 		}
 		args := make([]gno.TypedValue, n)
+		// A later conversion can trigger GC before EvalCall pushes these values.
+		m.Alloc.PushAnchor(args)
 		for i, s := range req.Args {
 			j := i + offset
 			typ := variadic
@@ -111,6 +113,7 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 			}
 			args[j] = convertArgToGnoWithAlloc(m.Alloc, s, typ)
 		}
+		m.Alloc.PopAnchor()
 		return format(m, m.EvalCall(fv, args), ft)
 	})
 }

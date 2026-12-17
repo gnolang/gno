@@ -1552,14 +1552,14 @@ func doRecover(m *gno.Machine, e *error) {
 
 	// On normal transaction execution, out of gas panics are handled in the
 	// BaseApp, so repanic here.
-	const repanicOutOfGas = true
-	doRecoverInternal(m, e, r, repanicOutOfGas)
+	const repanicBudgetStop = true
+	doRecoverInternal(m, e, r, repanicBudgetStop)
 }
 
 func doRecoverQuery(m *gno.Machine, e *error) {
 	r := recover()
-	const repanicOutOfGas = false
-	doRecoverInternal(m, e, r, repanicOutOfGas)
+	const repanicBudgetStop = false
+	doRecoverInternal(m, e, r, repanicBudgetStop)
 }
 
 // budgetStop returns the OutOfGasError or DeadlineExceededError a recovered r
@@ -1581,13 +1581,13 @@ func budgetStop(r any) (error, bool) {
 	return nil, false
 }
 
-func doRecoverInternal(m *gno.Machine, e *error, r any, repanicOutOfGas bool) {
+func doRecoverInternal(m *gno.Machine, e *error, r any, repanicBudgetStop bool) {
 	if r == nil {
 		return
 	}
 	if be, ok := budgetStop(r); ok {
-		// Only a query meter raises a deadline, so it is never re-raised.
-		if _, isOOG := be.(stypes.OutOfGasError); isOOG && repanicOutOfGas {
+		// BaseApp reports transaction gas exhaustion and simulation timeouts.
+		if repanicBudgetStop {
 			panic(be)
 		}
 		*e = be
@@ -1647,11 +1647,8 @@ func doRecoverNoMachine(e *error) {
 	if r == nil {
 		return
 	}
-	if err, ok := r.(error); ok {
-		var oog stypes.OutOfGasError
-		if goerrors.As(err, &oog) {
-			panic(oog)
-		}
+	if be, ok := budgetStop(r); ok {
+		panic(be)
 	}
 	desc := boundedString(r, 0)
 	*e = errors.Wrapf(fmt.Errorf("%s", desc), "VM panic: %s", desc)

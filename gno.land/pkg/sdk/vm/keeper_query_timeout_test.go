@@ -96,6 +96,8 @@ func TestQueryTimeout(t *testing.T) {
 		{"vm/qeval_json", spinRealmPath + ".SlowErr()"},
 		{"vm/qeval", spinRealmPath + ".PanicSlowErr()"},
 		{"vm/qrender", spinRealmPath + ":"},
+		{"vm/qcall", `{"pkg_path":"` + spinRealmPath + `","func":"Spin","args":["1000000000000"]}`},
+		{"vm/qcall_json", `{"pkg_path":"` + spinRealmPath + `","func":"SlowErr"}`},
 	} {
 		start := time.Now()
 		res := queryWithTimeout(env, timeout, ep.path, ep.data)
