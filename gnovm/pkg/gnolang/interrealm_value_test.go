@@ -8,7 +8,9 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 const realmValueSrcA = `package a
@@ -156,5 +158,51 @@ func TestRealmValueNilType(t *testing.T) {
 	}
 	if got := foreignRealmValue(nil, realmSelf{}); got != nil {
 		t.Errorf("foreignRealmValue(nil) = %v, want nil", got)
+	}
+}
+
+// A deep DAG of unnamed structs (each level points four times at the one
+// below) must be walked once per type, not once per path; a foreign value at
+// the bottom is still found.
+func TestRealmValueSharedTypesLinear(t *testing.T) {
+	fset := token.NewFileSet()
+	fa, err := parser.ParseFile(fset, "a.go", realmValueSrcA, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgA, err := (&types.Config{Importer: importer.Default()}).Check("gno.land/r/a", fset, []*ast.File{fa}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imp := importerFunc(func(string) (*types.Package, error) { return pkgA, nil })
+	for _, leaf := range []string{"X int", "X []a.T"} {
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "package b\n\nimport \"gno.land/r/a\"\n\nvar _ *a.T\n\ntype S0 = struct{ %s }\n", leaf)
+		const depth = 30
+		for i := 1; i <= depth; i++ {
+			fmt.Fprintf(&sb, "type S%d = struct{ A, B, C, D *S%d }\n", i, i-1)
+		}
+		fmt.Fprintf(&sb, "var V *S%d\n", depth)
+		fb, err := parser.ParseFile(fset, "b.go", sb.String(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info := newRealmValueInfo()
+		pkgB, err := (&types.Config{Importer: imp}).Check("gno.land/r/b", fset, []*ast.File{fb}, info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		errs := checkRealmValues(fset, []*ast.File{fb}, info, pkgB, "gno.land/r/b")
+		got := foreignRealmValue(pkgB.Scope().Lookup("V").Type(), realmSelf{pkgB, "gno.land/r/b"})
+		if d := time.Since(start); d > 2*time.Second {
+			t.Fatalf("%s: took %v", leaf, d)
+		}
+		if leaf == "X int" && (len(errs) != 0 || got != nil) {
+			t.Errorf("%s: reports %v, V holds %v; want none", leaf, errs, got)
+		}
+		if leaf != "X int" && (got == nil || got.String() != "gno.land/r/a.T") {
+			t.Errorf("%s: V holds %v, want gno.land/r/a.T", leaf, got)
+		}
 	}
 }
