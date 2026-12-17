@@ -2986,6 +2986,10 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 
 			// TRANS_LEAVE -----------------------
 			case *MutTypeExpr:
+				// `mut h.B` on a value: refuse before evaluating it as a type.
+				if _, ok := evalStaticTypeOf(store, last, n.X).(*TypeType); !ok {
+					panic(fmt.Sprintf("mut %s is not a type: mut qualifies a type, not a value", n.X.String()))
+				}
 				evalStaticType(store, last, n)
 
 			// TRANS_LEAVE -----------------------

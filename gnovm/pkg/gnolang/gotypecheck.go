@@ -613,6 +613,9 @@ func (gimp *gnoImporter) typeCheckMemPackage(mpkg *std.MemPackage, wtests *bool,
 		if err == nil && memPackageReadsQualifiers(mpkg) {
 			err = checkQualifierNames(gofset, pgofs, gmgof, prep)
 		}
+		if err == nil && memPackageReadsQualifiers(mpkg) {
+			err = checkMutOnValues(gofset, pgofs, info, mpkg)
+		}
 		if err != nil {
 			gimp.Error(err)
 			errs = multierr.Combine(gimp.errors[numErrs:]...)
@@ -1126,6 +1129,57 @@ func checkQualifierNames(fset *token.FileSet, files []*ast.File, builtins *ast.F
 }
 
 const qualifierNameMsg = "is a gno 0.10 type qualifier: it cannot be used as a name"
+
+// checkMutOnValues refuses `mut` before a name or selector that is a value
+// (`x := mut h.B`): the same nodes go2gno turns into a *MutTypeExpr, which
+// preprocess refuses too.
+func checkMutOnValues(fset *token.FileSet, files []*ast.File, info *types.Info, mpkg *std.MemPackage) error {
+	if info == nil {
+		return nil
+	}
+	for _, f := range files {
+		tf := fset.File(f.Pos())
+		if tf == nil {
+			continue
+		}
+		mf := mpkg.GetFile(path.Base(tf.Name()))
+		if mf == nil {
+			continue
+		}
+		_, quals := gnoparser.ScanTypeQualifiers([]byte(mf.Body))
+		var bad ast.Expr
+		var stack []int
+		suppress := -1 // a selector's own offset, as go2gno's suppressOffset
+		ast.Inspect(f, func(n ast.Node) bool {
+			if n == nil {
+				suppress, stack = stack[len(stack)-1], stack[:len(stack)-1]
+				return false
+			}
+			if bad != nil {
+				return false
+			}
+			stack = append(stack, suppress)
+			switch x := n.(type) {
+			case *ast.Ident, *ast.SelectorExpr:
+				off := tf.Offset(x.Pos())
+				if off == suppress || quals[off] != gnoparser.TypeQualMut {
+					break
+				}
+				if tv, ok := info.Types[x.(ast.Expr)]; !ok || !tv.IsType() {
+					bad = x.(ast.Expr)
+					return false
+				}
+				suppress = off
+			}
+			return true
+		})
+		if bad != nil {
+			return fmt.Errorf("%s: mut %s is not a type: mut qualifies a type, not a value",
+				fset.Position(bad.Pos()), types.ExprString(bad))
+		}
+	}
+	return nil
+}
 
 // isRealmTypeExpr resolves a type expression go/types did not see (a
 // stripped main/init parameter) at package scope, so an alias of realm
