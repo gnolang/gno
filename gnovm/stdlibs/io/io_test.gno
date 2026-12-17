@@ -611,3 +611,29 @@ func (w testWriterAt) WriteAt(p []byte, off int64) (n int, err error) {
 	}
 	return copy(w.buf.Bytes()[off:], p), nil
 }
+
+type countReader struct {
+	r io.Reader
+	n int
+}
+
+func (c *countReader) Read(p []byte) (int, error) {
+	c.n++
+	return c.r.Read(p)
+}
+
+func TestReadAllGrowth(t *testing.T) {
+	data := strings.Repeat("x", 5000)
+	c := &countReader{r: strings.NewReader(data)}
+	b, err := io.ReadAll(c)
+	if err != nil {
+		t.Fatalf("ReadAll error = %v", err)
+	}
+	if string(b) != data {
+		t.Fatalf("ReadAll returned %d bytes that differ from the %d bytes read", len(b), len(data))
+	}
+	// Go makes 8 Read calls for this input.
+	if c.n != 8 {
+		t.Errorf("ReadAll made %d Read calls for %d bytes, want 8", c.n, len(data))
+	}
+}
