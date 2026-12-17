@@ -224,19 +224,8 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 					"error parsing byte array %q: %v",
 					arg, err))
 			}
-			if alloc != nil {
-				// DecodeString may leave spare capacity for padding.
-				tv.V = alloc.NewSliceFromData(bz[:len(bz):len(bz)])
-			} else {
-				tv.V = &gno.SliceValue{
-					Base: &gno.ArrayValue{
-						Data: bz,
-					},
-					Offset: 0,
-					Length: len(bz),
-					Maxcap: len(bz),
-				}
-			}
+			// DecodeString may leave spare capacity for padding. A nil alloc is fine.
+			tv.V = alloc.NewSliceFromData(bz[:len(bz):len(bz)])
 			return
 		} else {
 			panic("unexpected slice type in contract arg")

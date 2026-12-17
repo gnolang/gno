@@ -485,7 +485,7 @@ func (app *BaseApp) QueryRunsCode(reqPath string) bool {
 		return false
 	}
 	if path[0] == ".app" {
-		return len(path) >= 2 && path[1] == appQuerySimulate
+		return app.QueryIsSimulate(reqPath)
 	}
 	h, ok := app.router.Route(path[0]).(abci.CodeExecutionQuerier)
 	return ok && h.QueryRunsCode(reqPath)

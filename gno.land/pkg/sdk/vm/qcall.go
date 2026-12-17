@@ -91,7 +91,7 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 		if err != nil || string(addr.Bech32()) != req.Caller {
 			return "", std.ErrInvalidAddress("expected canonical bech32 caller")
 		}
-		caller = addr.Bech32()
+		caller = crypto.Bech32Address(req.Caller)
 	}
 	return vm.withQueryMachine(ctx, req.PkgPath, caller, func(m *gno.Machine) (string, error) {
 		fv := m.LookupPackageFunc(gno.Name(req.Func))
@@ -99,8 +99,9 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 			return "", errFuncNotDeclared
 		}
 		ft := fv.GetType(m.Store)
+		crossing := fv.IsCrossing()
 		offset := 0
-		if fv.IsCrossing() {
+		if crossing {
 			offset = 1
 		}
 		n := len(req.Args) + offset
@@ -114,7 +115,7 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 			return "", ErrInvalidExpr("wrong number of arguments")
 		}
 		target := m.Package
-		if fv.IsCrossing() {
+		if crossing {
 			// Like MsgCall, enter from an empty package so the stack walk sees the origin caller.
 			m.SetActivePackage(gno.NewPackageNode("main", "", nil).NewPackage(m.Alloc))
 		}
@@ -131,7 +132,7 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 		}
 		m.Alloc.PopAnchor()
 		results := m.EvalCall(fv, args)
-		if fv.IsCrossing() {
+		if crossing {
 			m.SetActivePackage(target) // JSON formatting may evaluate Error() in the target.
 		}
 		return format(m, results, ft)

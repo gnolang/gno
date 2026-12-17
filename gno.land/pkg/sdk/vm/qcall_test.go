@@ -58,13 +58,11 @@ func Other() interface{} { return failed{} }
 				require.IsType(t, InvalidExprError{}, res.Error, fn)
 			}
 			const prefix = `{"pkg_path":"gno.land/r/test/direct","func":"Echo","args":`
-			for _, arg := range []string{`[""],"caller":null`, `[null]`, `["",null]`, `[1]`, `null`, `[""]`} {
+			res := env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: endpoint, Data: []byte(prefix + `[""]}`)})
+			require.NoError(t, res.Error, res.Log)
+			for _, arg := range []string{`[""],"caller":null`, `[null]`, `["",null]`, `[1]`, `null`} {
 				res := env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: endpoint, Data: []byte(prefix + arg + "}")})
-				if arg == `[""]` {
-					require.NoError(t, res.Error, res.Log)
-				} else {
-					require.IsType(t, InvalidExprError{}, res.Error, arg)
-				}
+				require.IsType(t, InvalidExprError{}, res.Error, arg)
 			}
 		})
 	}
