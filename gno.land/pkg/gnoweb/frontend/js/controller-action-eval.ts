@@ -8,7 +8,7 @@ export class ActionEvalController extends BaseController {
 	private declare historyIndex: number;
 	// The line being typed, kept while ArrowUp walks the history.
 	private declare draft: string;
-	private declare inputEl: HTMLInputElement;
+	private declare inputEl: HTMLTextAreaElement;
 	private declare resultEl: HTMLElement;
 	private declare historyListEl: HTMLElement | null;
 	private declare historySection: HTMLElement | null;
@@ -23,7 +23,7 @@ export class ActionEvalController extends BaseController {
 		this.history = [];
 		this.historyIndex = 0;
 		this.draft = "";
-		this.inputEl = this.getTarget("input") as HTMLInputElement;
+		this.inputEl = this.getTarget("input") as HTMLTextAreaElement;
 		this.resultEl = this.getTarget("result") as HTMLElement;
 		this.historyListEl = this.getTarget("history-list") as HTMLElement | null;
 		this.historySection = this.getTarget("history") as HTMLElement | null;
@@ -37,6 +37,35 @@ export class ActionEvalController extends BaseController {
 		for (const el of this.getTargets("js-only")) el.hidden = false;
 		this._setupKeyboardShortcuts();
 		this._listenForEvents();
+		this._setupShare();
+
+		const shared = this.inputEl.value.trim();
+		if (shared) {
+			this.inputEl.scrollIntoView({ block: "center" });
+			// The cards above keep growing as their own evals land: scroll
+			// again once this one is back.
+			this._doEval(shared).then(() =>
+				this.inputEl.scrollIntoView({ block: "center" }),
+			);
+		}
+	}
+
+	// The Share button's copy controller reads data-copy-text-value on click;
+	// capture sets it first, from the expression in the input.
+	private _setupShare(): void {
+		const share = this.getTarget("share");
+		share?.addEventListener(
+			"click",
+			() => {
+				const expr = encodeURIComponent(this.inputEl.value.trim());
+				const url = this.getValue("help-url");
+				share.setAttribute(
+					"data-copy-text-value",
+					expr ? `${url}&.expr=${expr}` : url,
+				);
+			},
+			{ capture: true },
+		);
 	}
 
 	private _listenForEvents(): void {
@@ -60,11 +89,16 @@ export class ActionEvalController extends BaseController {
 		});
 	}
 
-	// ArrowUp and ArrowDown walk the history like a shell: walking past the
-	// newest entry gives back the line being typed, and a step past either
-	// end leaves the input alone.
+	// Enter evaluates. ArrowUp and ArrowDown walk the history like a shell:
+	// walking past the newest entry gives back the line being typed, and a
+	// step past either end leaves the input alone.
 	private _setupKeyboardShortcuts(): void {
 		this.inputEl.addEventListener("keydown", (e: KeyboardEvent) => {
+			if (e.key === "Enter" && !e.isComposing) {
+				e.preventDefault();
+				this.inputEl.form?.requestSubmit();
+				return;
+			}
 			const step = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
 			const next = this.historyIndex + step;
 			if (!step || next < 0 || next > this.history.length) return;
