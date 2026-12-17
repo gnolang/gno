@@ -364,7 +364,25 @@ func (m *Machine) setCrossing(c *crossingCall) {
 // WritesNoState reports whether the running code is read-only or view-only:
 // it may write no realm state, a chain param included.
 func (m *Machine) WritesNoState() bool {
-	return m.viewOnly || m.v3ReadOnly
+	if m.viewOnly || m.v3ReadOnly {
+		return true
+	}
+	// Library code down to the nearest realm code: one a 0.10 caller entered
+	// through a value acts for no realm (R2c, as 0.9's viewOnly).
+	for i := len(m.Frames) - 1; i >= 0; i-- {
+		fr := &m.Frames[i]
+		if !fr.IsCall() || fr.Func == nil {
+			continue
+		}
+		if IsRealmPath(fr.Func.PkgPath) {
+			return false
+		}
+		cx, _ := fr.Source.(*CallExpr)
+		if isV3Call(m.Store, fr.LastPackage, fr.Func) && m.libByValueRO(cx, fr.Func, fr.Func.GetSource(m.Store)) {
+			return true
+		}
+	}
+	return false
 }
 
 // actingRealm is the realm the running code acts for: m.Realm, or the realm
@@ -2983,8 +3001,7 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 				cs.kind == startKeep && !m.viewOnly && m.Realm != nil && m.Realm == pv.GetRealm()
 			ro := src.GetAttribute(ATTR_V3_READONLY) == true || m.plainIfaceMutCall(cx, src, fr.LastPackage) ||
 				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV && !ifaceOwn) ||
-				m.mutErasedCall(cx, fv, src, recv.IsDefined()) ||
-				(f.v3Checked && m.libByValueRO(cx, fv, src))
+				m.mutErasedCall(cx, fv, src, recv.IsDefined())
 			// Called from 0.9 code in a by-value stretch (e.g. a mux handler):
 			// 0.9's stretch rules apply, so the realm's unsaved objects stay writable.
 			if ro && !m.v3ReadOnly && !f.v3Checked && m.viewS3 {

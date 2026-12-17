@@ -355,9 +355,9 @@ func (m *Machine) plainIfaceMutCall(cx *CallExpr, src BlockNode, caller *Package
 	return true
 }
 
-// libByValueRO reports whether checked code enters fv, a library function, through
-// a value or interface while fv takes no mut or scoped reference: as 0.9 code
-// does (R2c), it runs read-only, so it sets no param of the caller's realm.
+// libByValueRO reports whether cx enters fv, a library function, through a
+// value or interface while fv takes no mut or scoped reference: nothing lent
+// it write access, so it sets no param of the caller's realm (WritesNoState).
 func (m *Machine) libByValueRO(cx *CallExpr, fv *FuncValue, src BlockNode) bool {
 	if cx == nil || IsRealmPath(fv.PkgPath) || !(calledByValue(cx) || isIfaceCall(cx)) {
 		return false
