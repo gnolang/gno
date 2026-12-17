@@ -1337,7 +1337,7 @@ func (h *HTTPHandler) GetHelpView(ctx context.Context, gnourl *weburl.GnoURL) (i
 // renderReadme renders the README.md file and returns the component, the raw
 // content and the size of its HTML.
 func (h *HTTPHandler) renderReadme(ctx context.Context, gnourl *weburl.GnoURL, pkgPath string, pr *pageRender) (components.Component, []byte, int) {
-	file, _, err := h.Client.File(ctx, pkgPath, ReadmeFileName, 0)
+	file, _, err := h.Client.File(ctx, pkgPath, ReadmeFileName, gnourl.Height())
 	if err != nil {
 		h.Logger.Warn("fetch README.md", "path", pkgPath, "error", err)
 		return nil, nil, 0
@@ -1406,10 +1406,10 @@ func (h *HTTPHandler) GetSourceView(ctx context.Context, gnourl *weburl.GnoURL, 
 
 	default:
 		// Fetch raw source file
-		file, meta, err := h.Client.File(ctx, pkgPath, fileName, 0)
+		file, meta, err := h.Client.File(ctx, pkgPath, fileName, height)
 		if err != nil {
 			h.Logger.Warn("unable to get source file", "file", fileName, "error", err)
-			return GetClientErrorStatusView(gnourl, err, 0)
+			return GetClientErrorStatusView(gnourl, err, height)
 		}
 
 		var buff bytes.Buffer
@@ -1430,6 +1430,7 @@ func (h *HTTPHandler) GetSourceView(ctx context.Context, gnourl *weburl.GnoURL, 
 		fileEdit = playground.CopyURL(gnourl.Path, fileName)
 	}
 
+	download := weburl.GnoURL{Path: pkgPath, WebQuery: url.Values{"download": {""}, "file": {fileName}}}
 	return http.StatusOK, components.SourceView(components.SourceData{
 		PkgPath:      gnourl.Path,
 		Files:        files,
@@ -1437,7 +1438,7 @@ func (h *HTTPHandler) GetSourceView(ctx context.Context, gnourl *weburl.GnoURL, 
 		FileCounter:  len(files),
 		FileLines:    fileLines,
 		FileSize:     fileSizeStr,
-		FileDownload: gnourl.Path + "$download&file=" + fileName,
+		FileDownload: download.WithHeight(height).EncodeWebURL(),
 		FileEdit:     fileEdit,
 		FileSource:   fileSource,
 	})
@@ -1543,9 +1544,10 @@ func (h *HTTPHandler) ServeSourceDownload(ctx context.Context, gnourl *weburl.Gn
 	}
 
 	// Get source file
-	source, _, err := h.Client.File(ctx, pkgPath, fileName, 0)
+	height := gnourl.Height()
+	source, _, err := h.Client.File(ctx, pkgPath, fileName, height)
 	if err != nil {
-		status, msg := clientErrorMessage(err, 0)
+		status, msg := clientErrorMessage(err, height)
 		if status == http.StatusNotFound {
 			h.Logger.Warn("unable to get source file", "file", fileName, "error", err)
 		} else {
