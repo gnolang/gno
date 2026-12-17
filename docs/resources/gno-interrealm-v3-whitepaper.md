@@ -167,8 +167,8 @@ Types:        τ  ::=  base
 ```
 
 Where write modes are assigned per function body:
-- **`RW(R)`**: Crossing functions/methods of realm `R`, `init()` of package `P` (both `/r/` and `/p/`), and unexported helpers of `R` called within `RW(R)` (or verified against their declared signatures).
-- **`RO`**: Exported non-crossing functions/methods of realm `R`, and bodies of escapable (`fn_esc`) closures.
+- **`RW(R)`**: Crossing functions/methods of realm `R`, `init()` of package `P` (both `/r/` and `/p/`), and unexported helpers of `R` called by name within `RW(R)` that take `cur realm` (they may write `R`'s globals) or `mut`/`scoped` parameters or receiver (they write what they are handed).
+- **`RO`**: Exported non-crossing functions/methods of realm `R`, other unexported ones, and bodies of escapable (`fn_esc`) closures.
 - **`Poly`**: Post-`init` functions/methods of pure `/p/` packages and stdlib packages (they run in whichever caller's realm invokes them; their own globals are read-only, while `mut` parameters carry the caller's write authority).
 
 ### 5.2 Core Predicates
@@ -200,7 +200,7 @@ Where write modes are assigned per function body:
    - **Scoped closure (`fn_scoped`):** Allowed only when expected by a `scoped func(...)` target (e.g., argument to a `scoped` parameter or immediately invoked literal). Checked in the enclosing mode `w` with full `Γ`; return types must satisfy `Esc`.
    - **Crossing closure (`xfn`):** Allowed only in `/r/R` (or `*_test.gno`). Checked in `w = RW(R)` with `cur : realm`; captures must satisfy `Esc` and retain their declared mutability; parameters and results must satisfy `Crossable` (Laws B1/B2).
    - **Bound method values (`x.M`):**
-     - `M` has read-only receiver -> `x.M` has type `fn_esc`.
+     - `M` has read-only receiver -> `x.M` has type `fn_esc`; a `/p/` or stdlib `M` keeps its `mut` parameters, as its function value would.
      - `M` is crossing -> `x.M` has type `xfn`.
      - `M` has `mut` receiver -> `x.M` has type `fn_scoped` (requires `x` to be `mut`, and cannot escape).
 5. **Bucket B Type Assertion:**
@@ -330,7 +330,7 @@ By structural induction over execution steps:
 | Rule / Attack Vector | PR #6495 / #6207 Enforcement | Interrealm v3 Enforcement | Bucket |
 | --- | --- | --- | --- |
 | R1: Non-crossing write to realm global | Runtime `enterReadOnly` panic | Compile-time `RO` mode error | **A (Static)** |
-| R1: `/p/` method mutating foreign realm object | Runtime `isReadonly` panic | Compile-time `ro` param rejection (Law B1) | **A (Static)** |
+| R1: `/p/` method mutating foreign realm object | Runtime `isReadonly` panic | Compile-time `ro` param rejection (Law B1); `0.9` code stays under the runtime rule | **A (Static)** |
 | R2: Stored/returned/deferred writing callback | Runtime `lend.go` + `byValueReadOnly` | Compile-time `scoped` escape rejection | **A (Static)** |
 | R2: Bound mutating method value escaping | Runtime `byValueReadOnly` / save refusal | Compile-time `scoped func` escape rejection | **A (Static)** |
 | R2: Malicious `/p/` interface plugin | Runtime `directImports` heuristic | Compile-time Option A interfaces (`I` is read-only; `mut I` blocked by Law B1) | **A (Static)** |
