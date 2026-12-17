@@ -643,7 +643,7 @@ func (alloc *Allocator) stripHold() PkgID {
 
 // stripMaker returns tv, or a copy with no maker when tv is a non-crossing
 // function value whose maker is a realm other than hold. A stored value is
-// judged by its ObjectID and type, so loading it changes nothing.
+// kept, loaded or not: never lent, and methodValueBinder binds it for none.
 func (alloc *Allocator) stripMaker(tv TypedValue, hold PkgID) TypedValue {
 	var maker PkgID
 	switch cv := tv.V.(type) {
@@ -651,12 +651,10 @@ func (alloc *Allocator) stripMaker(tv TypedValue, hold PkgID) TypedValue {
 		maker = cv.ObjectInfo.ID.PkgID
 	case *BoundMethodValue:
 		maker = cv.ObjectInfo.ID.PkgID
-	case RefValue:
-		if tv.T == nil || tv.T.Kind() != FuncKind {
-			return tv
-		}
-		maker = cv.ObjectID.PkgID
 	default:
+		return tv
+	}
+	if oo := tv.V.(Object); oo.GetIsReal() {
 		return tv
 	}
 	if !maker.IsRealmPkg() || maker == hold {
@@ -665,16 +663,6 @@ func (alloc *Allocator) stripMaker(tv TypedValue, hold PkgID) TypedValue {
 	ft, ok := baseOf(tv.T).(*FuncType)
 	if !ok || ft.IsCrossing() {
 		return tv
-	}
-	if ref, isRef := tv.V.(RefValue); isRef {
-		oo := Object(nil)
-		if alloc.store != nil {
-			oo = alloc.store.GetObjectSafe(ref.ObjectID)
-		}
-		if oo == nil {
-			return tv
-		}
-		tv.V = oo
 	}
 	switch cv := tv.V.(type) {
 	case *FuncValue:
@@ -701,21 +689,6 @@ func (alloc *Allocator) stripDeep(tv TypedValue, hold PkgID) TypedValue {
 	switch cv := tv.V.(type) {
 	case *FuncValue, *BoundMethodValue:
 		return alloc.stripMaker(tv, hold)
-	case RefValue:
-		switch k := tv.T.Kind(); {
-		case k == FuncKind:
-			return alloc.stripMaker(tv, hold)
-		case (k == StructKind || k == ArrayKind) && holdsFuncByValue(tv.T) && alloc.store != nil:
-			oo := alloc.store.GetObjectSafe(cv.ObjectID)
-			if oo == nil {
-				return tv
-			}
-			tv.V = oo
-			if out := alloc.stripDeep(tv, hold); out.V != tv.V {
-				return out
-			}
-			tv.V = cv
-		}
 	case *StructValue:
 		if !holdsFuncByValue(tv.T) {
 			return tv

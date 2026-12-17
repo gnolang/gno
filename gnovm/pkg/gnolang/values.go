@@ -1438,9 +1438,6 @@ func (tv TypedValue) copy(alloc *Allocator, store Store, active map[ObjectID]str
 		}
 		// Checked by type, so the verdict does not depend on what is loaded.
 		alloc.checkCopy(tv.T)
-		if alloc != nil && (tv.T.Kind() == FuncKind || cv.ObjectID.PkgID.IsRealmPkg()) {
-			return alloc.stripMaker(tv, alloc.stripHold())
-		}
 	case *FuncValue, *BoundMethodValue:
 		// A copy made by code not holding for the maker acts for no realm.
 		if alloc != nil {
