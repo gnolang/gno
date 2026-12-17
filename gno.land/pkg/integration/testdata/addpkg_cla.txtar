@@ -52,6 +52,8 @@ stdout 'false bool'
 # Alice tries to deploy without signing CLA - should FAIL
 ! gnokey maketx addpkg -pkgdir $WORK/pkg2 -pkgpath gno.land/r/$alice_user_addr/pkg2 -gas-fee 5000000ugnot -gas-wanted 50000000 -chainid=tendermint_test alice
 stderr 'A Contributor License Agreement'
+stderr 'abc123hash'
+stderr 'https://example.com/cla-v1'
 
 # ============================================================
 # Test 3: Sign CLA, then deploy successfully

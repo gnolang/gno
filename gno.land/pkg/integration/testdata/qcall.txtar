@@ -2,6 +2,9 @@ loadpkg gno.land/r/test/direct $WORK/realm
 gnoland start
 gnokey query vm/qcall --data "{\"pkg_path\":\"gno.land/r/test/direct\",\"func\":\"Echo\",\"args\":[\"hello\"]}"
 stdout 'hello'
+gnokey qcall -json gno.land/r/test/direct Echo hello
+stdout 'StringValue'
+stdout 'hello'
 ! gnokey query vm/qcall --data "{\"pkg_path\":\"gno.land/r/test/direct\",\"func\":\"hidden\"}"
 stdout 'exported function'
 

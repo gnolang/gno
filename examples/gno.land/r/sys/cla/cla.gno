@@ -40,3 +40,9 @@ func HasValidSignature(addr address) bool {
 	}
 	return signatures.Has(addr)
 }
+
+// RequiredHash returns the hash that signers must accept.
+func RequiredHash() string { return requiredHash }
+
+// CLAURL returns the location of the agreement.
+func CLAURL() string { return claURL }

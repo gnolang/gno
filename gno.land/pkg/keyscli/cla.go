@@ -15,8 +15,8 @@ const (
 	claErrorSubstring  = "has not signed the required CLA"
 	sysCLARealmDefault = "gno.land/r/sys/cla"
 	sysCLAParamPath    = "params/vm:p:syscla_pkgpath"
-	sysCLAHashExpr     = "requiredHash"
-	sysCLAURLExpr      = "claURL"
+	sysCLAHashFunc     = "RequiredHash"
+	sysCLAURLFunc      = "CLAURL"
 )
 
 // isCLAError checks whether the error indicates a CLA signing failure.
@@ -82,12 +82,12 @@ func queryCLARealmPath(remote string) (string, error) {
 func queryCLAInfo(remote, claRealmPath string) (hash, url string, err error) {
 	var errs []string
 
-	hash, hashErr := queryEvalString(remote, claRealmPath, sysCLAHashExpr)
+	hash, hashErr := queryCallString(remote, claRealmPath, sysCLAHashFunc)
 	if hashErr != nil {
 		errs = append(errs, hashErr.Error())
 	}
 
-	url, urlErr := queryEvalString(remote, claRealmPath, sysCLAURLExpr)
+	url, urlErr := queryCallString(remote, claRealmPath, sysCLAURLFunc)
 	if urlErr != nil {
 		errs = append(errs, urlErr.Error())
 	}
@@ -98,28 +98,22 @@ func queryCLAInfo(remote, claRealmPath string) (hash, url string, err error) {
 	return
 }
 
-// queryEvalString evaluates an expression via vm/qeval and extracts the string result.
-func queryEvalString(remote, pkgPath, expr string) (string, error) {
-	cfg := &client.QueryCfg{
-		RootCfg: &client.BaseCfg{BaseOptions: client.BaseOptions{Remote: remote}},
-		Path:    "vm/qeval",
-		Data:    pkgPath + "." + expr,
-	}
-	res, err := client.QueryHandler(cfg)
+func queryCallString(remote, pkgPath, fn string) (string, error) {
+	res, err := queryCall(&client.BaseCfg{BaseOptions: client.BaseOptions{Remote: remote}}, vm.QueryCallRequest{PkgPath: pkgPath, Func: fn}, false)
 	if err != nil {
-		return "", fmt.Errorf("evaluating %s.%s: %w", pkgPath, expr, err)
+		return "", fmt.Errorf("evaluating %s.%s: %w", pkgPath, fn, err)
 	}
 	if res.Response.Error != nil {
-		return "", fmt.Errorf("evaluating %s.%s: %s", pkgPath, expr, res.Response.Error.Error())
+		return "", fmt.Errorf("evaluating %s.%s: %s", pkgPath, fn, res.Response.Error.Error())
 	}
 	result, ok := parseQEvalString(string(res.Response.Data))
 	if !ok {
-		return "", fmt.Errorf("evaluating %s.%s: unexpected response format: %s", pkgPath, expr, string(res.Response.Data))
+		return "", fmt.Errorf("evaluating %s.%s: unexpected response format: %s", pkgPath, fn, string(res.Response.Data))
 	}
 	return result, nil
 }
 
-// parseQEvalString extracts the string value from a '("value" string)' qeval response.
+// parseQEvalString extracts the string value from a '("value" string)' query response.
 // Returns ok=false when the input does not match the expected shape; ok=true with
 // an empty value is a valid result (e.g. '("" string)').
 func parseQEvalString(data string) (string, bool) {
