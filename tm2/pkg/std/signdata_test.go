@@ -353,7 +353,10 @@ func TestVerifySignData_Rejects(t *testing.T) {
 	require.NoError(t, err)
 
 	pub := signDataTestKey(t)
-	other := secp256k1.GenPrivKey().PubKey().(secp256k1.PubKeySecp256k1)
+	otherPriv := secp256k1.GenPrivKey()
+	other := otherPriv.PubKey().(secp256k1.PubKeySecp256k1)
+	otherSig, err := otherPriv.Sign([]byte(v.payload))
+	require.NoError(t, err)
 	// msg is the vector's one message.
 	msg := v.payload[strings.Index(v.payload, `{"type"`) : strings.Index(v.payload, `}}]`)+2]
 
@@ -370,7 +373,8 @@ func TestVerifySignData_Rejects(t *testing.T) {
 		sig  []byte
 	}{
 		// The claim a verifier relies on: the key it is handed is the signer's.
-		{"a key that is not the signer's", v.payload, other, sig},
+		// The signature is valid, so only the address check refuses it.
+		{"the signer's document signed by another key", v.payload, other, otherSig},
 		{"tampered data", replace(`"data":"hello"`, `"data":"hellp"`), pub, sig},
 		{"another chain", replace(`"gnoland-1"`, `"dev"`), pub, sig},
 		{"another origin", replace(`"https://gno.land"`, `"https://evil.example"`), pub, sig},
@@ -492,6 +496,14 @@ func TestVerifySignDataProof_Rejects(t *testing.T) {
 	// encoding/json folds U+017F to s and the Kelvin sign U+212A to k.
 	longS, kelvin := string(rune(0x17F)), string(rune(0x212A))
 
+	// forged is another key's valid signature over the signer's document.
+	payload := []byte(signDataVectors[0].payload)
+	otherPriv := secp256k1.GenPrivKey()
+	otherSig, err := otherPriv.Sign(payload)
+	require.NoError(t, err)
+	forged, err := json.Marshal(NewSignDataProof(payload, otherPriv.PubKey().(secp256k1.PubKeySecp256k1), otherSig))
+	require.NoError(t, err)
+
 	// replace returns the proof with one substring changed.
 	replace := func(from, to string) string {
 		require.Contains(t, signDataTestProof, from)
@@ -503,6 +515,7 @@ func TestVerifySignDataProof_Rejects(t *testing.T) {
 		proof   string
 		wantErr string
 	}{
+		{"the signer's document signed by another key", string(forged), "not to the signer"},
 		{"another key type", replace(SignDataPubKeyType, "/tm.PubKeyEd25519"), `"/tm.PubKeyEd25519"`},
 		{"a key that is not base64", replace(signDataTestPubKey, "not base64!"), "public key"},
 		{"a truncated key", replace(signDataTestPubKey, signDataTestPubKey[:40]), "public key"},
