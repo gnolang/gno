@@ -268,3 +268,47 @@ func ReviveWrap(cur realm) any { return revive(func() { rb.FailWrap(cross(cur)) 
 		require.Equal(t, gw, gc, expr)
 	}
 }
+
+// Copying a stored struct that holds another realm's stored function values
+// loads nothing and costs the same warm or cold.
+func TestParity6495_CopyStoredFuncField(t *testing.T) {
+	lib := [3]string{"gno.land/p/par/hold", "hold", `
+type Holder struct { Tag int; F func() int }
+`}
+	src := [3]string{"gno.land/r/par/src", "src", `
+import "gno.land/p/par/hold"
+type S struct { X int }
+func (s *S) Ping() int { return s.X }
+var (
+	inst     = &S{X: 7}
+	SavedBMV = hold.Holder{Tag: 1, F: inst.Ping}
+	SavedFn  = hold.Holder{Tag: 2, F: func() int { return inst.X }}
+)
+`}
+	dst := [3]string{"gno.land/r/par/dst", "dst", `
+import "gno.land/r/par/src"
+func ReadOnly(cur realm) int {
+	h1 := src.SavedBMV
+	h2 := src.SavedFn
+	return h1.Tag + h2.Tag
+}
+`}
+	w, _ := warmColdGas(t, [][3]string{lib, src, dst}, dst[0], "ReadOnly()")
+	require.Equal(t, int64(3), w[0].GetInt())
+
+	e := newR2Env(t)
+	for _, p := range [][3]string{lib, src, dst} {
+		e.deploy(p[0], p[1], p[2])
+	}
+	e.store.ClearObjectCache()
+	e.evalGas(dst[0], "ReadOnly()")
+	srcID := PkgIDFromPkgPath(src[0])
+	for id, oo := range e.store.(*defaultStore).cacheObjects {
+		switch oo.(type) {
+		case *FuncValue, *BoundMethodValue:
+			if id.PkgID == srcID {
+				t.Errorf("copy loaded stored function value %v %T", id, oo)
+			}
+		}
+	}
+}
