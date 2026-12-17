@@ -141,3 +141,36 @@ func Call(cur realm) string { s := make(cwma.MySlice, 0); return cwma.MutSlice.C
 		t.Fatalf("cold Len = %s", r)
 	}
 }
+
+// A mut alias of a type that refers back to it is accepted, and a restarted
+// node rebuilds it the same way.
+func TestV3RecursiveMutAliasWarmCold(t *testing.T) {
+	db := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{})
+	warm := NewStore(nil, db, db)
+	for _, p := range []icbPkg{
+		{"gno.land/p/demo/cwra", "0.10", `
+type L []M
+type M = mut L
+type I interface{ Next() N }
+type N = mut I
+func Len() int { var m M; m = append(m, nil); var n N; if n == nil { return len(m) }; return 0 }
+`},
+		{"gno.land/r/demo/cwrb", "0.10", `
+import "gno.land/p/demo/cwra"
+func Len(cur realm) int { return cwra.Len() }
+`},
+	} {
+		if e := cwDeploy(warm, p); e != "" {
+			t.Fatalf("deploy %s: %s", p.path, firstLine(e))
+		}
+	}
+	cold := NewStore(nil, db, db)
+	m := NewMachineWithOptions(MachineOptions{Store: cold, Output: io.Discard})
+	m.PreprocessAllFilesAndSaveBlockNodes()
+	m.Release()
+	for _, st := range []Store{warm, cold} {
+		if r := cwCall(st, "gno.land/r/demo/cwrb", "Len"); r != "(1 int)" {
+			t.Fatalf("Len = %s", r)
+		}
+	}
+}

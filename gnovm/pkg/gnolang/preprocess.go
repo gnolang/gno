@@ -6264,7 +6264,10 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl, stack [
 				if tv := last.GetSlot(store, tx.Name, true); tv != nil {
 					t = tv.GetType()
 					if dt, ok := t.(*DeclaredType); ok {
-						if !dt.sealed {
+						// A type still being declared is reached only
+						// back through itself (`type L []M; type M = mut L`);
+						// its mut clone is refreshed once it is complete.
+						if !dt.sealed && !(hasMut && d.IsAlias && dt.declaring) {
 							// predefineRecursively should have
 							// already preprocessed dependent types!
 							panic("should not happen")
