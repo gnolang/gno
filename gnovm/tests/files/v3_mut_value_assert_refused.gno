@@ -9,7 +9,5 @@ func F(b any) int { return mut any(b).(mut *Box).X }
 func main() { println(F(&Box{X: 1})) }
 
 // Error:
-// gno.land/p/demo/v3mv2/v3_mut_value_assert_refused.gno:7:32-51: mut b<VPBlock(1,0)>.(mut *(typeval{gno.land/p/demo/v3mv2.Box})).X is not a type: mut qualifies a type, not a value
+// gno.land/p/demo/v3mv2/v3_mut_value_assert_refused.gno:7:32-49: interrealm v3: cannot perform mutable type assertion b<VPBlock(1,0)>.(mut *(typeval{gno.land/p/demo/v3mv2.Box})) on read-only interface interface {} (requires mut any)
 
-// TypeCheckError:
-// gno.land/p/demo/v3mv2/v3_mut_value_assert_refused.gno:7:32: mut any(b).(*Box).X is not a type: mut qualifies a type, not a value

@@ -1161,6 +1161,11 @@ func checkMutOnValues(fset *token.FileSet, files []*ast.File, info *types.Info, 
 			stack = append(stack, suppress)
 			switch x := n.(type) {
 			case *ast.Ident, *ast.SelectorExpr:
+				if sx, ok := x.(*ast.SelectorExpr); ok {
+					if _, isIdent := sx.X.(*ast.Ident); !isIdent {
+						break // as go2gno: the qualifier belongs to the operand
+					}
+				}
 				off := tf.Offset(x.Pos())
 				if off == suppress || quals[off] != gnoparser.TypeQualMut {
 					break

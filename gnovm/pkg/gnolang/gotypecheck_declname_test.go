@@ -308,8 +308,6 @@ func TestCheckMutOnValues(t *testing.T) {
 	const decls = "type B struct{ V int }\ntype H struct{ B *B }\n"
 	for _, body := range []string{
 		"func f(h *H) { x := mut h.B; x.V = 5 }",
-		"func f(b any) int { return mut any(b).(mut *B).V }",
-		"func f() int { return mut []B{{V: 42}}[0].V }",
 		"func f(b *B) { x := mut b; x.V = 1 }",
 	} {
 		err := typeCheckProbe(probePkgAt(GnoVerInterrealmV3, decls+body))
@@ -322,6 +320,8 @@ func TestCheckMutOnValues(t *testing.T) {
 		"type I interface{ M() }\ntype MI = mut I\nfunc f(i mut I, j MI) {}",
 		"func f(b any) { if p, ok := b.(mut *B); ok { p.V = 1 } }",
 		"type MS []int\nfunc f(s MS) int { t := mut MS(s); return len(t) }",
+		// mut before a conversion or literal qualifies that operand (go2gno).
+		"func f() int { return mut []B{{V: 42}}[0].V }",
 	} {
 		if err := typeCheckProbe(probePkgAt(GnoVerInterrealmV3, decls+body)); err != nil {
 			t.Errorf("%s: refused a legal shape: %v", body, err)
