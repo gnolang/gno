@@ -1108,13 +1108,15 @@ func (c *v3Checker) checkAssignPair(lhs Expr, rhsType Type) {
 	}
 }
 
-// isNilLit reports whether x is the untyped nil, as written.
+// isNilLit reports whether x is the untyped nil, as written; a parameter or
+// variable named nil is not.
 func isNilLit(x Expr) bool {
 	if cx, ok := x.(*ConstExpr); ok {
-		x = cx.Source
+		nx, ok := cx.Source.(*NameExpr)
+		return ok && nx.Name == "nil"
 	}
 	nx, ok := x.(*NameExpr)
-	return ok && nx.Name == "nil"
+	return ok && nx.Name == "nil" && nx.Path.Type == VPUverse
 }
 
 // checkWritableLHS verifies that lhs is a legal write target and returns true
@@ -1399,7 +1401,7 @@ func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 		return evalStaticTypeOfSafe(c.store, c.curBlock(), ex)
 
 	case *NameExpr:
-		if ex.Name == blankIdentifier || ex.Name == "nil" {
+		if ex.Name == blankIdentifier || isNilLit(ex) {
 			return nil
 		}
 		if b, found, defScope := c.lookupVar(ex.Name); found {
