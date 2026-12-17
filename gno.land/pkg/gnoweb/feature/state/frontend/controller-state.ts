@@ -1,5 +1,5 @@
 import htmx from "htmx.org";
-import { BaseController } from "../../../frontend/js/controller.js";
+import { BaseController, copyTree } from "../../../frontend/js/controller.js";
 
 // Hardening flags. Module-level so they apply before htmx's DOMContentLoaded
 // auto-init.
@@ -20,9 +20,13 @@ export class StateController extends BaseController {
 	private declare treeStorageKey: string;
 	private declare openSet: Set<string>;
 	private declare viewTree: HTMLElement | null;
-	private docIndex: Record<string, string> = {};
+	private declare docIndex: Record<string, string>;
 
 	protected connect(): void {
+		this.onToggle = this.onToggle.bind(this);
+		this.onAfterSwap = this.onAfterSwap.bind(this);
+		this.onCopy = this.onCopy.bind(this);
+
 		// Bundled htmx auto-inits on DOMContentLoaded, but the Stimulus
 		// dynamic-import can land later → page un-processed, every
 		// hx-trigger silent. Idempotent on already-processed nodes.
@@ -35,20 +39,25 @@ export class StateController extends BaseController {
 		if (this.viewTree) {
 			this.applyOpen(this.viewTree);
 			this.projectDocs(this.viewTree);
-			// `toggle` bubbles on every supported browser since 2020; bubble
-			// phase is fine and keeps the listener consistent with the rest.
-			this.viewTree.addEventListener("toggle", this.onToggle, false);
+			// toggle does not bubble: catch it on its way down.
+			this.viewTree.addEventListener("toggle", this.onToggle, true);
 		}
 		this.restoreViewMode();
 		document.addEventListener("htmx:afterSwap", this.onAfterSwap);
+		this.element.addEventListener("copy", this.onCopy);
 	}
 
 	protected disconnect(): void {
-		this.viewTree?.removeEventListener("toggle", this.onToggle, false);
+		this.viewTree?.removeEventListener("toggle", this.onToggle, true);
 		document.removeEventListener("htmx:afterSwap", this.onAfterSwap);
+		this.element.removeEventListener("copy", this.onCopy);
 	}
 
-	private onToggle = (e: Event): void => {
+	private onCopy(e: ClipboardEvent): void {
+		copyTree(e, this.element);
+	}
+
+	private onToggle(e: Event): void {
 		const t = e.target;
 		if (!(t instanceof HTMLDetailsElement)) return;
 		const k = t.getAttribute("data-tree-key");
@@ -58,7 +67,7 @@ export class StateController extends BaseController {
 		if (t.open) this.openSet.add(k);
 		else this.openSet.delete(k);
 		this.persistOpen();
-	};
+	}
 
 	// Scoped: re-applied only inside the htmx swap target.
 	private applyOpen(root: HTMLElement): void {
@@ -73,7 +82,7 @@ export class StateController extends BaseController {
 		}
 	}
 
-	private onAfterSwap = (e: Event): void => {
+	private onAfterSwap(e: Event): void {
 		const root = (e as CustomEvent<{ target?: HTMLElement }>).detail?.target;
 		if (!root) return;
 		this.applyOpen(root);
@@ -84,12 +93,13 @@ export class StateController extends BaseController {
 		root
 			.querySelector(`#${CSS.escape(hash)}`)
 			?.scrollIntoView({ behavior: "smooth", block: "start" });
-	};
+	}
 
 	// Doc-index island: server inlines a `{name: doc}` JSON blob keyed by
 	// top-level decl name. Parsed once at connect; the projection runs
 	// again per htmx swap to hydrate lazy-loaded fragments.
 	private loadDocIndex(): void {
+		this.docIndex = {};
 		try {
 			const el = document.getElementById("state-doc-index");
 			if (!el?.textContent) return;

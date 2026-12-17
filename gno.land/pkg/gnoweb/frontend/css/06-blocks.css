@@ -2441,7 +2441,7 @@ main.is-dev-mode .b-toc a {
    transaction block's states are served hidden until their controller shows
    them: they need JS. */
 .b-action-function .b-btn[hidden],
-.b-action-eval > [hidden],
+.b-action-eval [hidden],
 .b-tx-result [hidden] {
 	display: none;
 }

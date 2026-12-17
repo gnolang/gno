@@ -99,11 +99,13 @@ func (m *fragMockClient) StateType(context.Context, string, int64) ([]byte, erro
 type fragFileFetcher struct {
 	body    []byte
 	err     error
+	gotPkg  string
 	gotFile string
 	calls   int32
 }
 
-func (f *fragFileFetcher) Fetch(_ context.Context, _, file string, _ int64) ([]byte, error) {
+func (f *fragFileFetcher) Fetch(_ context.Context, pkgPath, file string, _ int64) ([]byte, error) {
+	f.gotPkg = pkgPath
 	f.gotFile = file
 	atomic.AddInt32(&f.calls, 1)
 	return f.body, f.err
@@ -422,6 +424,21 @@ func TestFragNodeRendersFuncSource(t *testing.T) {
 		"the fetched source span must appear in the fragment")
 	assert.NotContains(t, body, "b-state-frag-empty",
 		"a func with source is not 'empty'")
+	assert.Equal(t, "/r/demo", ff.gotPkg)
+}
+
+// A func stored in /r/demo but declared in a package it imports is read
+// from that package's file.
+func TestFragNodeFuncSourceFromItsPackage(t *testing.T) {
+	body := strings.Replace(string(fragFuncBody(fragOID)), `"gno.land/r/demo"`, `"gno.land/p/zz/lib"`, 1)
+	client := &fragMockClient{objBytes: []byte(body)}
+	ff := &fragFileFetcher{body: []byte("line1\nfunc Render() {}\nbody\nlast\n")}
+	h := newFragHandler(client, ff)
+	rec := serveFragReq(t, h, url.Values{"frag": {"node"}, "oid": {fragOID}})
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "/p/zz/lib", ff.gotPkg)
+	assert.Equal(t, "f.gno", ff.gotFile)
 }
 
 // Closure detection only surfaces *after* fetching the FuncValue (the

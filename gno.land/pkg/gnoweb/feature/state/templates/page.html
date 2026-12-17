@@ -246,7 +246,7 @@
         <span class="subtitle">
           <span class="type">{{ $n.Type }}</span>
           {{ with $n.Length }}<span class="meta">(len={{ . }})</span>{{ end }}
-          {{ with $n.Source }}<a class="b-link--muted srclink" href="{{ sourceHref $pkg .File .StartLine }}" title="Open in Source tab">{{ .File }}:{{ .StartLine }}</a>{{ end }}
+          {{ with $n.Source }}<a class="b-link--muted srclink" href="{{ sourceHref (or .PkgPath $pkg) .File .StartLine }}" title="Open in Source tab">{{ .File }}:{{ .StartLine }}</a>{{ end }}
         </span>
         {{ if $n.Doc }}
           <p class="description">{{ $n.Doc }}</p>

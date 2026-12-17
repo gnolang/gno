@@ -46,7 +46,7 @@
              hx-swap="innerHTML"
              hx-disinherit="*">
       <summary class="row" data-shape="{{ $shape }}" style="--depth: {{ $depth }};">
-        <span class="name">{{ $n.Name }}</span>{{ if eq $n.Kind "closure" }}<span class="b-tag">closure</span>{{ end }}
+        <span class="name">{{ $n.Name }}</span>{{ if eq $n.Kind "closure" }} <span class="b-tag">closure</span>{{ end }}
         <span class="sep">:</span>
         <span class="type">{{ $n.Type }}</span>
         {{ with $n.Length }}<span class="meta">(len={{ . }})</span>{{ end }}
@@ -65,12 +65,12 @@
          (same rationale as the ref leaf above). */}}
     <details data-name="{{ $n.Name }}"{{ if $top }} data-kind-group="{{ kindGroup $n.Kind }}"{{ end }}{{ if and $top $id }} id="{{ $id }}-tree"{{ end }}{{ if $n.ObjectID }} data-tree-key="{{ $n.ObjectID }}"{{ end }}{{ if lt $depth 1 }} open{{ end }}>
       <summary class="row" data-shape="{{ $shape }}" style="--depth: {{ $depth }};">
-        <span class="name">{{ $n.Name }}</span>{{ if eq $n.Kind "closure" }}<span class="b-tag">closure</span>{{ end }}
+        <span class="name">{{ $n.Name }}</span>{{ if eq $n.Kind "closure" }} <span class="b-tag">closure</span>{{ end }}
         <span class="sep">:</span>
         <span class="type">{{ $n.Type }}</span>
         {{ with $n.Length }}<span class="meta">(len={{ . }})</span>{{ end }}
         {{ if $n.Preview }}<span class="preview">{{ $n.Preview }}</span>{{ end }}
-        {{ with $n.Source }}<a class="b-link--muted srclink" href="{{ sourceHref $pkg .File .StartLine }}">{{ .File }}:{{ .StartLine }}</a>{{ end }}
+        {{ with $n.Source }}<a class="b-link--muted srclink" href="{{ sourceHref (or .PkgPath $pkg) .File .StartLine }}">{{ .File }}:{{ .StartLine }}</a>{{ end }}
         {{ if $n.ObjectID }}<button type="button" class="oid" data-controller="copy" data-action="click->copy#copy" data-copy-text-value="{{ $n.ObjectID }}" title="Object ID — click to copy">{{ $n.ObjectID }}</button>{{ end }}
         {{ if $n.ObjectID }}<a href="{{ stateObjectHref $pkg $n.ObjectID $n.TypeID $n.PointerIndex $vm }}"
            class="b-state-permalink" title="Open as standalone page" aria-label="Open {{ $n.Name }} as standalone page">Inspect <span aria-hidden="true">→</span></a>{{ end }}
@@ -88,11 +88,12 @@
 
   {{ else }}
     <div class="row" data-shape="{{ $shape }}" data-name="{{ $n.Name }}"{{ if $top }} data-kind-group="{{ kindGroup $n.Kind }}"{{ end }}{{ if and $top $id }} id="{{ $id }}-tree"{{ end }} style="--depth: {{ $depth }};">
-      <span class="name">{{ $n.Name }}</span>{{ if eq $n.Kind "closure" }}<span class="b-tag">closure</span>{{ end }}
+      <span class="name">{{ $n.Name }}</span>{{ if eq $n.Kind "closure" }} <span class="b-tag">closure</span>{{ end }}
       <span class="sep">:</span>
       <span class="type">{{ $n.Type }}</span>
-      {{ if $n.Value }}<span class="sep">=</span><span class="val" data-kind="{{ $n.Kind }}" data-type="{{ $n.Type }}" data-value="{{ $n.Value }}">{{ $n.Value }}</span>{{ end }}
-      {{ with $n.Source }}<a class="b-link--muted srclink" href="{{ sourceHref $pkg .File .StartLine }}" title="Open in Source tab">{{ .File }}:{{ .StartLine }}</a>{{ end }}
+      {{ with $n.Length }}<span class="meta">(len={{ . }})</span>{{ end }}
+      {{ if $n.Value }}<span class="sep">=</span> <span class="val" data-kind="{{ $n.Kind }}" data-type="{{ $n.Type }}" data-value="{{ $n.Value }}">{{ $n.Value }}</span>{{ end }}
+      {{ with $n.Source }}<a class="b-link--muted srclink" href="{{ sourceHref (or .PkgPath $pkg) .File .StartLine }}" title="Open in Source tab">{{ .File }}:{{ .StartLine }}</a>{{ end }}
       {{ if $n.ObjectID }}<button type="button" class="oid" data-controller="copy" data-action="click->copy#copy" data-copy-text-value="{{ $n.ObjectID }}" title="Object ID — click to copy">{{ $n.ObjectID }}</button>{{ end }}
     </div>
   {{ end }}
@@ -108,7 +109,7 @@
   {{ $depth := .Depth }}
   {{ with $n.Source }}
   <details class="b-state-source-lazy" style="--depth: {{ $depth }};"
-           hx-get="{{ stateFragSourceHref $pkg .File .StartLine .EndLine }}"
+           hx-get="{{ stateFragSourceHref (or .PkgPath $pkg) .File .StartLine .EndLine }}"
            hx-trigger="toggle once"
            hx-target="find .b-state-source-body"
            hx-swap="innerHTML"
@@ -116,7 +117,7 @@
     <summary>
       <span class="b-state-source-label">Source</span>
       <small class="b-state-source-loc">{{ .File }}:{{ .StartLine }}-{{ .EndLine }}</small>
-      <a href="{{ sourceHref $pkg .File .StartLine }}"
+      <a href="{{ sourceHref (or .PkgPath $pkg) .File .StartLine }}"
          class="b-state-permalink" aria-label="See {{ $n.Name }} in code">See in code</a>
     </summary>
     <div class="b-state-source-body" aria-busy="false"></div>

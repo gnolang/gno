@@ -120,7 +120,11 @@ func (h *Handler) serveFragNode(ctx context.Context, w http.ResponseWriter, u *w
 				h.deps.FileFetcher != nil && h.deps.Highlighter != nil &&
 				ValidateFile(root.Source.File) == nil {
 				// ValidateFile: Source.File is chain-payload, not URL-input.
-				if content, ferr := h.deps.FileFetcher.Fetch(ctx, u.Path, root.Source.File, 0); ferr == nil && len(content) <= MaxFragmentFileSize {
+				pkg := u.Path
+				if root.Source.PkgPath != "" {
+					pkg = root.Source.PkgPath
+				}
+				if content, ferr := h.deps.FileFetcher.Fetch(ctx, pkg, root.Source.File, 0); ferr == nil && len(content) <= MaxFragmentFileSize {
 					slice := sliceLines(content, root.Source.StartLine, root.Source.EndLine)
 					if html, herr := h.deps.Highlighter.Render(root.Source.File, slice); herr == nil {
 						root.SourceHTML = html

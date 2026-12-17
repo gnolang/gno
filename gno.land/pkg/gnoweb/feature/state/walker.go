@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gnolang/gno/gno.land/pkg/sdk/vm/utils"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
@@ -28,7 +29,7 @@ const (
 	KindInterface = "interface"
 	KindPackage   = "package"
 	KindNil       = "nil"
-	KindCycle     = "cycle"
+	KindRepeat    = "repeat"
 	KindTruncated = "truncated"
 )
 
@@ -82,6 +83,9 @@ type StateNode struct {
 	// package's JSON doc index, matched by Name. Rendered text-escaped
 	// by the template — no Markdown processing.
 	Doc string
+	// unreadable marks a nonzero value of a declared type whose RefType does
+	// not say how to read its N: Value shows <zero> for it all the same.
+	unreadable bool
 }
 
 // Shape is the single source of truth for a node's render-shape, read by
@@ -116,6 +120,9 @@ type DecodedObject struct {
 
 // SourceLocation pinpoints a span in a source file.
 type SourceLocation struct {
+	// PkgPath is the URL path of the file's package, such as /p/zz/lib,
+	// which may not be the page's path. Empty if unknown.
+	PkgPath   string
 	File      string
 	StartLine int
 	EndLine   int
@@ -123,11 +130,18 @@ type SourceLocation struct {
 
 // ---- Public entry points ----
 
+// decoder turns values into StateNodes, quoting each string up to strLimit
+// bytes.
+type decoder struct{ strLimit int }
+
+// explorerDecoder decodes the state explorer's pages and fragments.
+var explorerDecoder = decoder{strLimit: stringTruncateLimit}
+
 // decodeValueChildrenTyped is decodeValueChildren plus an outer Type
 // used to resolve struct field names; originalTid is forwarded into
 // nested ref nodes so subsequent fetch rounds still resolve names. cfg
 // bounds recursion depth identically to the untyped path.
-func decodeValueChildrenTyped(v gno.Value, t gno.Type, originalTid string, cfg RenderConfig) []StateNode {
+func (d decoder) decodeValueChildrenTyped(v gno.Value, t gno.Type, originalTid string, cfg RenderConfig) []StateNode {
 	startDepth := startDepthFor(cfg)
 	childCap := clampRenderConfig(cfg).MaxChildrenPerNode
 
@@ -137,9 +151,9 @@ func decodeValueChildrenTyped(v gno.Value, t gno.Type, originalTid string, cfg R
 	if hiv, ok := v.(*gno.HeapItemValue); ok {
 		if _, ok := gno.BaseOf(t).(*gno.InterfaceType); ok {
 			// Keep the concrete type hiv.Value.T, not the interface t.
-			return decodeValueChildren(cfg, v)
+			return d.decodeValueChildren(cfg, v)
 		}
-		node := decodeTypedValueAt(startDepth, "value", gno.TypedValue{
+		node := d.decodeTypedValueAt(startDepth, "value", gno.TypedValue{
 			T: t, V: hiv.Value.V, N: hiv.Value.N,
 		})
 		// Ref node without a TypeID (anonymous StructType): forward the
@@ -165,7 +179,7 @@ func decodeValueChildrenTyped(v gno.Value, t gno.Type, originalTid string, cfg R
 				if i < len(st.Fields) && st.Fields[i].Name != "" {
 					name = string(st.Fields[i].Name)
 				}
-				children[i] = decodeTypedValueAt(startDepth, name, sv.Fields[i])
+				children[i] = d.decodeTypedValueAt(startDepth, name, sv.Fields[i])
 			}
 			if total > shown {
 				children = append(children, truncatedChildrenNode(total-shown))
@@ -174,7 +188,7 @@ func decodeValueChildrenTyped(v gno.Value, t gno.Type, originalTid string, cfg R
 		}
 	}
 
-	return decodeValueChildren(cfg, v)
+	return d.decodeValueChildren(cfg, v)
 }
 
 // ---- Core walker ----
@@ -235,11 +249,11 @@ func truncatedChildrenNode(remaining int) StateNode {
 	}
 }
 
-func decodeTypedValue(name string, tv gno.TypedValue) StateNode {
-	return decodeTypedValueAt(0, name, tv)
+func (d decoder) decodeTypedValue(name string, tv gno.TypedValue) StateNode {
+	return d.decodeTypedValueAt(0, name, tv)
 }
 
-func decodeTypedValueAt(depth int, name string, tv gno.TypedValue) StateNode {
+func (d decoder) decodeTypedValueAt(depth int, name string, tv gno.TypedValue) StateNode {
 	if depth >= maxDecodeDepth {
 		// At the depth bound, a stored RefValue still becomes an
 		// expandable ref node — the user drills further via a fresh,
@@ -287,19 +301,19 @@ func decodeTypedValueAt(depth int, name string, tv gno.TypedValue) StateNode {
 		}
 	}
 
-	// ExportRefValue: cycle-breaking marker. Kind is preserved from the type
-	// (pointer, ref, …) — the value carries the cycle marker for styling.
+	// ExportRefValue: an object already shown earlier in the export. Kind is
+	// preserved from the type (pointer, ref, …).
 	if erv, ok := tv.V.(gno.ExportRefValue); ok {
 		return StateNode{
 			Name: name, Type: tName, Kind: kind,
-			Value: fmt.Sprintf("<cycle %s>", erv.ObjectID),
+			Value: fmt.Sprintf("<same as %s>", erv.ObjectID),
 		}
 	}
 
 	// HeapItemValue: transparent unwrap. Consumes a depth slot so a
 	// pathological chain of nested wrappers cannot recurse past the bound.
 	if hiv, ok := tv.V.(*gno.HeapItemValue); ok {
-		return decodeTypedValueAt(depth+1, name, hiv.Value)
+		return d.decodeTypedValueAt(depth+1, name, hiv.Value)
 	}
 
 	// TypeValue: type definition shown as a value.
@@ -309,42 +323,53 @@ func decodeTypedValueAt(depth int, name string, tv gno.TypedValue) StateNode {
 
 	// Primitives.
 	if pt, ok := bt.(gno.PrimitiveType); ok {
-		return decodePrimitive(name, tName, pt, tv)
+		return d.decodePrimitive(name, tName, pt, tv)
+	}
+
+	// A declared string type, address among them, comes as a RefType.
+	if sv, ok := tv.V.(gno.StringValue); ok {
+		return StateNode{Name: name, Type: tName, Kind: kind, Value: quoteString(string(sv), d.strLimit)}
 	}
 
 	// Struct (inline).
 	if sv, ok := tv.V.(*gno.StructValue); ok {
-		return decodeStruct(depth, name, tName, typeID, bt, sv)
+		return d.decodeStruct(depth, name, tName, typeID, bt, sv)
 	}
 
 	// Array (inline).
 	if av, ok := tv.V.(*gno.ArrayValue); ok {
-		return decodeArray(depth, name, tName, av)
+		return d.decodeArray(depth, name, tName, av)
 	}
 
 	// Slice (inline or ref-based).
 	if sv, ok := tv.V.(*gno.SliceValue); ok {
-		return decodeSlice(depth, name, tName, sv)
+		return d.decodeSlice(depth, name, tName, sv)
 	}
 
 	// Map (inline).
 	if mv, ok := tv.V.(*gno.MapValue); ok {
-		return decodeMap(depth, name, tName, mv)
+		return d.decodeMap(depth, name, tName, mv)
 	}
 
 	// Pointer (inline or to ref).
 	if pv, ok := tv.V.(gno.PointerValue); ok {
-		return decodePointer(depth, name, tName, typeID, pv)
+		return d.decodePointer(depth, name, tName, typeID, pv)
 	}
 
 	// Func / Closure inline.
 	if fv, ok := tv.V.(*gno.FuncValue); ok {
-		return decodeFuncInline(depth, name, fv)
+		return d.decodeFuncInline(depth, name, fv)
 	}
 
 	// Zero value (type but no value).
 	if tv.V == nil {
-		return StateNode{Name: name, Type: tName, Kind: kind, Value: "<zero>"}
+		value := "<zero>"
+		switch kind {
+		case KindPointer, KindSlice, KindMap, KindFunc:
+			value = "nil"
+		}
+		_, declared := tv.T.(gno.RefType)
+		return StateNode{Name: name, Type: tName, Kind: kind, Value: value, unreadable: declared && tv.N != [8]byte{}}
 	}
 
 	// Fallback.
@@ -356,7 +381,7 @@ func decodeTypedValueAt(depth int, name string, tv gno.TypedValue) StateNode {
 // scalar shapes yield a single representative node so the page is never
 // empty. cfg bounds both recursion depth and visible child count — it is
 // the single decoder shared by the full-page and fragment paths.
-func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
+func (d decoder) decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 	cfg = clampRenderConfig(cfg)
 	startDepth := startDepthFor(cfg)
 	childCap := cfg.MaxChildrenPerNode
@@ -372,7 +397,7 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 		shown := min(total, childCap)
 		nodes := make([]StateNode, shown, shown+1)
 		for i := range shown {
-			nodes[i] = decodeTypedValueAt(startDepth, strconv.Itoa(i), cv.Fields[i])
+			nodes[i] = d.decodeTypedValueAt(startDepth, strconv.Itoa(i), cv.Fields[i])
 		}
 		if total > shown {
 			nodes = append(nodes, truncatedChildrenNode(total-shown))
@@ -380,17 +405,16 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 		return nodes
 	case *gno.ArrayValue:
 		if cv.Data != nil {
-			n := len(cv.Data)
 			return []StateNode{{
 				Name: "data", Type: "[]byte", Kind: KindPrimitive,
-				Value: fmt.Sprintf("[%d]byte{...}", n),
+				Value: hexBytes(cv.Data),
 			}}
 		}
 		total := len(cv.List)
 		shown := min(total, childCap)
 		nodes := make([]StateNode, shown, shown+1)
 		for i := range shown {
-			nodes[i] = decodeTypedValueAt(startDepth, strconv.Itoa(i), cv.List[i])
+			nodes[i] = d.decodeTypedValueAt(startDepth, strconv.Itoa(i), cv.List[i])
 		}
 		if total > shown {
 			nodes = append(nodes, truncatedChildrenNode(total-shown))
@@ -407,7 +431,7 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 			shown := min(total, childCap)
 			nodes := make([]StateNode, shown, shown+1)
 			for i := range shown {
-				nodes[i] = decodeTypedValueAt(startDepth, strconv.Itoa(i), window[i])
+				nodes[i] = d.decodeTypedValueAt(startDepth, strconv.Itoa(i), window[i])
 			}
 			if total > shown {
 				nodes = append(nodes, truncatedChildrenNode(total-shown))
@@ -434,7 +458,7 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 					continue
 				}
 				keyStr := previewTypedValue(cur.Key)
-				nodes = append(nodes, decodeTypedValueAt(startDepth, keyStr, cur.Value))
+				nodes = append(nodes, d.decodeTypedValueAt(startDepth, keyStr, cur.Value))
 			}
 		}
 		if total > len(nodes) {
@@ -446,7 +470,7 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 		// directly (no redundant "value :" row); scalars stay labelled.
 		// Consumes one depth slot so a wrapper chain cannot recurse past
 		// the configured bound.
-		inner := decodeTypedValueAt(startDepth, "value", cv.Value)
+		inner := d.decodeTypedValueAt(startDepth, "value", cv.Value)
 		if len(inner.Children) > 0 {
 			return inner.Children
 		}
@@ -456,7 +480,7 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 		shown := min(total, childCap)
 		nodes := make([]StateNode, shown, shown+1)
 		for i := range shown {
-			nodes[i] = decodeTypedValueAt(startDepth, strconv.Itoa(i), cv.Values[i])
+			nodes[i] = d.decodeTypedValueAt(startDepth, strconv.Itoa(i), cv.Values[i])
 		}
 		if total > shown {
 			nodes = append(nodes, truncatedChildrenNode(total-shown))
@@ -470,7 +494,7 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 		if name == "" {
 			name = "(function)"
 		}
-		return []StateNode{decodeFuncInline(startDepth, name, cv)}
+		return []StateNode{d.decodeFuncInline(startDepth, name, cv)}
 	case *gno.BoundMethodValue:
 		if cv.IsLazy() {
 			// Interface-dispatched bind: only the selector name and the saved
@@ -483,10 +507,10 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 				Value: fmt.Sprintf("%s (resolved at call)", cv.Method),
 			}}
 		}
-		return []StateNode{decodeFuncInline(startDepth, "(method)", cv.Func)}
+		return []StateNode{d.decodeFuncInline(startDepth, "(method)", cv.Func)}
 	case gno.PointerValue:
 		if cv.TV != nil {
-			return []StateNode{decodeTypedValueAt(startDepth, "*", *cv.TV)}
+			return []StateNode{d.decodeTypedValueAt(startDepth, "*", *cv.TV)}
 		}
 		if rv, ok := cv.Base.(gno.RefValue); ok {
 			return []StateNode{{
@@ -508,13 +532,13 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 		}}
 	case gno.ExportRefValue:
 		return []StateNode{{
-			Name: "(cycle)", Type: "(cycle)", Kind: KindCycle,
-			Value: fmt.Sprintf("<cycle %s>", cv.ObjectID),
+			Name: "(repeat)", Type: "(repeat)", Kind: KindRepeat,
+			Value: fmt.Sprintf("<same as %s>", cv.ObjectID),
 		}}
 	case gno.StringValue:
 		return []StateNode{{
 			Name: "(string)", Type: "string", Kind: KindPrimitive,
-			Value: quoteString(string(cv)),
+			Value: quoteString(string(cv), d.strLimit),
 		}}
 	}
 	return nil
@@ -522,11 +546,11 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 
 // ---- Per-kind decoders ----
 
-func decodePrimitive(name, tName string, pt gno.PrimitiveType, tv gno.TypedValue) StateNode {
+func (d decoder) decodePrimitive(name, tName string, pt gno.PrimitiveType, tv gno.TypedValue) StateNode {
 	// Strings live in V (StringValue); all other primitives in N.
 	if pt == gno.StringType || pt == gno.UntypedStringType {
 		s := tv.GetString()
-		return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: quoteString(s)}
+		return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: quoteString(s, d.strLimit)}
 	}
 	if tv.V == nil && tv.N == [8]byte{} {
 		return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: zeroValueFor(pt)}
@@ -534,7 +558,7 @@ func decodePrimitive(name, tName string, pt gno.PrimitiveType, tv gno.TypedValue
 	return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: utils.PrimitiveString(pt, tv)}
 }
 
-func decodeStruct(depth int, name, tName, typeID string, bt gno.Type, sv *gno.StructValue) StateNode {
+func (d decoder) decodeStruct(depth int, name, tName, typeID string, bt gno.Type, sv *gno.StructValue) StateNode {
 	fieldNames := structFieldNames(bt)
 	total := len(sv.Fields)
 	shown := min(total, maxChildrenPerNode)
@@ -546,7 +570,7 @@ func decodeStruct(depth int, name, tName, typeID string, bt gno.Type, sv *gno.St
 		} else {
 			fname = strconv.Itoa(i)
 		}
-		children[i] = decodeTypedValueAt(depth+1, fname, sv.Fields[i])
+		children[i] = d.decodeTypedValueAt(depth+1, fname, sv.Fields[i])
 	}
 	if total > shown {
 		children = append(children, truncatedChildrenNode(total-shown))
@@ -562,12 +586,12 @@ func decodeStruct(depth int, name, tName, typeID string, bt gno.Type, sv *gno.St
 	return node
 }
 
-func decodeArray(depth int, name, tName string, av *gno.ArrayValue) StateNode {
+func (d decoder) decodeArray(depth int, name, tName string, av *gno.ArrayValue) StateNode {
 	if av.Data != nil {
 		n := len(av.Data)
 		node := StateNode{
 			Name: name, Type: tName, Kind: KindArray,
-			Value:  fmt.Sprintf("[%d]byte{...}", n),
+			Value:  hexBytes(av.Data),
 			Length: intPtr(n),
 		}
 		applyObjectInfo(&node, av.ObjectInfo)
@@ -577,7 +601,7 @@ func decodeArray(depth int, name, tName string, av *gno.ArrayValue) StateNode {
 	visible := min(total, maxChildrenPerNode)
 	children := make([]StateNode, visible, visible+1)
 	for i := range visible {
-		children[i] = decodeTypedValueAt(depth+1, strconv.Itoa(i), av.List[i])
+		children[i] = d.decodeTypedValueAt(depth+1, strconv.Itoa(i), av.List[i])
 	}
 	if total > visible {
 		children = append(children, truncatedChildrenNode(total-visible))
@@ -591,7 +615,7 @@ func decodeArray(depth int, name, tName string, av *gno.ArrayValue) StateNode {
 	return node
 }
 
-func decodeSlice(depth int, name, tName string, sv *gno.SliceValue) StateNode {
+func (d decoder) decodeSlice(depth int, name, tName string, sv *gno.SliceValue) StateNode {
 	length := sv.Length
 	if rv, ok := sv.Base.(gno.RefValue); ok {
 		return StateNode{
@@ -601,9 +625,10 @@ func decodeSlice(depth int, name, tName string, sv *gno.SliceValue) StateNode {
 	}
 	if av, ok := sv.Base.(*gno.ArrayValue); ok {
 		if av.Data != nil {
+			offset, end := utils.ClampSliceWindow(sv.Offset, length, len(av.Data))
 			return StateNode{
 				Name: name, Type: tName, Kind: KindSlice,
-				Value:  fmt.Sprintf("[]byte (len=%d)", length),
+				Value:  hexBytes(av.Data[offset:end]),
 				Length: intPtr(length),
 			}
 		}
@@ -613,7 +638,7 @@ func decodeSlice(depth int, name, tName string, sv *gno.SliceValue) StateNode {
 		shown := min(total, maxChildrenPerNode)
 		children := make([]StateNode, shown, shown+1)
 		for i := range shown {
-			children[i] = decodeTypedValueAt(depth+1, strconv.Itoa(i), window[i])
+			children[i] = d.decodeTypedValueAt(depth+1, strconv.Itoa(i), window[i])
 		}
 		if total > shown {
 			children = append(children, truncatedChildrenNode(total-shown))
@@ -630,7 +655,7 @@ func decodeSlice(depth int, name, tName string, sv *gno.SliceValue) StateNode {
 	}
 }
 
-func decodeMap(depth int, name, tName string, mv *gno.MapValue) StateNode {
+func (d decoder) decodeMap(depth int, name, tName string, mv *gno.MapValue) StateNode {
 	var (
 		children []StateNode
 		total    int
@@ -642,7 +667,7 @@ func decodeMap(depth int, name, tName string, mv *gno.MapValue) StateNode {
 				continue
 			}
 			keyStr := previewTypedValue(cur.Key)
-			children = append(children, decodeTypedValueAt(depth+1, keyStr, cur.Value))
+			children = append(children, d.decodeTypedValueAt(depth+1, keyStr, cur.Value))
 		}
 	}
 	if total > len(children) {
@@ -658,7 +683,7 @@ func decodeMap(depth int, name, tName string, mv *gno.MapValue) StateNode {
 	return node
 }
 
-func decodePointer(depth int, name, tName, typeID string, pv gno.PointerValue) StateNode {
+func (d decoder) decodePointer(depth int, name, tName, typeID string, pv gno.PointerValue) StateNode {
 	if rv, ok := pv.Base.(gno.RefValue); ok {
 		return StateNode{
 			Name: name, Type: tName, Kind: KindPointer,
@@ -670,8 +695,21 @@ func decodePointer(depth int, name, tName, typeID string, pv gno.PointerValue) S
 			PointerIndex: intPtr(pv.Index),
 		}
 	}
-	if pv.TV != nil {
-		child := decodeTypedValueAt(depth+1, "*", *pv.TV)
+	if erv, ok := pv.Base.(gno.ExportRefValue); ok {
+		return StateNode{
+			Name: name, Type: tName, Kind: KindPointer,
+			Value: fmt.Sprintf("<same as %s>", erv.ObjectID),
+		}
+	}
+	tv := pv.TV
+	if tv == nil {
+		// An inline Base holds the value at Index, as a stored one does.
+		if v, err := pointedTo(pv.Base, intPtr(pv.Index)); err == nil {
+			tv = &v.(*gno.HeapItemValue).Value
+		}
+	}
+	if tv != nil {
+		child := d.decodeTypedValueAt(depth+1, "*", *tv)
 		return StateNode{
 			Name: name, Type: tName, Kind: KindPointer,
 			Expandable: true, Children: []StateNode{child},
@@ -689,7 +727,7 @@ func funcKind(fv *gno.FuncValue) string {
 	return KindFunc
 }
 
-func decodeFuncInline(depth int, name string, fv *gno.FuncValue) StateNode {
+func (d decoder) decodeFuncInline(depth int, name string, fv *gno.FuncValue) StateNode {
 	sig := "func()"
 	if fv.Type != nil {
 		sig = funcSignature(fv.Type)
@@ -704,7 +742,7 @@ func decodeFuncInline(depth int, name string, fv *gno.FuncValue) StateNode {
 		shown := min(total, maxChildrenPerNode)
 		children := make([]StateNode, shown, shown+1)
 		for i := range shown {
-			children[i] = decodeTypedValueAt(depth+1, "value", fv.Captures[i])
+			children[i] = d.decodeTypedValueAt(depth+1, "value", fv.Captures[i])
 		}
 		if total > shown {
 			children = append(children, truncatedChildrenNode(total-shown))
@@ -746,6 +784,10 @@ func typeName(t gno.Type) string {
 		return "interface{...}"
 	case gno.RefType:
 		id := tt.ID.String()
+		// A built-in type such as address has no package in source.
+		if name, ok := strings.CutPrefix(id, uversePkgPath+"."); ok {
+			return name
+		}
 		dot := strings.LastIndex(id, ".")
 		if dot >= 0 {
 			pkgPath := id[:dot]
@@ -754,6 +796,9 @@ func typeName(t gno.Type) string {
 		}
 		return id
 	case *gno.DeclaredType:
+		if tt.PkgPath == uversePkgPath {
+			return string(tt.Name)
+		}
 		parts := strings.Split(tt.PkgPath, "/")
 		return parts[len(parts)-1] + "." + string(tt.Name)
 	case *gno.TypeType:
@@ -816,9 +861,12 @@ func structFieldNames(t gno.Type) []string {
 	return nil
 }
 
+// uversePkgPath is the package of the built-in types, such as address.
+const uversePkgPath = ".uverse"
+
 // realmTypeID is the uverse realm type's TypeID, carried by the implicit
 // `cur realm` crossing parameter as a RefType across the RPC boundary.
-const realmTypeID = ".uverse.realm"
+const realmTypeID = uversePkgPath + ".realm"
 
 // isCrossingParam reports whether the param at index i is the implicit
 // `cur realm` crossing parameter: first param with the uverse realm type.
@@ -884,11 +932,18 @@ func extractFuncSource(fv *gno.FuncValue) *SourceLocation {
 	if rn.Location.File == "" {
 		return nil
 	}
-	return &SourceLocation{
+	loc := &SourceLocation{
 		File:      rn.Location.File,
 		StartLine: rn.Location.Span.Pos.Line,
 		EndLine:   rn.Location.Span.End.Line,
 	}
+	// gno.land/p/zz/lib is served at /p/zz/lib. TrimLeft keeps the link on
+	// this host.
+	_, rest, _ := strings.Cut(rn.Location.PkgPath, "/")
+	if rest = strings.TrimLeft(rest, "/"); rest != "" {
+		loc.PkgPath = "/" + rest
+	}
+	return loc
 }
 
 // ---- Primitive display ----
@@ -907,11 +962,37 @@ func zeroValueFor(pt gno.PrimitiveType) string {
 
 const stringTruncateLimit = 256
 
-func quoteString(s string) string {
-	if len(s) > stringTruncateLimit {
-		return strconv.Quote(s[:stringTruncateLimit]) + "..."
+// cutString returns the first limit bytes of s, fewer if needed not to split
+// a rune.
+func cutString(s string, limit int) string {
+	if len(s) <= limit {
+		return s
 	}
-	return strconv.Quote(s)
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit]
+}
+
+// quoteString quotes s, cut to its first limit bytes with how much was cut.
+func quoteString(s string, limit int) string {
+	cut := cutString(s, limit)
+	if len(cut) == len(s) {
+		return strconv.Quote(s)
+	}
+	return strconv.Quote(cut) + fmt.Sprintf(CutMarker, len(cut), len(s))
+}
+
+// maxHexBytes caps the bytes hexBytes shows.
+const maxHexBytes = 128
+
+// hexBytes shows b in hex like the text form, such as 0x616263, cut to its
+// first maxHexBytes bytes with how much was cut.
+func hexBytes(b []byte) string {
+	if len(b) <= maxHexBytes {
+		return fmt.Sprintf("0x%X", b)
+	}
+	return fmt.Sprintf("0x%X"+CutMarker, b[:maxHexBytes], maxHexBytes, len(b))
 }
 
 const inlinePreviewMaxFields = 3
@@ -939,7 +1020,7 @@ func previewChildValue(c StateNode) string {
 	if c.Value != "" {
 		v := c.Value
 		if len(v) > previewLimit {
-			v = v[:previewLimit] + "…"
+			v = cutString(v, previewLimit) + "…"
 		}
 		return v
 	}
@@ -955,15 +1036,17 @@ func previewTypedValue(tv gno.TypedValue) string {
 	if tv.T == nil {
 		return "nil"
 	}
-	bt := gno.BaseOf(tv.T)
-	if pt, ok := bt.(gno.PrimitiveType); ok {
-		if pt == gno.StringType || pt == gno.UntypedStringType {
-			s := tv.GetString()
-			if len(s) > previewLimit {
-				return strconv.Quote(s[:previewLimit]) + "..."
-			}
-			return strconv.Quote(s)
+	pt, prim := gno.BaseOf(tv.T).(gno.PrimitiveType)
+	// A string's V is nil for "", and a declared string type, address among
+	// them, comes as a RefType.
+	if sv, ok := tv.V.(gno.StringValue); ok || (prim && (pt == gno.StringType || pt == gno.UntypedStringType)) {
+		s := string(sv)
+		if len(s) > previewLimit {
+			return strconv.Quote(cutString(s, previewLimit)) + "..."
 		}
+		return strconv.Quote(s)
+	}
+	if prim {
 		return utils.PrimitiveString(pt, tv)
 	}
 	return typeName(tv.T)
@@ -972,7 +1055,10 @@ func previewTypedValue(tv gno.TypedValue) string {
 // applyObjectInfo copies audit-relevant ObjectInfo fields onto the node,
 // skipping zero values so the template can branch on emptiness.
 func applyObjectInfo(n *StateNode, info gno.ObjectInfo) {
-	if info.ID != (gno.ObjectID{}) {
+	// An object gets its PkgID when allocated but its NewTime only when
+	// stored, so an object built by an eval expression has an ID like
+	// <pkgid>:0 that no object page answers to.
+	if info.ID.NewTime != 0 {
 		n.ObjectID = info.ID.String()
 	}
 	if !info.Hash.IsZero() {
@@ -1102,13 +1188,13 @@ func DecodeObjectFull(rawObject, rawType []byte, ptrIndex *int, cfg RenderConfig
 
 	var nodes []StateNode
 	if len(rawType) == 0 {
-		nodes = decodeValueChildren(cfg, resp.Value)
+		nodes = explorerDecoder.decodeValueChildren(cfg, resp.Value)
 	} else {
 		var typeResp utils.TypeResponse
 		if cerr := amino.UnmarshalJSON(rawType, &typeResp); cerr != nil || typeResp.Type == nil {
-			nodes = decodeValueChildren(cfg, resp.Value)
+			nodes = explorerDecoder.decodeValueChildren(cfg, resp.Value)
 		} else {
-			nodes = decodeValueChildrenTyped(resp.Value, typeResp.Type, typeResp.TypeID, cfg)
+			nodes = explorerDecoder.decodeValueChildrenTyped(resp.Value, typeResp.Type, typeResp.TypeID, cfg)
 		}
 	}
 	return &DecodedObject{Nodes: nodes, Info: info}, nil
