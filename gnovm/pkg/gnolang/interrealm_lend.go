@@ -349,13 +349,15 @@ func (m *Machine) dropLend(fv *FuncValue) {
 // dropCapturedLends ends the loan of every lent value fv reaches through
 // captures, at any depth: a value that escapes carries all of them with it.
 func (m *Machine) dropCapturedLends(fv *FuncValue) {
-	if len(m.lends) == 0 {
+	if len(m.lends) == 0 || fv.GetIsReal() {
 		return
 	}
 	m.walkCaptures(fv, map[*FuncValue]bool{fv: true})
 }
 
 // walkCaptures is dropCapturedLends' walk, skipping values already in seen.
+// Stored objects are skipped, loaded or not, so the gas charged never depends
+// on what the store has loaded; a loan is only ever made on a fresh literal.
 func (m *Machine) walkCaptures(fv *FuncValue, seen map[*FuncValue]bool) {
 	todo := []*FuncValue{fv}
 	for len(todo) > 0 && len(m.lends) > 0 {
@@ -364,10 +366,10 @@ func (m *Machine) walkCaptures(fv *FuncValue, seen map[*FuncValue]bool) {
 		m.incrCPU(OpCPUSlopeMapLit + OpCPUSlopeCallCapture*int64(len(cur.Captures))) // per value and capture
 		for i := range cur.Captures {
 			hiv, ok := cur.Captures[i].V.(*HeapItemValue)
-			if !ok {
+			if !ok || hiv.GetIsReal() {
 				continue
 			}
-			if cfv, ok := hiv.Value.V.(*FuncValue); ok && !seen[cfv] {
+			if cfv, ok := hiv.Value.V.(*FuncValue); ok && !cfv.GetIsReal() && !seen[cfv] {
 				seen[cfv] = true
 				delete(m.lends, cfv)
 				todo = append(todo, cfv)
@@ -427,8 +429,8 @@ func (m *Machine) dropSliceLends(sv *SliceValue) {
 		return
 	}
 	av, ok := sv.Base.(*ArrayValue)
-	if !ok {
-		return
+	if !ok || av.GetIsReal() {
+		return // stored: skipped (see walkCaptures)
 	}
 	end := min(sv.Offset+sv.Length, len(av.List))
 	if end <= sv.Offset {
@@ -438,7 +440,7 @@ func (m *Machine) dropSliceLends(sv *SliceValue) {
 	var seen map[*FuncValue]bool
 	for i := sv.Offset; i < end && len(m.lends) > 0; i++ {
 		fv, ok := av.List[i].V.(*FuncValue)
-		if !ok || seen[fv] {
+		if !ok || fv.GetIsReal() || seen[fv] {
 			continue
 		}
 		delete(m.lends, fv)
