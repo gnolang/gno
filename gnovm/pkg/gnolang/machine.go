@@ -3590,9 +3590,9 @@ func (m *Machine) ExceptionStacktrace() string {
 // A variable holding a function is not a declaration of that function.
 func (m *Machine) LookupPackageFunc(name Name) *FuncValue {
 	b := m.Package.GetBlock(m.Store)
-	sb := b.GetSource(m.Store).GetStaticBlock()
-	idx, ok := sb.GetLocalIndex(name)
-	if !ok || sb.NameSources[idx].Type != NSFuncDecl {
+	source := b.GetSource(m.Store)
+	idx, ok := source.GetStaticBlock().GetLocalIndex(name)
+	if !ok || !isFuncDeclAt(source, idx) {
 		return nil
 	}
 	return b.GetPointerToInt(m.Store, int(idx)).TV.GetFunc()
