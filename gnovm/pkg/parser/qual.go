@@ -245,6 +245,17 @@ func MaskTypeQualifiersForFmt(src []byte) ([]byte, bool) {
 		if id, ok := n.(*ast.Ident); ok && strings.HasPrefix(id.Name, fmtWrapLead) {
 			clash = true
 		}
+		// These start at their first operand: wrap that operand, not the whole
+		// expression (`ᵍᵐ[any](p).(type)`, `defer ᵍˢᶜᵒᵖ[func(){}]()`).
+		switch n := n.(type) {
+		case *ast.KeyValueExpr, *ast.TypeAssertExpr, *ast.CallExpr,
+			*ast.BinaryExpr, *ast.IndexExpr, *ast.SliceExpr:
+			return true
+		case *ast.SelectorExpr:
+			if _, ok := n.X.(*ast.Ident); !ok {
+				return true
+			}
+		}
 		x, ok := n.(ast.Expr)
 		if !ok || x == nil {
 			return true
@@ -316,6 +327,7 @@ func UnmaskTypeQualifiersFromFmt(src []byte) []byte {
 	var stack []bool // per open '[': is it a wrap's bracket
 	prevTok, prevPos := token.ILLEGAL, -1
 	pendingWrap, pendingFrom, pendingEnd, pendingText := false, 0, 0, ""
+	pendingDots := -1
 	for {
 		pos, tok, lit := s.Scan()
 		if tok == token.EOF {
@@ -324,7 +336,7 @@ func UnmaskTypeQualifiersFromFmt(src []byte) []byte {
 		off := file.Offset(pos)
 		switch tok {
 		case token.IDENT:
-			pendingWrap = false
+			pendingWrap, pendingDots = false, -1
 			switch lit {
 			case fmtMutWrap, fmtScopedWrap, fmtMutVarWrap:
 				pendingWrap, pendingFrom, pendingEnd = true, off, off+len(lit)
@@ -332,12 +344,16 @@ func UnmaskTypeQualifiersFromFmt(src []byte) []byte {
 				if lit == fmtScopedWrap {
 					pendingText = "scoped "
 				} else if lit == fmtMutVarWrap && prevTok == token.ELLIPSIS {
-					pendingFrom, pendingText = prevPos, "mut ..."
+					// Put "mut " before "..."; a comment after "..." stays.
+					pendingDots, pendingText = prevPos, ""
 				}
 			}
 		case token.LBRACK:
 			isWrap := pendingWrap && off == pendingEnd
 			if isWrap {
+				if pendingDots >= 0 {
+					spans = append(spans, span{pendingDots, pendingDots, "mut "})
+				}
 				spans = append(spans, span{pendingFrom, off + 1, pendingText})
 			}
 			stack = append(stack, isWrap)
