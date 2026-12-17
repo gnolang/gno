@@ -361,30 +361,6 @@ func (m *Machine) setCrossing(c *crossingCall) {
 	m.curCrossing = c
 }
 
-// WritesNoState reports whether the running code is read-only or view-only:
-// it may write no realm state, a chain param included.
-func (m *Machine) WritesNoState() bool {
-	if m.viewOnly || m.v3ReadOnly {
-		return true
-	}
-	// Library code down to the nearest realm code: one a 0.10 caller entered
-	// through a value acts for no realm (R2c, as 0.9's viewOnly).
-	for i := len(m.Frames) - 1; i >= 0; i-- {
-		fr := &m.Frames[i]
-		if !fr.IsCall() || fr.Func == nil {
-			continue
-		}
-		if IsRealmPath(fr.Func.PkgPath) {
-			return false
-		}
-		cx, _ := fr.Source.(*CallExpr)
-		if isV3Call(m.Store, fr.LastPackage, fr.Func) && m.libByValueRO(cx, fr.Func, fr.Func.GetSource(m.Store)) {
-			return true
-		}
-	}
-	return false
-}
-
 // actingRealm is the realm the running code acts for: m.Realm, or the realm
 // of a read-only stretch, which may write the objects it made.
 func (m *Machine) actingRealm() *Realm {
@@ -2982,37 +2958,10 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		m.v3Epoch = 0
 		m.Alloc.v3Epoch = 0
 	}
-	if cs.kind != startCross && !fv.IsNative() && !m.testRunnerCall() {
-		if src := fv.GetSource(m.Store); src != nil {
-			scopedBMV := false
-			if !isDefer && recv.IsDefined() && fr.NumValues >= 0 && fr.NumValues < len(m.Values) {
-				if bmv, ok := m.Values[fr.NumValues].V.(*BoundMethodValue); ok && bmv != nil {
-					// Lift RO_IF_VALUE only when decideCallStart kept caller authority (a 0.9
-					// realm hop re-entering without crossing gets startReadOnly, not startKeep).
-					scopedBMV = bmv.v3ScopedBMV && cs.kind == startKeep
-				}
-			}
-			// Cross-package calls already take decideCallStart's startReadOnly/borrow rules;
-			// fr.LastPackage == pv keeps direct-call inheritance scoped to the callee's package.
-			directOwn := fr.LastPackage == pv && cx != nil && cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true
-			// An own-realm call through `mut I`, or through a plain interface
-			// lending a callback (D5), keeps the writing caller's mode.
-			ifaceOwn := cx != nil && (cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true || (cx.lentParams != nil && isIfaceCall(cx))) &&
-				cs.kind == startKeep && !m.viewOnly && m.Realm != nil && m.Realm == pv.GetRealm()
-			ro := src.GetAttribute(ATTR_V3_READONLY) == true || m.plainIfaceMutCall(cx, src, fr.LastPackage) ||
-				(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV && !ifaceOwn) ||
-				m.mutErasedCall(cx, fv, src, recv.IsDefined())
-			// Called from 0.9 code in a by-value stretch (e.g. a mux handler):
-			// 0.9's stretch rules apply, so the realm's unsaved objects stay writable.
-			if ro && !m.v3ReadOnly && !f.v3Checked && m.viewS3 {
-				ro = false
-			}
-			if ro && !m.v3ReadOnly {
-				m.v3ReadOnly = true
-				m.v3Epoch = nextScratch()
-				m.Alloc.v3Epoch = m.v3Epoch
-			}
-		}
+	if m.decideV3ReadOnly(&f, cs, &fr, recv, isDefer) && !m.v3ReadOnly {
+		m.v3ReadOnly = true
+		m.v3Epoch = nextScratch()
+		m.Alloc.v3Epoch = m.v3Epoch
 	}
 }
 

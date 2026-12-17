@@ -355,34 +355,6 @@ func (m *Machine) plainIfaceMutCall(cx *CallExpr, src BlockNode, caller *Package
 	return true
 }
 
-// libByValueRO reports whether cx enters fv, a library function, through a
-// value or interface while fv takes no mut or scoped reference: nothing lent
-// it write access, so it sets no param of the caller's realm (WritesNoState).
-func (m *Machine) libByValueRO(cx *CallExpr, fv *FuncValue, src BlockNode) bool {
-	if cx == nil || IsRealmPath(fv.PkgPath) || !(calledByValue(cx) || isIfaceCall(cx)) {
-		return false
-	}
-	var ft *FuncType
-	if fd, ok := src.(*FuncDecl); ok && fd.IsMethod {
-		rft, ok := getTypeSafe(&fd.Recv).(FieldType)
-		if !ok || ContainsMutType(rft.Type) {
-			return false
-		}
-		ft, _ = getTypeSafe(&fd.Type).(*FuncType)
-	} else {
-		ft = fv.GetType(m.Store)
-	}
-	if ft == nil || ft.IsCrossing() {
-		return false
-	}
-	for _, p := range ft.Params {
-		if IsScopedType(p.Type) || ContainsMutType(p.Type) {
-			return false
-		}
-	}
-	return true
-}
-
 // mutErasedCall reports whether checked code calls fv through a value or an
 // interface whose static type lacks a mut mark fv's parameters carry (laundered
 // by gno 0.9 code): the caller vouched for no such write, so the call runs read-only.
