@@ -1092,6 +1092,10 @@ func (m *Machine) doOpReturnCallDefers() {
 		m.PushOp(OpCallDeferNativeBody)
 	}
 	m.handOffLends(m.LastFrame(), dfr.Args)
+	if fv.PkgPath == uversePkgPath && fv.Name == "revive" {
+		// defer revive(func(){...}) runs its literal in place, as revive does.
+		m.lendArgs(m.LastFrame(), nil, dfr.Args)
+	}
 	// Assign parameters in forward order.
 	for i, arg := range dfr.Args {
 		// We need to define, but b was already populated
