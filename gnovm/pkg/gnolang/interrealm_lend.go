@@ -289,7 +289,7 @@ func lendPlace(ns []Node, ftype TransField, index int) bool {
 		return false
 	}
 	if len(ns) > 1 {
-		if _, ok := ns[len(ns)-2].(*DeferStmt); ok {
+		if _, ok := ns[len(ns)-2].(*DeferStmt); ok && uverseName(cx.Func) != "revive" {
 			return false
 		}
 	}

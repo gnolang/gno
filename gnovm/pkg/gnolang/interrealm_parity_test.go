@@ -115,6 +115,21 @@ func Trigger(cur realm) int {
 `}
 		warmColdGas(t, [][3]string{lib, app}, app[0], "Trigger()")
 	})
+	t.Run("stored_slice_through_cross", func(t *testing.T) {
+		relay := [3]string{"gno.land/r/par/relay", "relay", `
+func Bounce(cur realm, s []func() int, cb func(realm, []func() int) int) int { return cb(cross(cur), s) }
+`}
+		app := [3]string{"gno.land/r/par/alias", "alias", `
+import "gno.land/r/par/relay"
+var SliceA = []func() int{nil}
+var SliceB = SliceA
+func Trigger(cur realm) int {
+	return relay.Bounce(cross(cur), SliceB, func(cur realm, s []func() int) int { return len(s) })
+}
+`}
+		w, _ := warmColdGas(t, [][3]string{relay, app}, app[0], "Trigger()")
+		require.Equal(t, int64(1), w[0].GetInt())
+	})
 }
 
 // A missed read of a nil map held by another realm's variable or struct field
@@ -164,4 +179,94 @@ func OwnField() int      { return mine.D[0].N() }
 		_, p := e.eval("gno.land/r/nilm/caller", fn)
 		require.Contains(t, fmt.Sprint(p), "cannot allocate gno.land/r/nilm/vic.S in realm gno.land/r/nilm/caller", fn)
 	}
+}
+
+// A realm's cross call that panics under revive() run from its own view-only
+// code keeps its writes (revive does not roll back yet): they must be stored.
+func TestParity6495_ReviveKeepsUnwoundRealmWrites(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/r/rvk/ra", "ra", `
+var Secret int
+func MutateAndPanic(cur realm) { Secret += 999; panic("boom") }
+func ViewRevive(_ int, r realm) any { return revive(func() { MutateAndPanic(cross(r)) }) }
+func Read() int { return Secret }
+`)
+	e.deploy("gno.land/r/rvk/rb", "rb", `
+import "gno.land/r/rvk/ra"
+func FromView(cur realm) int { _ = ra.ViewRevive(0, cur); return ra.Read() }
+`)
+	run := func(expr string) int64 {
+		m := NewMachineWithOptions(MachineOptions{PkgPath: "gno.land/r/rvk/rb",
+			Store: e.store, Output: io.Discard, ReviveEnabled: true})
+		defer m.Release()
+		x := m.MustParseExpr(expr)
+		m.MaybeInjectCurForEval(x)
+		return m.Eval(x)[0].GetInt()
+	}
+	require.Equal(t, int64(999), run("FromView()"))
+	e.coldReload()
+	res, p := e.eval("gno.land/r/rvk/ra", "Read")
+	require.Nil(t, p)
+	require.Equal(t, int64(999), res[0].GetInt(), "cold node lost revived writes")
+}
+
+// A refused copy of another realm's value is a gno panic: recover() catches
+// it, and an uncaught one reads and costs the same warm or cold.
+func TestParity6495_CopyRefusalIsGnoPanic(t *testing.T) {
+	rb := [3]string{"gno.land/r/cpr/rb", "rb", `
+type E struct{ Msg string }
+func (e E) Error() string { return e.Msg }
+func Plain() error { return E{"boom"} }
+func Cross(cur realm) error { return E{"boom"} }
+func Fail(cur realm) { panic(E{"boom"}) }
+`}
+	ra := [3]string{"gno.land/r/cpr/ra", "ra", `
+import "gno.land/r/cpr/rb"
+func Recover(cur realm) (got string) {
+	defer func() { got = recover().(string) }()
+	err := rb.Plain()
+	_ = err
+	return "none"
+}
+func RecoverCross(cur realm) (got string) {
+	defer func() { got = recover().(string) }()
+	err := rb.Cross(cross(cur))
+	_ = err
+	return "none"
+}
+func Revive(cur realm) any { return revive(func() { rb.Fail(cross(cur)) }) }
+`}
+	want := "cannot copy gno.land/r/cpr/rb.E outside realm gno.land/r/cpr/rb (use a pointer)"
+	for _, expr := range []string{"Recover()", "RecoverCross()"} {
+		w, c := warmColdGas(t, [][3]string{rb, ra}, ra[0], expr)
+		require.Equal(t, want, w[0].GetString(), expr)
+		require.Equal(t, want, c[0].GetString(), expr)
+	}
+	run := func(clear bool) (string, int64) {
+		e := newR2Env(t)
+		e.deploy(rb[0], rb[1], rb[2])
+		e.deploy(ra[0], ra[1], ra[2])
+		if clear {
+			e.store.ClearObjectCache()
+		}
+		gm := storetypes.NewGasMeter(100_000_000)
+		m := NewMachineWithOptions(MachineOptions{PkgPath: ra[0], Store: e.store,
+			Output: io.Discard, GasMeter: gm, ReviveEnabled: true})
+		defer m.Release()
+		var p any
+		func() {
+			defer func() { p = recover() }()
+			x := m.MustParseExpr("Revive()")
+			m.MaybeInjectCurForEval(x)
+			m.Eval(x)
+		}()
+		up, ok := p.(UnhandledPanicError)
+		require.True(t, ok, "revive delivery: %#v", p)
+		return up.Descriptor, gm.GasConsumed()
+	}
+	dw, gw := run(false)
+	dc, gc := run(true)
+	require.Equal(t, want, dw)
+	require.Equal(t, dw, dc)
+	require.Equal(t, gw, gc)
 }

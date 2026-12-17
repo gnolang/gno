@@ -2023,6 +2023,8 @@ func (m *Machine) runOnce() (caught *Exception) {
 		m.Alloc.TruncateAnchors(anchorDepth)
 		if ex, ok := r.(*Exception); ok {
 			caught = ex
+		} else if rc, ok := r.(copyRefusal); ok {
+			caught = &Exception{Value: typedString(string(rc))}
 		} else {
 			panic(r)
 		}
@@ -3363,11 +3365,41 @@ func (m *Machine) PopUntilLastReviveFrame() *Frame {
 	for i := len(m.Frames) - 1; i >= 0; i-- {
 		fr := &m.Frames[i]
 		if fr.IsRevive {
+			m.finalizeRevivedRealms(i)
 			m.truncateFrames(i + 1)
 			return fr
 		}
 	}
 	return nil
+}
+
+// finalizeRevivedRealms saves the writes of a realm whose cross call revive
+// unwinds when a frame left after it runs view-only in that realm: as on a
+// borrow, that frame's return would have saved them, but a view-only one never does.
+func (m *Machine) finalizeRevivedRealms(reviveIdx int) {
+	viewed := func(r *Realm) (in bool) {
+		for k := 0; k <= reviveIdx+1 && k < len(m.Frames); k++ {
+			fr := &m.Frames[k]
+			if k <= reviveIdx && fr.LastRealm == r {
+				return false // a writable frame left saves them on its return
+			}
+			in = in || fr.LastViewOnly && fr.LastViewRealm == r
+		}
+		return in
+	}
+	var done []*Realm
+	for j := len(m.Frames); j > reviveIdx; j-- {
+		r := m.Realm
+		if j < len(m.Frames) {
+			r = m.Frames[j].LastRealm
+		}
+		if r == nil || r.ID.IsImmutablePkg() || !r.hasPendingMarks() ||
+			slices.Contains(done, r) || !viewed(r) {
+			continue
+		}
+		done = append(done, r)
+		r.FinalizeRealmTransaction(m.Store, m.s3Written)
+	}
 }
 
 // Per-shape operand counts are mirrored in numStackValuesForPointer (below)

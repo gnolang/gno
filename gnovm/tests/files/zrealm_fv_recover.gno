@@ -14,4 +14,5 @@ func main(cur realm) {
 }
 
 // Error:
-// cannot copy gno.land/r/tests/vm/fvx.T outside realm gno.land/r/tests/vm/fvx (use a pointer)
+// (struct{(1 int)} gno.land/r/tests/vm/fvx.T)
+// 	cannot copy gno.land/r/tests/vm/fvx.T outside realm gno.land/r/tests/vm/fvx (use a pointer)

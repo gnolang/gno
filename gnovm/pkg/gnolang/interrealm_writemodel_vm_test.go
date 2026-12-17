@@ -493,7 +493,7 @@ func (o *wmObserver) see(m *Machine, f *callFacts, cs callStart) {
 		o.Deferred++
 	}
 	e0 := s.ended
-	s.enter(wf.callee, got, wmArgsOf(m, f, callee, o.nonesc), callee.IsDefer)
+	s.enter(wf.callee, got, wmArgsOf(m, f, callee, o.nonesc), callee.IsDefer && !wmIsRevive(f.fv))
 	o.EndedHandOff += s.ended[0] - e0[0]
 	o.EndedParam += s.ended[1] - e0[1]
 }
@@ -593,6 +593,8 @@ func wmArgOf(tv TypedValue) wmArg {
 	return wmArg{}
 }
 
+func wmIsRevive(fv *FuncValue) bool { return fv.PkgPath == uversePkgPath && fv.Name == "revive" }
+
 // wmArgsOf reads the arguments the callee will receive, with its parameters'
 // marks: from the value stack, or for a deferred call from the Defer just popped.
 func wmArgsOf(m *Machine, f *callFacts, fr *Frame, nonescOf func(pkg, name string) []bool) []wmArg {
@@ -600,6 +602,9 @@ func wmArgsOf(m *Machine, f *callFacts, fr *Frame, nonescOf func(pkg, name strin
 	if fr.IsDefer {
 		for _, tv := range wmDeferOf(m).Args {
 			args = append(args, wmArgOf(tv))
+		}
+		if wmIsRevive(f.fv) && len(args) == 1 && len(f.cx.Args) == 1 {
+			args[0].nonesc, args[0].lit = true, isLitArg(f.cx.Args[0]) // lent as undeferred
 		}
 		return args
 	}
@@ -633,7 +638,7 @@ func wmArgsOf(m *Machine, f *callFacts, fr *Frame, nonescOf func(pkg, name strin
 	} else if ok {
 		nonesc, _ = fd.GetAttribute(ATTR_NONESC_PARAMS).([]bool)
 	}
-	isRevive := f.fv.PkgPath == uversePkgPath && f.fv.Name == "revive"
+	isRevive := wmIsRevive(f.fv)
 	off, coff := len(args)-len(nonesc), 0
 	if fr.Receiver.IsDefined() {
 		coff = 1
