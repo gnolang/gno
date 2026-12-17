@@ -39,9 +39,9 @@ read-only. Marks live in the preprocessed code (`ATTR_LOCAL_HELPER`,
 `ATTR_NONESC_PARAMS`, `ATTR_NAMED_CALLEE`); nothing is stored, so amino, hashes
 and gas constants do not change.
 
-**R2-save.** Inside a read-only stretch, a write to the realm's own object that
-is not yet saved is allowed and flagged; finalize refuses to save a flagged
-object (`an object written by read-only code would be stored`).
+**R2-save.** Inside a read-only stretch, a write to the realm's own unsaved object
+is allowed and flagged (per transaction: both machines of a `run` share it);
+finalize refuses to save a flagged object (`an object written by read-only code would be stored`).
 
 **R2c Only imported library code writes.** A method called through an interface
 is trusted only if the realm, or the package whose code makes the call, imports
@@ -64,7 +64,7 @@ literal whose result type holds a realm value is refused at deploy.
 **Panics.** `recover()` catches a panic unless it leaves a `cross` call; a
 library borrow (a call into `/p/` or the standard library at run time) no
 longer stops it. Tests expect a panic that leaves a `cross` call with
-`revive(func(){ … })`.
+`revive(func(){ … })`, which returns R3's refusal text if it cannot copy the value.
 
 Lint (`gno lint`, warnings): an exported function passing or returning its
 realm's struct by value; a crossing function calling through a non-function
