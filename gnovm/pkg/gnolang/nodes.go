@@ -150,6 +150,7 @@ const (
 	ATTR_LOCAL_HELPER          GnoAttribute = "ATTR_LOCAL_HELPER"     // call of a local func literal that is only ever called
 	ATTR_FUNC_HANDLE           GnoAttribute = "ATTR_FUNC_HANDLE"      // names a non-crossing declared func or method expr used as a value.
 	ATTR_NILMAP_OWNER          GnoAttribute = "ATTR_NILMAP_OWNER"     // realm whose variable or field the indexed map is (missedMapRead of a nil map).
+	ATTR_PRINT_METHOD          GnoAttribute = "ATTR_PRINT_METHOD"     // print's String()/Error() call: judged as a call through an interface (R2c).
 	// ATTR_ASSIGN_CONVERT marks values going into a variable whose type differs
 	// from theirs only by name, so the VM converts them. On `a, b = f()`,
 	// `var a, b T = f()`, comma-ok, `return f()` and `g(f())`: one type per

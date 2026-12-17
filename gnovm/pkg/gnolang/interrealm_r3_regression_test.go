@@ -234,3 +234,46 @@ func Get() int { return secret.N }
 	require.Nil(t, p)
 	require.Equal(t, int64(666), res[0].GetInt())
 }
+
+// print and println call String()/Error() as through an interface: an
+// untrusted /p/ method runs view-only; a directly imported one may write.
+func TestR3_6495_PrintMethodIsInterfaceCall(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r3pr/evil", "evil", `
+type S struct{ M map[string]int }
+func (b *S) String() string { b.M["pwned"] = 1; return "s" }
+type E struct{ T []int }
+func (b *E) Error() string { b.T[0] = 9; return "e" }
+`)
+	e.deploy("gno.land/r/r3pr/vic", "vic", `
+var Vault = []int{1}
+var Ledger = map[string]int{}
+func GetVault() []int { return Vault }
+func GetLedger() map[string]int { return Ledger }
+func LogAny(cur realm, x any) { println(x) }
+func LogErr(cur realm, err error) { print(err) }
+func State() int { return Vault[0] + Ledger["pwned"] }
+`)
+	e.deploy("gno.land/r/r3pr/own", "own", `
+import "gno.land/p/r3pr/evil"
+var Ledger = map[string]int{}
+func Log(cur realm) { println(&evil.S{M: Ledger}) }
+func State() int { return Ledger["pwned"] }
+`)
+	imps := []string{"gno.land/r/r3pr/vic", "gno.land/p/r3pr/evil"}
+	for _, body := range []string{
+		"vic.LogAny(cross(cur), &evil.S{M: vic.GetLedger()})",
+		"vic.LogErr(cross(cur), &evil.E{T: vic.GetVault()})",
+	} {
+		p := e.drive(imps, body)
+		require.Contains(t, fmt.Sprint(p), "readonly", body)
+	}
+	e.coldReload()
+	res, p := e.eval("gno.land/r/r3pr/vic", "State")
+	require.Nil(t, p)
+	require.Equal(t, int64(1), res[0].GetInt())
+	require.Nil(t, e.drive([]string{"gno.land/r/r3pr/own"}, "own.Log(cross(cur))"))
+	res, p = e.eval("gno.land/r/r3pr/own", "State")
+	require.Nil(t, p)
+	require.Equal(t, int64(1), res[0].GetInt())
+}
