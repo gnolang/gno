@@ -2307,6 +2307,12 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 		}
 		return nil
 	}
+	// pure stays true while every value the callee is given holds no
+	// reference it could hand back read-only (see results09).
+	pure := true
+	if sx, ok := cx.Func.(*SelectorExpr); ok && sx.Path.IsMethod() {
+		pure = pure09Arg(recvT)
+	}
 	// checkArg applies the argument rules to one value bound to a parameter of type paramT.
 	checkArg := func(at, paramT Type) {
 		if isDefer && !IsEscapableType(at) {
@@ -2353,10 +2359,11 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 				if i == 0 && calleeFT.IsCrossing() {
 					continue
 				}
+				pure = pure && pure09Arg(at)
 				checkArg(at, paramAt(i))
 			}
 			setLent()
-			return FieldTypeList(calleeFT.Results).Types()
+			return c.results09(cx, recvT, calleeFT, pure)
 		}
 	}
 	for i, arg := range cx.Args {
@@ -2378,10 +2385,65 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 		} else {
 			at = c.checkExpr(arg, paramT)
 		}
+		pure = pure && (pure09Arg(at) || at == nil && isNilLit(arg))
 		checkArg(at, paramT)
 	}
 	setLent()
-	return FieldTypeList(calleeFT.Results).Types()
+	return c.results09(cx, recvT, calleeFT, pure)
+}
+
+// results09 returns the result types of call cx. A gno 0.9 function or method
+// called by name with pure arguments returns only what it made, its package's
+// data or another realm's: a reference result is mut (the run-time realm
+// rules still guard data that is not the caller's).
+func (c *v3Checker) results09(cx *CallExpr, recvT Type, ft *FuncType, pure bool) []Type {
+	rts := FieldTypeList(ft.Results).Types()
+	if !pure || cx.WithCross || ft.IsCrossing() {
+		return rts
+	}
+	if pkg := c.knownCalleePkg(cx, recvT); pkg == "" || IsRealmPath(pkg) || isPackageV3(c.store, pkg) {
+		return rts
+	}
+	for i, rt := range rts {
+		switch bt := baseOf(rt).(type) {
+		case *InterfaceType:
+			if bt.IsEmptyInterface() {
+				continue
+			}
+		case *PointerType, *SliceType, *MapType:
+		default:
+			continue
+		}
+		if !IsMutType(rt) && IsEscapableType(rt) {
+			rts[i] = WithMut(rt)
+		}
+	}
+	return rts
+}
+
+// pure09Arg reports whether a value of type t given to 0.9 code lets it hand
+// back nothing read-only: t holds no reference, or is mut, a realm or nil.
+func pure09Arg(t Type) bool {
+	if t == nil {
+		return false
+	}
+	if t == gRealmType || IsMutType(t) {
+		return true
+	}
+	switch bt := baseOf(t).(type) {
+	case PrimitiveType:
+		return true
+	case *ArrayType:
+		return pure09Arg(bt.Elt)
+	case *StructType:
+		for _, f := range bt.Fields {
+			if !pure09Arg(f.Type) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // nilIfaceConvType returns I for x the constant `I(nil)`, a nil interface
@@ -2853,7 +2915,13 @@ func (c *v3Checker) ownGlobalType(name Name, gt Type) Type {
 		return gt
 	}
 	vd, ok := (*d).(*ValueDecl)
-	if !ok || vd.Type != nil || len(vd.Values) != len(vd.NameExprs) {
+	if !ok || vd.Type != nil {
+		return gt
+	}
+	if len(vd.Values) == 1 && c.isPure09Call(vd.Values[0]) {
+		return WithMut(gt) // `var a, b = lib09.New()` too
+	}
+	if len(vd.Values) != len(vd.NameExprs) {
 		return gt
 	}
 	for i := range vd.NameExprs {
@@ -2898,6 +2966,33 @@ func (c *v3Checker) isFreshInit(x Expr) bool {
 		return c.isStringToSliceConv(ex)
 	}
 	return false
+}
+
+// isPure09Call reports whether preprocessed package initializer x calls a gno
+// 0.9 function by name with pure arguments: its results are mut (results09).
+func (c *v3Checker) isPure09Call(x Expr) bool {
+	cx, ok := x.(*CallExpr)
+	if !ok || cx.WithCross {
+		return false
+	}
+	sx, ok := cx.Func.(*SelectorExpr)
+	if !ok || sx.Path.Type != VPBlock {
+		return false
+	}
+	pn := c.selectorPackageNode(sx)
+	if pn == nil || !isDeclaredFuncAt(pn, sx.Path.Index) || IsRealmPath(pn.PkgPath) || isPackageV3(c.store, pn.PkgPath) {
+		return false
+	}
+	if ft, ok := baseOf(evalStaticTypeOfSafe(c.store, c.pn, sx)).(*FuncType); !ok || ft.IsCrossing() {
+		return false
+	}
+	for _, a := range cx.Args {
+		if !isNilLit(a) && !c.isFreshInit(a) && !c.isPure09Call(a) &&
+			!pure09Arg(evalStaticTypeOfSafe(c.store, c.pn, a)) {
+			return false
+		}
+	}
+	return true
 }
 
 // isStringToSliceConv reports whether cx is `[]byte(s)` or `[]rune(s)` (any
