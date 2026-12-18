@@ -10,6 +10,7 @@ import (
 	"math"
 	"math/big"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -267,14 +268,30 @@ func (sw *MultiplexSwitch) Broadcast(chID byte, data []byte) {
 			// This send context is managed internally
 			// by the Peer's underlying connection implementation
 			if !p.Send(chID, data) {
-				sw.Logger.Error(
-					"unable to perform broadcast",
-					"chID", chID,
-					"peerID", p.ID(),
-				)
+				sw.logFailedBroadcast(p, chID)
 			}
 		}()
 	}
+}
+
+// logFailedBroadcast logs a failed broadcast at Debug level for expected
+// failures and at Warn level for backpressure. Peer removal is logged separately.
+func (sw *MultiplexSwitch) logFailedBroadcast(p PeerConn, chID byte) {
+	stopping := !p.IsRunning()
+	if pc, ok := p.(*peer); ok && !pc.connRunning() {
+		stopping = true
+	}
+
+	logFn := sw.Logger.Warn
+	if stopping || !slices.Contains(p.NodeInfo().Channels, chID) {
+		logFn = sw.Logger.Debug
+	}
+
+	logFn(
+		"unable to perform broadcast",
+		"chID", chID,
+		"peerID", p.ID(),
+	)
 }
 
 // Peers returns the set of peers that are connected to the switch.
@@ -285,7 +302,14 @@ func (sw *MultiplexSwitch) Peers() PeerSet {
 // StopPeerForError disconnects from a peer due to external error.
 // A persistent peer is redialed by the redial loop, on its configured address
 func (sw *MultiplexSwitch) StopPeerForError(peer PeerConn, err error) {
-	sw.Logger.Error("Stopping peer for error", "peer", peer, "err", err)
+	// A peer closing or resetting the connection is the usual end of one, and
+	// its removal is logged once, with the reason, as "Removed peer"
+	logFn := sw.Logger.Error
+	if conn.IsConnClosed(err) {
+		logFn = sw.Logger.Debug
+	}
+
+	logFn("Stopping peer for error", "peer", peer, "err", err)
 
 	sw.stopAndRemovePeer(peer, err)
 }
@@ -1044,9 +1068,17 @@ func (sw *MultiplexSwitch) removeIfHeld(p PeerConn) bool {
 	return sw.peers.Remove(p.ID())
 }
 
-// announceDisconnect notifies the event listeners that the peer's connection
-// went away for the given reason
+// announceDisconnect logs the peer's removal and notifies the event listeners
+// that the peer's connection went away for the given reason. A peer announced
+// connected is announced gone once, so "Removed peer" is the counterpart of
+// "Added peer". A nil reason is the switch stopping
 func (sw *MultiplexSwitch) announceDisconnect(p PeerConn, reason error) {
+	if reason != nil {
+		sw.Logger.Info("Removed peer", "peer", p, "reason", reason)
+	} else {
+		sw.Logger.Info("Removed peer", "peer", p)
+	}
+
 	sw.events.Notify(events.PeerDisconnectedEvent{
 		Address: p.RemoteAddr(),
 		PeerID:  p.ID(),
