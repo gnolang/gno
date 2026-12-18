@@ -310,7 +310,7 @@ type Good struct{ N int }
 func NewGood(n int) mut *Good { return &Good{N: n} }
 func (g *Good) String() string { return "good" }
 `}
-	const roOther = "run: cannot modify object owned by another realm"
+	const roOther = "was reached through a plain interface, so it runs read-only"
 	fakefmt := icbPkg{"gno.land/p/r2q4/fakefmt", "0.9", `
 type Stringer interface{ String() string }
 func SprintAssert(a any) string {

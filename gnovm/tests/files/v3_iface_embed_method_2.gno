@@ -24,4 +24,4 @@ func main() {
 }
 
 // Error:
-// cannot modify object owned by another realm from library code (call a crossing function of the owning realm): i<VPBlock(1,0)>.F
+// method Set was called through plain interface gno.land/p/demo/v3iem2.Mutator, so it runs read-only (take it as mut gno.land/p/demo/v3iem2.Mutator): i<VPBlock(1,0)>.F

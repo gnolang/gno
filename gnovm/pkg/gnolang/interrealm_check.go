@@ -2279,6 +2279,8 @@ func (c *v3Checker) checkCall(cx *CallExpr, isDefer bool) []Type {
 		calleeFT, _ = baseOf(calleeRawFT).(*FuncType)
 		if (sx.Path.Type == VPInterface || sx.Path.Type == VPDerefInterface) && IsMutType(recvT) {
 			cx.SetAttribute(ATTR_V3_MUT_IFACE_CALL, true)
+		} else if sx.Path.Type == VPInterface || sx.Path.Type == VPDerefInterface {
+			cx.SetAttribute(ATTR_V3_PLAIN_IFACE_CALL, recvT)
 		}
 		// If this is a non-crossing method call requiring a mut receiver, verify receiver mutability.
 		if calleeFT != nil && !cx.WithCross && c.methodRequiresMutReceiver(recvT, sx, true) {

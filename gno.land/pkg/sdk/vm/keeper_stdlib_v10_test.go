@@ -155,7 +155,7 @@ func Bytes() []byte { return buf }
 		{a10, "Reverse", "(321 int)", ""},
 		{a10, "RevSorted", "(true bool)", ""},
 		{a10, "SortCounted", "(1 int)", ""},
-		{a10, "IsSortedCounted", "", "readonly tainted"},
+		{a10, "IsSortedCounted", "", "called through plain interface sort.Interface"},
 		{b09, "SortInts", "(123 int)", ""},
 		{b09, "SortWords", `("abbccc" string)`, ""},
 		{b09, "Search", "(12 int)", ""},

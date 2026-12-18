@@ -17,4 +17,4 @@ func main(cur realm) {
 }
 
 // Error:
-// cannot directly modify readonly tainted object (write it in a named function of the realm that owns it, during a crossing call into that realm; a /p/ or standard-library package's object cannot be written after its init): b<VPBlock(1,0)>.V
+// method Bump was reached through a plain interface, so it runs read-only (call it through a mut interface in gno 0.10 code; an embedded interface field needs mut too): b<VPBlock(1,0)>.V

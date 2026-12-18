@@ -20,4 +20,4 @@ func main() {
 }
 
 // Output:
-// cannot modify object owned by another realm from library code (call a crossing function of the owning realm): s<VPBlock(1,0)>.p.F 1
+// method poke was called through plain interface gno.land/p/demo/v3vi7.I, so it runs read-only (take it as mut gno.land/p/demo/v3vi7.I): s<VPBlock(1,0)>.p.F 1
