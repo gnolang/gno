@@ -22,7 +22,9 @@ migration's own work; three classes needed the checker or the syntax:
    when `x` is `mut` and neither type has `mut` below its top level. Any
    other conversion to a non-`mut` reference type projects its result via
    `ROProject(T)`, and converting to an explicit `mut` type requires
-   structural inner `mut` invariance in `checkMutCompat`.
+   structural inner `mut` invariance in `checkMutCompat`: under a writable
+   reference every mark must match, below read-only levels too
+   (`v3SameMarks`), so `mut *[]*T` and `mut *[]mut *T` do not alias.
    - Why the inner guard: an alias that changes its elements' `mut` would
      grant through one name what the other name withholds. A `mut []*T`
      re-typed as `[]mut *T` writes through pointers the original holds
@@ -54,9 +56,12 @@ migration's own work; three classes needed the checker or the syntax:
   read-only slice; `elems := append(...)` moves nothing. The syntax stays
   for completeness; the migration chooses per site.
 - **Allow alias conversions that change inner `mut`**: unsound (rule 1).
-- **Allow the alias when inner qualifiers match exactly**: needs a deep
-  qualifier comparison the checker does not have yet; no stdlib, example or
-  test file uses an inner `mut` today, so the coarser guard costs nothing.
+- **Allow the alias when inner qualifiers match exactly** (`v3SameMarks`
+  could judge it): no stdlib, example or test file uses an inner `mut`
+  today, so the coarser guard costs nothing.
+- **Compare marks only down to the first read-only level**: sound, since a
+  read-only level hides what is below, but the alias's static type then
+  disagrees with the stored one a `mut any` assertion sees.
 
 ## Consequences
 

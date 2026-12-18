@@ -26,7 +26,7 @@ func r3f1Run(st Store, f func(m *Machine)) (err string) {
 
 // A /p/ type with a mut mark inside it and a realm relying on it: what one
 // store accepts, a fresh store over the same database (a restart) must accept.
-func TestR3F1ShapesDeployAndBootAgree(t *testing.T) {
+func TestInterrealmV3MutFieldShapesBootAgree(t *testing.T) {
 	const box = "package ifc\ntype Box struct{ V int }\n"
 	const imp = "package dep\nimport \"gno.land/p/demo/ifc\"\n"
 	cases := []struct {

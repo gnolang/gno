@@ -83,9 +83,9 @@ in `tests/stdlibs` wins if it has one.
 ## Consequences
 
 - Fixtures that pinned the old refusals now pin the run-time refusal
-  (`zz4o_g1`..`g6`, `v3_iface_cb_mut_recv_refused`,
-  `v3_keep_stranger_iface_refused`, `v3_iface_embed_method_2`) or run
-  (`zz3_k3a`, `v3_fg_rva`, `v3_fg_lib3`).
+  (`v3_iface_mut_recv_ro`, `v3_iface_hides_mut_param_refused`,
+  `v3_typeswitch_iface_mut_*`, `v3_assert_iface_mut_recv_{ro,ok}`, `v3_iface_cb_mut_recv_refused`, `v3_keep_stranger_iface_refused`,
+  `v3_iface_embed_method_2`) or run (`v3_iface_mut_param_call`, `v3_fg_rva`, `v3_fg_lib3`).
 - Tests: `TestV3StdlibPlainIface*`, `TestV3StdlibGlobalWriteUserPkgRefused`,
   `v3_stdlib_global_write.gno`, `v3_valrecv_iface_mut_refused.gno`,
   `v3_plain_iface_bytereader_ro.gno`, `TestLoadStdlibReadsGnomod`.

@@ -708,7 +708,8 @@ func v3TypeMutCompat(store Store, actual, expected Type, roCtx bool, seen map[v3
 		}
 		if expMut {
 			return v3TypeMutCompat(store, actP.Elt, expB.Elt, false, seen) &&
-				v3TypeMutCompat(store, expB.Elt, actP.Elt, false, seen)
+				v3TypeMutCompat(store, expB.Elt, actP.Elt, false, seen) &&
+				v3SameMarks(actP.Elt, expB.Elt, nil)
 		}
 		return v3TypeMutCompat(store, actP.Elt, expB.Elt, true, seen)
 	case *SliceType:
@@ -718,7 +719,8 @@ func v3TypeMutCompat(store Store, actual, expected Type, roCtx bool, seen map[v3
 		}
 		if expMut {
 			return v3TypeMutCompat(store, actS.Elt, expB.Elt, false, seen) &&
-				v3TypeMutCompat(store, expB.Elt, actS.Elt, false, seen)
+				v3TypeMutCompat(store, expB.Elt, actS.Elt, false, seen) &&
+				v3SameMarks(actS.Elt, expB.Elt, nil)
 		}
 		return v3TypeMutCompat(store, actS.Elt, expB.Elt, true, seen)
 	case *MapType:
@@ -730,7 +732,8 @@ func v3TypeMutCompat(store Store, actual, expected Type, roCtx bool, seen map[v3
 			return v3TypeMutCompat(store, actM.Key, expB.Key, false, seen) &&
 				v3TypeMutCompat(store, expB.Key, actM.Key, false, seen) &&
 				v3TypeMutCompat(store, actM.Value, expB.Value, false, seen) &&
-				v3TypeMutCompat(store, expB.Value, actM.Value, false, seen)
+				v3TypeMutCompat(store, expB.Value, actM.Value, false, seen) &&
+				v3SameMarks(actM.Key, expB.Key, nil) && v3SameMarks(actM.Value, expB.Value, nil)
 		}
 		return v3TypeMutCompat(store, actM.Key, expB.Key, true, seen) &&
 			v3TypeMutCompat(store, actM.Value, expB.Value, true, seen)
@@ -760,4 +763,67 @@ func v3TypeMutCompat(store Store, actual, expected Type, roCtx bool, seen map[v3
 	default:
 		return true
 	}
+}
+
+// v3SameMarks reports whether a and b, of one shape, carry the same mut and
+// scoped marks at every depth. Two writable aliases must agree on all of them,
+// below a read-only level too, or static and stored types disagree (§6.2).
+func v3SameMarks(a, b Type, seen map[[2]Type]bool) bool {
+	if a == nil || b == nil || a == b {
+		return true
+	}
+	if seen == nil {
+		seen = make(map[[2]Type]bool, 4)
+	}
+	k := [2]Type{a, b}
+	if seen[k] {
+		return true
+	}
+	seen[k] = true
+	if IsMutType(a) != IsMutType(b) || IsScopedType(a) != IsScopedType(b) {
+		return false
+	}
+	switch at := baseOf(a).(type) {
+	case *PointerType, *SliceType, *ArrayType:
+		switch baseOf(b).(type) {
+		case *PointerType, *SliceType, *ArrayType:
+			return v3SameMarks(at.Elem(), baseOf(b).Elem(), seen)
+		}
+	case *MapType:
+		if bt, ok := baseOf(b).(*MapType); ok {
+			return v3SameMarks(at.Key, bt.Key, seen) && v3SameMarks(at.Value, bt.Value, seen)
+		}
+	case *StructType:
+		if bt, ok := baseOf(b).(*StructType); ok && len(at.Fields) == len(bt.Fields) {
+			for i := range at.Fields {
+				if !v3SameMarks(at.Fields[i].Type, bt.Fields[i].Type, seen) {
+					return false
+				}
+			}
+		}
+	case *FuncType:
+		if bt, ok := baseOf(b).(*FuncType); ok && len(at.Params) == len(bt.Params) && len(at.Results) == len(bt.Results) {
+			for i := range at.Params {
+				if !v3SameMarks(at.Params[i].Type, bt.Params[i].Type, seen) {
+					return false
+				}
+			}
+			for i := range at.Results {
+				if !v3SameMarks(at.Results[i].Type, bt.Results[i].Type, seen) {
+					return false
+				}
+			}
+		}
+	case *InterfaceType:
+		if bt, ok := baseOf(b).(*InterfaceType); ok {
+			for i := range at.Methods {
+				for j := range bt.Methods {
+					if at.Methods[i].Name == bt.Methods[j].Name && !v3SameMarks(at.Methods[i].Type, bt.Methods[j].Type, seen) {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return true
 }
