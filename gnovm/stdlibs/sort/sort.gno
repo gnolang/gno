@@ -283,7 +283,7 @@ type IntSlice []int
 
 func (x IntSlice) Len() int           { return len(x) }
 func (x IntSlice) Less(i, j int) bool { return x[i] < x[j] }
-func (x mut IntSlice) Swap(i, j int)      { x[i], x[j] = x[j], x[i] }
+func (x mut IntSlice) Swap(i, j int)  { x[i], x[j] = x[j], x[i] }
 
 // Sort is a convenience method: x.Sort() calls Sort(x).
 func (x mut IntSlice) Sort() { Sort(x) }
@@ -301,7 +301,7 @@ func (x Float64Slice) Len() int { return len(x) }
 //
 //	x[i] < x[j] || (math.IsNaN(x[i]) && !math.IsNaN(x[j]))
 func (x Float64Slice) Less(i, j int) bool { return x[i] < x[j] || (isNaN(x[i]) && !isNaN(x[j])) }
-func (x mut Float64Slice) Swap(i, j int)      { x[i], x[j] = x[j], x[i] }
+func (x mut Float64Slice) Swap(i, j int)  { x[i], x[j] = x[j], x[i] }
 
 // isNaN is a copy of math.IsNaN to avoid a dependency on the math package.
 func isNaN(f float64) bool {
@@ -316,7 +316,7 @@ type StringSlice []string
 
 func (x StringSlice) Len() int           { return len(x) }
 func (x StringSlice) Less(i, j int) bool { return x[i] < x[j] }
-func (x mut StringSlice) Swap(i, j int)      { x[i], x[j] = x[j], x[i] }
+func (x mut StringSlice) Swap(i, j int)  { x[i], x[j] = x[j], x[i] }
 
 // Sort is a convenience method: x.Sort() calls Sort(x).
 func (x mut StringSlice) Sort() { Sort(x) }

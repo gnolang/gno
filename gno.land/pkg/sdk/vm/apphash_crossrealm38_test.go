@@ -254,7 +254,7 @@ import (
 //
 // Bumped by moving sort and encoding/binary to gno 0.10: their source and
 // gnomod.toml are in the stdlib MemPackages; the scenario uses neither.
-const expectedCrossrealm38Hash = "f37b21d483390e58c6ecf2d31d95ab37b4490fbacb13ba039aded0154146a6ca"
+const expectedCrossrealm38Hash = "0f677bfffc0608b5b1d893153eebc7f8143815fe1ceef96f6152b1da9f2173ce"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()

@@ -473,11 +473,11 @@ func TestStableBM(t *testing.T) {
 type adversaryTestingData struct {
 	t         *testing.T
 	data      mut []int // item values, initialized to special gas value and changed by Less
-	maxcmp    int   // number of comparisons allowed
-	ncmp      int   // number of comparisons (calls to Less)
-	nsolid    int   // number of elements that have been set to non-gas values
-	candidate int   // guess at current pivot
-	gas       int   // special value for unset elements, higher than everything else
+	maxcmp    int       // number of comparisons allowed
+	ncmp      int       // number of comparisons (calls to Less)
+	nsolid    int       // number of elements that have been set to non-gas values
+	candidate int       // guess at current pivot
+	gas       int       // special value for unset elements, higher than everything else
 }
 
 func (d *adversaryTestingData) Len() int { return len(d.data) }
@@ -552,7 +552,7 @@ type intPairs []struct {
 // IntPairs compare on a only.
 func (d intPairs) Len() int           { return len(d) }
 func (d intPairs) Less(i, j int) bool { return d[i].a < d[j].a }
-func (d mut intPairs) Swap(i, j int)      { d[i], d[j] = d[j], d[i] }
+func (d mut intPairs) Swap(i, j int)  { d[i], d[j] = d[j], d[i] }
 
 // Record initial order in B.
 func (d mut intPairs) initB() {
