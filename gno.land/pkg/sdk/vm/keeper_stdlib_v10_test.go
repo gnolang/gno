@@ -94,6 +94,8 @@ func PutIface(cur realm) int {
 	return int(buf[0])*10 + int(buf[1])
 }
 func Append(cur realm) int { buf = binary.BigEndian.AppendUint16(buf, 0x0506); return len(buf) }
+func Reverse(cur realm) int { sort.Sort(sort.Reverse(sort.IntSlice(Ints))); return Ints[0]*100 + Ints[1]*10 + Ints[2] }
+func RevSorted(cur realm) bool { return sort.IsSorted(sort.Reverse(sort.IntSlice(Ints))) }
 func SortCounted(cur realm) int { sort.Sort(counted); return counted.n }
 // A Less that writes, reached through IsSorted's plain interface, runs read-only.
 func IsSortedCounted(cur realm) bool { return sort.IsSorted(counted) }
@@ -135,6 +137,8 @@ func PutIface(cur realm) int {
 }
 func Append(cur realm) int { buf = binary.BigEndian.AppendUint16(buf, 0x0506); return len(buf) }
 // Another realm's data: refused at run time, as before.
+func Reverse(cur realm) int { sort.Sort(sort.Reverse(sort.IntSlice(Ints))); return Ints[0]*100 + Ints[1]*10 + Ints[2] }
+func RevSorted(cur realm) bool { return sort.IsSorted(sort.Reverse(sort.IntSlice(Ints))) }
 func SortA10(cur realm) int { sort.Ints(a10.Ints); return 0 }
 func Bytes() []byte { return buf }
 `))
@@ -148,6 +152,8 @@ func Bytes() []byte { return buf }
 		{a10, "Put", "(12 int)", ""},
 		{a10, "PutIface", "(43 int)", ""},
 		{a10, "Append", "(4 int)", ""},
+		{a10, "Reverse", "(321 int)", ""},
+		{a10, "RevSorted", "(true bool)", ""},
 		{a10, "SortCounted", "(1 int)", ""},
 		{a10, "IsSortedCounted", "", "readonly tainted"},
 		{b09, "SortInts", "(123 int)", ""},
@@ -156,6 +162,8 @@ func Bytes() []byte { return buf }
 		{b09, "Put", "(12 int)", ""},
 		{b09, "PutIface", "(43 int)", ""},
 		{b09, "Append", "(4 int)", ""},
+		{b09, "Reverse", "(321 int)", ""},
+		{b09, "RevSorted", "(true bool)", ""},
 		{b09, "SortA10", "", "readonly"},
 	} {
 		res, gas, err := call(c.path, c.fn)
