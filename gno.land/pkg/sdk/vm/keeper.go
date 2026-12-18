@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoland/ugnot"
+	"github.com/gnolang/gno/gnovm"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/gnovm/pkg/gnomod"
@@ -158,14 +159,14 @@ var resultSep = []byte{'\n'}
 // value sharing a child renders it once per path to it, so the text can be
 // exponential in what the values hold: w must bound it. A write error from w
 // stops the render and is returned.
-func writeResults(w io.Writer, rtvs []gno.TypedValue) error {
+func writeResults(w io.Writer, rtvs []gno.TypedValue, store gno.Store) error {
 	for i, rtv := range rtvs {
 		if i > 0 {
 			if _, err := w.Write(resultSep); err != nil {
 				return err
 			}
 		}
-		if err := rtv.WriteStringTo(w); err != nil {
+		if err := rtv.WriteStringTo(w, store); err != nil {
 			return err
 		}
 	}
@@ -227,6 +228,12 @@ func getSessionAccount(ctx sdk.Context, caller crypto.Address) std.DelegatedAcco
 type VMKeeper struct {
 	// Needs to be explicitly set, like in the case of gnodev.
 	Output io.Writer
+
+	// AtUpgradeHalt says the node is booting at a governance halt that names
+	// a version: the last committed block is halt_height and
+	// halt_min_version is set. Only then may Initialize load a missing
+	// stdlib; see loadMissingStdlibs.
+	AtUpgradeHalt bool
 
 	// Gas and allocation budget of one query. Set per node, not consensus state.
 	QueryMaxGas   int64
@@ -300,6 +307,8 @@ func (vm *VMKeeper) Initialize(
 		m2.PreprocessAllFilesAndSaveBlockNodes()
 		gno.EnableDebug()
 
+		vm.loadMissingStdlibs(logger)
+
 		opts := gno.TypeCheckOptions{
 			Getter: vm.gnoStore,
 			Mode:   gno.TCLatestStrict,
@@ -327,6 +336,33 @@ func (vm *VMKeeper) Initialize(
 
 		logger.Debug("GnoVM packages preprocessed",
 			"elapsed", time.Since(start))
+	}
+}
+
+// loadMissingStdlibs stores every stdlib this binary lists that the store
+// lacks, read from the sources embedded in the binary (gnovm.Stdlibs). Stdlibs are written once, at genesis, so a chain upgraded in place
+// (halted, then restarted on a new binary) has none of the ones the new binary
+// adds, and type-checking them would dereference a nil package.
+//
+// The write goes to the multistore Initialize was given, which the app
+// writes through, so it lands in the next block's app hash. It is allowed
+// only when AtUpgradeHalt is set, so it lands on the halt boundary on every
+// node: a node booting the new binary anywhere else (a halt with no
+// halt_min_version, skip_upgrade_height, a release rolled out without a
+// halt) refuses to start instead of writing at its own height and forking.
+// On any later boot the package is present and nothing is written.
+func (vm *VMKeeper) loadMissingStdlibs(logger *slog.Logger) {
+	for _, stdlib := range stdlibs.InitOrder() {
+		if vm.gnoStore.GetMemPackage(stdlib) != nil {
+			continue
+		}
+		if !vm.AtUpgradeHalt {
+			panic(fmt.Errorf("stdlib %q is missing from the store; it can only be added when booting at a governance halt that names a version", stdlib))
+		}
+		logger.Info("Loading a stdlib missing from the store", "pkgpath", stdlib)
+		tx := vm.gnoStore.BeginTransaction(nil, nil, nil, nil)
+		loadStdlibPackage(stdlib, gnovm.Stdlibs(), tx)
+		tx.Write()
 	}
 }
 
@@ -1494,7 +1530,7 @@ func (vm *VMKeeper) Call(ctx sdk.Context, msg MsgCall) (res string, err error) {
 		return "", err
 	}
 	out := chargedBuffer{gm: ctx.GasMeter()}
-	_ = writeResults(&out, rtvs) // chargedBuffer never fails a write; it panics out of gas
+	_ = writeResults(&out, rtvs, m.Store) // chargedBuffer never fails a write; it panics out of gas
 	// `\n\n` separates the results of a tx's msgs.
 	out.buf.WriteString("\n\n")
 	// Log the telemetry
@@ -1959,7 +1995,7 @@ func (vm *VMKeeper) QueryEval(ctx sdk.Context, pkgPath string, expr string) (res
 		// value of a few KB can render to gigabytes. The cap is on the bytes
 		// rendered, not on the value.
 		out := cappedBuffer{max: maxQueryOutputBytes}
-		if err := writeResults(&out, rtvs); err != nil {
+		if err := writeResults(&out, rtvs, m.Store); err != nil {
 			return abciExportErr(err)
 		}
 		res = out.buf.String()

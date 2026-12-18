@@ -12,7 +12,7 @@ Tags a release, after checking it is one.
 misc/release/cut-release.sh v1.6.0 --commit <code-commit>
 
 # the cut itself. A final is cut once its last candidate has passed on the
-# testnet, before mainnet's halt height is chosen: the tag records none
+# testnet; the tag records no halt height
 misc/release/cut-release.sh v1.6.0 --commit <code-commit> --push
 ```
 
@@ -21,7 +21,7 @@ misc/release/cut-release.sh v1.6.0 --commit <code-commit> --push
 | `--chain <name>` | chain branch to cut from (default `mainnet` → `chain/mainnet`) |
 | `--commit <ref>` | commit to tag (default: the branch tip) |
 | `--previous <version>` | previous release, for the change summary (default: the newest final `v*` tag reachable from the commit) |
-| `--halt-height <H>` | print the GovDAO halt proposal gating the restart on this release, and the `govdao-exec.sh set-halt` command that creates it (mechanics: [`UPGRADES.md`](../../gno.land/cmd/gnoland/UPGRADES.md)). For a release candidate the command names `misc/deployments/<chain>.gno.land/`, the testnet's folder, since candidates are cut from `chain/mainnet` too. Only before the tag exists, which for a release published early is before the height is chosen: once it is chosen, run `govdao-exec.sh set-halt <H> <version>` from the network's folder directly |
+| `--halt-height <H>` | print the GovDAO halt proposal gating the restart on this release, and the `govdao-exec.sh set-halt` command that creates it (mechanics: [`UPGRADES.md`](../../gno.land/cmd/gnoland/UPGRADES.md)). For a release candidate the command names `misc/deployments/<chain>.gno.land/`, the testnet's folder, since candidates are cut from `chain/mainnet` too. Only before the tag exists: once it exists, run `govdao-exec.sh set-halt <H> <version>` from the network's folder directly |
 | `--push` | create and push the tag (without it, nothing is created at all) |
 | `--allow-dirty` | skip the clean-worktree check — local rehearsal only |
 | `--allow-merge` | cut a range that merges `master` and touches consensus code, which is otherwise refused |
@@ -51,7 +51,7 @@ and `origin/chain/*`, and uses local tags to find the previous release.
 - **A range that merges `master` and touches consensus code**, unless
   `--allow-merge` says the operator knows it ships everything `master` had.
 
-It *warns*, rather than refusing, when the commit is not on `master` (listing what is missing, since a squash-merge shows up here even though its content landed), and when the ledger has no entry for the version yet: the entry is written once the chain runs the release, when everything it records, the halt time included, is known.
+It *warns*, rather than refusing, when the commit is not on `master` (listing what is missing, since a squash-merge shows up here even though its content landed), and when the ledger has no entry for the version yet: the entry is written after the cut, once a supervisor reading the ledger may install the release, when everything it records is known (`RELEASING.md`, "Release pages and the upgrade ledger").
 
 ## `promote-release.sh`
 

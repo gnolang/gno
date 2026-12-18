@@ -6,8 +6,11 @@
 // package-level and called directly by the core parser, so it cannot be
 // replaced via goldmark's public API. Instead we shadow the pluggable emphasis
 // InlineParser and cap how many delimiters reach the stack per block, which
-// bounds ProcessDelimiters to O(cap^2). Runs beyond the cap render as literal
-// text. Under the cap the behavior is identical to goldmark's default parsers.
+// bounds its delimiter matching to O(cap^2) per block. Runs beyond the cap
+// render as literal text. Under the cap the behavior is identical to goldmark's
+// default parsers. The cap does not bound the inline nodes ProcessDelimiters
+// walks when a ']' closes a link: ExtLabelValue's fences stop that walk at the
+// label (ext_labelvalue.go).
 package markdown
 
 import (
@@ -20,9 +23,9 @@ import (
 
 // MaxEmphasisDelimitersPerBlock caps '*', '_' and '~' delimiter runs pushed
 // onto the delimiter stack within one block. 1000 runs (500 emphasis spans) in
-// a single paragraph is far beyond any real document, while it bounds
-// ProcessDelimiters to O(cap^2) — a 1 MiB input drops from ~34 s to
-// sub-millisecond.
+// a single paragraph is far beyond any real document, while it bounds the
+// delimiter matching in ProcessDelimiters to O(cap^2) per block — a 1 MiB input
+// drops from ~34 s to sub-millisecond.
 const MaxEmphasisDelimitersPerBlock = 1000
 
 // gnoEmphasisDelimiterKey holds the per-block count of delimiter runs pushed

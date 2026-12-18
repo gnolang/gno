@@ -45,8 +45,8 @@ type Frame struct {
 
 	// Cur is the captured *.grealm pointer-typed TypedValue for crossing
 	// frames; zero TypedValue for non-crossing frames. Set by doOpPrecall
-	// when WithCross. Used by callingCurOrOrigin to walk the captured
-	// realm chain when building a new cur for the next cross-call.
+	// when WithCross. Read through topCrossingCur; installCrossingCur
+	// copies it into the next cross-call's cur as prev.
 	Cur TypedValue
 
 	// test info
