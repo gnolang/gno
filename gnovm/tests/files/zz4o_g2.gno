@@ -21,4 +21,4 @@ func main(cur realm) {
 }
 
 // Error:
-// gno.land/r/demo/zz4og2/zz4o_g2.gno:18:6-13: interrealm v3: cannot satisfy non-mut interface gno.land/r/demo/zz4og2.W with *gno.land/r/demo/zz4og2.T because method put requires a mut receiver or takes a mut/scoped parameter (use mut gno.land/r/demo/zz4og2.W)
+// gno.land/r/demo/zz4og2/zz4o_g2.gno:18:6-13: interrealm v3: cannot satisfy interface gno.land/r/demo/zz4og2.W with *gno.land/r/demo/zz4og2.T because method put has incompatible mut/scoped parameter qualifier

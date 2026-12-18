@@ -1073,7 +1073,7 @@ func TestInterrealmV3MethodQualifiersSurviveStoreDecode(t *testing.T) {
 			{Name: "b.gno", Body: "package badiface\nimport \"gno.land/r/demo/vic\"\ntype putter interface{ Put(any) }\nfunc F(cur realm) { var p putter = vic.Bag(); p.Put(1) }\n"},
 		},
 	}
-	assert.Contains(t, wgDeploy(st2, badIface), "cannot satisfy non-mut interface")
+	assert.Contains(t, wgDeploy(st2, badIface), "method Put has incompatible mut/scoped parameter qualifier")
 
 	badBound := &std.MemPackage{
 		Type: MPUserProd,
@@ -1099,7 +1099,7 @@ func TestInterrealmV3MethodQualifiersSurviveStoreDecode(t *testing.T) {
 }
 
 // TestInterrealmV3R3_3RefuseDeadMutScopedParams verifies R3-3: escaping RO
-// literals and non-mut interface uses cannot carry mut or scoped parameters,
+// literals cannot carry mut or scoped parameters, nor non-mut interfaces scoped ones,
 // while scoped literals and mut interfaces continue to compile and write.
 func TestInterrealmV3R3_3RefuseDeadMutScopedParams(t *testing.T) {
 	refused := []struct {
@@ -1118,23 +1118,8 @@ func TestInterrealmV3R3_3RefuseDeadMutScopedParams(t *testing.T) {
 			wantSub: "read-only func literal cannot take mut or scoped parameter",
 		},
 		{
-			name:    "non_mut_iface_var_mut_param",
-			src:     "package p\ntype Box struct{ V int }\ntype doer interface{ do(b mut *Box) }\ntype T struct{}\nfunc (T) do(b mut *Box) { b.V++ }\nfunc F(cur realm) { var d doer = T{}; d.do(&Box{}) }\n",
-			wantSub: "non-mut interface method do cannot take mut or scoped parameter",
-		},
-		{
 			name:    "non_mut_iface_var_scoped_param",
 			src:     "package p\ntype doer interface{ do(f scoped func() scoped func()) }\ntype T struct{}\nfunc (T) do(f scoped func() scoped func()) { f() }\nfunc F(cur realm) { var d doer = T{}; d.do(nil) }\n",
-			wantSub: "non-mut interface method do cannot take mut or scoped parameter",
-		},
-		{
-			name:    "non_mut_iface_param",
-			src:     "package p\ntype Box struct{ V int }\ntype doer interface{ do(b mut *Box) }\nfunc use(d doer, b mut *Box) { d.do(b) }\n",
-			wantSub: "non-mut interface method do cannot take mut or scoped parameter",
-		},
-		{
-			name:    "non_mut_iface_type_assert",
-			src:     "package p\ntype Box struct{ V int }\nfunc use(x any, b mut *Box) { d := x.(interface{ do(mut *Box) }); d.do(b) }\n",
 			wantSub: "non-mut interface method do cannot take mut or scoped parameter",
 		},
 	}
@@ -1144,6 +1129,14 @@ func TestInterrealmV3R3_3RefuseDeadMutScopedParams(t *testing.T) {
 			require.NotEmpty(t, got)
 			assert.Contains(t, got, tc.wantSub)
 		})
+	}
+	// A plain interface method may take mut data (D7).
+	for name, src := range map[string]string{
+		"non_mut_iface_var_mut_param": "package p\ntype Box struct{ V int }\ntype doer interface{ do(b mut *Box) }\ntype T struct{}\nfunc (T) do(b mut *Box) { b.V++ }\nfunc F(cur realm) { var d doer = T{}; d.do(&Box{}) }\n",
+		"non_mut_iface_param":         "package p\ntype Box struct{ V int }\ntype doer interface{ do(b mut *Box) }\nfunc use(d doer, b mut *Box) { d.do(b) }\n",
+		"non_mut_iface_type_assert":   "package p\ntype Box struct{ V int }\nfunc use(x any, b mut *Box) { d := x.(interface{ do(mut *Box) }); d.do(b) }\n",
+	} {
+		t.Run(name, func(t *testing.T) { require.Empty(t, runV3Check(t, "gno.land/r/demo/p", src)) })
 	}
 
 	st := wgNewStore()

@@ -17,4 +17,4 @@ func main(cur realm) {
 }
 
 // Output:
-// ok: false true
+// ok: true false

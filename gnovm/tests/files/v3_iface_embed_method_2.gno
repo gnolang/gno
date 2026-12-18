@@ -9,7 +9,7 @@ type MM mut Mutator
 
 func (i mut *Item) Set(v int) { i.F = v }
 
-// A method promoted from an embedded mut interface needs a mut interface.
+// A method promoted from an embedded mut interface runs read-only through a plain one.
 type Wrap struct{ MM }
 
 func give(it mut *Item) Mutator {
@@ -24,4 +24,4 @@ func main() {
 }
 
 // Error:
-// gno.land/p/demo/v3iem2/v3_iface_embed_method_2.gno:17:2-20: interrealm v3: cannot satisfy non-mut interface gno.land/p/demo/v3iem2.Mutator with gno.land/p/demo/v3iem2.Wrap because method Set requires a mut receiver or takes a mut/scoped parameter (use mut gno.land/p/demo/v3iem2.Mutator)
+// cannot modify object owned by another realm from library code (call a crossing function of the owning realm): i<VPBlock(1,0)>.F

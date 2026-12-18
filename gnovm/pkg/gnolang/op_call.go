@@ -18,7 +18,7 @@ func (m *Machine) doOpPrecall() {
 	switch fv := v.(type) {
 	case *FuncValue:
 		m.incrCPU(OpCPUPrecallFunc)
-		m.pushFrameCall(cx, fv, TypedValue{}, PkgID{}, 0, false, false)
+		m.pushFrameCall(cx, fv, TypedValue{}, PkgID{}, 0, false, false, "")
 		m.PushOp(OpCall)
 		isCrossing := fv.IsCrossing()
 		if isCrossing {
@@ -42,7 +42,7 @@ func (m *Machine) doOpPrecall() {
 		// bound value's receiver is copied there too (see copyBoundReceiver).
 		uncopied := fv.IsLazy() || isDirectValMethodCall(cx)
 		bindPID, bindScratch := methodValueBinder(cx, fv)
-		m.pushFrameCall(cx, fn, recv, bindPID, bindScratch, false, uncopied)
+		m.pushFrameCall(cx, fn, recv, bindPID, bindScratch, false, uncopied, fv.plainIfaceBindPkg())
 		if fr := m.LastFrame(); uncopied {
 			fr.Receiver = copyCallRecv(m.Alloc, m.Store, fr.Receiver)
 		} else {
@@ -1070,7 +1070,7 @@ func (m *Machine) doOpReturnCallDefers() {
 	// (copyRecvAsOwner), is copied again under the callee, as a direct call.
 	uncopied := lazy || bound && isDirectValMethodCall(&dfr.Source.Call) &&
 		m.Alloc.refusedCopy(recv.T) != nil
-	m.pushFrameCall(&dfr.Source.Call, fv, recv, bindPID, bindScratch, true, uncopied)
+	m.pushFrameCall(&dfr.Source.Call, fv, recv, bindPID, bindScratch, true, uncopied, bmv.plainIfaceBindPkg())
 	if bound { // copied under the callee's realm, as in doOpPrecall
 		if uncopied {
 			recv = copyCallRecv(m.Alloc, m.Store, recv)

@@ -320,8 +320,8 @@ func containsBoundaryMutType(t Type, viewed bool, seen map[boundaryMutKey]bool) 
 		}
 		for i := range ct.Methods {
 			mt := ct.Methods[i].Type
-			if mft, ok := mt.(*FuncType); ok && viewed {
-				// A method taking mut needs a mut receiver; one returning it does not.
+			if mft, ok := mt.(*FuncType); ok {
+				// A method taking mut works on its caller's data; it grants none.
 				mt = &FuncType{Results: mft.Results}
 			}
 			if containsBoundaryMutType(mt, false, seen) {
@@ -736,8 +736,8 @@ func isLentCallbackType(t Type) bool {
 }
 
 // plainIfaceParamNeedsMut reports whether a non-crossing interface method
-// with a parameter of type pt may only be called through a mut interface:
-// pt carries a mut mark, a realm, or a scoped value other than a lent callback.
+// with a parameter of type pt may only be called through a mut interface: pt
+// carries a realm, a scoped value other than a lent callback, or a func taking mut.
 func plainIfaceParamNeedsMut(pt Type) bool {
-	return ContainsBoundaryMutType(pt) || (!IsEscapableType(pt) && !isLentCallbackType(pt))
+	return (!IsEscapableType(pt) && !isLentCallbackType(pt)) || containsBoundaryMutType(pt, true, map[boundaryMutKey]bool{})
 }

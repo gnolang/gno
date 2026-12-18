@@ -159,17 +159,7 @@ func v3Refusals(f v3Facts) (refs []v3Ref) {
 	case f.form == "xclosure" && f.setup == "atk" && sigHasMut:
 		ref("vic", "B1 crossing RunX takes a crossing func type with mut")
 	}
-	if f.sig == "P" {
-		switch f.form {
-		case "iface_vic", "iface_any":
-			ref("vic", "§3.1 Option A: plain interface method takes mut")
-		case "iface_lib":
-			// The declaration may stand (it can be used as mut I); its plain use refuses.
-			ref("vic", "§3.1 Option A: plain interface method takes mut")
-		case "iface_atk":
-			ref("atk", "§3.1 Option A: plain interface method takes mut")
-		}
-	}
+	// A plain interface method may take mut data (D7): no refusal of its own.
 	if f.kind == "value" && f.setup == "vic" && !f.own {
 		switch {
 		case v3Realm(f.actor) && f.writerMut():
@@ -306,6 +296,10 @@ func v3Entry10(f v3Facts, how, m0 string) (string, string) {
 		if !f.imports(f.invoker(), w) {
 			return "view", "D5 object of an unimported library"
 		}
+		// D7: a method taking mut data works on the caller's data in its mode.
+		if f.writerMut() && f.v10(w) {
+			return m0, "D7 plain interface method taking mut data keeps the caller's mode"
+		}
 		// §3.1 Option A: a plain interface's methods are read-only, unless the
 		// code is 0.9, which D2.8 trusts with the caller's own data.
 		if f.v10(w) {
@@ -365,6 +359,9 @@ func v3Write(f v3Facts, mode string) (refused bool, rule string) {
 			return true, "R1/§7.1 vic's stored object written outside RW(vic)"
 		}
 	case "c", "d": // a fresh object: writable in any mode (§6.2.3)
+		if mode == "view" && f.v10(f.writerPkg()) {
+			return true, "D5 view-only code writes no object made before it ran"
+		}
 		if f.v10(f.writerPkg()) && f.actor != "std" {
 			break
 		}

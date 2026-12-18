@@ -14,4 +14,4 @@ func main(cur realm) {
 }
 
 // Error:
-// gno.land/r/demo/keepstrangeriface/v3_keep_stranger_iface_refused.gno:12:6-35: interrealm v3: cannot satisfy non-mut interface gno.land/r/demo/keepstrangeriface.setter with *gno.land/p/nt/avl/v0.Tree because method Set requires a mut receiver or takes a mut/scoped parameter (use mut gno.land/r/demo/keepstrangeriface.setter)
+// cannot modify object owned by another realm from library code (call a crossing function of the owning realm): tree<VPBlock(1,0)>.node

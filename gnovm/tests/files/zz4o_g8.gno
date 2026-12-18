@@ -22,4 +22,4 @@ func main(cur realm) {
 }
 
 // Error:
-// *gno.land/r/demo/zz4og8.T doesn't implement non-mut interface {put func(*gno.land/r/demo/zz4og8.Box)} (method put requires a mut receiver or takes a mut/scoped parameter)
+// *gno.land/r/demo/zz4og8.T doesn't implement non-mut interface {put func(*gno.land/r/demo/zz4og8.Box)} (method put has incompatible mut/scoped parameter qualifier)

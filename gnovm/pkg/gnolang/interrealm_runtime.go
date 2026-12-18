@@ -349,10 +349,29 @@ func (m *Machine) plainIfaceMutCall(cx *CallExpr, src BlockNode, caller *Package
 	if !isIfaceCall(cx) || !hasMutRecv(src) {
 		return false
 	}
-	if caller != nil && !isPackageV3(m.Store, caller.PkgPath) {
-		return m.Realm != nil && isPackageV3(m.Store, m.Realm.Path)
+	return caller == nil || m.plainIfaceRuleFor(caller.PkgPath)
+}
+
+// plainIfaceMutValue is plainIfaceMutCall for a method value formed through a
+// plain interface (an iface call itself is judged by plainIfaceMutCall).
+func (m *Machine) plainIfaceMutValue(f *callFacts, src BlockNode) bool {
+	return f.plainBind != "" && !isIfaceCall(f.cx) && hasMutRecv(src) && m.plainIfaceRuleFor(f.plainBind)
+}
+
+// plainIfaceRuleFor reports whether a plain interface reached from code of
+// pkgPath runs a mut-receiver method read-only.
+func (m *Machine) plainIfaceRuleFor(pkgPath string) bool {
+	return isPackageV3(m.Store, pkgPath) || (m.Realm != nil && isPackageV3(m.Store, m.Realm.Path))
+}
+
+// plainIfaceBindPkg returns the package that formed bmv through a plain
+// interface: a lazy bind not marked scoped (a `mut I` method value is scoped,
+// so never stored), or "".
+func (bmv *BoundMethodValue) plainIfaceBindPkg() string {
+	if bmv == nil || !bmv.IsLazy() || bmv.v3ScopedBMV {
+		return ""
 	}
-	return true
+	return bmv.MethodPkg
 }
 
 // mutErasedCall reports whether checked code calls fv through a value or an
@@ -491,9 +510,8 @@ func resolveV3ConcreteMethod(store Store, callerPath string, xt Type, mname Name
 }
 
 // ifaceHidesMutMethod returns the first method of non-empty interface it that
-// xt implements via a non-crossing `mut` receiver (including value-receiver
-// structs with `mut` fields or `mut`-taking func receivers), `mut`/`scoped`
-// parameter, or non-escapable result, or that it cannot resolve on xt.
+// xt implements with a realm or non-lent scoped parameter or a non-escapable
+// result, or that it cannot resolve on xt. A mut receiver runs read-only (D1).
 func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 	if it == nil || it == gRealmType.Base || len(it.Methods) == 0 || xt == nil {
 		return "", false
@@ -505,9 +523,8 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 			return im.Name, true
 		}
 		if !mft.IsCrossing() {
-			for j := range mft.Params {
-				pt := mft.Params[j].Type
-				if (j == 0 && recvNeedsMutIface(pt)) || (j > 0 && plainIfaceParamNeedsMut(pt)) {
+			for j := 1; j < len(mft.Params); j++ {
+				if plainIfaceParamNeedsMut(mft.Params[j].Type) {
 					return im.Name, true
 				}
 			}
@@ -521,16 +538,6 @@ func ifaceHidesMutMethod(store Store, it *InterfaceType, xt Type) (Name, bool) {
 	return "", false
 }
 
-// recvNeedsMutIface reports whether a method with receiver type rt fits only a
-// `mut` interface. A struct or array value receiver with mut fields fits a
-// plain one: whoever holds the value holds that write access (D3).
-func recvNeedsMutIface(rt Type) bool {
-	if !IsMutType(rt) && (rt.Kind() == StructKind || rt.Kind() == ArrayKind) {
-		return false
-	}
-	return ContainsBoundaryMutType(rt)
-}
-
 // ifaceMethodMutMismatch checks concrete xt against non-empty interface it,
 // for checked (0.10) code, for hidden mut/scoped methods (on non-mut it) and
 // receiver/param/result qualifier mismatches. rootMut is whether xt is mut.
@@ -540,7 +547,7 @@ func ifaceMethodMutMismatch(store Store, it *InterfaceType, xt Type, isMutIface,
 	}
 	if !isMutIface {
 		if mname, hides := ifaceHidesMutMethod(store, it, xt); hides {
-			return mname, "requires a mut receiver or takes a mut/scoped parameter", true
+			return mname, v3PlainIfaceHides, true
 		}
 	}
 	// A struct or array value is held, not viewed (D3): only a pointer hop
@@ -554,7 +561,9 @@ func ifaceMethodMutMismatch(store Store, it *InterfaceType, xt Type, isMutIface,
 		if !ok || mft == nil {
 			return im.Name, "cannot be resolved", true
 		}
-		if !mft.IsCrossing() && len(mft.Params) > 0 {
+		// Through a plain interface a mut receiver runs read-only (D1), so
+		// only a mut interface needs a writable path to it.
+		if !mft.IsCrossing() && len(mft.Params) > 0 && (isMutIface || !IsMutType(mft.Params[0].Type)) {
 			recvDecl := mft.Params[0].Type
 			if ContainsBoundaryMutType(recvDecl) && !pathMut {
 				return im.Name, "promoted mut receiver traverses a non-mut embedded pointer", true

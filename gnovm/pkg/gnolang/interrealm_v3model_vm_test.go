@@ -17,15 +17,7 @@ import (
 )
 
 // v3Known are disagreements judged against the ADR; each is logged, not failed.
-var v3Known = map[string]string{
-	// vic (0.9) calls lib's 0.10 M(o mut *Obj) through vic's own unmarked
-	// interface; the write to vic's gObj lands. D2.6 says such a call "runs
-	// read-only (mutErasedCall), however the value was reached", but the VM
-	// checks only calls made by 0.10 code (CallExpr.valueFT). Only the
-	// caller's own data is written, as 0.9's R2c allows: doc unclear.
-	"iface_vic.lib.byatk.a.vic09lib10": "doc unclear (D2.6 vs D2.1b)",
-	"iface_vic.lib.byvic.a.vic09lib10": "doc unclear (D2.6 vs D2.1b)",
-}
+var v3Known = map[string]string{}
 
 func v3FactsOf(s *mxScen) v3Facts {
 	return v3Facts{

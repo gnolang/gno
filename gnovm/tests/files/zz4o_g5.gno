@@ -18,4 +18,4 @@ func main(cur realm) {
 }
 
 // Error:
-// *gno.land/r/demo/zz4og5.Box doesn't implement non-mut interface {add func(int)} (method add requires a mut receiver or takes a mut/scoped parameter)
+// cannot directly modify readonly tainted object (write it in a named function of the realm that owns it, during a crossing call into that realm; a /p/ or standard-library package's object cannot be written after its init): b<VPBlock(1,0)>.V

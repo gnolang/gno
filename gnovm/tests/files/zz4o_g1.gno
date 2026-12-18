@@ -17,4 +17,4 @@ func main(cur realm) {
 }
 
 // Error:
-// gno.land/r/demo/zz4og1/zz4o_g1.gno:14:6-22: interrealm v3: cannot satisfy non-mut interface gno.land/r/demo/zz4og1.adder with *gno.land/r/demo/zz4og1.Box because method add requires a mut receiver or takes a mut/scoped parameter (use mut gno.land/r/demo/zz4og1.adder)
+// cannot directly modify readonly tainted object (write it in a named function of the realm that owns it, during a crossing call into that realm; a /p/ or standard-library package's object cannot be written after its init): b<VPBlock(1,0)>.V

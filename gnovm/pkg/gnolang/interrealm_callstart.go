@@ -44,6 +44,7 @@ type callFacts struct {
 	recvPID     PkgID         // the receiver's package, when pOwned
 	bindPID     PkgID         // a method value's binder stamp
 	bindScratch uint32
+	plainBind   string // the package forming a method value through a plain interface
 	viaIface    bool
 	viaValue    bool
 	v3Checked   bool // both caller and callee opted into Interrealm v3
@@ -252,11 +253,13 @@ func (m *Machine) decideV3ReadOnly(f *callFacts, cs callStart, fr *Frame, recv T
 	// Cross-package calls already take decideCallStart's startReadOnly/borrow rules;
 	// fr.LastPackage == f.pv keeps direct-call inheritance scoped to the callee's package.
 	directOwn := fr.LastPackage == f.pv && f.cx != nil && f.cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true
-	// An own-realm call through `mut I`, or through a plain interface
-	// lending a callback (D5), keeps the writing caller's mode.
-	ifaceOwn := f.cx != nil && (f.cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true || (f.cx.lentParams != nil && isIfaceCall(f.cx))) &&
+	// An own-realm call through `mut I`, or through a plain interface to a
+	// method without a mut receiver (mut data, a lent callback), keeps the
+	// writing caller's mode.
+	ifaceOwn := f.cx != nil && (f.cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true || (isIfaceCall(f.cx) && !hasMutRecv(src))) &&
 		cs.kind == startKeep && !m.viewOnly && m.Realm != nil && m.Realm == f.pv.GetRealm()
 	ro := src.GetAttribute(ATTR_V3_READONLY) == true || m.plainIfaceMutCall(f.cx, src, fr.LastPackage) ||
+		m.plainIfaceMutValue(f, src) ||
 		(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV && !ifaceOwn) ||
 		m.mutErasedCall(f.cx, f.fv, src, recv.IsDefined())
 	// Called from 0.9 code in a by-value stretch (e.g. a mux handler):

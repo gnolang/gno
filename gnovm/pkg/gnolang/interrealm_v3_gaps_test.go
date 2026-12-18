@@ -229,7 +229,7 @@ func TestInterrealmV3InPlaceLit(t *testing.T) {
 
 // An exported non-crossing method of an unexported realm type may take a mut
 // receiver (sort.Interface's Swap, io.Writer's Write): another realm reaching
-// it runs it read-only, and a plain interface still refuses the value.
+// it runs it read-only, as does a call through a plain interface holding it.
 func TestInterrealmV3UnexportedMutRecv(t *testing.T) {
 	const buf = "type buf struct{ n int }\nfunc (b mut *buf) Write(p []byte) (int, error) { b.n += len(p); return len(p), nil }\n"
 	const byN = "type byN []int\nfunc (s byN) Len() int { return len(s) }\nfunc (s mut byN) Swap(i, j int) { s[i], s[j] = s[j], s[i] }\n"
@@ -244,7 +244,7 @@ func TestInterrealmV3UnexportedMutRecv(t *testing.T) {
 		{"slice receiver", []icbPkg{vic(byN + "var g = []int{1, 2}\nfunc Do(cur realm) int { byN(g).Swap(0, 1); return g[0] }\n")}, "ok: (2 int)"},
 		{"exported type stays refused", []icbPkg{vic("type Buf struct{ n int }\nfunc (b mut *Buf) Write(p []byte) (int, error) { return 0, nil }\n")}, "cannot have mut receiver"},
 		{"crossing method stays refused", []icbPkg{vic("type tag int\nfunc (t mut *tag) Set(cur realm, v int) { *t = tag(v) }\n")}, "can have a mut receiver only when"},
-		{"plain interface refuses the value", []icbPkg{vic(writer + buf + "var g = &buf{}\nfunc W() Writer { return g }\n")}, "cannot satisfy non-mut interface"},
+		{"plain interface call runs read-only", []icbPkg{vic(writer + buf + "var g = &buf{}\nfunc W() Writer { return g }\nfunc N() int { return g.n }\n"), att("0.10")}, "entered without crossing and is read-only"},
 		{"another realm cannot call it", []icbPkg{vic(buf + "var g = &buf{}\nfunc W() *buf { return g }\nfunc N() int { return g.n }\n"), att("0.10")}, "cannot mutate read-only reference"},
 		{"0.9 realm runs it read-only", []icbPkg{vic(buf + "var g = &buf{}\nfunc W() *buf { return g }\nfunc N() int { return g.n }\n"), att("0.9")}, "entered without crossing and is read-only"},
 	}
@@ -252,7 +252,7 @@ func TestInterrealmV3UnexportedMutRecv(t *testing.T) {
 }
 
 // `mut I` narrows to any plain interface it satisfies, and a read-only view
-// of it may call a method without mut or scoped parameters. A mut-receiver
+// of it may call a method a plain interface could declare. A mut-receiver
 // method reached through a plain interface runs read-only.
 func TestInterrealmV3MutIfaceNarrow(t *testing.T) {
 	const roWrite = "cannot mutate read-only reference"
@@ -274,7 +274,8 @@ type Tree interface{ Inc(); Size() int; Put(v mut any); Self() mut *T }
 		{"narrowed to a plain interface", []icbPkg{lib, vic("func Do(cur realm) int { tree.Inc(); var s Sizer = tree; return s.Size() }\n")}, "ok: (1 int)"},
 		{"read-only view calls a method", []icbPkg{lib, vic(""), att("func Do(cur realm) int { return vic.N() }\n")}, "ok: (0 int)"},
 		{"plain to mut stays refused", []icbPkg{lib, vic("func Do(cur realm) int { var s Incer = tree; var m mut Incer = s; m.Inc(); return 1 }\n")}, "cannot pass or assign read-only value"},
-		{"a mut parameter needs mut I", []icbPkg{lib, vic("func Peek() { tree.Put(nil) }\n")}, roWrite},
+		{"a mut data parameter is callable on a read-only view", []icbPkg{lib, vic("func Peek() { tree.Put(nil) }\n")}, "ok: deployed"},
+		{"its mut receiver still runs read-only", []icbPkg{lib, vic("func Peek() { tree.Inc() }\n"), att("func Do(cur realm) int { vic.Peek(); return 0 }\n")}, "read-only"},
 		{"a mut result needs mut I", []icbPkg{lib, vic("func Peek() int { return tree.Self().Size() }\n")}, roWrite},
 		{"method value of a read-only view stays refused", []icbPkg{lib, vic("func Peek() int { f := tree.Size; return f() }\n")}, roWrite},
 		{"through mut I it writes", []icbPkg{lib, vic("func Do(cur realm) int { var m mut Incer = tree; m.Inc(); return N() }\n")}, "ok: (1 int)"},
