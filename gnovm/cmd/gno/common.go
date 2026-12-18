@@ -315,10 +315,10 @@ func tryRelativizePath(p string) string {
 
 func dirExists(dir string) bool {
 	info, err := os.Stat(dir)
-	return !os.IsNotExist(err) && info.IsDir()
+	return err == nil && info.IsDir()
 }
 
 func fileExists(fpath string) bool {
 	info, err := os.Stat(fpath)
-	return !os.IsNotExist(err) && !info.IsDir()
+	return err == nil && !info.IsDir()
 }
