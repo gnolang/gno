@@ -45,8 +45,12 @@ const (
 // Built by the walker from raw Amino JSON; enriched post-walk with Href,
 // SourceHTML, Doc, and Anchor by the orchestrator and sidebar builders.
 type StateNode struct {
-	Name       string
-	Type       string
+	Name string
+	Type string
+	// Base is the primitive type of a primitive shown under another type
+	// name (address, type Name string), for the kind icon and the value
+	// colour. Empty otherwise.
+	Base       string
 	Kind       string
 	Value      string
 	Expandable bool
@@ -202,24 +206,28 @@ const maxTopLevelDecls = 500
 // realms above this only stay usable via the paginated decl list.
 const maxSidebarTOC = 1000
 
-// peekTopLevelKind returns the kind+type a full decodeTypedValueAt would
-// assign to a top-level decl, without walking the value's children. Used
-// by the full sidebar TOC to icon every entry regardless of whether the
-// per-page window decoded it.
-func peekTopLevelKind(tv gno.TypedValue) (kind, typeLabel string) {
+// peekTopLevelKind returns the kind, type and base a full decodeTypedValueAt
+// would assign to a top-level decl, without walking the value's children.
+// Used by the full sidebar TOC to icon every entry regardless of whether
+// the per-page window decoded it.
+func peekTopLevelKind(tv gno.TypedValue) (kind, typeLabel, base string) {
 	if tv.T == nil {
-		return KindNil, "<nil>"
+		return KindNil, "<nil>", ""
 	}
 	bt := gno.BaseOf(tv.T)
 	if _, isFunc := bt.(*gno.FuncType); isFunc {
 		if _, ok := tv.V.(gno.RefValue); ok {
-			return KindFunc, funcSignature(tv.T)
+			return KindFunc, funcSignature(tv.T), ""
 		}
 	}
+	tName := typeName(tv.T)
 	if rv, ok := tv.V.(gno.RefValue); ok && rv.PkgPath != "" {
-		return KindPackage, typeName(tv.T)
+		return KindPackage, tName, ""
 	}
-	return typeKind(tv.T), typeName(tv.T)
+	if pt, ok := primitiveOf(tv); ok {
+		return KindPrimitive, tName, primitiveBase(tName, pt)
+	}
+	return typeKind(tv.T), tName, ""
 }
 
 // tooDeepNode is the sentinel emitted when a subtree exceeds maxDecodeDepth.
@@ -308,7 +316,7 @@ func decodeTypedValueAt(depth int, name string, tv gno.TypedValue) StateNode {
 	}
 
 	// Primitives.
-	if pt, ok := bt.(gno.PrimitiveType); ok {
+	if pt, ok := primitiveOf(tv); ok {
 		return decodePrimitive(name, tName, pt, tv)
 	}
 
@@ -523,15 +531,17 @@ func decodeValueChildren(cfg RenderConfig, v gno.Value) []StateNode {
 // ---- Per-kind decoders ----
 
 func decodePrimitive(name, tName string, pt gno.PrimitiveType, tv gno.TypedValue) StateNode {
+	n := StateNode{Name: name, Type: tName, Base: primitiveBase(tName, pt), Kind: KindPrimitive}
 	// Strings live in V (StringValue); all other primitives in N.
-	if pt == gno.StringType || pt == gno.UntypedStringType {
-		s := tv.GetString()
-		return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: quoteString(s)}
+	switch {
+	case pt == gno.StringType || pt == gno.UntypedStringType:
+		n.Value = quoteString(tv.GetString())
+	case tv.V == nil && tv.N == [8]byte{}:
+		n.Value = zeroValueFor(pt)
+	default:
+		n.Value = utils.PrimitiveString(pt, tv)
 	}
-	if tv.V == nil && tv.N == [8]byte{} {
-		return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: zeroValueFor(pt)}
-	}
-	return StateNode{Name: name, Type: tName, Kind: KindPrimitive, Value: utils.PrimitiveString(pt, tv)}
+	return n
 }
 
 func decodeStruct(depth int, name, tName, typeID string, bt gno.Type, sv *gno.StructValue) StateNode {
@@ -749,11 +759,17 @@ func typeName(t gno.Type) string {
 		dot := strings.LastIndex(id, ".")
 		if dot >= 0 {
 			pkgPath := id[:dot]
+			if pkgPath == uversePkgPath {
+				return id[dot+1:]
+			}
 			parts := strings.Split(pkgPath, "/")
 			return parts[len(parts)-1] + id[dot:]
 		}
 		return id
 	case *gno.DeclaredType:
+		if tt.PkgPath == uversePkgPath {
+			return string(tt.Name)
+		}
 		parts := strings.Split(tt.PkgPath, "/")
 		return parts[len(parts)-1] + "." + string(tt.Name)
 	case *gno.TypeType:
@@ -801,6 +817,30 @@ func typeKind(t gno.Type) string {
 	return "unknown"
 }
 
+// primitiveOf returns the primitive type of tv. A value of a declared type
+// arrives with a RefType, which has no base type, so a declared string type
+// (address, type Name string) is recognized by its StringValue. A declared
+// number or bool keeps its value in N, which does not say its type, and a
+// declared string left at "" has no StringValue.
+func primitiveOf(tv gno.TypedValue) (gno.PrimitiveType, bool) {
+	if pt, ok := gno.BaseOf(tv.T).(gno.PrimitiveType); ok {
+		return pt, true
+	}
+	if _, ok := tv.V.(gno.StringValue); ok {
+		return gno.StringType, true
+	}
+	return 0, false
+}
+
+// primitiveBase returns the name of pt when the type is shown under another
+// name (address, a declared type), so the icon and colour follow the value.
+func primitiveBase(tName string, pt gno.PrimitiveType) string {
+	if base := utils.PrimitiveTypeName(pt); base != tName {
+		return base
+	}
+	return ""
+}
+
 // structFieldNames returns field names for a StructType (unwrapping DeclaredType).
 func structFieldNames(t gno.Type) []string {
 	switch tt := t.(type) {
@@ -815,6 +855,10 @@ func structFieldNames(t gno.Type) []string {
 	}
 	return nil
 }
+
+// uversePkgPath prefixes the TypeIDs of the builtin types (address, error),
+// which typeName writes bare, as in Gno.
+const uversePkgPath = ".uverse"
 
 // realmTypeID is the uverse realm type's TypeID, carried by the implicit
 // `cur realm` crossing parameter as a RefType across the RPC boundary.
@@ -955,8 +999,7 @@ func previewTypedValue(tv gno.TypedValue) string {
 	if tv.T == nil {
 		return "nil"
 	}
-	bt := gno.BaseOf(tv.T)
-	if pt, ok := bt.(gno.PrimitiveType); ok {
+	if pt, ok := primitiveOf(tv); ok {
 		if pt == gno.StringType || pt == gno.UntypedStringType {
 			s := tv.GetString()
 			if len(s) > previewLimit {
