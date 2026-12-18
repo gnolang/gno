@@ -45,6 +45,7 @@ type callFacts struct {
 	bindPID     PkgID         // a method value's binder stamp
 	bindScratch uint32
 	plainBind   string // the package forming a method value through a plain interface
+	plainEmbed  bool   // resolved through an embedded plain-interface field
 	viaIface    bool
 	viaValue    bool
 	v3Checked   bool // both caller and callee opted into Interrealm v3
@@ -247,16 +248,18 @@ func (m *Machine) decideV3ReadOnly(f *callFacts, cs callStart, fr *Frame, recv T
 		if bmv, ok := m.Values[fr.NumValues].V.(*BoundMethodValue); ok && bmv != nil {
 			// Lift RO_IF_VALUE only when decideCallStart kept caller authority (a 0.9
 			// realm hop re-entering without crossing gets startReadOnly, not startKeep).
-			scopedBMV = bmv.v3ScopedBMV && cs.kind == startKeep
+			// A plain embedded hop makes it a plain-interface call (D1).
+			scopedBMV = bmv.v3ScopedBMV && cs.kind == startKeep && !f.plainEmbed
 		}
 	}
 	// Cross-package calls already take decideCallStart's startReadOnly/borrow rules;
 	// fr.LastPackage == f.pv keeps direct-call inheritance scoped to the callee's package.
 	directOwn := fr.LastPackage == f.pv && f.cx != nil && f.cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true
-	// An own-realm call through `mut I`, or through a plain interface to a
-	// method without a mut receiver (mut data, a lent callback), keeps the
-	// writing caller's mode.
-	ifaceOwn := f.cx != nil && (f.cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true || (isIfaceCall(f.cx) && !hasMutRecv(src))) &&
+	// An own-realm call through `mut I` (no plain embedded hop), or through a
+	// plain interface to a method whose receiver carries no write (mut data, a
+	// lent callback), keeps the writing caller's mode.
+	mutIface := f.cx != nil && f.cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true && !f.plainEmbed
+	ifaceOwn := f.cx != nil && (mutIface || (isIfaceCall(f.cx) && !recvCarriesWrite(src))) &&
 		cs.kind == startKeep && !m.viewOnly && m.Realm != nil && m.Realm == f.pv.GetRealm()
 	ro := src.GetAttribute(ATTR_V3_READONLY) == true || m.plainIfaceMutCall(f.cx, src, fr.LastPackage) ||
 		m.plainIfaceMutValue(f, src) ||

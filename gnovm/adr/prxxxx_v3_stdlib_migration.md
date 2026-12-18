@@ -15,9 +15,9 @@ drop without breaking its Go API, and one test-loader bug:
   `0.10` was checked as `0.9` in tests (the keeper reads it).
 
 All four only loosen the `0.10` checker or fix the loader. A `0.9` package
-is never checked, so stored `0.9` code runs as before; the one run-time
-addition (a2) applies only to methods with a `mut` receiver, which only
-`0.10` code can declare.
+is never checked, so stored `0.9` code runs as before; the run-time
+additions (a2, a3) apply only to methods whose receiver is `mut` or has
+`mut` fields, which only `0.10` code can declare.
 
 ## Decision
 
@@ -30,6 +30,10 @@ refused when it happens. Calls through `mut I` are unchanged.
   `f(0, 1)` write a read-only operand. A `mut I` method value is scoped and
   never stored, so a stored lazy bind is always a plain one: warm and cold
   nodes agree.
+- (a3) A method reached through an embedded interface field not typed `mut`
+  (`type reverse struct{ Interface }`) is a plain-interface call too, even
+  when the outer value is held as `mut I`; `0.9` code embedding it keeps
+  `0.9`'s rules in a `0.9` realm (`resolveLazyBound`).
 - Why sound: holding the interface grants nothing; every write still needs a
   writable stretch, and a read-only stretch writes only objects it allocated.
   A value receiver with `mut` fields keeps D3's checks.
@@ -49,8 +53,10 @@ realm function may take one (`func Encode(bo binary.ByteOrder)`).
   closure (`fn_esc`) cannot take `mut`, so a library cannot pass the data on
   writable. The caller's `mut` data thus never reaches another realm's code
   with write access.
-- An own-realm call through a plain interface to a method without a `mut`
-  receiver keeps the caller's mode, as a `mut I` call does.
+- An own-realm call through a plain interface to a method whose receiver
+  carries no write keeps the caller's mode, as a `mut I` call does. A value
+  receiver with `mut` fields carries write (D3), as the checker counts it
+  (`ATTR_V3_MUT_RECV`), so it stays read-only there.
 
 **(c) A standard library may write its own package variables after init.**
 In a `0.10` stdlib (`IsStdlib`) a post-init function reads its globals with
@@ -80,7 +86,8 @@ in `tests/stdlibs` wins if it has one.
   (`zz4o_g1`..`g6`, `v3_iface_cb_mut_recv_refused`,
   `v3_keep_stranger_iface_refused`, `v3_iface_embed_method_2`) or run
   (`zz3_k3a`, `v3_fg_rva`, `v3_fg_lib3`).
-- Tests: `TestV3StdlibPlainIfaceMutRecv`, `TestV3StdlibPlainIfaceMutParam`,
+- Tests: `TestV3StdlibPlainIfaceMutRecv`, `TestV3StdlibPlainIfaceEmbedded`,
+  `TestV3StdlibPlainIfaceValueRecvMutField`, `TestV3StdlibPlainIfaceMutParam`,
   `TestV3StdlibPlainIfaceMutParam09`, `TestV3StdlibGlobalWriteUserPkgRefused`,
   `v3_stdlib_global_write.gno`, `TestLoadStdlibReadsGnomod`.
 - Rule for stdlib authors (run time, also with `0.9` stdlibs): keep state in

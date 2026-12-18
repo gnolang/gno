@@ -60,6 +60,7 @@ func SwapHeld(h Holder) { h.I.Swap(0, 1) }
 type Emb struct{ Interface }
 func SwapEmb(e Emb) { e.Swap(0, 1) }
 func SwapEmbValue(e Emb) { f := e.Swap; f(0, 1) }
+func CallF(f func(i, j int)) { f(0, 1) }
 `
 
 // Decision (a): a plain interface may hold a value whose type has mut-receiver
@@ -83,11 +84,18 @@ var kept func(i, j int)
 func Keep(cur realm) int { var i smsort.Interface = smsort.IntSlice(data); kept = i.Swap; return 0 }
 func CallKept(cur realm) int { kept(0, 1); return data[0] }
 func DeferKept(cur realm) int { defer kept(0, 1); return data[0] }
+func DeferLocal(cur realm) int { var i smsort.Interface = smsort.IntSlice(data); f := i.Swap; defer f(0, 1); return 0 }
 func Read(cur realm) int { return data[0] }
+`}
+	old := icbPkg{"gno.land/r/demo/smold9", "0.9", `
+import "gno.land/p/demo/smsort"
+var data = []int{2, 1}
+func Call(cur realm) bool { a := data[0]; var i smsort.Interface = smsort.IntSlice(data); i.Swap(0, 1); return a != data[0] }
+func Val(cur realm) bool { a := data[0]; var i smsort.Interface = smsort.IntSlice(data); smsort.CallF(i.Swap); return a != data[0] }
 `}
 	const roWrite = "PANIC: cannot modify object owned by another realm"
 	const roStored = "PANIC: cannot directly modify readonly tainted object"
-	smWarmCold(t, []icbPkg{lib, vic}, []struct{ path, fn, want string }{
+	smWarmCold(t, []icbPkg{lib, vic, old}, []struct{ path, fn, want string }{
 		{vic.path, "IsSorted", "(false bool)"},
 		{vic.path, "SwapPlain", roWrite},
 		{vic.path, "SwapFresh", roWrite},
@@ -99,6 +107,9 @@ func Read(cur realm) int { return data[0] }
 		{vic.path, "Keep", "(0 int)"}, // a method value of a plain interface is storable
 		{vic.path, "CallKept", roStored},
 		{vic.path, "DeferKept", roStored},
+		{vic.path, "DeferLocal", roWrite},
+		{old.path, "Call", "(true bool)"}, // gno 0.9 code in a 0.9 realm keeps #6495's rules
+		{old.path, "Val", "(true bool)"},
 		{vic.path, "Read", "(2 int)"},
 		{vic.path, "Sort", "(1 int)"}, // through mut I the write goes through
 	})
@@ -192,5 +203,183 @@ func TestV3StdlibGlobalWriteUserPkgRefused(t *testing.T) {
 		{"mut method on global", []icbPkg{p(rand + "func Next() int { return global.Next() }\n")}, "read-only"},
 		{"write through field", []icbPkg{p(rand + "func Set() { global.n = 3 }\n")}, "cannot mutate read-only reference"},
 		{"init may write", []icbPkg{p(rand + "func init() { global = &Rand{n: 1}; global.n++ }\n")}, "ok: deployed"},
+	})
+}
+
+const smRevLib = `
+type Interface interface {
+	Len() int
+	Less(i, j int) bool
+	Swap(i, j int)
+}
+type IntSlice []int
+func (x IntSlice) Len() int { return len(x) }
+func (x IntSlice) Less(i, j int) bool { return x[i] < x[j] }
+func (x mut IntSlice) Swap(i, j int) { x[i], x[j] = x[j], x[i] }
+type Pair struct{ A, B int }
+func (p *Pair) Len() int { return 2 }
+func (p *Pair) Less(i, j int) bool { return p.A < p.B }
+func (p mut *Pair) Swap(i, j int) { p.A, p.B = p.B, p.A }
+func Swap(data mut Interface) { data.Swap(0, 1) }
+func SwapVal(data mut Interface) { f := data.Swap; f(0, 1) }
+func SwapDefer(data mut Interface) { defer data.Swap(0, 1) }
+type reverse struct{ Interface }
+func (r *reverse) Less(i, j int) bool { return r.Interface.Less(j, i) }
+func Reverse(data Interface) mut Interface { return &reverse{data} }
+type Emb struct{ Interface }
+type Emb2 struct{ Emb }
+type MutEmb struct{ mut Interface }
+`
+
+// Decision (a): a method reached through an embedded plain-interface field is
+// a plain-interface call, even when the outer value is held as mut I.
+func TestV3StdlibPlainIfaceEmbedded(t *testing.T) {
+	lib := icbPkg{"gno.land/p/demo/smrev", "0.10", smRevLib}
+	vic := icbPkg{"gno.land/r/demo/smrvic", "0.10", `
+import "gno.land/p/demo/smrev"
+var data = []int{2, 1}
+var Top = &smrev.Pair{A: 2, B: 1}
+func View() smrev.Interface { return smrev.IntSlice(data) }
+func RevArg(cur realm, s smrev.Interface) int { smrev.Swap(smrev.Reverse(s)); return data[0]*10 + Top.A }
+func Rev(cur realm) int { smrev.Swap(smrev.Reverse(smrev.IntSlice(data))); return data[0] }
+func RevPtr(cur realm) int { smrev.Swap(smrev.Reverse(Top)); return Top.A }
+func Emb(cur realm) int { smrev.Swap(&smrev.Emb{smrev.IntSlice(data)}); return data[0] }
+func Emb2(cur realm) int { smrev.Swap(&smrev.Emb2{smrev.Emb{smrev.IntSlice(data)}}); return data[0] }
+func Nested(cur realm) int { smrev.Swap(&smrev.Emb{&smrev.Emb{smrev.IntSlice(data)}}); return data[0] }
+func MutInPlain(cur realm) int { smrev.Swap(&smrev.Emb{&smrev.MutEmb{smrev.IntSlice(data)}}); return data[0] }
+func PlainInMut(cur realm) int { smrev.Swap(&smrev.MutEmb{&smrev.Emb{smrev.IntSlice(data)}}); return data[0] }
+func Val(cur realm) int { smrev.SwapVal(smrev.Reverse(smrev.IntSlice(data))); return data[0] }
+func Defer(cur realm) int { smrev.SwapDefer(smrev.Reverse(smrev.IntSlice(data))); return data[0] }
+func Local(cur realm) int { var m mut smrev.Interface = &smrev.Emb{smrev.IntSlice(data)}; m.Swap(0, 1); return data[0] }
+func LocalVal(cur realm) int { var m mut smrev.Interface = &smrev.Emb{smrev.IntSlice(data)}; f := m.Swap; f(0, 1); return data[0] }
+func MutVal(cur realm) bool { a := data[0]; smrev.SwapVal(smrev.IntSlice(data)); return a != data[0] }
+func MutEmb(cur realm) bool { a := data[0]; smrev.Swap(&smrev.MutEmb{smrev.IntSlice(data)}); return a != data[0] }
+`}
+	atk := icbPkg{"gno.land/r/demo/smratk", "0.10", `
+import "gno.land/r/demo/smrvic"
+func GoView(cur realm) int { return smrvic.RevArg(cross(cur), smrvic.View()) }
+func GoPtr(cur realm) int { return smrvic.RevArg(cross(cur), smrvic.Top) }
+`}
+	atk9 := icbPkg{"gno.land/r/demo/smratk9", "0.9", `
+import "gno.land/r/demo/smrvic"
+func GoView(cur realm) int { return smrvic.RevArg(cross(cur), smrvic.View()) }
+func GoPtr(cur realm) int { return smrvic.RevArg(cross(cur), smrvic.Top) }
+`}
+	// gno 0.9 code embedding the interface keeps 0.9's rules in a 0.9 realm.
+	old := icbPkg{"gno.land/r/demo/smrold", "0.9", `
+import "gno.land/p/demo/smrev"
+var data = []int{2, 1}
+type emb struct{ smrev.Interface }
+func Emb(cur realm) bool { a := data[0]; smrev.Swap(&emb{smrev.IntSlice(data)}); return a != data[0] }
+`}
+	const roWrite = "PANIC: cannot modify object owned by another realm"
+	smWarmCold(t, []icbPkg{lib, vic, atk, atk9, old}, []struct{ path, fn, want string }{
+		{atk.path, "GoView", roWrite},
+		{atk.path, "GoPtr", roWrite},
+		{atk9.path, "GoView", roWrite},
+		{atk9.path, "GoPtr", roWrite},
+		{vic.path, "Rev", roWrite},
+		{vic.path, "RevPtr", roWrite},
+		{vic.path, "Emb", roWrite},
+		{vic.path, "Emb2", roWrite},
+		{vic.path, "Nested", roWrite},
+		{vic.path, "MutInPlain", roWrite},
+		{vic.path, "PlainInMut", roWrite},
+		{vic.path, "Val", roWrite},
+		{vic.path, "Defer", roWrite},
+		{vic.path, "Local", roWrite},
+		{vic.path, "LocalVal", roWrite},
+		{old.path, "Emb", "(true bool)"},
+		{vic.path, "MutVal", "(true bool)"}, // a mut I method value writes (scoped)
+		{vic.path, "MutEmb", "(true bool)"}, // an embedded mut I field writes
+	})
+}
+
+const smBumpLib = `
+type Bumper interface{ Bump() }
+func Run(b Bumper) { b.Bump() }
+func RunDefer(b Bumper) { defer b.Bump() }
+`
+
+// A value receiver with mut fields carries write access (D3): reached through
+// a plain interface it keeps ATTR_V3_RO_IF_VALUE, even in its own realm.
+func TestV3StdlibPlainIfaceValueRecvMutField(t *testing.T) {
+	lib := icbPkg{"gno.land/p/demo/smbump", "0.10", smBumpLib}
+	bank := icbPkg{"gno.land/r/demo/smbank", "0.10", `
+import "gno.land/p/demo/smbump"
+type acct struct{ n int }
+type handle struct{ p mut *acct }
+func (h handle) Bump() { h.p.n += 100 }
+type handleA [1]mut *acct
+func (h handleA) Bump() { h[0].n += 100 }
+type inner struct{ p mut *acct }
+type handleN struct{ in inner }
+func (h handleN) Bump() { h.in.p.n += 100 }
+var treasury = &acct{n: 1}
+var hb smbump.Bumper = handle{p: treasury}
+var ha smbump.Bumper = handleA{treasury}
+var hn smbump.Bumper = handleN{inner{p: treasury}}
+func H() smbump.Bumper { return hb }
+func HA() smbump.Bumper { return ha }
+func HN() smbump.Bumper { return hn }
+func Apply(cur realm, b smbump.Bumper) int { b.Bump(); return treasury.n }
+func ApplyLib(cur realm, b smbump.Bumper) int { smbump.Run(b); return treasury.n }
+func ApplyLibDefer(cur realm, b smbump.Bumper) int { smbump.RunDefer(b); return treasury.n }
+func ApplyVal(cur realm, b smbump.Bumper) int { f := b.Bump; f(); return treasury.n }
+func ApplyDefer(cur realm, b smbump.Bumper) int { func() { defer b.Bump() }(); return treasury.n }
+func Own(cur realm) int { hb.Bump(); return treasury.n }
+type wrap struct{ smbump.Bumper }
+func Wrapped(cur realm) int { var m mut smbump.Bumper = &wrap{hb}; m.Bump(); return treasury.n }
+func WrappedVal(cur realm) int { var m mut smbump.Bumper = &wrap{hb}; f := m.Bump; f(); return treasury.n }
+func WrappedDefer(cur realm) int { var m mut smbump.Bumper = &wrap{hb}; func() { defer m.Bump() }(); return treasury.n }
+func Direct(cur realm) bool { a := treasury.n; handle{p: treasury}.Bump(); return a != treasury.n }
+`}
+	atk := icbPkg{"gno.land/r/demo/smbatk", "0.10", `
+import "gno.land/r/demo/smbank"
+func Go(cur realm) int { return smbank.Apply(cross(cur), smbank.H()) }
+func GoA(cur realm) int { return smbank.Apply(cross(cur), smbank.HA()) }
+func GoN(cur realm) int { return smbank.Apply(cross(cur), smbank.HN()) }
+func GoLib(cur realm) int { return smbank.ApplyLib(cross(cur), smbank.H()) }
+func GoLibDefer(cur realm) int { return smbank.ApplyLibDefer(cross(cur), smbank.H()) }
+func GoVal(cur realm) int { return smbank.ApplyVal(cross(cur), smbank.H()) }
+func GoDefer(cur realm) int { return smbank.ApplyDefer(cross(cur), smbank.H()) }
+`}
+	const ro = "PANIC: cannot directly modify readonly tainted object"
+	smWarmCold(t, []icbPkg{lib, bank, atk}, []struct{ path, fn, want string }{
+		{atk.path, "Go", ro},
+		{atk.path, "GoA", ro},
+		{atk.path, "GoN", ro},
+		{atk.path, "GoLib", ro},
+		{atk.path, "GoLibDefer", ro},
+		{atk.path, "GoVal", ro},
+		{atk.path, "GoDefer", ro},
+		{bank.path, "Own", ro},
+		{bank.path, "Wrapped", ro}, // mut I, then an embedded plain one
+		{bank.path, "WrappedVal", ro},
+		{bank.path, "WrappedDefer", ro},
+		{bank.path, "Direct", "(true bool)"}, // a direct own-realm call keeps the caller's mode
+	})
+}
+
+// A struct value receiver with mut fields reached through a non-mut embedded
+// pointer does not satisfy a plain interface either: gno 0.9 code builds one.
+func TestV3StdlibPlainIfaceValueRecvViaPointer(t *testing.T) {
+	lib := icbPkg{"gno.land/p/demo/smvp", "0.10", `
+type T struct{ F int }
+type S struct{ P mut *T }
+func (s S) Poke() { s.P.F = 9 }
+type O struct{ *S }
+type I interface{ Poke() }
+`}
+	old := icbPkg{"gno.land/p/demo/smvpold", "0.9", `
+import "gno.land/p/demo/smvp"
+func Get() any { return smvp.O{&smvp.S{P: &smvp.T{}}} }
+`}
+	use := func(body string) icbPkg {
+		return icbPkg{"gno.land/r/demo/smvpuse", "0.10", "import (\"gno.land/p/demo/smvp\"; \"gno.land/p/demo/smvpold\")\n" + body}
+	}
+	runGapCases(t, []gapCase{
+		{"assert", []icbPkg{lib, old, use("func Do(cur realm) bool { _, ok := smvpold.Get().(smvp.I); return ok }\n")}, "ok: (false bool)"},
+		{"type switch", []icbPkg{lib, old, use("func Do(cur realm) bool { switch smvpold.Get().(type) { case smvp.I: return true }; return false }\n")}, "ok: (false bool)"},
 	})
 }

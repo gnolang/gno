@@ -845,17 +845,42 @@ func (bmv *BoundMethodValue) IsLazy() bool {
 // panic now (per the method's receiver kind — value receivers panic, pointer
 // receivers pass nil through), and a value receiver is a fresh snapshot of the
 // current pointee. A nested interface step yields another lazy bind, which
-// resolveLazyBound unwraps.
-func resolveInterfaceTrail(gm types.GasMeter, alloc *Allocator, store Store, boxed TypedValue, tr []ValuePath, callerPath string) PointerValue {
+// resolveLazyBound unwraps. field and fieldPkg are the declared type and
+// package of the last struct field the walk selects (that nested interface).
+func resolveInterfaceTrail(gm types.GasMeter, alloc *Allocator, store Store, boxed TypedValue, tr []ValuePath, callerPath string) (ptr PointerValue, field Type, fieldPkg string) {
 	btv := boxed
 	for i, path := range tr {
-		ptr := btv.getPointerToForCall(gm, alloc, store, path, callerPath, true)
+		if f, pkg, ok := structFieldOf(btv.T, path); ok {
+			field, fieldPkg = f, pkg
+		}
+		ptr = btv.getPointerToForCall(gm, alloc, store, path, callerPath, true)
 		if i == len(tr)-1 {
-			return ptr
+			return ptr, field, fieldPkg
 		}
 		btv = ptr.Deref()
 	}
 	panic("should not happen")
+}
+
+// structFieldOf returns the declared type and package of the struct field
+// that path selects on a value of type t.
+func structFieldOf(t Type, path ValuePath) (Type, string, bool) {
+	switch path.Type {
+	case VPField:
+	case VPDerefField, VPSubrefField:
+		pt, ok := baseOf(t).(*PointerType)
+		if !ok {
+			return nil, "", false
+		}
+		t = pt.Elt
+	default:
+		return nil, "", false
+	}
+	st, ok := baseOf(t).(*StructType)
+	if !ok || int(path.Index) >= len(st.Fields) {
+		return nil, "", false
+	}
+	return st.Fields[path.Index].Type, st.PkgPath, true
 }
 
 // resolveLazyBound resolves an interface-dispatched (lazy) bind to its concrete
@@ -876,7 +901,9 @@ func resolveInterfaceTrail(gm types.GasMeter, alloc *Allocator, store Store, box
 // without a separate nil signal here.
 // The receiver is returned uncopied: the caller applies copyCallRecv after
 // pushFrameCall, under the callee's realm.
-func resolveLazyBound(m *Machine, bmv *BoundMethodValue) (*FuncValue, TypedValue) {
+// plainEmbed: a hop went through an embedded interface field not typed mut, so
+// the method is reached through a plain interface (D1; plainIfaceRuleFor).
+func resolveLazyBound(m *Machine, bmv *BoundMethodValue) (fn *FuncValue, recv TypedValue, plainEmbed bool) {
 	operand := bmv.Receiver
 	name := bmv.Method
 	// The bind-site package qualifies the lookup: unexported method identity
@@ -933,9 +960,13 @@ func resolveLazyBound(m *Machine, bmv *BoundMethodValue) (*FuncValue, TypedValue
 			panic(fmt.Sprintf("method %s not found in type %s",
 				name, operand.T.String()))
 		}
-		next := resolveInterfaceTrail(m.GasMeter, m.Alloc, m.Store, operand, tr, callerPath).Deref().V.(*BoundMethodValue)
+		ptr, field, fieldPkg := resolveInterfaceTrail(m.GasMeter, m.Alloc, m.Store, operand, tr, callerPath)
+		next := ptr.Deref().V.(*BoundMethodValue)
 		if !next.IsLazy() {
-			return next.Func, next.Receiver
+			return next.Func, next.Receiver, plainEmbed
+		}
+		if !plainEmbed && field != nil && !IsMutType(field) {
+			plainEmbed = m.plainIfaceRuleFor(fieldPkg)
 		}
 		operand, name, callerPath = next.Receiver, next.Method, next.MethodPkg
 	}

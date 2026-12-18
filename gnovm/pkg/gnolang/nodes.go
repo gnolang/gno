@@ -169,6 +169,9 @@ const (
 	ATTR_V3_SCOPED_BMV GnoAttribute = "ATTR_V3_SCOPED_BMV"
 	// Interrealm v3 (R2-6580-12): marks 0.10 interface CallExpr with static mut interface receiver.
 	ATTR_V3_MUT_IFACE_CALL GnoAttribute = "ATTR_V3_MUT_IFACE_CALL"
+	// Interrealm v3 (D1/D3): marks a method FuncDecl whose receiver carries write
+	// access (mut, mut fields, or scoped); read by recvCarriesWrite.
+	ATTR_V3_MUT_RECV GnoAttribute = "ATTR_V3_MUT_RECV"
 	// Interrealm v3 (D5): on a CallExpr, the parameter indexes ([]int) that receive a scoped value.
 )
 

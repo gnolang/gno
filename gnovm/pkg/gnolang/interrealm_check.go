@@ -843,6 +843,9 @@ func checkInterrealmV3Func(store Store, pn *PackageNode, fn *FileNode, fd *FuncD
 			hasMutRecv = ContainsBoundaryMutType(rft.Type) || !IsEscapableType(rft.Type)
 		}
 	}
+	if hasMutRecv {
+		fd.SetAttribute(ATTR_V3_MUT_RECV, true)
+	}
 	hasMutOrScopedParam := hasMutRecv
 	if !hasMutOrScopedParam {
 		for _, p := range ft.Params {

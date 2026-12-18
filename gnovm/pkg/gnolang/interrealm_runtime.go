@@ -333,6 +333,14 @@ func hasMutRecv(src BlockNode) bool {
 	return ok && IsMutType(rft.Type)
 }
 
+// recvCarriesWrite reports whether src is a method whose receiver carries
+// write access as the checker counts it (ATTR_V3_MUT_RECV): hasMutRecv, or a
+// value receiver with mut fields (D3) or a scoped one.
+func recvCarriesWrite(src BlockNode) bool {
+	fd, ok := src.(*FuncDecl)
+	return ok && fd.IsMethod && fd.GetAttribute(ATTR_V3_MUT_RECV) == true
+}
+
 // isIfaceCall reports whether cx calls a method through an interface.
 func isIfaceCall(cx *CallExpr) bool {
 	sx, ok := cx.Func.(*SelectorExpr)
@@ -353,9 +361,13 @@ func (m *Machine) plainIfaceMutCall(cx *CallExpr, src BlockNode, caller *Package
 }
 
 // plainIfaceMutValue is plainIfaceMutCall for a method value formed through a
-// plain interface (an iface call itself is judged by plainIfaceMutCall).
+// plain interface (an iface call itself is judged by plainIfaceMutCall), or a
+// method reached through an embedded plain-interface field (resolveLazyBound).
 func (m *Machine) plainIfaceMutValue(f *callFacts, src BlockNode) bool {
-	return f.plainBind != "" && !isIfaceCall(f.cx) && hasMutRecv(src) && m.plainIfaceRuleFor(f.plainBind)
+	if !hasMutRecv(src) {
+		return false
+	}
+	return f.plainEmbed || f.plainBind != "" && !isIfaceCall(f.cx) && m.plainIfaceRuleFor(f.plainBind)
 }
 
 // plainIfaceRuleFor reports whether a plain interface reached from code of

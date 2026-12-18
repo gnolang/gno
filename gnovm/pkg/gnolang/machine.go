@@ -2783,7 +2783,7 @@ func (m *Machine) numTraceCalls() int {
 // ensure the counts are consistent, otherwise we mask
 // bugs with frame pops.
 func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, isDefer bool) {
-	m.pushFrameCall(cx, fv, recv, PkgID{}, 0, isDefer, false, "")
+	m.pushFrameCall(cx, fv, recv, PkgID{}, 0, isDefer, false, "", false)
 }
 
 // pushFrameCall is PushFrameCall for a method value: bindPID and bindScratch
@@ -2793,8 +2793,9 @@ func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, is
 // recvUncopied: recv is a value receiver the caller copies after this call
 // (copyCallRecv); it is looked at as that fresh copy would be.
 // plainBindPkg: the package that formed fv as a method value through a
-// plain interface, or "".
-func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bindPID PkgID, bindScratch uint32, isDefer, recvUncopied bool, plainBindPkg string) {
+// plain interface, or "". plainEmbed: fv was reached through an embedded
+// plain-interface field (resolveLazyBound).
+func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bindPID PkgID, bindScratch uint32, isDefer, recvUncopied bool, plainBindPkg string, plainEmbed bool) {
 	if cx.lentParams != nil {
 		m.assertLentParams(cx.lentParams, fv, recv.IsDefined()) // before the callee's frame
 	}
@@ -2884,6 +2885,7 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		bindPID:     bindPID,
 		bindScratch: bindScratch,
 		plainBind:   plainBindPkg,
+		plainEmbed:  plainEmbed,
 		v3Checked:   isV3Call(m.Store, v3Caller, fv)}
 	if !withCross && !fv.IsCrossing() && f.realmPkg {
 		assertBorrowedRealm(pv.PkgPath, pv.GetRealm())
