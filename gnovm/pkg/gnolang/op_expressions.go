@@ -35,7 +35,7 @@ func (m *Machine) doOpIndex1() {
 		}
 		// Read-only: pass nilRealm so map key attach DidUpdate is a no-op.
 		res := xv.GetPointerAtIndex(m, nilRealm, m.Alloc, m.Store, iv)
-		*xv = res.Deref() // reuse as result
+		*xv = res.Deref(m.Store) // reuse as result
 	}
 }
 
@@ -89,7 +89,7 @@ func (m *Machine) doOpSelector() {
 		direct = m.isCalleeOfPendingCall(sx)
 		deferred = !direct && m.isCalleeOfDefer(sx)
 	}
-	res := xv.getPointerToForCall(m.GasMeter, m.Alloc, m.Store, sx.Path, m.Package.PkgPath, direct || deferred).Deref()
+	res := xv.getPointerToForCall(m.GasMeter, m.Alloc, m.Store, sx.Path, m.Package.PkgPath, direct || deferred).Deref(m.Store)
 	if bmv, ok := res.V.(*BoundMethodValue); ok && deferred && !bmv.IsLazy() {
 		// `defer x.M()` snapshots the receiver now, as its owner would.
 		bmv.Receiver = copyRecvAsOwner(m.Alloc, m.Store, bmv.Receiver)
@@ -168,7 +168,7 @@ func (m *Machine) doOpSlice() {
 			m.pushPanic(typedRuntimeError("runtime error: nil pointer dereference"))
 			return
 		}
-		*xv = xv.V.(PointerValue).Deref()
+		*xv = xv.V.(PointerValue).Deref(m.Store)
 	}
 	// fill default based on xv
 	if sx.High == nil {
@@ -208,29 +208,12 @@ func (m *Machine) doOpStar() {
 			return
 		}
 
-		pv := xv.V.(PointerValue)
-		if pv.TV.T == DataByteType {
-			tv := TypedValue{T: bt.Elt}
-			dbv := pv.TV.V.(DataByteValue)
-			tv.SetUint8(dbv.GetByte())
-			m.PushValue(tv)
-		} else {
-			pvtv := *pv.TV
-			if xpt, ok := baseOf(xv.T).(*PointerType); ok {
-				// When a pointer was converted to a different
-				// declared pointer type, the dereferenced value
-				// should have the element type of the pointer,
-				// not the original stored type.
-				// e.g. type Foo struct{X int}; type Bar struct{X int};
-				// *((*Foo)(&Bar{})) is Foo, not Bar.
-				// But do not overwrite for interface element
-				// types; the concrete type must be preserved.
-				if xpt.Elem().Kind() != InterfaceKind {
-					pvtv.T = xpt.Elem()
-				}
-			}
-			m.PushValue(pvtv)
+		pvtv := xv.V.(PointerValue).Deref(m.Store)
+		// Converted pointers use their element type; interfaces retain the concrete type.
+		if bt.Elt.Kind() != InterfaceKind {
+			pvtv.T = bt.Elt
 		}
+		m.PushValue(pvtv)
 	case *TypeType:
 		t := xv.GetType()
 		pt := &PointerType{Elt: t}
@@ -831,23 +814,20 @@ func (m *Machine) doOpFuncLit() {
 	x := m.PopExpr().(*FuncLitExpr)
 	ft := m.PopValue().V.(TypeValue).Type.(*FuncType)
 	lb := m.LastBlock()
-	m.Alloc.AllocateFunc()
+	// Charge before the captures are read from the store.
+	m.Alloc.AllocateClosure(int64(len(x.HeapCaptures)))
 	m.incrCPU(OpCPUSlopeFuncLit * int64(len(x.HeapCaptures)))
 
-	// First copy closure captured heap values
-	// to *FuncValue. Later during doOpCall a block
-	// will be created that copies these values for
-	// every invocation of the function.
-	captures := make([]TypedValue, 0, len(x.HeapCaptures))
+	// Captures holds the captured heap items. doOpCall copies them into
+	// the new block on every invocation.
+	var captures []TypedValue
 	if m.Stage == StagePre {
 		// TODO static block items aren't heap items.
 		// continue
 	} else {
+		captures = make([]TypedValue, 0, len(x.HeapCaptures))
 		for _, nx := range x.HeapCaptures {
 			ptr := lb.GetPointerToDirect(m.Store, nx.Path)
-			// check that ptr.TV is a heap item value.
-			// it must be in the form of:
-			// {T:heapItemType{},V:HeapItemValue{...}}
 			if _, ok := ptr.TV.T.(heapItemType); !ok {
 				panic("should not happen, should be heapItemType: " + nx.String())
 			}

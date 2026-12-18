@@ -114,8 +114,8 @@ func X_getAddr(m *gnolang.Machine, v gnolang.TypedValue) uint64 {
 	}
 }
 
-func X_getPtrElem(v gnolang.TypedValue) gnolang.TypedValue {
-	return v.V.(gnolang.PointerValue).Deref()
+func X_getPtrElem(m *gnolang.Machine, v gnolang.TypedValue) gnolang.TypedValue {
+	return v.V.(gnolang.PointerValue).Deref(m.Store)
 }
 
 var gSliceOfAny = &gnolang.SliceType{
@@ -217,7 +217,7 @@ func X_arrayIndex(m *gnolang.Machine, v gnolang.TypedValue, n int) gnolang.Typed
 		tv := gnolang.TypedValue{T: gnolang.IntType}
 		tv.SetInt(int64(n))
 		res := v.GetPointerAtIndex(m, m.Realm, m.Alloc, m.Store, &tv)
-		return res.Deref()
+		return res.Deref(m.Store)
 	default:
 		panic("invalid type to arrayIndex")
 	}

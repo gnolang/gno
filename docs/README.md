@@ -14,7 +14,7 @@ chain and its dApps.
 
 - [Discover Gno.land](users/discover-gnoland.md) - Discover the Gno.land ecosystem and explore available tools for interacting with the blockchain.
 - [Using the `gnoweb` interface](users/explore-with-gnoweb.md) - Learn how to use `gnoweb` to browse realm code, view rendered content, and explore the Gno.land ecosystem.
-- [Installing and using the `gnokey` wallet](users/interact-with-gnokey.md) - Learn how to manage keys and interact with Gno.land networks using the `gnokey` command-line tool.
+- [Installing and using the `gnokey` wallet](users/using-gnokey.md) - Learn how to manage keys and interact with Gno.land networks using the `gnokey` command-line tool.
 - [Example `boards`](users/example-boards.md) - Follow a complete workflow for using and interacting with community board realms.
 - [Third-party wallets](users/third-party-wallets.md) - Discover compatible third-party wallets and how to use them with Gno.land networks.
 - [Become a power user](users/power-users.md) - Take your Gno.land journey further with social networks, community resources, and development tools.
@@ -50,6 +50,7 @@ Learn about core concepts found in Gno.land & Gno.
 - [Storage Deposit](resources/storage-deposit.md) - Learn how storage deposits work, including costs, refunds, and cleanup incentives in Gno.land.
 - [Standard libraries](resources/gno-stdlibs.md) - An overview of the standard libraries found in the Gno language and how they enhance blockchain functionality.
 - [Configuring Gno Projects](resources/configuring-gno-projects.md) - Using gnomod.toml & gnowork.toml to configure your Gno packages.
+- [`gnokey` command reference](resources/gnokey.md) - The `gnokey` command list, how to send transactions, and the queries for accounts, balances and packages, with flags and examples.
 - [Local development with `gnodev`](resources/gnodev.md) - Reference for the local node, its features and flags, and the hot-reload development loop.
 - [Testing Gno](resources/gno-testing.md) - Learn how to run and test Gno code locally using the built-in testing framework.
 - [Working with Realms](resources/realms.md) - Working with realms and environment variables.
@@ -63,6 +64,7 @@ Learn about core concepts found in Gno.land & Gno.
 - [Glossary of Gno terms](resources/glossary.md) - List of common terms found in the Gno.land ecosystem, from technical concepts to tools and components.
 - [Go - Gno compatibility](resources/go-gno-compatibility.md) - A detailed compatibility list between Go and Gno features, including supported keywords, types, and standard libraries.
 - [GnoConnect Specification](resources/gnoconnect.md) - Standard for connecting wallets, clients, and SDKs to Gno blockchains.
+- [Sign-data](resources/sign-data.md) - The off-chain proof that an address is yours: its document, and what wallets and services check.
 - [Gno Examples](https://github.com/gnolang/gno/tree/master/examples) - A large library of existing pure packages and realms to use and learn from.
 - [Gno Workshops](https://github.com/gnolang/workshops) - Previous workshops and presentations by the Gno.land team and the community.
 - [Awesome Gno](https://github.com/gnoverse/awesome-gno) - Curated, ever-growing collection of the best Gno tools, libraries, projects, and resources from the community.

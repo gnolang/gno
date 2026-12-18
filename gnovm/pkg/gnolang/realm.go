@@ -831,6 +831,7 @@ func (rlm *Realm) decRefDeletedDescendants(store Store, oo Object) {
 	// RECURSE GUARD END
 
 	// recurse for children
+	keepChildrenLoaded(store, oo)
 	more := getChildObjects2(store, oo)
 	for _, child := range more {
 		// Skip immutable package objects from external packages.
@@ -848,6 +849,61 @@ func (rlm *Realm) decRefDeletedDescendants(store Store, oo Object) {
 			panic("deleted descendants should not have a reference count of less than zero")
 		}
 	}
+}
+
+// keepChildrenLoaded swaps the refs a deleted object holds to its children
+// for the loaded objects. removeDeletedObjects evicts them from the store, and
+// a value still in memory can reach oo after that, such as a pointer the call
+// returns to an object it just orphaned. A ref left in oo would then name an
+// object no load can find. getChildObjects2 loads these children anyway.
+func keepChildrenLoaded(store Store, oo Object) {
+	switch cv := oo.(type) {
+	case *ArrayValue:
+		for i := range cv.List {
+			keepSlotLoaded(store, &cv.List[i])
+		}
+	case *StructValue:
+		for i := range cv.Fields {
+			keepSlotLoaded(store, &cv.Fields[i])
+		}
+	case *HeapItemValue:
+		keepSlotLoaded(store, &cv.Value)
+	case *MapValue:
+		for cur := cv.List.Head; cur != nil; cur = cur.Next {
+			keepSlotLoaded(store, &cur.Key)
+			keepSlotLoaded(store, &cur.Value)
+		}
+	case *Block:
+		for i := range cv.Values {
+			keepSlotLoaded(store, &cv.Values[i])
+		}
+		cv.Parent = keepRefLoaded(store, cv.Parent)
+	case *FuncValue:
+		cv.Parent = keepRefLoaded(store, cv.Parent)
+		for i := range cv.Captures {
+			keepSlotLoaded(store, &cv.Captures[i])
+		}
+	case *BoundMethodValue:
+		keepSlotLoaded(store, &cv.Receiver)
+	}
+}
+
+func keepSlotLoaded(store Store, tv *TypedValue) {
+	switch cv := tv.V.(type) {
+	case RefValue:
+		tv.V = keepRefLoaded(store, cv)
+	case PointerValue:
+		fillValueTV(store, tv)
+	case *SliceValue:
+		cv.Base = keepRefLoaded(store, cv.Base)
+	}
+}
+
+func keepRefLoaded(store Store, v Value) Value {
+	if ref, ok := v.(RefValue); ok && ref.PkgPath == "" {
+		return loadRefObject(store, ref).(Value)
+	}
+	return v
 }
 
 //----------------------------------------
@@ -1516,7 +1572,7 @@ func getChildObjects(val Value, more []Value) []Value {
 	}
 }
 
-// like getChildObjects() but loads RefValues into objects.
+// Like getChildObjects but loads RefValues into objects.
 func getChildObjects2(store Store, val Value) []Object {
 	chos := getChildObjects(val, nil)
 	objs := make([]Object, 0, len(chos))

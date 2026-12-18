@@ -174,7 +174,7 @@ func (m *Machine) doOpExec(op Op) {
 				// Copy gives the next iteration its own array or
 				// struct, as Go 1.22 does.
 				newHIV := &HeapItemValue{
-					Value: hiv.Value.Copy(m.Alloc, m.Store),
+					Value: fillValueTV(m.Store, &hiv.Value).Copy(m.Alloc, m.Store),
 				}
 				m.Alloc.stampPkgID(&newHIV.ObjectInfo, nil)
 				last.Values[i].V = newHIV
@@ -215,8 +215,9 @@ func (m *Machine) doOpExec(op Op) {
 					// We defer that panic to the value-assignment phase below.
 					ll = baseOf(xv.T.Elem()).(*ArrayType).Len
 				} else {
-					dv = xv.V.(PointerValue).TV
-					*xv = *dv
+					read := xv.V.(PointerValue).Deref(m.Store)
+					dv = &read
+					*xv = read
 					ll = dv.GetLength()
 				}
 			} else {
@@ -255,7 +256,7 @@ func (m *Machine) doOpExec(op Op) {
 				if !ok {
 					iv := TypedValue{T: IntType}
 					iv.SetInt(int64(bs.ListIndex))
-					ev = xv.GetPointerAtIndex(m, m.Realm, m.Alloc, m.Store, &iv).Deref()
+					ev = xv.GetPointerAtIndex(m, m.Realm, m.Alloc, m.Store, &iv).Deref(m.Store)
 				}
 			}
 			iv := TypedValue{T: IntType}

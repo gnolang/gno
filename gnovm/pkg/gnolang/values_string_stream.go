@@ -58,11 +58,9 @@ func streamOutputGas(n int) int64 {
 // strconv.Append* formatters write straight into the buffer tail after
 // reserving space.
 //
-// The writer does NOT hold an *Allocator and never allocates: output is
-// a transient sink (bytes.Buffer / strings.Builder / io.Discard) the GC
-// never owns, so it must not count against — or trigger — the per-tx
-// allocator budget. The only side effect is the gas charge for the CPU
-// of producing the bytes.
+// The writer itself does not allocate or hold an *Allocator. Store loads
+// during rendering allocate through the transaction allocator and can trigger
+// GC. They use normal read metering in addition to the output gas charge.
 //
 // Write methods never return an error: the only sink is parent, which
 // in every production path is a bytes.Buffer / strings.Builder / the
@@ -70,6 +68,7 @@ func streamOutputGas(n int) int64 {
 // panics, keeping the recursive formatters free of error plumbing.
 type meteredWriter struct {
 	parent   io.Writer
+	store    Store
 	gasMeter store.GasMeter
 	buf      [meteredWriterBufSize]byte
 	n        int
@@ -141,6 +140,7 @@ func newUnmeteredWriter(w io.Writer) *meteredWriter {
 	mw.parent = w
 	mw.n = 0
 	mw.gasMeter = nil
+	mw.store = nil
 	mw.cut, mw.clipped, mw.quals = false, false, false
 	return mw
 }
@@ -160,6 +160,7 @@ func newMeteredWriter(w io.Writer, m *Machine) *meteredWriter {
 	mw.parent = w
 	mw.n = 0
 	mw.gasMeter = m.GasMeter
+	mw.store = m.Store
 	mw.cut, mw.clipped, mw.quals = false, false, false
 	return mw
 }
@@ -168,6 +169,7 @@ func newMeteredWriter(w io.Writer, m *Machine) *meteredWriter {
 // newMeteredWriter resets n, so a half-filled recycled buffer is harmless.
 func (mw *meteredWriter) Release() {
 	mw.parent = nil
+	mw.store = nil
 	mw.gasMeter = nil
 	meteredWriterPool.Put(mw)
 }
@@ -566,6 +568,9 @@ func (tv *TypedValue) Fprint(w io.Writer, m *Machine) {
 		}
 	}
 
+	if mw.store != nil {
+		fillValueTV(mw.store, tv)
+	}
 	writeProtectedSprint(mw, *tv, newSeenValues(), true)
 }
 
@@ -725,6 +730,9 @@ func (pv PointerValue) WriteProtected(w *meteredWriter, seen *seenValues) {
 		return
 	}
 
+	if w.store != nil {
+		fillValueTV(w.store, pv.TV)
+	}
 	w.WriteByte('&')
 	pv.TV.WriteProtected(w, seen)
 }

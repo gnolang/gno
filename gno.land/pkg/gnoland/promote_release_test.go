@@ -39,7 +39,7 @@ func codeLines(t *testing.T, rel string) []string {
 	return lines
 }
 
-// A final release is published days before the chain it is for switches to
+// A final release is published before the chain it is for switches to
 // it, so neither release workflow may make it the release operators land on:
 // GitHub's "Latest", misc/install.sh's default and the CLI images' latest stay
 // on the release the chain runs until promote-release.sh moves them, once the
@@ -145,8 +145,8 @@ func TestPromoteRelease(t *testing.T) {
 
 	// The floor is the highest full final release, the one misc/install.sh
 	// installs: not GitHub's "Latest" marker, which a chain/<name> genesis
-	// record created by hand can hold, and not the highest tag, since a patch
-	// to the running line is promoted while the next MINOR is held.
+	// record created by hand can hold, and not the highest tag, since a final
+	// mainnet skips stays a pre-release above the release the chain runs.
 	t.Run("a promotion only moves forward from the highest full release", func(t *testing.T) {
 		t.Parallel()
 

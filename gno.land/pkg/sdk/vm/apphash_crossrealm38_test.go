@@ -248,13 +248,31 @@ import (
 // to the source gnoland-1 holds in state, so the CodeFence comment is not in
 // it. With develop's markdown.gno, develop's value above still holds.
 //
+// Bumped by the crypto/bls12381 stdlib, and again by its
+// FastAggregateVerifyExcluding: its .gno sources (and its _test.gno, see above)
+// are committed into genesis state like every stdlib's, so the root moves.
+// crossrealm38 does not import it.
+//
+// Bumped again by the bls12381 review fixes: the caller-obligation doc text in
+// bls12381.gno and the identity-aggregate test in bls12381_test.gno are source
+// bytes in the root; the identity check itself is in bls12381.go, which is not.
+//
+// Re-derived on the merge of master into the IBC branch, which carries both
+// sets of stdlib source changes.
+//
+// Re-derived on the merge of master into the explicit-entry branch (#6495).
+//
 // Bumped by the OriginSend banker pin (banker.gno: realm field → any, new
 // bankerPin native). Bisected: base banker.gno with the rest of the change
 // restores ce6f8886; the scenario builds no banker.
 //
+// Re-derived on the merge of port/6495-e into port/6580-e.
+//
 // Bumped by moving sort and encoding/binary to gno 0.10: their source and
 // gnomod.toml are in the stdlib MemPackages; the scenario uses neither.
-const expectedCrossrealm38Hash = "0f677bfffc0608b5b1d893153eebc7f8143815fe1ceef96f6152b1da9f2173ce"
+//
+// Re-derived on the merge of port/6580-e into stdlib/pilot.
+const expectedCrossrealm38Hash = "e7d70be698f99222de83e5323d2fcfb38423cd23489111637e725eddb6c6ba7c"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()

@@ -151,9 +151,15 @@ func (h *Handler) resolveImporters(ctx context.Context, q *Query) ([]Result, err
 
 	seen := make(map[string]bool, len(txs))
 	out := make([]Result, 0, len(txs))
+rows:
 	for _, tx := range txs {
 		batch := deployCount(tx) > 1
 		for _, m := range tx.Messages {
+			// Checked per message: one transaction may carry more deploys than
+			// a group shows.
+			if len(out) == resolverRowLimit {
+				break rows
+			}
 			path := m.Path()
 			// A package always mentions itself; that is not an importer.
 			if m.Type() != "MsgAddPackage" || path == "" || path == q.ChainPath || seen[path] {
@@ -214,9 +220,15 @@ func (h *Handler) resolveContent(ctx context.Context, q *Query, term string) ([]
 
 	seen := make(map[string]bool, len(txs))
 	out := make([]Result, 0, len(txs))
+rows:
 	for _, tx := range txs {
 		batch := deployCount(tx) > 1
 		for _, m := range tx.Messages {
+			// Checked per message: one transaction may carry more deploys than
+			// a group shows.
+			if len(out) == resolverRowLimit {
+				break rows
+			}
 			path := m.Path()
 			// Only a deploy carries source; a call in the same transaction
 			// matched nothing.
