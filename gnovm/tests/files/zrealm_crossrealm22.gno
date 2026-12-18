@@ -10,16 +10,16 @@ func main(cur realm) {
 	f := crossrealm_b.Fooer
 	crossrealm.SetFooerGetter(cross(cur), func() crossrealm.Fooer { return f })
 	crossrealm.CallFooerGetterFooCross(cross(cur))
-	f.SetS("B")
+	f.SetS(cross(cur), "B")
 	crossrealm.CallFooerGetterFooCross(cross(cur))
 	println(".")
 
-	f.SetS("C")
+	f.SetS(cross(cur), "C")
 	crossrealm.SetFooerGetter(cross(cur), crossrealm_b.FooerGetter)
 	crossrealm.CallFooerGetterFooCross(cross(cur))
 	println(".")
 
-	f.SetS("D")
+	f.SetS(cross(cur), "D")
 	crossrealm.SetFooerGetter(cross(cur), crossrealm_b.FooerGetterBuilder())
 	crossrealm.CallFooerGetterFooCross(cross(cur))
 	println(".")
@@ -36,12 +36,12 @@ func main(cur realm) {
 
 // Realm:
 // finalizerealm["gno.land/r/tests/vm/crossrealm"]
-// c[0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:6](399)={
+// c[0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:5](400)={
 //     "ObjectInfo": {
-//         "ID": "0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:6",
-//         "LastObjectSize": "399",
+//         "ID": "0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:5",
+//         "LastObjectSize": "400",
 //         "ModTime": "0",
-//         "OwnerID": "0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:5",
+//         "OwnerID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:47",
 //         "RefCount": "1"
 //     },
 //     "Value": {
@@ -63,7 +63,7 @@ func main(cur realm) {
 //         }
 //     }
 // }
-// c[0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:5](507)={
+// c[07e973c6aeab1f1cb747d0903cb1e4d369226376:47](508)={
 //     "Captures": [
 //         {
 //             "T": {
@@ -71,8 +71,8 @@ func main(cur realm) {
 //             },
 //             "V": {
 //                 "@type": "/gno.RefValue",
-//                 "Hash": "6e22577dee90926a3bc184c1cd0b706b341aff5d",
-//                 "ObjectID": "0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:6"
+//                 "Hash": "917738a2d5fd1153772f22cbb83cd2848aaa79d8",
+//                 "ObjectID": "0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:5"
 //             }
 //         }
 //     ],
@@ -84,8 +84,8 @@ func main(cur realm) {
 //     "NativeName": "",
 //     "NativePkg": "",
 //     "ObjectInfo": {
-//         "ID": "0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:5",
-//         "LastObjectSize": "507",
+//         "ID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:47",
+//         "LastObjectSize": "508",
 //         "ModTime": "0",
 //         "OwnerID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:14",
 //         "RefCount": "1"
@@ -128,7 +128,7 @@ func main(cur realm) {
 //         ]
 //     }
 // }
-// u[07e973c6aeab1f1cb747d0903cb1e4d369226376:14](111)=
+// u[07e973c6aeab1f1cb747d0903cb1e4d369226376:14](112)=
 //     @@ -2,7 +2,7 @@
 //          "ObjectInfo": {
 //              "ID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:14",
@@ -145,8 +145,8 @@ func main(cur realm) {
 //     +        },
 //     +        "V": {
 //     +            "@type": "/gno.RefValue",
-//     +            "Hash": "8d8d45622e3a5236372a1d9b560ef5a3a1c29634",
-//     +            "ObjectID": "0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:5"
+//     +            "Hash": "b9aed7472a5b54f31f0ee9b1f7d88e49588d1744",
+//     +            "ObjectID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:47"
 //              }
 //          }
 //      }
@@ -160,7 +160,7 @@ func main(cur realm) {
 //     -        "ModTime": "0",
 //     -        "OwnerID": "06279d1e03ecb38b84822f9caf584bd16913470d:3",
 //     -        "RefCount": "1"
-//     +        "ModTime": "46",
+//     +        "ModTime": "47",
 //     +        "RefCount": "2"
 //          },
 //          "Value": {
@@ -171,7 +171,7 @@ func main(cur realm) {
 //              "ID": "06279d1e03ecb38b84822f9caf584bd16913470d:3",
 //              "LastObjectSize": "399",
 //     -        "ModTime": "0",
-//     +        "ModTime": "46",
+//     +        "ModTime": "47",
 //              "OwnerID": "06279d1e03ecb38b84822f9caf584bd16913470d:2",
 //              "RefCount": "1"
 //          },
@@ -184,12 +184,21 @@ func main(cur realm) {
 //                  },
 //                  "Index": "0",
 // u[07e973c6aeab1f1cb747d0903cb1e4d369226376:2](0)=
+//     @@ -4,7 +4,7 @@
+//              "ID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:2",
+//              "IsEscaped": true,
+//              "LastObjectSize": "8458",
+//     -        "ModTime": "46",
+//     +        "ModTime": "47",
+//              "RefCount": "3"
+//          },
+//          "Parent": null,
 //     @@ -276,7 +276,7 @@
 //                  },
 //                  "V": {
 //                      "@type": "/gno.RefValue",
 //     -                "Hash": "68684cec1e3a40b9022f09802324c8388b874458",
-//     +                "Hash": "5cab66f9e9dcdb1c5ff2afb9b0bca8c3b9bad879",
+//     +                "Hash": "bfdd387796936c99a85ea1b63ba921760e47638d",
 //                      "ObjectID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:14"
 //                  }
 //              },
@@ -199,7 +208,7 @@ func main(cur realm) {
 //              "IsEscaped": true,
 //              "LastObjectSize": "2495",
 //     -        "ModTime": "0",
-//     +        "ModTime": "46",
+//     +        "ModTime": "47",
 //              "RefCount": "2"
 //          },
 //          "Parent": null,
@@ -208,11 +217,10 @@ func main(cur realm) {
 //                  "V": {
 //                      "@type": "/gno.RefValue",
 //     -                "Hash": "e6301dc45d62d2b7659c3f5fff00f83b0a69f7d7",
-//     +                "Hash": "ee6677faa9daebe7962dd190f3c30fea3e832866",
+//     +                "Hash": "292fbb0abe36bcf5772f1de75895537cfeda1302",
 //                      "ObjectID": "06279d1e03ecb38b84822f9caf584bd16913470d:3"
 //                  }
 //              },
-// finalizerealm["gno.land/r/crossrealm"]
 // finalizerealm["gno.land/r/tests/vm/crossrealm_b"]
 // finalizerealm["gno.land/r/tests/vm/crossrealm"]
 // finalizerealm["gno.land/r/tests/vm/crossrealm_b"]
@@ -239,7 +247,7 @@ func main(cur realm) {
 //              "ID": "06279d1e03ecb38b84822f9caf584bd16913470d:4",
 //              "IsEscaped": true,
 //              "LastObjectSize": "361",
-//     -        "ModTime": "46",
+//     -        "ModTime": "47",
 //     +        "ModTime": "20",
 //              "RefCount": "2"
 //          },
@@ -253,7 +261,6 @@ func main(cur realm) {
 //                  "ObjectID": "06279d1e03ecb38b84822f9caf584bd16913470d:5"
 //              }
 //          }
-// finalizerealm["gno.land/r/crossrealm"]
 // finalizerealm["gno.land/r/tests/vm/crossrealm_b"]
 // finalizerealm["gno.land/r/tests/vm/crossrealm"]
 // finalizerealm["gno.land/r/tests/vm/crossrealm_b"]
@@ -278,13 +285,22 @@ func main(cur realm) {
 //              }
 //          }
 // finalizerealm["gno.land/r/tests/vm/crossrealm"]
-// u[07e973c6aeab1f1cb747d0903cb1e4d369226376:14](0)=
+// u[07e973c6aeab1f1cb747d0903cb1e4d369226376:14](-1)=
+//     @@ -2,7 +2,7 @@
+//          "ObjectInfo": {
+//              "ID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:14",
+//              "LastObjectSize": "365",
+//     -        "ModTime": "46",
+//     +        "ModTime": "47",
+//              "OwnerID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:2",
+//              "RefCount": "1"
+//          },
 //     @@ -13,8 +13,7 @@
 //              },
 //              "V": {
 //                  "@type": "/gno.RefValue",
-//     -            "Hash": "8d8d45622e3a5236372a1d9b560ef5a3a1c29634",
-//     -            "ObjectID": "0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:5"
+//     -            "Hash": "b9aed7472a5b54f31f0ee9b1f7d88e49588d1744",
+//     -            "ObjectID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:47"
 //     +            "ObjectID": "06279d1e03ecb38b84822f9caf584bd16913470d:7"
 //              }
 //          }
@@ -299,7 +315,7 @@ func main(cur realm) {
 //     -        "ModTime": "0",
 //     -        "OwnerID": "06279d1e03ecb38b84822f9caf584bd16913470d:6",
 //     -        "RefCount": "1"
-//     +        "ModTime": "46",
+//     +        "ModTime": "47",
 //     +        "RefCount": "2"
 //          },
 //          "Parent": null,
@@ -311,7 +327,7 @@ func main(cur realm) {
 //              "LastObjectSize": "361",
 //     -        "ModTime": "20",
 //     -        "RefCount": "2"
-//     +        "ModTime": "46",
+//     +        "ModTime": "47",
 //     +        "RefCount": "1"
 //          },
 //          "Value": {
@@ -322,7 +338,7 @@ func main(cur realm) {
 //              "ID": "06279d1e03ecb38b84822f9caf584bd16913470d:6",
 //              "LastObjectSize": "381",
 //     -        "ModTime": "0",
-//     +        "ModTime": "46",
+//     +        "ModTime": "47",
 //              "OwnerID": "06279d1e03ecb38b84822f9caf584bd16913470d:2",
 //              "RefCount": "1"
 //          },
@@ -330,7 +346,7 @@ func main(cur realm) {
 //              },
 //              "V": {
 //                  "@type": "/gno.RefValue",
-//     -            "Hash": "1ac074c0dd2b6a5905f311ddb8ebf9689935e4c9",
+//     -            "Hash": "3a04eb4e95e2e81f247768e76aaf7a2136faad56",
 //                  "ObjectID": "06279d1e03ecb38b84822f9caf584bd16913470d:7"
 //              }
 //          }
@@ -339,8 +355,8 @@ func main(cur realm) {
 //                  },
 //                  "V": {
 //                      "@type": "/gno.RefValue",
-//     -                "Hash": "5cab66f9e9dcdb1c5ff2afb9b0bca8c3b9bad879",
-//     +                "Hash": "f304224c3678ae566effa9f679429b3552eabcff",
+//     -                "Hash": "bfdd387796936c99a85ea1b63ba921760e47638d",
+//     +                "Hash": "2cdfe18b1e76ee37689278005d97b2980d2e66cc",
 //                      "ObjectID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:14"
 //                  }
 //              },
@@ -349,14 +365,13 @@ func main(cur realm) {
 //                  },
 //                  "V": {
 //                      "@type": "/gno.RefValue",
-//     -                "Hash": "2e4227127c96628074f089f1fd0dbd9263573ef4",
-//     +                "Hash": "c3504e35dfe4fe5650b98d15fc520745d1714f75",
+//     -                "Hash": "3d54b5de54b4c62d337df27511bc557db1367763",
+//     +                "Hash": "2241b3a303dd7b3b4114ce62d723bb84113c0c04",
 //                      "ObjectID": "06279d1e03ecb38b84822f9caf584bd16913470d:6"
 //                  }
 //              },
-// d[0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:5](-507)
-// d[0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:6](-399)
-// finalizerealm["gno.land/r/tests/vm/crossrealm_b"]
+// d[07e973c6aeab1f1cb747d0903cb1e4d369226376:47](-508)
+// d[0c8307f7bbe97fdb07b2d0fa6907b8d67517c02a:5](-400)
 // finalizerealm["gno.land/r/tests/vm/crossrealm_b"]
 // finalizerealm["gno.land/r/tests/vm/crossrealm"]
 // finalizerealm["gno.land/r/tests/vm/crossrealm_b"]
@@ -375,7 +390,7 @@ func main(cur realm) {
 //              "ID": "06279d1e03ecb38b84822f9caf584bd16913470d:4",
 //              "IsEscaped": true,
 //              "LastObjectSize": "361",
-//     -        "ModTime": "46",
+//     -        "ModTime": "47",
 //     +        "ModTime": "20",
 //              "RefCount": "1"
 //          },
@@ -389,9 +404,8 @@ func main(cur realm) {
 //                  "ObjectID": "06279d1e03ecb38b84822f9caf584bd16913470d:5"
 //              }
 //          }
-// finalizerealm["gno.land/r/tests/vm/crossrealm_b"]
 // finalizerealm["gno.land/r/tests/vm/crossrealm"]
-// c[06279d1e03ecb38b84822f9caf584bd16913470d:21](382)={
+// c[07e973c6aeab1f1cb747d0903cb1e4d369226376:48](382)={
 //     "Crossing": false,
 //     "FileName": "",
 //     "IsClosure": true,
@@ -400,7 +414,7 @@ func main(cur realm) {
 //     "NativeName": "",
 //     "NativePkg": "",
 //     "ObjectInfo": {
-//         "ID": "06279d1e03ecb38b84822f9caf584bd16913470d:21",
+//         "ID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:48",
 //         "LastObjectSize": "382",
 //         "ModTime": "0",
 //         "OwnerID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:14",
@@ -417,12 +431,12 @@ func main(cur realm) {
 //             "Span": {
 //                 "End": {
 //                     "Column": "102",
-//                     "Line": "29"
+//                     "Line": "30"
 //                 },
 //                 "Num": "0",
 //                 "Pos": {
 //                     "Column": "62",
-//                     "Line": "29"
+//                     "Line": "30"
 //                 }
 //             }
 //         }
@@ -450,8 +464,8 @@ func main(cur realm) {
 //              "V": {
 //                  "@type": "/gno.RefValue",
 //     -            "ObjectID": "06279d1e03ecb38b84822f9caf584bd16913470d:7"
-//     +            "Hash": "6e2f9b8f325c7a2dd35a83c4401f4deed58da341",
-//     +            "ObjectID": "06279d1e03ecb38b84822f9caf584bd16913470d:21"
+//     +            "Hash": "135e0ba04a8d267bf1074a462c1dbcc80668bfcc",
+//     +            "ObjectID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:48"
 //              }
 //          }
 //      }
@@ -459,23 +473,31 @@ func main(cur realm) {
 //     @@ -11,7 +11,7 @@
 //              "IsEscaped": true,
 //              "LastObjectSize": "386",
-//              "ModTime": "46",
+//              "ModTime": "47",
 //     -        "RefCount": "2"
 //     +        "RefCount": "1"
 //          },
 //          "Parent": null,
 //          "PkgPath": "gno.land/r/tests/vm/crossrealm_b",
 // u[07e973c6aeab1f1cb747d0903cb1e4d369226376:2](0)=
+//     @@ -4,7 +4,7 @@
+//              "ID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:2",
+//              "IsEscaped": true,
+//              "LastObjectSize": "8458",
+//     -        "ModTime": "47",
+//     +        "ModTime": "48",
+//              "RefCount": "3"
+//          },
+//          "Parent": null,
 //     @@ -276,7 +276,7 @@
 //                  },
 //                  "V": {
 //                      "@type": "/gno.RefValue",
-//     -                "Hash": "f304224c3678ae566effa9f679429b3552eabcff",
-//     +                "Hash": "9a1fbd36716c988a7b0ac0a76ef3acb8d62528f8",
+//     -                "Hash": "2cdfe18b1e76ee37689278005d97b2980d2e66cc",
+//     +                "Hash": "e6176f4837e26371875a72db18c434518e900b77",
 //                      "ObjectID": "07e973c6aeab1f1cb747d0903cb1e4d369226376:14"
 //                  }
 //              },
-// finalizerealm["gno.land/r/tests/vm/crossrealm_b"]
 // finalizerealm["gno.land/r/tests/vm/crossrealm_b"]
 // finalizerealm["gno.land/r/tests/vm/crossrealm"]
 // finalizerealm["gno.land/r/crossrealm"]

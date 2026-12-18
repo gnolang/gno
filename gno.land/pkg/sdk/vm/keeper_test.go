@@ -4022,6 +4022,53 @@ func TestVMKeeperAddPackage_ReplayedCopies(t *testing.T) {
 	require.NoError(t, env.vmk.AddPackage(replayCtx, NewMsgAddPackage(addr, pkgPath, files)))
 }
 
+// MsgRun runs init on one Machine and main on another: an object written by
+// read-only code in init must still be refused when main stores it.
+func TestVMKeeperRunInitReadOnlyWriteStoredInMain(t *testing.T) {
+	env := setupTestEnv()
+	ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
+	addr := crypto.AddressFromPreimage([]byte("addr1"))
+	env.acck.SetAccount(ctx, env.acck.NewAccountWithAddress(ctx, addr))
+	env.bankk.SetCoins(ctx, addr, initialBalance)
+
+	for _, pkg := range []struct{ path, body string }{
+		{"gno.land/p/s3run/lib", "package lib\n\ntype Box struct{ N int }\n"},
+		{"gno.land/r/s3run/vic", `package vic
+
+import "gno.land/p/s3run/lib"
+
+var Saved *lib.Box
+
+func StoreBox(cur realm, b *lib.Box) { Saved = b }
+`},
+	} {
+		files := []*std.MemFile{
+			{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(pkg.path)},
+			{Name: "pkg.gno", Body: pkg.body},
+		}
+		require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(addr, pkg.path, files)))
+	}
+	files := []*std.MemFile{{Name: "main.gno", Body: `package main
+
+import (
+	"gno.land/p/s3run/lib"
+	"gno.land/r/s3run/vic"
+)
+
+var (
+	dirtyBox = &lib.Box{N: 1}
+	mutFn    = func(b *lib.Box) { b.N = 999 }
+)
+
+func init() { mutFn(dirtyBox) }
+
+func main(cur realm) { vic.StoreBox(cross(cur), dirtyBox) }
+`}}
+	_, err := env.vmk.Run(ctx, NewMsgRun(addr, std.Coins{}, files))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "an object written by read-only code would be stored")
+}
+
 // A crossing call that returns a pointer to an object it just orphaned must
 // still be able to render and dereference that object after the callee's
 // realm finalization has deleted it from the store.
@@ -4084,10 +4131,8 @@ func main(cur realm) {
 	require.Equal(t, "11\n", res)
 }
 
-// A stored origin realm held both directly and inside structs must be counted
-// the same way whether a holder's pointer to it is linked or not: copies made
-// in a later tx hold it unlinked. Each cycle runs twice and must leave storage
-// where the first run left it, without failing a clear or a later read.
+// The origin realm is never stored, held directly or inside a struct: each
+// such write is refused and leaves the realm's storage where it was.
 func TestVMKeeperNestedOriginRealmRefcount(t *testing.T) {
 	env := setupTestEnv()
 	ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
@@ -4117,29 +4162,23 @@ func Clear(cur realm)  { saved = nil; a = nil; box = nil }
 func Drop(cur realm)   { b = nil; recs = nil }
 `)
 
-	// run executes each call in its own committed tx and returns the realm's
-	// storage afterwards. A read of a freed origin fails NoError.
-	run := func(cycle []string) string {
-		for _, fn := range cycle {
-			ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
-			_, err := env.vmk.Call(ctx, NewMsgCall(addr, nil, pkgPath, fn, nil))
-			require.NoError(t, err, fn)
-			env.vmk.CommitGnoTransactionStore(ctx)
-		}
+	storage := func() string {
 		ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
 		s, err := env.vmk.QueryStorage(ctx, pkgPath)
 		require.NoError(t, err)
 		return s
 	}
-	for _, cycle := range [][]string{
-		{"Save", "Clear"},
-		{"Save", "Copy", "Clear", "Drop"},
-		{"Save", "Copy", "Drop", "Clear"},
-		{"Save", "Append", "Clear", "Drop"},
-		{"Save", "Box", "Unbox", "Read", "Clear"},
-		{"Only", "Copy", "Clear", "Drop"},
-	} {
-		first := run(cycle)
-		require.Equal(t, first, run(cycle), "cycle %v", cycle)
+	before := storage()
+	for _, fn := range []string{"Save", "Only"} {
+		ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
+		_, err := env.vmk.Call(ctx, NewMsgCall(addr, nil, pkgPath, fn, nil))
+		require.ErrorContains(t, err, "cannot persist realm value", fn)
+		require.Equal(t, before, storage(), fn)
+	}
+	for _, fn := range []string{"Clear", "Drop"} {
+		ctx := env.vmk.MakeGnoTransactionStore(env.ctx)
+		_, err := env.vmk.Call(ctx, NewMsgCall(addr, nil, pkgPath, fn, nil))
+		require.NoError(t, err, fn)
+		env.vmk.CommitGnoTransactionStore(ctx)
 	}
 }

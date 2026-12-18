@@ -1,0 +1,2 @@
+module = "gno.land/r/tests/vm/optrender"
+gno = "0.9"

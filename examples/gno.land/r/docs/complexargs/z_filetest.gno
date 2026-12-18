@@ -20,7 +20,7 @@ func main(cur realm) {
 //
 // Check out the source code to see example functions and objects.
 //
-// Note that a realm's own struct type cannot be constructed outside that realm, so the realm exposes a constructor (`NewCustomType`) that `MsgRun` callers use to build the value before passing it back.
+// Note that a realm's own struct type cannot be constructed outside that realm, so the realm exposes a constructor (`NewCustomType`) that `MsgRun` callers use to build the value, held by pointer, before passing it back.
 //
 // In this case, the following `MsgRun` code would be used to call the function:
 // ```go
@@ -36,8 +36,8 @@ func main(cur realm) {
 // 	complexargs.SetSlice(cross(cur), slice)
 //
 // 	// A realm's own struct type cannot be constructed outside that realm
-// 	// (the storage = authority rule), so obtain it from the realm's
-// 	// constructor before passing it back.
+// 	// (the storage = authority rule), so obtain a pointer to it from the
+// 	// realm's constructor before passing it back.
 // 	obj := complexargs.NewCustomType("whatever", []int{1, 10, 100})
 // 	complexargs.SetMyObject(cross(cur), obj)
 // }

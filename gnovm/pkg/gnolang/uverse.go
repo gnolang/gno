@@ -364,42 +364,19 @@ func realmParentOf(sv *StructValue) *HeapItemValue {
 //
 // Non-nil pointer (with empty fields) rather than a typed-nil: matches
 // runtime.PreviousRealm()'s shape for EOA callers (a zero Realm struct,
-// not a nil). Structural shape (Value.T == gConcreteRealmType AND prev
-// field has V == nil) is the persistent marker — see isOriginRealmHIV.
+// not a nil).
 var gOriginRealmTV TypedValue
-
-// isOriginRealmHIV reports whether hiv is an origin / EOA-shaped realm
-// value (prev field truly nil). The shape persists across AST serialize/
-// load — both the preprocess placeholder and the per-tx origin satisfy
-// the predicate. All realm values are forbidden from persistence (see
-// errPersistRealm / refusePersistRealmHIV); origin realms are exempted
-// from the panic only because they're the shared chain-root marker that
-// captured curs transitively reference, not a user-stashable value.
-func isOriginRealmHIV(store Store, hiv *HeapItemValue) bool {
-	if hiv == nil || hiv.Value.T != gConcreteRealmType {
-		return false
-	}
-	fillValueTV(store, &hiv.Value)
-	sv, ok := hiv.Value.V.(*StructValue)
-	if !ok || len(sv.Fields) < 3 {
-		return false
-	}
-	// Sub-tokens are never origin-exempt, even with a truly-nil prev:
-	// the exemption exists only for the shared chain-root marker, and
-	// exempting a sub-token here would make it persistable.
-	return sv.Fields[realmFieldPrev].V == nil && realmSubpathOf(sv) == ""
-}
 
 // errPersistRealm is the shared panic message for realm-value persistence
 // refusals — kept as a const so the source of the string is single, and
 // filetests can match it verbatim.
 const errPersistRealm = "cannot persist realm value: realm values are ephemeral and tied to a call frame"
 
-// refusePersistRealmHIV panics with errPersistRealm if hiv is a
-// non-origin realm value. Used at every save/attach hook to keep the
-// guard logic in one place.
-func refusePersistRealmHIV(store Store, hiv *HeapItemValue) {
-	if hiv == nil || isOriginRealmHIV(store, hiv) {
+// refusePersistRealmHIV panics with errPersistRealm if hiv is a realm
+// value, the per-tx origin included. Used at every save/attach hook to keep
+// the guard logic in one place.
+func refusePersistRealmHIV(hiv *HeapItemValue) {
+	if hiv == nil {
 		return
 	}
 	if t := hiv.Value.T; t == gConcreteRealmType || t == gConcreteRealmPtrType {
@@ -476,9 +453,7 @@ func OriginRealmTV() TypedValue { return gOriginRealmTV }
 // this when the caller intends to write to the cur (e.g. test frames
 // that may receive testing.SetRealm overrides) — mutating the
 // gOriginRealmTV-backed struct in place would corrupt the global
-// placeholder for every subsequent caller. The shape still satisfies
-// isOriginRealmHIV (prev truly-nil), so persistence guards continue
-// to exempt it.
+// placeholder for every subsequent caller.
 func NewOriginRealmTV(alloc *Allocator) TypedValue {
 	return newRealmHIVPointer(alloc, "", "", TypedValue{})
 }
@@ -974,7 +949,7 @@ func makeUverseNode() {
 							// into the backing array of arg0. Ensure we can write
 							// to it.
 							if m.IsReadonly(arg0.TV) {
-								m.Panic(typedString("cannot append to readonly tainted slice"))
+								m.Panic(typedString(refuseAppend))
 							}
 
 							if arg0Base.Data == nil {
@@ -1180,7 +1155,7 @@ func makeUverseNode() {
 				}
 				dstv := dst.TV.V.(*SliceValue)
 				if m.IsReadonly(dst.TV) {
-					m.Panic(typedString("cannot copy to readonly tainted slice"))
+					m.Panic(typedString(refuseCopy))
 				}
 				dstBase := dstv.GetBase(m.Store)
 				// The fast path below writes raw bytes straight into
@@ -1223,7 +1198,7 @@ func makeUverseNode() {
 				}
 				dstv := dst.TV.V.(*SliceValue)
 				if m.IsReadonly(dst.TV) {
-					m.Panic(typedString("cannot copy to readonly tainted slice"))
+					m.Panic(typedString(refuseCopy))
 				}
 				dstBase := dstv.GetBase(m.Store)
 				// Same as above: the Data-backed fast path bypasses Assign2, so
@@ -1289,7 +1264,7 @@ func makeUverseNode() {
 				mv := arg0.TV.V.(*MapValue)
 
 				if m.IsReadonly(arg0.TV) {
-					m.Panic(typedString("cannot delete from readonly tainted map"))
+					m.Panic(typedString(refuseDelete))
 				}
 
 				val, ok := mv.GetValueForKey(m.GasMeter, m.Store, &itv)
@@ -1372,6 +1347,9 @@ func makeUverseNode() {
 						// init zero elements with concrete type. The list
 						// is a Go local until pushed, so anchor it through
 						// the fill. See Allocator.anchors.
+						if li > 0 && et.Kind() != InterfaceKind {
+							m.Alloc.checkBirth(et)
+						}
 						m.Alloc.PushAnchor(arrayValue.List)
 						fillDefaultList(m.Alloc, arrayValue.List, et, PkgID{})
 						m.Alloc.PopAnchor()
@@ -1414,6 +1392,9 @@ func makeUverseNode() {
 						// all new TypedValue slice elements be checked to ensure they have
 						// a value for every slice operation, which is not desirable.
 						// Anchored as in the case above.
+						if ci > 0 && et.Kind() != InterfaceKind {
+							m.Alloc.checkBirth(et)
+						}
 						m.Alloc.PushAnchor(arrayValue.List)
 						fillDefaultList(m.Alloc, arrayValue.List, et, PkgID{})
 						m.Alloc.PopAnchor()

@@ -43,5 +43,5 @@ func TestResolvePointerStarRejectsPoisonedBase(t *testing.T) {
 		}
 	}()
 
-	m.resolvePointer(&StarExpr{}, []TypedValue{operand})
+	m.resolvePointer(&StarExpr{}, []TypedValue{operand}, true)
 }

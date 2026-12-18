@@ -95,7 +95,7 @@ type nativeGasEntry struct {
 // today, so the table stays single-slope; the schema fields support
 // future natives that genuinely scale on both dimensions.
 //
-// 74 entries — exhaustive coverage of gnovm/stdlibs/generated.go.
+// 75 entries — exhaustive coverage of gnovm/stdlibs/generated.go.
 // The trailing 12 IBC-crypto entries (crypto/bls12381, crypto/bn254,
 // crypto/cometbls, crypto/keccak256, crypto/merkle, crypto/modexp) are draft
 // fits on Intel Xeon Silver 4114 (bls12381: measured on Apple M4 Pro and
@@ -159,6 +159,7 @@ var calibratedNativeGas = []nativeGasEntry{
 	{Pkg: "chain/runtime", Fn: "ChainID", Base: 45, SlopeIdx: -1, SlopeKind: SizeFlat},                                                                         // flat, median 44.8ns
 	{Pkg: "chain/runtime", Fn: "ChainDomain", Base: 45, SlopeIdx: -1, SlopeKind: SizeFlat},                                                                     // flat, median 44.5ns
 	{Pkg: "chain/runtime", Fn: "ChainHeight", Base: 30, SlopeIdx: -1, SlopeKind: SizeFlat},                                                                     // flat, median 30.2ns
+	{Pkg: "chain/runtime", Fn: "FuncPkgPath", Base: 30, SlopeIdx: -1, SlopeKind: SizeFlat},                                                                     // mirrors ChainHeight; flat
 	{Pkg: "chain/runtime", Fn: "getSessionInfo", Base: 148, SlopeIdx: -1, SlopeKind: SizeFlat},                                                                 // flat, median 148.4ns
 	{Pkg: "chain/runtime", Fn: "AssertOriginCall", Base: 5, SlopeIdx: -1, SlopeKind: SizeFlat},                                                                 // flat, median 5.0ns
 	// chain/runtime/unsafe natives — same implementations as their chain/runtime / chain/banker counterparts.
