@@ -322,20 +322,9 @@ func v3MethodFuncType(store Store, fv *FuncValue) *FuncType {
 	return fv.GetType(store)
 }
 
-// hasMutRecv reports whether src declares a method with a mut receiver, one a
-// plain interface holds only as a narrowed `mut I` or through gno 0.9 code.
-func hasMutRecv(src BlockNode) bool {
-	fd, ok := src.(*FuncDecl)
-	if !ok || !fd.IsMethod {
-		return false
-	}
-	rft, ok := getTypeSafe(&fd.Recv).(FieldType)
-	return ok && IsMutType(rft.Type)
-}
-
 // recvCarriesWrite reports whether src is a method whose receiver carries
-// write access as the checker counts it (ATTR_V3_MUT_RECV): hasMutRecv, or a
-// value receiver with mut fields (D3) or a scoped one.
+// write access as the checker counts it (ATTR_V3_MUT_RECV): a mut receiver, a
+// value receiver with mut fields (D3), or a scoped one. Only 0.10 code has it.
 func recvCarriesWrite(src BlockNode) bool {
 	fd, ok := src.(*FuncDecl)
 	return ok && fd.IsMethod && fd.GetAttribute(ATTR_V3_MUT_RECV) == true
@@ -347,14 +336,14 @@ func isIfaceCall(cx *CallExpr) bool {
 	return ok && (sx.Path.Type == VPInterface || sx.Path.Type == VPDerefInterface)
 }
 
-// plainIfaceMutCall reports whether cx reaches src, a mut-receiver method,
-// through an interface not typed `mut I`: that call runs read-only. gno 0.9
-// code keeps #6495's rules while the current realm is gno 0.9 too.
+// plainIfaceMutCall reports whether cx reaches src, a method whose receiver
+// carries write (recvCarriesWrite), through an interface not typed `mut I`:
+// that call runs read-only. gno 0.9 code keeps #6495's rules in a 0.9 realm.
 func (m *Machine) plainIfaceMutCall(cx *CallExpr, src BlockNode, caller *PackageValue) bool {
 	if cx == nil || cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true {
 		return false
 	}
-	if !isIfaceCall(cx) || !hasMutRecv(src) {
+	if !isIfaceCall(cx) || !recvCarriesWrite(src) {
 		return false
 	}
 	return caller == nil || m.plainIfaceRuleFor(caller.PkgPath)
@@ -364,14 +353,14 @@ func (m *Machine) plainIfaceMutCall(cx *CallExpr, src BlockNode, caller *Package
 // plain interface (an iface call itself is judged by plainIfaceMutCall), or a
 // method reached through an embedded plain-interface field (resolveLazyBound).
 func (m *Machine) plainIfaceMutValue(f *callFacts, src BlockNode) bool {
-	if !hasMutRecv(src) {
+	if !recvCarriesWrite(src) {
 		return false
 	}
 	return f.plainEmbed || f.plainBind != "" && !isIfaceCall(f.cx) && m.plainIfaceRuleFor(f.plainBind)
 }
 
 // plainIfaceRuleFor reports whether a plain interface reached from code of
-// pkgPath runs a mut-receiver method read-only.
+// pkgPath runs a method whose receiver carries write read-only.
 func (m *Machine) plainIfaceRuleFor(pkgPath string) bool {
 	return isPackageV3(m.Store, pkgPath) || (m.Realm != nil && isPackageV3(m.Store, m.Realm.Path))
 }

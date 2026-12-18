@@ -19,7 +19,11 @@ func cwDeploy(st Store, p icbPkg) string {
 	if p.ver == "0.9" {
 		mod = GenGnoModLatest(p.path)
 	}
-	mp := &std.MemPackage{Type: MPUserProd, Name: name, Path: p.path, Files: []*std.MemFile{
+	mpt := MPUserProd
+	if IsStdlib(p.path) {
+		mpt = MPStdlibProd
+	}
+	mp := &std.MemPackage{Type: mpt, Name: name, Path: p.path, Files: []*std.MemFile{
 		{Name: "gnomod.toml", Body: mod}, {Name: name + ".gno", Body: "package " + name + "\n" + p.body},
 	}}
 	return r3f1Run(st, func(m *Machine) { m.RunMemPackage(mp, true) })

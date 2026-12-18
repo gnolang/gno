@@ -16,7 +16,7 @@ drop without breaking its Go API, and one test-loader bug:
 
 All four only loosen the `0.10` checker or fix the loader. A `0.9` package
 is never checked, so stored `0.9` code runs as before; the run-time
-additions (a2, a3) apply only to methods whose receiver is `mut` or has
+additions ((a)-(a4)) apply only to methods whose receiver is `mut` or has
 `mut` fields, which only `0.10` code can declare.
 
 ## Decision
@@ -34,9 +34,11 @@ refused when it happens. Calls through `mut I` are unchanged.
   (`type reverse struct{ Interface }`) is a plain-interface call too, even
   when the outer value is held as `mut I`; `0.9` code embedding it keeps
   `0.9`'s rules in a `0.9` realm (`resolveLazyBound`).
+- (a4) A value receiver with `mut` fields carries write as a `mut` receiver
+  does (`ATTR_V3_MUT_RECV`, D3): (a)-(a3) apply to it whatever package
+  declares it. Write through a direct call or `mut I`.
 - Why sound: holding the interface grants nothing; every write still needs a
   writable stretch, and a read-only stretch writes only objects it allocated.
-  A value receiver with `mut` fields keeps D3's checks.
 
 **(b) A plain interface method may take `mut` data parameters.** The caller
 passes its own writable data (the ordinary argument check applies); the
@@ -54,9 +56,8 @@ realm function may take one (`func Encode(bo binary.ByteOrder)`).
   writable. The caller's `mut` data thus never reaches another realm's code
   with write access.
 - An own-realm call through a plain interface to a method whose receiver
-  carries no write keeps the caller's mode, as a `mut I` call does. A value
-  receiver with `mut` fields carries write (D3), as the checker counts it
-  (`ATTR_V3_MUT_RECV`), so it stays read-only there.
+  carries no write keeps the caller's mode, as a `mut I` call does; one whose
+  receiver carries write (a4) stays read-only there.
 
 **(c) A standard library may write its own package variables after init.**
 In a `0.10` stdlib (`IsStdlib`) a post-init function reads its globals with
@@ -87,9 +88,11 @@ in `tests/stdlibs` wins if it has one.
   `v3_keep_stranger_iface_refused`, `v3_iface_embed_method_2`) or run
   (`zz3_k3a`, `v3_fg_rva`, `v3_fg_lib3`).
 - Tests: `TestV3StdlibPlainIfaceMutRecv`, `TestV3StdlibPlainIfaceEmbedded`,
-  `TestV3StdlibPlainIfaceValueRecvMutField`, `TestV3StdlibPlainIfaceMutParam`,
+  `TestV3StdlibPlainIfaceValueRecvMutField`,
+  `TestV3StdlibPlainIfaceValueRecvLibDeclared`, `TestV3StdlibPlainIfaceMutParam`,
   `TestV3StdlibPlainIfaceMutParam09`, `TestV3StdlibGlobalWriteUserPkgRefused`,
-  `v3_stdlib_global_write.gno`, `TestLoadStdlibReadsGnomod`.
+  `v3_stdlib_global_write.gno`, `v3_valrecv_iface_mut_refused.gno`,
+  `TestLoadStdlibReadsGnomod`.
 - Rule for stdlib authors (run time, also with `0.9` stdlibs): keep state in
   objects made at init and change them in place; an object made after init
   (a `Seed` that replaces `globalRand`, a cache, a pool) cannot be written by

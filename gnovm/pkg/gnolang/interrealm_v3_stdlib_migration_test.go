@@ -229,6 +229,12 @@ func Reverse(data Interface) mut Interface { return &reverse{data} }
 type Emb struct{ Interface }
 type Emb2 struct{ Emb }
 type MutEmb struct{ mut Interface }
+type PEmb struct{ mut *Emb }
+type Putter interface{ Put(b mut []int) }
+type P0 struct{}
+func (P0) Put(b mut []int) { b[0] = 7 }
+type PutEmb struct{ Putter }
+func Put(p Putter, b mut []int) { p.Put(b) }
 `
 
 // Decision (a): a method reached through an embedded plain-interface field is
@@ -236,7 +242,7 @@ type MutEmb struct{ mut Interface }
 func TestV3StdlibPlainIfaceEmbedded(t *testing.T) {
 	lib := icbPkg{"gno.land/p/demo/smrev", "0.10", smRevLib}
 	vic := icbPkg{"gno.land/r/demo/smrvic", "0.10", `
-import "gno.land/p/demo/smrev"
+import ("gno.land/p/demo/smrev"; "gno.land/p/demo/smrev9")
 var data = []int{2, 1}
 var Top = &smrev.Pair{A: 2, B: 1}
 func View() smrev.Interface { return smrev.IntSlice(data) }
@@ -254,6 +260,15 @@ func Local(cur realm) int { var m mut smrev.Interface = &smrev.Emb{smrev.IntSlic
 func LocalVal(cur realm) int { var m mut smrev.Interface = &smrev.Emb{smrev.IntSlice(data)}; f := m.Swap; f(0, 1); return data[0] }
 func MutVal(cur realm) bool { a := data[0]; smrev.SwapVal(smrev.IntSlice(data)); return a != data[0] }
 func MutEmb(cur realm) bool { a := data[0]; smrev.Swap(&smrev.MutEmb{smrev.IntSlice(data)}); return a != data[0] }
+func Emb9(cur realm) int { smrev.Swap(&smrev9.Emb9{smrev.IntSlice(data)}); return data[0] }
+func PEmb(cur realm) int { smrev.Swap(&smrev.PEmb{&smrev.Emb{smrev.IntSlice(data)}}); return data[0] }
+var buf = []int{0}
+func PutEmb(cur realm) int { smrev.Put(&smrev.PutEmb{smrev.P0{}}, buf); return buf[0] }
+`}
+	// A struct a 0.9 package declares still embeds a plain interface.
+	lib9 := icbPkg{"gno.land/p/demo/smrev9", "0.9", `
+import "gno.land/p/demo/smrev"
+type Emb9 struct{ smrev.Interface }
 `}
 	atk := icbPkg{"gno.land/r/demo/smratk", "0.10", `
 import "gno.land/r/demo/smrvic"
@@ -271,9 +286,10 @@ import "gno.land/p/demo/smrev"
 var data = []int{2, 1}
 type emb struct{ smrev.Interface }
 func Emb(cur realm) bool { a := data[0]; smrev.Swap(&emb{smrev.IntSlice(data)}); return a != data[0] }
+func LibEmb(cur realm) bool { a := data[0]; smrev.Swap(&smrev.Emb{smrev.IntSlice(data)}); return a != data[0] }
 `}
 	const roWrite = "PANIC: cannot modify object owned by another realm"
-	smWarmCold(t, []icbPkg{lib, vic, atk, atk9, old}, []struct{ path, fn, want string }{
+	smWarmCold(t, []icbPkg{lib, lib9, vic, atk, atk9, old}, []struct{ path, fn, want string }{
 		{atk.path, "GoView", roWrite},
 		{atk.path, "GoPtr", roWrite},
 		{atk9.path, "GoView", roWrite},
@@ -289,7 +305,11 @@ func Emb(cur realm) bool { a := data[0]; smrev.Swap(&emb{smrev.IntSlice(data)});
 		{vic.path, "Defer", roWrite},
 		{vic.path, "Local", roWrite},
 		{vic.path, "LocalVal", roWrite},
+		{vic.path, "Emb9", roWrite}, // the field is plain, whoever declares the struct
+		{vic.path, "PEmb", roWrite}, // the last field walked decides, not the first
 		{old.path, "Emb", "(true bool)"},
+		{old.path, "LibEmb", roWrite},       // a 0.10 library's embed is plain in a 0.9 realm too
+		{vic.path, "PutEmb", "(7 int)"},     // a receiver carrying no write keeps the caller's mode
 		{vic.path, "MutVal", "(true bool)"}, // a mut I method value writes (scoped)
 		{vic.path, "MutEmb", "(true bool)"}, // an embedded mut I field writes
 	})
@@ -358,6 +378,84 @@ func GoDefer(cur realm) int { return smbank.ApplyDefer(cross(cur), smbank.H()) }
 		{bank.path, "WrappedVal", ro},
 		{bank.path, "WrappedDefer", ro},
 		{bank.path, "Direct", "(true bool)"}, // a direct own-realm call keeps the caller's mode
+	})
+}
+
+const smHandleLib = `
+type Bumper interface{ Bump() }
+type Acct struct{ N int }
+type Handle struct{ P mut *Acct }
+func (h Handle) Bump() { h.P.N += 100 }
+`
+
+// A plain-interface call never writes, whatever package declares the value
+// receiver with mut fields (D3); a direct call or mut I still writes.
+func TestV3StdlibPlainIfaceValueRecvLibDeclared(t *testing.T) {
+	lib := icbPkg{"gno.land/p/demo/smhnd", "0.10", smHandleLib + `
+type HandleA [1]mut *Acct
+func (h HandleA) Bump() { h[0].N += 100 }
+func Run(b Bumper) { b.Bump() }
+func RunVal(b Bumper) { f := b.Bump; f() }
+func RunDefer(b Bumper) { defer b.Bump() }
+type Emb struct{ Bumper }
+func RunMutEmb(b Bumper) { var m mut Bumper = &Emb{b}; m.Bump() }
+func RunMut(b mut Bumper) { b.Bump() }
+`}
+	stdl := icbPkg{"smhndstd", "0.10", smHandleLib}
+	bank := icbPkg{"gno.land/r/demo/smhbank", "0.10", `
+import ("gno.land/p/demo/smhnd"; "smhndstd")
+var t2 = &smhnd.Acct{N: 1}
+var t3 = &smhndstd.Acct{N: 1}
+var hp smhnd.Bumper = smhnd.Handle{P: t2}
+var ha smhnd.Bumper = smhnd.HandleA{t2}
+var hs smhndstd.Bumper = smhndstd.Handle{P: t3}
+var Pub smhnd.Bumper = smhnd.Handle{P: t2}
+func HP() smhnd.Bumper { return hp }
+func HA() smhnd.Bumper { return ha }
+func HS() smhndstd.Bumper { return hs }
+func Apply(cur realm, b smhnd.Bumper) { b.Bump() }
+func ApplyStd(cur realm, b smhndstd.Bumper) { b.Bump() }
+func ApplyVal(cur realm, b smhnd.Bumper) { f := b.Bump; f() }
+func ApplyDefer(cur realm, b smhnd.Bumper) { func() { defer b.Bump() }() }
+func ApplyLib(cur realm, b smhnd.Bumper) { smhnd.Run(b) }
+func ApplyLibVal(cur realm, b smhnd.Bumper) { smhnd.RunVal(b) }
+func ApplyLibDefer(cur realm, b smhnd.Bumper) { smhnd.RunDefer(b) }
+func ApplyLibEmb(cur realm, b smhnd.Bumper) { smhnd.RunMutEmb(b) }
+func Own(cur realm) int { hp.Bump(); return t2.N }
+func Direct(cur realm) bool { a := t2.N; smhnd.Handle{P: t2}.Bump(); return a != t2.N }
+func Mut(cur realm) bool { a := t2.N; var h mut *smhnd.Handle = &smhnd.Handle{P: t2}; smhnd.RunMut(h); return a != t2.N }
+func Read(cur realm) int { return t2.N*1000 + t3.N }
+`}
+	atk := icbPkg{"gno.land/r/demo/smhatk", "0.10", `
+import "gno.land/r/demo/smhbank"
+func GoP(cur realm) int { smhbank.Apply(cross(cur), smhbank.HP()); return 0 }
+func GoA(cur realm) int { smhbank.Apply(cross(cur), smhbank.HA()); return 0 }
+func GoPub(cur realm) int { smhbank.Apply(cross(cur), smhbank.Pub); return 0 }
+func GoStd(cur realm) int { smhbank.ApplyStd(cross(cur), smhbank.HS()); return 0 }
+func GoVal(cur realm) int { smhbank.ApplyVal(cross(cur), smhbank.HP()); return 0 }
+func GoDefer(cur realm) int { smhbank.ApplyDefer(cross(cur), smhbank.HP()); return 0 }
+func GoLib(cur realm) int { smhbank.ApplyLib(cross(cur), smhbank.HP()); return 0 }
+func GoLibVal(cur realm) int { smhbank.ApplyLibVal(cross(cur), smhbank.HP()); return 0 }
+func GoLibDefer(cur realm) int { smhbank.ApplyLibDefer(cross(cur), smhbank.HP()); return 0 }
+func GoLibEmb(cur realm) int { smhbank.ApplyLibEmb(cross(cur), smhbank.HP()); return 0 }
+`}
+	const roWrite = "PANIC: cannot modify object owned by another realm"
+	const roStored = "PANIC: cannot directly modify readonly tainted object"
+	smWarmCold(t, []icbPkg{lib, stdl, bank, atk}, []struct{ path, fn, want string }{
+		{atk.path, "GoP", roWrite},
+		{atk.path, "GoA", roWrite},
+		{atk.path, "GoPub", roWrite},
+		{atk.path, "GoStd", roStored},
+		{atk.path, "GoVal", roWrite},
+		{atk.path, "GoDefer", roWrite},
+		{atk.path, "GoLib", roWrite},
+		{atk.path, "GoLibVal", roWrite},
+		{atk.path, "GoLibDefer", roWrite},
+		{atk.path, "GoLibEmb", roWrite},
+		{bank.path, "Own", roWrite},
+		{bank.path, "Read", "(1001 int)"},
+		{bank.path, "Direct", "(true bool)"},
+		{bank.path, "Mut", "(true bool)"},
 	})
 }
 

@@ -5,14 +5,15 @@ package v3vi6
 type T struct{ F int }
 type S struct{ p mut *T }
 
-func (s S) poke() { s.p.F = 9 }
+func (s S) poke() { s.p.F += 1 }
 
 type O struct{ S }
 type I interface{ poke() }
 
-func ok(o mut *O) { var i I = o; i.poke(); var a any = *o; a.(I).poke() }
+// The value receiver writes through its mut field via mut I or a direct call.
+func ok(o mut *O) { var i mut I = o; i.poke(); var a mut any = o; a.(mut I).poke(); o.poke() }
 
-func main() { o := &O{S{p: &T{F: 1}}}; ok(o); var i I = o.S; i.poke(); println(o.p.F) }
+func main() { var o mut *O = &O{S{p: &T{F: 1}}}; ok(o); o.S.poke(); println(o.p.F) }
 
 // Output:
-// 9
+// 5
