@@ -570,6 +570,14 @@ func (c *v3Checker) curFrame() *v3FuncFrame {
 	return &c.frames[len(c.frames)-1]
 }
 
+// ownGlobalsWritable reports whether the current frame may write its own
+// package variables: a crossing or init frame, or a standard library after
+// init (its own state, as math/rand's globalRand); a /p/ package may not.
+func (c *v3Checker) ownGlobalsWritable() bool {
+	mode := c.curFrame().mode
+	return mode == v3ModeRW || (mode == v3ModePoly && IsStdlib(c.pkgPath))
+}
+
 func (c *v3Checker) curBlock() BlockNode {
 	return c.blocks[len(c.blocks)-1]
 }
@@ -1298,7 +1306,7 @@ func (c *v3Checker) checkWritableLHS(lhs Expr) bool {
 			return false
 		}
 		// Package-level global variable.
-		if c.curFrame().mode != v3ModeRW {
+		if !c.ownGlobalsWritable() {
 			panic(fmt.Sprintf(refuseV3WriteGlobalRO, lx.Name))
 		}
 		return true
@@ -1340,7 +1348,7 @@ func (c *v3Checker) checkWritableLHS(lhs Expr) bool {
 			if c.isForeignPkgSel(lx) { // through any path; preprocess refuses only `pkg.X = v`
 				panic(fmt.Sprintf(refuseV3WriteForeignGlobal, lx.String()))
 			}
-			if c.curFrame().mode != v3ModeRW {
+			if !c.ownGlobalsWritable() {
 				panic(fmt.Sprintf(refuseV3WriteGlobalRO, lx.String()))
 			}
 			return true
@@ -1562,7 +1570,7 @@ func (c *v3Checker) checkExprInner(x Expr, expected Type) Type {
 		}
 		// Package-level variable or function.
 		if gt := c.pn.GetStaticTypeOf(c.store, ex.Name); gt != nil {
-			if c.curFrame().mode == v3ModeRW {
+			if c.ownGlobalsWritable() {
 				return c.ownGlobalType(ex.Name, gt)
 			}
 			// In RO or Poly, package globals project to read-only.
@@ -1752,7 +1760,7 @@ func (c *v3Checker) checkSelector(sx *SelectorExpr, isCallCallee bool) (Type, Ty
 	if sx.Path.Type == VPBlock {
 		if !c.isForeignPkgSel(sx) {
 			if gt := c.pn.GetStaticTypeOf(c.store, sx.Sel); gt != nil {
-				if isCallCallee || c.curFrame().mode == v3ModeRW {
+				if isCallCallee || c.ownGlobalsWritable() {
 					return c.ownGlobalType(sx.Sel, gt), nil
 				}
 				return ROProject(gt), nil
@@ -2694,7 +2702,7 @@ func (c *v3Checker) isPlaceMutable(x Expr) bool {
 			}
 			return true
 		}
-		return c.curFrame().mode == v3ModeRW
+		return c.ownGlobalsWritable()
 	case *StarExpr:
 		pt := c.exprReceiverType(ex.X)
 		return IsMutType(pt)
@@ -2709,7 +2717,7 @@ func (c *v3Checker) isPlaceMutable(x Expr) bool {
 			if c.isForeignPkgSel(ex) {
 				return false
 			}
-			return c.curFrame().mode == v3ModeRW
+			return c.ownGlobalsWritable()
 		}
 		xt := c.exprReceiverType(ex.X)
 		if xt != nil && xt.Kind() == PointerKind {
@@ -2781,7 +2789,7 @@ func (c *v3Checker) exprReceiverType(x Expr) Type {
 			return effType
 		}
 		if gt := c.pn.GetStaticTypeOf(c.store, nx.Name); gt != nil {
-			if c.curFrame().mode == v3ModeRW {
+			if c.ownGlobalsWritable() {
 				return c.ownGlobalType(nx.Name, gt)
 			}
 			return ROProject(gt)
