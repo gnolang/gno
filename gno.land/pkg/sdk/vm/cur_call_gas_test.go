@@ -72,11 +72,11 @@ func (*Obj) PHit(cur realm) {}
 		rejected bool
 	}{
 		{"name", "func local(cur realm) {}", "local(cur)", 162014, false},
-		{"value method", "type T struct{}\n\nfunc (T) M(cur realm) {}\n\nvar v T", "v.M(cur)", 197004, false},
-		{"pointer method, addressable", "type T struct{}\n\nfunc (*T) M(cur realm) {}\n\nvar v T", "v.M(cur)", 199414, false},
-		{"pointer variable", "type T struct{}\n\nfunc (*T) M(cur realm) {}\n\nvar p *T", "p.M(cur)", 199139, false},
+		{"value method", "type T struct{}\n\nfunc (T) M(cur realm) {}\n\nvar v T", "v.M(cur)", 196659, false},
+		{"pointer method, addressable", "type T struct{}\n\nfunc (*T) M(cur realm) {}\n\nvar v T", "v.M(cur)", 198885, false},
+		{"pointer variable", "type T struct{}\n\nfunc (*T) M(cur realm) {}\n\nvar p *T", "p.M(cur)", 198610, false},
 		{"func field", "type T struct{ F func(cur realm) }\n\nvar s T", "s.F(cur)", 186209, false},
-		{"embedded method", "type In struct{}\n\nfunc (*In) M(cur realm) {}\n\ntype Out struct{ *In }\n\nvar o Out", "o.M(cur)", 235612, false},
+		{"embedded method", "type In struct{}\n\nfunc (*In) M(cur realm) {}\n\ntype Out struct{ *In }\n\nvar o Out", "o.M(cur)", 235083, false},
 		{"local variable", "func local(cur realm) {}", "f := local\n\tf(cur)", 172582, false},
 		{"pkg.F", "", "dep.F(cur)", 166071, true},
 		// Another realm's value type cannot be held here, and a nil pointer's
@@ -86,8 +86,8 @@ func (*Obj) PHit(cur realm) {}
 		{"package func variable", "func local(cur realm) {}\n\nvar f func(cur realm) = local", "f(cur)", 199196, false},
 		{"parameter", "func local(cur realm) {}\n\nfunc Use2(cur realm, g func(cur realm)) { g(cur) }", "Use2(cur, local)", 243580, false},
 		{"captured variable", "func local(cur realm) {}", "g := local\n\tfunc() { g(cur) }()", 194853, false},
-		{"method on a local", "type T struct{}\n\nfunc (T) M(cur realm) {}", "var v T\n\tv.M(cur)", 194457, false},
-		{"method on a parameter", "type T struct{}\n\nfunc (T) M(cur realm) {}\n\nfunc Use2(cur realm, v T) { v.M(cur) }", "Use2(cur, T{})", 249802, false},
+		{"method on a local", "type T struct{}\n\nfunc (T) M(cur realm) {}", "var v T\n\tv.M(cur)", 194112, false},
+		{"method on a parameter", "type T struct{}\n\nfunc (T) M(cur realm) {}\n\nfunc Use2(cur realm, v T) { v.M(cur) }", "Use2(cur, T{})", 249457, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pkgName := fmt.Sprintf("c%02d", i)

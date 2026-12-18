@@ -95,9 +95,8 @@ func TestExample(t *testing.T) {
 	// Verify that modifications to the returned user don't affect the original
 	t.Run("Modification Safety", func(t *testing.T) {
 		value := roTree.Get("alice")
-		user := value.(*User)
-
-		// Try to modify the returned user
+		// The returned user is read-only (gno 0.10): modify a copy of it.
+		user := *value.(*User)
 		user.Balance = 999
 		user.Internal = "hacked"
 
@@ -163,8 +162,8 @@ func TestMakeEntrySafeFnVariants(t *testing.T) {
 			},
 			key: "slice",
 			validate: func(t *testing.T, value any) {
-				slice := value.([]int)
-				// Modify the returned slice
+				// The returned slice is read-only (gno 0.10): modify a copy of it.
+				slice := append([]int{}, value.([]int)...)
 				slice[0] = 999
 				// Verify original is unchanged
 				originalValue := tree.Get("slice")

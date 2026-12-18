@@ -909,6 +909,10 @@ func (ds *defaultStore) SetType(tt Type) {
 		old := bm.StartStore(bm.StoreSetType)
 		defer func() { bm.StopStore(bm.StoreSetType, old, size) }()
 	}
+	// A mut form shares its declaration's TypeID; store the declaration.
+	if dt, ok := tt.(*DeclaredType); ok {
+		tt = dt.Canonical()
+	}
 	tid := tt.TypeID()
 	// Idempotent only for the same in-memory type instance. A redeployed type
 	// may have the same TypeID but a different layout, which must replace the

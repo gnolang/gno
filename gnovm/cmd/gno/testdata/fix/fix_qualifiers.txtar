@@ -1,0 +1,47 @@
+# gno fix keeps the mut and scoped qualifiers of a gno 0.10 package
+
+gno fix -fix stdsplit .
+cmp main.gno main.gno.golden
+cmp stdout empty
+cmp stderr empty
+
+-- gnomod.toml --
+module = "gno.land/p/demo/fixq"
+gno = "0.10"
+-- main.gno --
+package fixq
+
+import "std"
+
+type Box struct{ C std.Coin }
+
+func Set(b mut *Box, c std.Coin, xs mut ... /* c */ mut *Box) { b.C = c }
+
+func Each(cb scoped func(mut *Box) bool) {}
+
+func Pick(v any) {
+	switch x := mut any(v).(type) {
+	case mut *Box:
+		_ = x
+	}
+	defer scoped func() {}()
+}
+-- main.gno.golden --
+package fixq
+
+import "chain"
+
+type Box struct{ C chain.Coin }
+
+func Set(b mut *Box, c chain.Coin, xs mut ... /* c */ mut *Box) { b.C = c }
+
+func Each(cb scoped func(mut *Box) bool) {}
+
+func Pick(v any) {
+	switch x := mut any(v).(type) {
+	case mut *Box:
+		_ = x
+	}
+	defer scoped func() {}()
+}
+-- empty --

@@ -19,6 +19,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 )
 
 const (
@@ -127,13 +129,19 @@ func (pkg *pkgPrinter) emit(comment string, node string) {
 
 // oneLineType parses the expression and returns a one-line summary of the node.
 func (pkg *pkgPrinter) oneLineType(expression string) string {
-	node, err := parser.ParseExpr(expression)
+	// Mask gno 0.10 qualifiers as in a type declaration, so Go can parse it.
+	const decl = "package p\ntype _ "
+	src := expression
+	if masked, ok := gnoparser.MaskTypeQualifiersForFmt([]byte(decl + src)); ok {
+		src = strings.TrimPrefix(string(masked), decl)
+	}
+	node, err := parser.ParseExpr(src)
 	if err != nil {
 		// Panic on error, which shouldn't happen since it should be a valid expression from JSONDocumentation
 		pkg.Fatalf("Error %s on parsing type expression: %s", err.Error(), expression)
 	}
 	const maxDepth = 10
-	return pkg.oneLineNodeDepth(node, maxDepth)
+	return string(gnoparser.UnmaskTypeQualifiersFromFmt([]byte(pkg.oneLineNodeDepth(node, maxDepth))))
 }
 
 // oneLineNodeDepth returns a one-line summary of the given input node.
@@ -145,6 +153,11 @@ func (pkg *pkgPrinter) oneLineNodeDepth(node ast.Node, depth int) string {
 	}
 	depth--
 
+	if x, ok := node.(ast.Expr); ok {
+		if inner, q := gnoparser.UnwrapFmtQualExpr(x); q != gnoparser.TypeQualNone {
+			return fmt.Sprintf("%s[%s]", x.(*ast.IndexExpr).X, pkg.oneLineNodeDepth(inner, depth+1))
+		}
+	}
 	switch n := node.(type) {
 	case nil:
 		return ""
@@ -490,7 +503,7 @@ func (pkg *pkgPrinter) valueSummary(values []*JSONValueDecl, showGrouped bool, t
 	for _, value := range values {
 		for _, v := range value.Values {
 			if !isGrouped[v] {
-				if typeName != "" && strings.TrimPrefix(v.Type, "*") != typeName {
+				if typeName != "" && baseTypeName(v.Type) != typeName {
 					break
 				}
 				// Make a singleton for oneLineDecl
@@ -772,7 +785,7 @@ func (pkg *pkgPrinter) trimUnexportedFields(fields []*JSONField) []*JSONField {
 		name := field.Name
 		if name == "" {
 			// Embedded type. Use the name of the type.
-			name = strings.TrimPrefix(field.Type, "*")
+			name = baseTypeName(field.Type)
 		}
 		// Trims if any is unexported. Good enough in practice.
 		ok := true
@@ -790,6 +803,11 @@ func (pkg *pkgPrinter) trimUnexportedFields(fields []*JSONField) []*JSONField {
 	return list
 }
 
+// baseTypeName drops a leading `mut` and `*` from a type, leaving its name.
+func baseTypeName(typ string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(typ, "mut "), "*")
+}
+
 // trimUnexportedMethods returns the method list trimmed of unexported methods and embedded types.
 func (pkg *pkgPrinter) trimUnexportedMethods(interElems []*JSONInterfaceElement) []*JSONInterfaceElement {
 	trimmed := false
@@ -803,7 +821,7 @@ func (pkg *pkgPrinter) trimUnexportedMethods(interElems []*JSONInterfaceElement)
 				// Assume this is a constraint or an interface literals like "interface { A() }"
 				constraint = true
 			} else {
-				name = strings.TrimPrefix(interElem.Type, "*")
+				name = baseTypeName(interElem.Type)
 			}
 		} else {
 			name = interElem.Method.Name

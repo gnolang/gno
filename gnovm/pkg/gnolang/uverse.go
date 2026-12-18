@@ -290,21 +290,10 @@ func newSubRealmHIVPointer(alloc *Allocator, addr, pkgPath string, prevField Typ
 }
 
 func newRealmHIVFromFields(alloc *Allocator, fields []TypedValue) TypedValue {
-	// Realm-handle values are ephemeral and forbidden from
-	// persistence (see refusePersistRealmHIV). They never reach
-	// assignNewObjectID or saveObject — so deliberately don't
-	// stamp PkgID here. Any attempt to persist them is caught by
-	// the refuse-persist guard with a clearer error than what
-	// cross-realm finalize would produce.
-	//
-	// alloc.NewHeapItem would stamp PkgID = currentRealmID, which
-	// routes through cross-realm finalize. Inline-construct the
-	// HeapItemValue instead, doing accounting but no stamp.
-	//
 	// Charge what GCVisitorFn counts for the value built below, one call
-	// per object: the pointer, the heap item, the struct and its fields.
+	// per object: the pointer, the heap item (newUnstampedHIVPtr), the
+	// struct and its fields.
 	alloc.AllocatePointer()
-	alloc.AllocateHeapItem()
 	alloc.AllocateStruct()
 	alloc.AllocateStructFields(int64(len(fields)))
 	var values int64
@@ -315,9 +304,20 @@ func newRealmHIVFromFields(alloc *Allocator, fields []TypedValue) TypedValue {
 	}
 	alloc.Allocate(values)
 	sv := &StructValue{Fields: fields}
-	hiv := &HeapItemValue{Value: TypedValue{T: gConcreteRealmType, V: sv}}
+	return newUnstampedHIVPtr(alloc, TypedValue{T: gConcreteRealmType, V: sv}, gConcreteRealmPtrType)
+}
+
+// newUnstampedHIVPtr returns a pointer, typed pt, to a fresh heap item
+// holding tv, for a value the store refuses (refusePersistHIV). Such a
+// value never reaches assignNewObjectID or saveObject, so deliberately don't
+// stamp PkgID: alloc.NewHeapItem would stamp PkgID = currentRealmID, which
+// routes through cross-realm finalize with a less clear error than the
+// refuse-persist guard. The heap item is accounted, not stamped.
+func newUnstampedHIVPtr(alloc *Allocator, tv TypedValue, pt *PointerType) TypedValue {
+	alloc.AllocateHeapItem()
+	hiv := &HeapItemValue{Value: tv}
 	return TypedValue{
-		T: gConcreteRealmPtrType,
+		T: pt,
 		V: PointerValue{TV: &hiv.Value, Base: hiv, Index: 0},
 	}
 }
@@ -372,9 +372,17 @@ var gOriginRealmTV TypedValue
 // filetests can match it verbatim.
 const errPersistRealm = "cannot persist realm value: realm values are ephemeral and tied to a call frame"
 
+// refusePersistHIV panics if hiv is a pin or a realm value. Used at every
+// save/attach hook to keep the guard logic in one place.
+func refusePersistHIV(hiv *HeapItemValue) {
+	if hiv != nil && hiv.Value.T == gPinType {
+		panic(errPersistPin)
+	}
+	refusePersistRealmHIV(hiv)
+}
+
 // refusePersistRealmHIV panics with errPersistRealm if hiv is a realm
-// value, the per-tx origin included. Used at every save/attach hook to keep
-// the guard logic in one place.
+// value, the per-tx origin included.
 func refusePersistRealmHIV(hiv *HeapItemValue) {
 	if hiv == nil {
 		return
@@ -382,6 +390,27 @@ func refusePersistRealmHIV(hiv *HeapItemValue) {
 	if t := hiv.Value.T; t == gConcreteRealmType || t == gConcreteRealmPtrType {
 		panic(errPersistRealm)
 	}
+}
+
+// gPinType marks a value the store refuses to save; no Gno code can name it.
+// Unlike a realm it is not scoped, so a field of type any may hold one: the
+// holder becomes unsaveable without becoming scoped.
+var gPinType = &DeclaredType{
+	PkgPath: uversePkgPath,
+	Name:    ".pin",
+	Base:    BoolType,
+	sealed:  true,
+}
+
+var gPinPtrType = &PointerType{Elt: gPinType}
+
+const errPersistPin = "cannot persist pinned value: it may not be kept in realm state"
+
+// NewPin returns a fresh pointer the store refuses to save. It is charged
+// as new(bool) is, less the pointer type, which is shared.
+func NewPin(alloc *Allocator) TypedValue {
+	alloc.AllocatePointer()
+	return newUnstampedHIVPtr(alloc, TypedValue{T: gPinType}, gPinPtrType)
 }
 
 // OriginCallerExtractor is set by the execctx package's init() so this
@@ -1949,13 +1978,13 @@ func makeUverseNode() {
 // the named types installed via def() (any, error, the primitives, address,
 // realm, ...) and the signatures of the native builtins (whose parameter/result
 // types include shared interfaces like `any`) — plus a few roots not bound to a
-// name in the block (gConcreteRealmPtrType, gByteSliceType).
+// name in the block (gConcreteRealmPtrType, gByteSliceType, gPinPtrType).
 func sealUverseTypes() {
 	s := newSealer()
 	for _, t := range []Type{
 		gErrorType, gStringerType, gAddressType, gRealmType,
 		gConcreteRealmType, gConcreteRealmPtrType, gByteSliceType,
-		gPackageType, gTypeType,
+		gPinType, gPinPtrType, gPackageType, gTypeType,
 	} {
 		s.sealType(t)
 	}

@@ -94,6 +94,11 @@ func (m *Machine) doOpSelector() {
 		// `defer x.M()` snapshots the receiver now, as its owner would.
 		bmv.Receiver = copyRecvAsOwner(m.Alloc, m.Store, bmv.Receiver)
 	}
+	if sx.GetAttribute(ATTR_V3_SCOPED_BMV) == true {
+		if bmv, ok := res.V.(*BoundMethodValue); ok && bmv != nil {
+			bmv.v3ScopedBMV = true
+		}
+	}
 	if debug {
 		m.Printf("-v[S] %v\n", xv)
 		m.Printf("+v[S] %v\n", res)
@@ -246,7 +251,8 @@ func (m *Machine) doOpRef() {
 
 // NOTE: keep in sync with doOpTypeAssert2.
 func (m *Machine) doOpTypeAssert1() {
-	m.PopExpr()
+	tax, _ := m.PopExpr().(*TypeAssertExpr)
+	isMutAssert := tax != nil && tax.IsMut()
 	// pop type
 	t := m.PopValue().GetType() // type being asserted
 
@@ -294,6 +300,23 @@ func (m *Machine) doOpTypeAssert1() {
 				m.pushPanic(typedRuntimeError(ex))
 				return
 			}
+			if m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
+				if mname, reason, bad := ifaceMethodMutMismatch(m.Store, it, xt, isMutAssert, isMutAssert); bad {
+					kind := "non-mut "
+					if IsMutType(it) {
+						kind = "" // the type's own text says mut
+					} else if isMutAssert {
+						kind = "mut "
+					}
+					ex := fmt.Sprintf("%s doesn't implement %s%s (method %s %s)", xt.String(), kind, qualTypeString(it), mname, reason)
+					m.pushPanic(typedRuntimeError(ex))
+					return
+				}
+			}
+			if isMutAssert && !checkMutAssertOwner(m, xv) {
+				m.pushPanic(typedRuntimeError(fmt.Sprintf(v3ErrMutAssertOwner, t.String())))
+				return
+			}
 			// NOTE: consider ability to push an
 			// interface-restricted form
 			// *xv = *xv
@@ -310,13 +333,18 @@ func (m *Machine) doOpTypeAssert1() {
 		tid := t.TypeID()
 		xtid := xt.TypeID()
 		// assert that x is of type.
-		same := tid == xtid
+		same := tid == xtid && v3AssertMarksOK(m, xt, t, isMutAssert)
 		if !same {
-			ex := fmt.Sprintf(
-				"%s is not of type %s",
-				xt.String(),
-				t.String())
+			xs, ts := xt.String(), t.String()
+			if tid == xtid { // only the 0.10 marks differ; show them.
+				xs, ts = qualTypeString(xt), qualTypeString(t)
+			}
+			ex := fmt.Sprintf("%s is not of type %s", xs, ts)
 			m.pushPanic(typedRuntimeError(ex))
+			return
+		}
+		if isMutAssert && !checkMutAssertOwner(m, xv) {
+			m.pushPanic(typedRuntimeError(fmt.Sprintf(v3ErrMutAssertOwner, t.String())))
 			return
 		}
 		// keep cxt as is.
@@ -326,7 +354,8 @@ func (m *Machine) doOpTypeAssert1() {
 
 // NOTE: keep in sync with doOpTypeAssert1.
 func (m *Machine) doOpTypeAssert2() {
-	m.PopExpr()
+	tax, _ := m.PopExpr().(*TypeAssertExpr)
+	isMutAssert := tax != nil && tax.IsMut()
 	// peek type for re-use
 	tv := m.PeekValue(1) // boolean result
 	t := tv.GetType()    // type being asserted
@@ -363,7 +392,12 @@ func (m *Machine) doOpTypeAssert2() {
 			// t is Gno interface.
 			// assert that x implements type (metered; see checkImplementedBy).
 			impl := it.checkImplementedBy(m.GasMeter, xt) == nil
-			if impl {
+			if impl && m.Package != nil && isPackageV3(m.Store, m.Package.PkgPath) {
+				if _, _, bad := ifaceMethodMutMismatch(m.Store, it, xt, isMutAssert, isMutAssert); bad {
+					impl = false
+				}
+			}
+			if impl && (!isMutAssert || checkMutAssertOwner(m, xv)) {
 				// *xv = *xv
 				*tv = untypedBool(true)
 			} else {
@@ -385,9 +419,9 @@ func (m *Machine) doOpTypeAssert2() {
 		tid := t.TypeID()
 		xtid := xt.TypeID()
 		// assert that x is of type.
-		same := tid == xtid
+		same := tid == xtid && v3AssertMarksOK(m, xt, t, isMutAssert)
 
-		if same {
+		if same && (!isMutAssert || checkMutAssertOwner(m, xv)) {
 			// *xv = *xv
 			*tv = untypedBool(true)
 		} else {
@@ -891,6 +925,9 @@ func (m *Machine) convertValue(xv *TypedValue, t Type) {
 				// Except allow conversion when xv.T is m.Realm's own
 				// declared type — the converting realm already has
 				// write authority over its own values.
+			} else if m.v3ReadOnly {
+				// A 0.10 read-only stretch judges each write by the object, which
+				// the conversion keeps: reading is allowed, writes stay refused.
 			} else {
 				m.PanicString(refuseConvStored)
 			}

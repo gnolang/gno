@@ -740,6 +740,33 @@ var preprocessing atomic.Int32
 // List of what Preprocess() does:
 //   - Assigns BlockValuePath to NameExprs.
 //   - TODO document what it does.
+//
+// preprocessNested runs the core preprocessing steps for recursive internal
+// sub-expressions created inside preprocess1 without running wrapFuncHandles
+// or codaPackageSelectors early (so top-level checkInterrealmV3File sees the
+// canonical AST before coda rewrites run once on the enclosing node).
+func preprocessNested(store Store, ctx BlockNode, n Node) Node {
+	initStaticBlocks(store, ctx, n)
+	defer func() {
+		Transcribe(n,
+			func(ns []Node, ftype TransField, index int, n Node, stage TransStage) (Node, TransCtrl) {
+				if stage != TRANS_ENTER {
+					return n, TRANS_CONTINUE
+				}
+				if n.HasAttribute(ATTR_PREPROCESS_SKIPPED) {
+					n.DelAttribute(ATTR_PREPROCESS_SKIPPED)
+				}
+				if n.HasAttribute(ATTR_PREPROCESS_INCOMPLETE) {
+					n.DelAttribute(ATTR_PREPROCESS_INCOMPLETE)
+				}
+				return n, TRANS_CONTINUE
+			})
+	}()
+	n = preprocess1(store, ctx, n)
+	checkNodeLinesLocations("XXXpkgPath", "XXXfileName", n)
+	return n
+}
+
 func Preprocess(store Store, ctx BlockNode, n Node) Node {
 	// First init static blocks of blocknodes.
 	// This may have already happened.
@@ -766,6 +793,10 @@ func Preprocess(store Store, ctx BlockNode, n Node) Node {
 	// Bulk of the preprocessor function
 	n = preprocess1(store, ctx, n)
 	if fn, ok := n.(*FileNode); ok {
+		pn := packageOf(ctx)
+		if shouldCheckInterrealmV3(pn, fn) {
+			checkInterrealmV3File(store, pn, fn)
+		}
 		markLocalHelpers(fn) // on resolved paths
 		markNonEscParams(fn)
 	}
@@ -923,7 +954,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				// NOTE: preprocess it here, so type can
 				// be used to set n.IsMap/IsString and
 				// define key/value.
-				n.X = Preprocess(store, last, n.X).(Expr)
+				n.X = preprocessNested(store, last, n.X).(Expr)
 				xt := evalStaticTypeOf(store, last, n.X)
 				if xt == nil {
 					panic("cannot range over nil")
@@ -1073,7 +1104,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 					} else {
 						// evaluate case types.
 						for i, cx := range n.Cases {
-							cx = Preprocess(
+							cx = preprocessNested(
 								store, last, cx).(Expr)
 							var ct Type
 							if cxx, ok := cx.(*ConstExpr); ok {
@@ -1110,7 +1141,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 					tt := evalStaticTypeOf(store, last, ss.X)
 					// check or convert case types to tt.
 					for i, cx := range n.Cases {
-						cx = Preprocess(
+						cx = preprocessNested(
 							store, last, cx).(Expr)
 						checkOrConvertType(store, last, n, &cx, tt) // #nosec G601
 						n.Cases[i] = cx
@@ -1263,7 +1294,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				// NOTE: TRANS_BLOCK2 ensures after .Init.
 				// Preprocess and convert tag if const.
 				if n.X != nil {
-					n.X = Preprocess(store, last, n.X).(Expr)
+					n.X = preprocessNested(store, last, n.X).(Expr)
 					convertIfConst(store, last, n, n.X)
 				}
 			}
@@ -1500,7 +1531,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 						// Mark the uint() conversion as a shift RHS so
 						// doOpCall can assert non-negative at runtime.
 						n2.Right.SetAttribute(ATTR_SHIFT_RHS, true)
-						resn := Preprocess(store, last, n2)
+						resn := preprocessNested(store, last, n2)
 						return resn, TRANS_CONTINUE
 					}
 
@@ -1904,7 +1935,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 									// Convert to the array type.
 									// NOTE: append([]<iface>{}, nil) remains nil arg.
 									arg1 := Call(tx, arg)
-									n.Args[i+1] = Preprocess(nil, last, arg1).(Expr)
+									n.Args[i+1] = preprocessNested(nil, last, arg1).(Expr)
 								}
 							}
 						case "copy":
@@ -2215,7 +2246,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 								// NOTE: closure-captured cur is allowed here. With pointer-
 								// receiver .grealm methods preserving HIV through dispatch
 								// (see DefineNativePtrMethod), and persistence refusing realm
-								// values (refusePersistRealmHIV), a captured cur cannot
+								// values (refusePersistHIV), a captured cur cannot
 								// outlive its originating frame across txs. Within a single
 								// tx, the captured cur is a valid handle to its frame's
 								// authority — runtime semantics of pkg.Fn(cur, ...) flow
@@ -2259,6 +2290,9 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 								dt, _ = ct.Elt.(*DeclaredType)
 							case *DeclaredType:
 								dt = ct
+							}
+							if dt != nil {
+								dt = dt.Canonical()
 							}
 							if dt != nil && int(sx.Path.Index) < len(dt.Methods) {
 								if fv, ok := dt.Methods[sx.Path.Index].V.(*FuncValue); ok && fv.IsCrossing() {
@@ -2664,6 +2698,10 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				if xt.Kind() != PointerKind && xt.Kind() != TypeKind {
 					panic(fmt.Sprintf("invalid operation: cannot indirect %s (variable of type %s)", n.X.String(), xt.String()))
 				}
+				// `mut` qualifies a pointer type; on a dereference it would be ignored.
+				if n.isMut && xt.Kind() == PointerKind {
+					panic(fmt.Sprintf("mut *%s is not a type", n.X.String()))
+				}
 			// TRANS_LEAVE -----------------------
 			case *RefExpr:
 				// Cache the static type of X as ATTR_REF_ELEM_TYPE
@@ -2751,7 +2789,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 							}
 						}
 						// recursively preprocess new n.X.
-						n.X = Preprocess(store, last, nx2).(Expr)
+						n.X = preprocessNested(store, last, nx2).(Expr)
 					}
 					// nxt2 may not be xt anymore.
 					// (even the dereferenced of xt and nxt2 may not
@@ -2948,6 +2986,14 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 
 			// TRANS_LEAVE -----------------------
 			case *SliceTypeExpr:
+				evalStaticType(store, last, n)
+
+			// TRANS_LEAVE -----------------------
+			case *MutTypeExpr:
+				// `mut h.B` on a value: refuse before evaluating it as a type.
+				if _, ok := evalStaticTypeOf(store, last, n.X).(*TypeType); !ok {
+					panic(fmt.Sprintf("mut %s is not a type: mut qualifies a type, not a value", n.X.String()))
+				}
 				evalStaticType(store, last, n)
 
 			// TRANS_LEAVE -----------------------
@@ -3379,7 +3425,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 					*dstT = *(tmp.(*StructType))
 				case *DeclaredType:
 					if n.IsAlias {
-						// Nothing to do.
+						dstTV.V = TypeValue{Type: tmp}
 					} else {
 						// Construct a temporary new *DeclaredType
 						// and copy value to dst to keep the original pointer.
@@ -3392,7 +3438,9 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 						// if !n.IsAlias { // not sure why this was here.
 						tmp2.Seal()
 						// }
+						clones := dstT.mutClones
 						*dstT = *tmp2
+						refreshMutClones(dstT, clones)
 					}
 				case PrimitiveType:
 					dstTV.V = TypeValue{Type: tmp}
@@ -4483,6 +4531,7 @@ func staticTypeFromAST(store Store, last BlockNode, x Expr) (Type, bool) {
 		return &SliceType{
 			Elt: evalStaticType(store, last, x.Elt),
 			Vrd: x.Vrd,
+			Mut: x.isMut,
 		}, true
 	case *ArrayTypeExpr:
 		if x.Len == nil { // [...]T variadic; Len is patched at preprocess.go:2346
@@ -4503,11 +4552,12 @@ func staticTypeFromAST(store Store, last BlockNode, x Expr) (Type, bool) {
 	case *StarExpr:
 		// *T as a type expression. Mirrors doOpStar's TypeType case
 		// (op_expressions.go:191): wraps inner type in PointerType.
-		return &PointerType{Elt: evalStaticType(store, last, x.X)}, true
+		return &PointerType{Elt: evalStaticType(store, last, x.X), Mut: x.isMut}, true
 	case *MapTypeExpr:
 		return &MapType{
 			Key:   evalStaticType(store, last, x.Key),
 			Value: evalStaticType(store, last, x.Value),
+			Mut:   x.isMut,
 		}, true
 	case *ChanTypeExpr:
 		return &ChanType{
@@ -4519,6 +4569,7 @@ func staticTypeFromAST(store Store, last BlockNode, x Expr) (Type, bool) {
 		return &FuncType{
 			Params:  buildFieldTypesAST(store, last, x.Params, false),
 			Results: buildFieldTypesAST(store, last, x.Results, false),
+			Scoped:  x.isScoped,
 		}, true
 	case *StructTypeExpr:
 		st := &StructType{
@@ -4537,10 +4588,26 @@ func staticTypeFromAST(store Store, last BlockNode, x Expr) (Type, bool) {
 			// the method set rather than the embedded-interface (alias) spelling.
 			Methods: flattenInterfaceMethods(buildFieldTypesAST(store, last, x.Methods, false), pkgPath),
 			Generic: x.Generic,
+			Mut:     x.isMut,
 		}
 		validateEmbedDepth(it, "<anonymous interface>")
 		validateInterfaceMethods(it, "<anonymous interface>")
 		return it, true
+	case *MutTypeExpr:
+		t := evalStaticType(store, last, x.X)
+		if !canBeMut(t) {
+			panic(fmt.Sprintf("mut %s is not a type: mut applies only to a pointer, slice, map or interface type", t.String()))
+		}
+		return WithMut(t), true
+	case *FieldTypeExpr:
+		ft := FieldType{
+			Name: x.Name,
+			Type: evalStaticType(store, last, x.Type),
+		}
+		if x.Tag != nil {
+			ft.Tag = Tag(evalConst(store, last, x.Tag).GetString())
+		}
+		return ft, true
 	}
 	return nil, false
 }
@@ -5489,7 +5556,7 @@ func convertType(store Store, last BlockNode, n Node, x *Expr, t Type) {
 // convert x to destination type t
 func doConvertType(store Store, last BlockNode, x *Expr, t Type) {
 	cx := Expr(Call(toConstTypeExpr(last, *x, t), *x))
-	cx = Preprocess(store, last, cx).(Expr)
+	cx = preprocessNested(store, last, cx).(Expr)
 	*x = cx
 }
 
@@ -5828,7 +5895,7 @@ func findUndefinedAny(store Store, last BlockNode, x Expr, stack []Name, definin
 			// way.  This cannot be done asynchronously, cuz undefined
 			// names ought to be returned immediately to let the caller
 			// predefine it.
-			cx.Type = Preprocess(store, last, cx.Type).(Expr) // recursive
+			cx.Type = preprocessNested(store, last, cx.Type).(Expr) // recursive
 			ct = evalStaticType(store, last, cx.Type)
 			// elide composite lit element (nested) composite types.
 			elideCompositeElements(last, cx, ct)
@@ -5878,6 +5945,8 @@ func findUndefinedAny(store Store, last BlockNode, x Expr, stack []Name, definin
 		return findUndefinedT(store, last, cx.Elt, stack, defining, isalias, direct)
 	case *SliceTypeExpr:
 		return findUndefinedT(store, last, cx.Elt, stack, defining, isalias, astype && isalias)
+	case *MutTypeExpr:
+		return findUndefinedT(store, last, cx.X, stack, defining, isalias, direct)
 	case *InterfaceTypeExpr:
 		for i := range cx.Methods {
 			method := &cx.Methods[i]
@@ -6258,7 +6327,13 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl, stack [
 		if !isLocallyDefined(last2, d.Name) {
 			// construct empty t type
 			var t Type
-			switch tx := d.Type.(type) {
+			innerType := d.Type
+			hasMut := false
+			if mt, ok := innerType.(*MutTypeExpr); ok {
+				innerType = mt.X
+				hasMut = true
+			}
+			switch tx := innerType.(type) {
 			case *FuncTypeExpr:
 				t = &FuncType{}
 			case *ArrayTypeExpr:
@@ -6287,7 +6362,10 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl, stack [
 				if tv := last.GetSlot(store, tx.Name, true); tv != nil {
 					t = tv.GetType()
 					if dt, ok := t.(*DeclaredType); ok {
-						if !dt.sealed {
+						// A type still being declared is reached only
+						// back through itself (`type L []M; type M = mut L`);
+						// its mut clone is refreshed once it is complete.
+						if !dt.sealed && !(hasMut && d.IsAlias && dt.declaring) {
 							// predefineRecursively should have
 							// already preprocessed dependent types!
 							panic("should not happen")
@@ -6300,6 +6378,12 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl, stack [
 					path := NewValuePathUverse(idx, tx.Name)
 					tv := Uverse().GetValueAt(nil, path)
 					t = tv.GetType()
+				}
+				if hasMut && t == nil {
+					// Target type not yet predefined; resolve dependency first
+					// so alias/defined mut types receive the real underlying type.
+					un, untype, directR = tx.Name, true, true
+					return
 				}
 			case *SelectorExpr:
 				// get package value.
@@ -6329,11 +6413,14 @@ func tryPredefine(store Store, pkg *PackageNode, last BlockNode, d Decl, stack [
 					reflect.TypeOf(d.Type)))
 			}
 			if d.IsAlias {
-				// use t directly.
+				if hasMut && t != nil {
+					t = WithMut(t)
+				}
 			} else {
 				// create new declared type.
 				pn := packageOf(last)
 				dt := declareWith(pn.PkgPath, last, d.Name, t)
+				dt.declaring = true
 				t = dt
 			}
 			// fill in later.
@@ -6875,7 +6962,7 @@ func resolveDeclDep(name Name, pn *PackageNode) Decl {
 		if !ok {
 			panic(fmt.Sprintf("method %s not found in type %s", sel, id))
 		}
-		return dt.Methods[idx].V.(*FuncValue).Source.(*FuncDecl)
+		return dt.Canonical().Methods[idx].V.(*FuncValue).Source.(*FuncDecl)
 	}
 	li, found := pn.GetLocalIndex(name)
 	if !found {

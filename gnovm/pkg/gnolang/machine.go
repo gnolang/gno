@@ -74,7 +74,14 @@ type Machine struct {
 	// curCrossing is the active crossing call. Not stored: a reloaded value
 	// comes back with nil.
 	curCrossing *crossingCall
-	lends       map[*FuncValue]*lendTag // loans of literals written in place
+	lends       map[*FuncValue]*lendTag // loans of literals written in place (legacy 0.9)
+
+	// crossOwners records the Interrealm v3 Crossing Stamp owner for fresh
+	// (unreal) objects that crossed a realm boundary during this tx. Kept off
+	// ObjectInfo.ID.PkgID so FinalizeRealmTransaction and AppHash are unaffected.
+	crossOwners map[Object]PkgID
+	v3ReadOnly  bool   // Interrealm v3 D1: true while a v3ModeRO body runs
+	v3Epoch     uint32 // Interrealm v3 D1: epoch of the active v3ReadOnly stretch
 
 	// Configuration
 	Output   io.Writer
@@ -354,12 +361,6 @@ func (m *Machine) setCrossing(c *crossingCall) {
 	m.curCrossing = c
 }
 
-// WritesNoState reports whether the running code is read-only or view-only:
-// it may write no realm state, a chain param included.
-func (m *Machine) WritesNoState() bool {
-	return m.viewOnly
-}
-
 // actingRealm is the realm the running code acts for: m.Realm, or the realm
 // of a read-only stretch, which may write the objects it made.
 func (m *Machine) actingRealm() *Realm {
@@ -490,6 +491,9 @@ func (m *Machine) PreprocessAllFilesAndSaveBlockNodes() {
 		mpkg = MPFProd.FilterMemPackage(mpkg)
 		fset := m.ParseMemPackage(mpkg)
 		pn := NewPackageNode(Name(mpkg.Name), mpkg.Path, fset)
+		if MemPackageIsInterrealmV3(mpkg) {
+			pn.SetAttribute(ATTR_INTERREALM_V3, true)
+		}
 		m.Store.SetBlockNode(pn)
 		PredefineFileSet(m.Store, pn, fset)
 		for _, fn := range fset.Files {
@@ -612,6 +616,9 @@ func (m *Machine) runMemPackage(mpkg *std.MemPackage, save, overrides bool, prio
 		}
 		m.Store.SetBlockNode(pn)
 		m.Store.SetCachePackage(pv)
+	}
+	if MemPackageIsInterrealmV3(mpkg) {
+		pn.SetAttribute(ATTR_INTERREALM_V3, true)
 	}
 	m.SetActivePackage(pv)
 	// run files.
@@ -820,6 +827,12 @@ func (m *Machine) PreprocessFiles(pkgName, pkgPath string, fset *FileSet, save, 
 		}
 	}
 	pn := NewPackageNode(Name(pkgName), pkgPath, fset)
+	for _, fn := range fset.Files {
+		if fn.GetAttribute(ATTR_INTERREALM_V3) == true {
+			pn.SetAttribute(ATTR_INTERREALM_V3, true)
+			break
+		}
+	}
 	pv := pn.NewPackage(m.Alloc)
 	pb := pv.GetBlock(m.Store)
 	m.SetActivePackage(pv)
@@ -890,6 +903,12 @@ func (m *Machine) runFileDecls(withOverrides bool, fns ...*FileNode) []TypedValu
 	pv := m.Package
 	pb := pv.GetBlock(m.Store)
 	pn := pb.GetSource(m.Store).(*PackageNode)
+	for _, fn := range fns {
+		if fn.GetAttribute(ATTR_INTERREALM_V3) == true {
+			pn.SetAttribute(ATTR_INTERREALM_V3, true)
+			break
+		}
+	}
 	fs := &FileSet{Files: fns}
 	fdeclared := map[Name]struct{}{}
 	if pn.FileSet == nil {
@@ -1473,7 +1492,7 @@ const (
 	OpFieldType     Op = 0x70 // Name: X `tag`
 	OpArrayType     Op = 0x71 // [X]Y{}
 	OpSliceType     Op = 0x72 // []X{}
-	OpPointerType   Op = 0x73 // *X
+	OpPointerType   Op = 0x73 // mut *X, mut Named (plain *X is OpStar)
 	OpInterfaceType Op = 0x74 // interface{...}
 	OpChanType      Op = 0x75 // [<-]chan[<-]X
 	OpFuncType      Op = 0x76 // func(params...)results...
@@ -1752,7 +1771,7 @@ const (
 	OpCPUFieldType     = 164 // (164.4 ns)
 	OpCPUArrayType     = 153
 	OpCPUSliceType     = 152
-	OpCPUPointerType   = 1   // dead code (no dispatch case)
+	OpCPUPointerType   = 102 // mut forms only; priced as OpStar
 	OpCPUInterfaceType = 382 // base from fit; per-method added in handler
 	OpCPUChanType      = 153
 	OpCPUFuncType      = 283 // base from fit (283.2); per-param+result added in handler
@@ -2267,6 +2286,9 @@ func (m *Machine) runOnce() (caught *Exception) {
 		case OpSliceType:
 			m.incrCPU(OpCPUSliceType)
 			m.doOpSliceType()
+		case OpPointerType: // only the 0.10 forms `mut *T`, `mut Named`
+			m.incrCPU(OpCPUPointerType)
+			m.doOpMutType()
 		case OpChanType:
 			panic("channel type is not yet supported")
 		case OpFuncType:
@@ -2766,7 +2788,7 @@ func (m *Machine) numTraceCalls() int {
 // ensure the counts are consistent, otherwise we mask
 // bugs with frame pops.
 func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, isDefer bool) {
-	m.pushFrameCall(cx, fv, recv, PkgID{}, 0, isDefer, false)
+	m.pushFrameCall(cx, fv, recv, PkgID{}, 0, isDefer, false, "", false)
 }
 
 // pushFrameCall is PushFrameCall for a method value: bindPID and bindScratch
@@ -2775,7 +2797,13 @@ func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, is
 // call.
 // recvUncopied: recv is a value receiver the caller copies after this call
 // (copyCallRecv); it is looked at as that fresh copy would be.
-func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bindPID PkgID, bindScratch uint32, isDefer, recvUncopied bool) {
+// plainBindPkg: the package that formed fv as a method value through a
+// plain interface, or "". plainEmbed: fv was reached through an embedded
+// plain-interface field (resolveLazyBound).
+func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bindPID PkgID, bindScratch uint32, isDefer, recvUncopied bool, plainBindPkg string, plainEmbed bool) {
+	if cx.lentParams != nil {
+		m.assertLentParams(cx.lentParams, fv, recv.IsDefined()) // before the callee's frame
+	}
 	withCross := cx.IsWithCross()
 	numValues := 0
 	if isDefer {
@@ -2786,29 +2814,31 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		numValues = len(m.Values) - cx.NumArgs - 1
 	}
 	fr := Frame{
-		Source:        cx,
-		NumOps:        len(m.Ops),
-		NumValues:     numValues,
-		NumExprs:      len(m.Exprs),
-		NumStmts:      len(m.Stmts),
-		NumBlocks:     len(m.Blocks),
-		Func:          fv,
-		Receiver:      recv,
-		NumArgs:       cx.NumArgs,
-		IsVarg:        cx.Varg,
-		LastPackage:   m.Package,
-		LastRealm:     m.Realm,
-		LastViewOnly:  m.viewOnly,
-		LastViewRealm: m.viewRealm,
-		LastViewS3:    m.viewS3,
-		LastScratch:   m.Alloc.scratch,
-		LastViewHold:  m.Alloc.viewHoldID,
-		LastCrossing:  m.curCrossing,
-		WithCross:     withCross,
-		DidCrossing:   false,
-		Defers:        nil,
-		IsDefer:       isDefer,
-		LastException: m.Exception,
+		Source:         cx,
+		NumOps:         len(m.Ops),
+		NumValues:      numValues,
+		NumExprs:       len(m.Exprs),
+		NumStmts:       len(m.Stmts),
+		NumBlocks:      len(m.Blocks),
+		Func:           fv,
+		Receiver:       recv,
+		NumArgs:        cx.NumArgs,
+		IsVarg:         cx.Varg,
+		LastPackage:    m.Package,
+		LastRealm:      m.Realm,
+		LastViewOnly:   m.viewOnly,
+		LastViewRealm:  m.viewRealm,
+		LastViewS3:     m.viewS3,
+		LastScratch:    m.Alloc.scratch,
+		LastViewHold:   m.Alloc.viewHoldID,
+		LastCrossing:   m.curCrossing,
+		LastV3ReadOnly: m.v3ReadOnly,
+		LastV3Epoch:    m.v3Epoch,
+		WithCross:      withCross,
+		DidCrossing:    false,
+		Defers:         nil,
+		IsDefer:        isDefer,
+		LastException:  m.Exception,
 
 		numTraceCalls: m.numTraceCalls(),
 	}
@@ -2848,10 +2878,20 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 	}
 	m.Package = pv
 
+	v3Caller := fr.LastPackage
+	if v3Caller != nil && v3Caller.PkgPath == uversePkgPath && pfr != nil && pfr.IsRevive {
+		v3Caller = pfr.LastPackage
+	}
 	f := callFacts{cx: cx, fv: fv, pv: pv, withCross: withCross,
-		realmPkg: IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath),
-		last:     fr.LastPackage, enclosing: callerEnclosing,
-		recvSet: recv.IsDefined(), bindPID: bindPID, bindScratch: bindScratch}
+		realmPkg:    IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath),
+		last:        fr.LastPackage,
+		enclosing:   callerEnclosing,
+		recvSet:     recv.IsDefined(),
+		bindPID:     bindPID,
+		bindScratch: bindScratch,
+		plainBind:   plainBindPkg,
+		plainEmbed:  plainEmbed,
+		v3Checked:   isV3Call(m.Store, v3Caller, fv)}
 	if !withCross && !fv.IsCrossing() && f.realmPkg {
 		assertBorrowedRealm(pv.PkgPath, pv.GetRealm())
 	} else if !withCross && !fv.IsCrossing() {
@@ -2920,6 +2960,18 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 				m.LastFrame().enclosingPkg = fr.LastPackage.PkgPath
 			}
 		}
+	}
+	// Another realm's code entered without crossing gets no write access to
+	// the caller's read-only stretch: it starts afresh under view-only rules.
+	if cs.kind == startCross || cs.kind == startReadOnly {
+		m.v3ReadOnly = false
+		m.v3Epoch = 0
+		m.Alloc.v3Epoch = 0
+	}
+	if m.decideV3ReadOnly(&f, cs, &fr, recv, isDefer) && !m.v3ReadOnly {
+		m.v3ReadOnly = true
+		m.v3Epoch = nextScratch()
+		m.Alloc.v3Epoch = m.v3Epoch
 	}
 }
 
@@ -3132,6 +3184,9 @@ func (m *Machine) restoreRealmState(fr *Frame) {
 	}
 	m.Alloc.scratch = fr.LastScratch
 	m.Alloc.viewHoldID = fr.LastViewHold
+	m.v3ReadOnly = fr.LastV3ReadOnly
+	m.v3Epoch = fr.LastV3Epoch
+	m.Alloc.v3Epoch = fr.LastV3Epoch
 	m.setCrossing(fr.LastCrossing)
 }
 
@@ -3547,8 +3602,27 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID, recordWrite bool) b
 	} else if !m.viewOnly {
 		return false
 	}
+	if m.v3ReadOnly {
+		if m.TestMode && m.Package != nil && m.Package.PkgPath == TestingBasePkgPath {
+			return false
+		}
+		if rv, ok := tv.V.(RefValue); ok && rv.PkgPath != "" {
+			return ownPkgID.IsZero()
+		}
+		obj := scratchObject(m.Store, tv)
+		if obj == nil {
+			return false
+		}
+		if !obj.GetIsReal() && obj.GetObjectInfo().v3Epoch == m.v3Epoch {
+			return false
+		}
+		if !ownPkgID.IsZero() && obj.GetObjectID().PkgID == ownPkgID {
+			return false
+		}
+		return true
+	}
 	//  - tv is scratch of the active read-only entry
-	if m.viewOnly && m.scratchOwn(scratchObject(tv)) {
+	if m.viewOnly && m.scratchOwn(scratchObject(m.Store, tv)) {
 		return false
 	}
 	//  - tv is a ref to package path
@@ -3560,7 +3634,7 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID, recordWrite bool) b
 		}
 	}
 	//  - by-value stretch: the read-only realm's own object, not finalized yet
-	if m.viewOnly && m.viewS3 && m.unstoredWrite(scratchObject(tv), recordWrite) {
+	if m.viewOnly && m.viewS3 && m.unstoredWrite(scratchObject(m.Store, tv), recordWrite) {
 		if recordWrite {
 			m.recordS3Wrapper(tv)
 		}
@@ -3586,6 +3660,23 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID, recordWrite bool) b
 func (m *Machine) isExternalRealmCheck(base Value, recordWrite bool) bool {
 	if m.Realm == nil && !m.viewOnly {
 		return false
+	}
+	if m.v3ReadOnly {
+		if m.TestMode && m.Package != nil && m.Package.PkgPath == TestingBasePkgPath {
+			return false
+		}
+		obj, ok := base.(Object)
+		if !ok {
+			return false
+		}
+		if !obj.GetIsReal() && obj.GetObjectInfo().v3Epoch == m.v3Epoch {
+			return false
+		}
+		oid := obj.GetObjectID()
+		if m.Package != nil && m.Package.PkgID.IsStdlibPkg() && oid.PkgID == m.Package.PkgID {
+			return false
+		}
+		return true
 	}
 	obj, ok := base.(Object)
 	if !ok {
@@ -4013,7 +4104,7 @@ func (m *Machine) unstoredWrite(obj Object, recordWrite bool) bool {
 	}
 	oi.s3Written, m.Alloc.s3Written = true, true
 	if hiv, ok := obj.(*HeapItemValue); ok {
-		m.unstoredWrite(scratchObject(&hiv.Value), true)
+		m.unstoredWrite(scratchObject(m.Store, &hiv.Value), true)
 	}
 	return true
 }
@@ -4047,23 +4138,14 @@ func (m *Machine) viewOwns(tv *TypedValue) bool {
 	return !tv.IsReadonlyBy(m.Store, m.GasMeter, m.viewRealm.ID, PkgID{})
 }
 
-// scratchObject returns the object a write through tv lands in, if any.
-// For PointerValue, returns cv.Base directly without unwrapping a
+// scratchObject returns the object a write through tv lands in, if any,
+// loading it from store when only its RefValue is in memory.
+// For PointerValue, returns cv.GetBase(store) directly without unwrapping a
 // *HeapItemValue's inner value: *p writes the HeapItemValue slot itself, not
 // its pointee (and unwrapping would confuse a real or pre-stretch HIV with a
 // fresh target allocated in the current stretch).
-func scratchObject(tv *TypedValue) Object {
-	switch cv := tv.V.(type) {
-	case PointerValue:
-		obj, _ := cv.Base.(Object)
-		return obj
-	case *SliceValue:
-		obj, _ := cv.Base.(Object)
-		return obj
-	case Object:
-		return cv
-	}
-	return nil
+func scratchObject(store Store, tv *TypedValue) Object {
+	return baseObjectOfValue(store, tv.V)
 }
 
 // scratchSeq numbers read-only stretches across machines (package init and

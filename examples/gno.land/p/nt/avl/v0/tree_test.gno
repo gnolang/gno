@@ -210,3 +210,36 @@ func TestTreeReverseIterateByOffsetVaried(t *testing.T) {
 		t.Errorf("ReverseIterateByOffset early stop: got %v, want %v", got, want)
 	}
 }
+
+func TestSetMutGetMut(t *testing.T) {
+	type box struct{ v int }
+	tree := NewTree()
+	b := &box{v: 1}
+	var ro *box = b
+	tree.Set("ro", ro)
+	tree.SetMut("rw", b)
+
+	if v, ok := tree.GetMut("ro"); ok || v != nil {
+		t.Fatalf("GetMut handed out a value stored with Set")
+	}
+	v, ok := tree.GetMut("rw")
+	if !ok {
+		t.Fatalf("GetMut missed a value stored with SetMut")
+	}
+	v.(mut *box).v = 2
+	if got := tree.Get("rw").(*box).v; got != 2 {
+		t.Fatalf("Get = %d, want 2", got)
+	}
+	if _, ok := tree.GetMut("absent"); ok {
+		t.Fatalf("GetMut found an absent key")
+	}
+	if !tree.Set("rw", ro) {
+		t.Fatalf("Set did not replace the SetMut entry")
+	}
+	if _, ok := tree.GetMut("rw"); ok {
+		t.Fatalf("GetMut still hands out an entry replaced by Set")
+	}
+	if v, removed := tree.Remove("rw"); !removed || v.(*box) != b {
+		t.Fatalf("Remove did not return the stored value")
+	}
+}

@@ -5,7 +5,7 @@ import (
 	"gno.land/p/nt/avl/v0"
 )
 
-var node *avl.Node
+var node mut *avl.Node
 
 func init() {
 	node = avl.NewNode("key0", "value0")
