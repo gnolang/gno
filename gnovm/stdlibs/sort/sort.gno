@@ -35,7 +35,7 @@ type Interface interface {
 }
 
 // insertionSort sorts data[a:b] using insertion sort.
-func insertionSort(data Interface, a, b int) {
+func insertionSort(data mut Interface, a, b int) {
 	for i := a + 1; i < b; i++ {
 		for j := i; j > a && data.Less(j, j-1); j-- {
 			data.Swap(j, j-1)
@@ -45,7 +45,7 @@ func insertionSort(data Interface, a, b int) {
 
 // siftDown implements the heap property on data[lo:hi].
 // first is an offset into the array where the root of the heap lies.
-func siftDown(data Interface, lo, hi, first int) {
+func siftDown(data mut Interface, lo, hi, first int) {
 	root := lo
 	for {
 		child := 2*root + 1
@@ -63,7 +63,7 @@ func siftDown(data Interface, lo, hi, first int) {
 	}
 }
 
-func heapSort(data Interface, a, b int) {
+func heapSort(data mut Interface, a, b int) {
 	first := a
 	lo := 0
 	hi := b - a
@@ -84,7 +84,7 @@ func heapSort(data Interface, a, b int) {
 // ``Engineering a Sort Function,'' SP&E November 1993.
 
 // medianOfThree moves the median of the three values data[m0], data[m1], data[m2] into data[m1].
-func medianOfThree(data Interface, m1, m0, m2 int) {
+func medianOfThree(data mut Interface, m1, m0, m2 int) {
 	// sort 3 elements
 	if data.Less(m1, m0) {
 		data.Swap(m1, m0)
@@ -100,13 +100,13 @@ func medianOfThree(data Interface, m1, m0, m2 int) {
 	// now data[m0] <= data[m1] <= data[m2]
 }
 
-func swapRange(data Interface, a, b, n int) {
+func swapRange(data mut Interface, a, b, n int) {
 	for i := 0; i < n; i++ {
 		data.Swap(a+i, b+i)
 	}
 }
 
-func doPivot(data Interface, lo, hi int) (midlo, midhi int) {
+func doPivot(data mut Interface, lo, hi int) (midlo, midhi int) {
 	m := int(uint(lo+hi) >> 1) // Written like this to avoid integer overflow.
 	if hi-lo > 40 {
 		// Tukey's ``Ninther,'' median of three medians of three.
@@ -193,7 +193,7 @@ func doPivot(data Interface, lo, hi int) (midlo, midhi int) {
 	return b - 1, c
 }
 
-func quickSort(data Interface, a, b, maxDepth int) {
+func quickSort(data mut Interface, a, b, maxDepth int) {
 	for b-a > 12 { // Use ShellSort for slices <= 12 elements
 		if maxDepth == 0 {
 			heapSort(data, a, b)
@@ -226,7 +226,7 @@ func quickSort(data Interface, a, b, maxDepth int) {
 // Sort sorts data.
 // It makes one call to data.Len to determine n and O(n*log(n)) calls to
 // data.Less and data.Swap. The sort is not guaranteed to be stable.
-func Sort(data Interface) {
+func Sort(data mut Interface) {
 	n := data.Len()
 	quickSort(data, 0, n, maxDepth(n))
 }
@@ -252,7 +252,7 @@ type lessSwap struct {
 type reverse struct {
 	// This embedded Interface permits Reverse to use the methods of
 	// another Interface implementation.
-	Interface
+	mut Interface
 }
 
 // Less returns the opposite of the embedded implementation's Less method.
@@ -261,7 +261,7 @@ func (r reverse) Less(i, j int) bool {
 }
 
 // Reverse returns the reverse order for data.
-func Reverse(data Interface) Interface {
+func Reverse(data mut Interface) mut Interface {
 	return &reverse{data}
 }
 
@@ -283,10 +283,10 @@ type IntSlice []int
 
 func (x IntSlice) Len() int           { return len(x) }
 func (x IntSlice) Less(i, j int) bool { return x[i] < x[j] }
-func (x IntSlice) Swap(i, j int)      { x[i], x[j] = x[j], x[i] }
+func (x mut IntSlice) Swap(i, j int)      { x[i], x[j] = x[j], x[i] }
 
 // Sort is a convenience method: x.Sort() calls Sort(x).
-func (x IntSlice) Sort() { Sort(x) }
+func (x mut IntSlice) Sort() { Sort(x) }
 
 // Float64Slice implements Interface for a []float64, sorting in increasing order,
 // with not-a-number (NaN) values ordered before other values.
@@ -301,7 +301,7 @@ func (x Float64Slice) Len() int { return len(x) }
 //
 //	x[i] < x[j] || (math.IsNaN(x[i]) && !math.IsNaN(x[j]))
 func (x Float64Slice) Less(i, j int) bool { return x[i] < x[j] || (isNaN(x[i]) && !isNaN(x[j])) }
-func (x Float64Slice) Swap(i, j int)      { x[i], x[j] = x[j], x[i] }
+func (x mut Float64Slice) Swap(i, j int)      { x[i], x[j] = x[j], x[i] }
 
 // isNaN is a copy of math.IsNaN to avoid a dependency on the math package.
 func isNaN(f float64) bool {
@@ -309,29 +309,29 @@ func isNaN(f float64) bool {
 }
 
 // Sort is a convenience method: x.Sort() calls Sort(x).
-func (x Float64Slice) Sort() { Sort(x) }
+func (x mut Float64Slice) Sort() { Sort(x) }
 
 // StringSlice attaches the methods of Interface to []string, sorting in increasing order.
 type StringSlice []string
 
 func (x StringSlice) Len() int           { return len(x) }
 func (x StringSlice) Less(i, j int) bool { return x[i] < x[j] }
-func (x StringSlice) Swap(i, j int)      { x[i], x[j] = x[j], x[i] }
+func (x mut StringSlice) Swap(i, j int)      { x[i], x[j] = x[j], x[i] }
 
 // Sort is a convenience method: x.Sort() calls Sort(x).
-func (x StringSlice) Sort() { Sort(x) }
+func (x mut StringSlice) Sort() { Sort(x) }
 
 // Convenience wrappers for common cases
 
 // Ints sorts a slice of ints in increasing order.
-func Ints(x []int) { Sort(IntSlice(x)) }
+func Ints(x mut []int) { Sort(IntSlice(x)) }
 
 // Float64s sorts a slice of float64s in increasing order.
 // Not-a-number (NaN) values are ordered before other values.
-func Float64s(x []float64) { Sort(Float64Slice(x)) }
+func Float64s(x mut []float64) { Sort(Float64Slice(x)) }
 
 // Strings sorts a slice of strings in increasing order.
-func Strings(x []string) { Sort(StringSlice(x)) }
+func Strings(x mut []string) { Sort(StringSlice(x)) }
 
 // IntsAreSorted reports whether the slice x is sorted in increasing order.
 func IntsAreSorted(x []int) bool { return IsSorted(IntSlice(x)) }
@@ -373,11 +373,11 @@ func StringsAreSorted(x []string) bool { return IsSorted(StringSlice(x)) }
 //
 // It makes one call to data.Len to determine n, O(n*log(n)) calls to
 // data.Less and O(n*log(n)*log(n)) calls to data.Swap.
-func Stable(data Interface) {
+func Stable(data mut Interface) {
 	stable(data, data.Len())
 }
 
-func stable(data Interface, n int) {
+func stable(data mut Interface, n int) {
 	blockSize := 20 // must be > 0
 	a, b := 0, blockSize
 	for b <= n {
@@ -420,7 +420,7 @@ func stable(data Interface, n int) {
 // symMerge assumes non-degenerate arguments: a < m && m < b.
 // Having the caller check this condition eliminates many leaf recursion calls,
 // which improves performance.
-func symMerge(data Interface, a, m, b int) {
+func symMerge(data mut Interface, a, m, b int) {
 	// Avoid unnecessary recursions of symMerge
 	// by direct insertion of data[a] into data[m:b]
 	// if data[a:m] only contains one element.
@@ -506,7 +506,7 @@ func symMerge(data Interface, a, m, b int) {
 // Data of the form 'x u v y' is changed to 'x v u y'.
 // rotate performs at most b-a many calls to data.Swap,
 // and it assumes non-degenerate arguments: a < m && m < b.
-func rotate(data Interface, a, m, b int) {
+func rotate(data mut Interface, a, m, b int) {
 	i := m - a
 	j := b - m
 
