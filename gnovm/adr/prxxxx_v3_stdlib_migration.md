@@ -1,0 +1,88 @@
+# ADR: Checker rules the stdlib's move to gno 0.10 needs
+
+## Context
+
+Moving the standard library to `gno = "0.10"` (survey: 992 refusals in 27
+packages) hit three rules that refuse ordinary Go shapes the stdlib cannot
+drop without breaking its Go API, and one test-loader bug:
+
+- (a) `sort.IsSorted(sort.IntSlice(x))`: `IntSlice.Swap` has a `mut`
+  receiver, so the plain `sort.Interface` refused the value.
+- (b) `binary.ByteOrder.PutUint16(b mut []byte, v uint16)`, `io.ReaderAt`,
+  `cipher.Block`: a plain interface method could not be called with `mut` data.
+- (c) `math/rand`'s `globalRand` advances on every call, after init.
+- (d) the test loader ignored a stdlib's `gnomod.toml`, so a stdlib marked
+  `0.10` was checked as `0.9` in tests (the keeper reads it).
+
+All four only loosen the `0.10` checker or fix the loader. A `0.9` package
+is never checked, so stored `0.9` code runs as before; the one run-time
+addition (a2) applies only to methods with a `mut` receiver, which only
+`0.10` code can declare.
+
+## Decision
+
+**(a) A plain interface may hold a value whose type has `mut`-receiver
+methods.** The conversion is allowed; a call through the plain interface
+runs read-only (`plainIfaceMutCall`, D1), so a write by such a method is
+refused when it happens. Calls through `mut I` are unchanged.
+- (a2) A method value taken through a plain interface (`f := i.Swap`) runs
+  read-only too (`plainIfaceMutValue`). Without it the conversion would let
+  `f(0, 1)` write a read-only operand. A `mut I` method value is scoped and
+  never stored, so a stored lazy bind is always a plain one: warm and cold
+  nodes agree.
+- Why sound: holding the interface grants nothing; every write still needs a
+  writable stretch, and a read-only stretch writes only objects it allocated.
+  A value receiver with `mut` fields keeps D3's checks.
+
+**(b) A plain interface method may take `mut` data parameters.** The caller
+passes its own writable data (the ordinary argument check applies); the
+receiver stays read-only. A parameter that is a realm, a non-lent scoped
+value, or a func taking `mut` still needs `mut I` (D5 unchanged). A plain
+interface whose methods take `mut` is not itself a `mut` type, so an exported
+realm function may take one (`func Encode(bo binary.ByteOrder)`).
+- Who can implement it: Law B1 refuses an exported-name method with a `mut`
+  parameter in any realm, and an unexported interface method is implemented
+  only in its own package. So the code that receives the data is either
+  library code (no authority of its own: read-only receiver and post-init
+  globals, crossing arguments lose `mut`), the caller's own realm, or `0.9`
+  realm code, which runs read-only when entered without crossing. A stored
+  closure (`fn_esc`) cannot take `mut`, so a library cannot pass the data on
+  writable. The caller's `mut` data thus never reaches another realm's code
+  with write access.
+- An own-realm call through a plain interface to a method without a `mut`
+  receiver keeps the caller's mode, as a `mut I` call does.
+
+**(c) A standard library may write its own package variables after init.**
+In a `0.10` stdlib (`IsStdlib`) a post-init function reads its globals with
+their declared type and may assign them. A `/p/` package keeps the
+read-only rule. Why sound: the run time already lets stdlib code write its
+own objects (`isReadonlyCheck`, `isExternalRealmCheck`), stdlib state is not
+a realm's, and stdlib code is reviewed with the chain. Closures stored by a
+stdlib (`fn_esc`) still run read-only.
+
+**(d) `loadStdlib` reads `gnomod.toml`** with the `.gno` files; an overlay
+in `tests/stdlibs` wins if it has one.
+
+## Alternatives rejected
+
+- **Split read/write interfaces** (`sort.Reader` + `sort.Interface`,
+  `ByteOrderReader`): breaks Go compatibility of the stdlib API and every
+  caller written against it.
+- **`mut` on every holder** (`IsSorted(data mut Interface)`): a write
+  ticket just to read; callers holding read-only data could not call it,
+  and the mark spreads to every signature on the path.
+- **API change for `math/rand`** (explicit `*Rand` everywhere, no global):
+  breaks the Go API and every `rand.Intn` caller.
+
+## Consequences
+
+- Fixtures that pinned the old refusals now pin the run-time refusal
+  (`zz4o_g1`..`g6`, `v3_iface_cb_mut_recv_refused`,
+  `v3_keep_stranger_iface_refused`, `v3_iface_embed_method_2`) or run
+  (`zz3_k3a`, `v3_fg_rva`, `v3_fg_lib3`).
+- Tests: `TestV3StdlibPlainIfaceMutRecv`, `TestV3StdlibPlainIfaceMutParam`,
+  `TestV3StdlibPlainIfaceMutParam09`, `TestV3StdlibGlobalWriteUserPkgRefused`,
+  `v3_stdlib_global_write.gno`, `TestLoadStdlibReadsGnomod`.
+- Known limit (run time, also with `0.9` stdlibs): an object a stdlib
+  allocates after init (`rand.Seed` replacing `globalRand`) is not writable
+  from a later read-only stretch of a `0.10` realm.
