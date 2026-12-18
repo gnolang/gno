@@ -93,7 +93,7 @@ var data = []int{2, 1}
 func Call(cur realm) bool { a := data[0]; var i smsort.Interface = smsort.IntSlice(data); i.Swap(0, 1); return a != data[0] }
 func Val(cur realm) bool { a := data[0]; var i smsort.Interface = smsort.IntSlice(data); smsort.CallF(i.Swap); return a != data[0] }
 `}
-	const roWrite = "PANIC: cannot modify object owned by another realm"
+	const roWrite = "PANIC: method Swap was " // through a plain interface, so read-only
 	const roStored = "PANIC: cannot directly modify readonly tainted object"
 	smWarmCold(t, []icbPkg{lib, vic, old}, []struct{ path, fn, want string }{
 		{vic.path, "IsSorted", "(false bool)"},
@@ -288,7 +288,7 @@ type emb struct{ smrev.Interface }
 func Emb(cur realm) bool { a := data[0]; smrev.Swap(&emb{smrev.IntSlice(data)}); return a != data[0] }
 func LibEmb(cur realm) bool { a := data[0]; smrev.Swap(&smrev.Emb{smrev.IntSlice(data)}); return a != data[0] }
 `}
-	const roWrite = "PANIC: cannot modify object owned by another realm"
+	const roWrite = "PANIC: method Swap was " // through a plain interface, so read-only
 	smWarmCold(t, []icbPkg{lib, lib9, vic, atk, atk9, old}, []struct{ path, fn, want string }{
 		{atk.path, "GoView", roWrite},
 		{atk.path, "GoPtr", roWrite},
@@ -364,7 +364,7 @@ func GoLibDefer(cur realm) int { return smbank.ApplyLibDefer(cross(cur), smbank.
 func GoVal(cur realm) int { return smbank.ApplyVal(cross(cur), smbank.H()) }
 func GoDefer(cur realm) int { return smbank.ApplyDefer(cross(cur), smbank.H()) }
 `}
-	const ro = "PANIC: cannot directly modify readonly tainted object"
+	const ro = "PANIC: method Bump was " // through a plain interface, so read-only
 	smWarmCold(t, []icbPkg{lib, bank, atk}, []struct{ path, fn, want string }{
 		{atk.path, "Go", ro},
 		{atk.path, "GoA", ro},
@@ -439,13 +439,12 @@ func GoLibVal(cur realm) int { smhbank.ApplyLibVal(cross(cur), smhbank.HP()); re
 func GoLibDefer(cur realm) int { smhbank.ApplyLibDefer(cross(cur), smhbank.HP()); return 0 }
 func GoLibEmb(cur realm) int { smhbank.ApplyLibEmb(cross(cur), smhbank.HP()); return 0 }
 `}
-	const roWrite = "PANIC: cannot modify object owned by another realm"
-	const roStored = "PANIC: cannot directly modify readonly tainted object"
+	const roWrite = "PANIC: method Bump was " // through a plain interface, so read-only
 	smWarmCold(t, []icbPkg{lib, stdl, bank, atk}, []struct{ path, fn, want string }{
 		{atk.path, "GoP", roWrite},
 		{atk.path, "GoA", roWrite},
 		{atk.path, "GoPub", roWrite},
-		{atk.path, "GoStd", roStored},
+		{atk.path, "GoStd", "PANIC: method Bump was called through plain interface smhndstd.Bumper"},
 		{atk.path, "GoVal", roWrite},
 		{atk.path, "GoDefer", roWrite},
 		{atk.path, "GoLib", roWrite},

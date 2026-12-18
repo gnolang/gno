@@ -282,3 +282,4 @@ cd examples && go run ../gnovm/cmd/gno test -p 4 ./...
 ### D7 — Rules for the Standard Library's Move to `0.10`
 
 * A plain interface may hold a value with `mut`-receiver methods or value receivers with `mut` fields; calls and method values through it, or through an embedded plain field, run read-only. A plain interface method may take `mut` data, which only library code or the caller's own realm can receive (Law B1). A standard library writes its own globals after init; a `/p/` package does not. The test loader reads a stdlib's `gnomod.toml`. Rules and soundness: `pr6580_v3_stdlib_migration.md`.
+* So a holder that calls a receiver-changing method (`ReadByte`, `Write`, `Sum`, `Int63`, `XORKeyStream`) takes `mut I`; plain `I` is for read-only use (`Len`, `Less`). A wrong choice compiles and is refused only when the write runs, naming the interface.

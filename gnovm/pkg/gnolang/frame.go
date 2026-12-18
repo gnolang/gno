@@ -36,6 +36,7 @@ type Frame struct {
 	LastViewHold   PkgID         // previous frame's Allocator.viewHoldID
 	LastCrossing   *crossingCall // previous frame's Machine.curCrossing
 	LastV3ReadOnly bool          // previous frame's Machine.v3ReadOnly (D1)
+	v3PlainVia     v3PlainVia    // this call began a read-only stretch by a plain-interface rule
 	LastV3Epoch    uint32        // previous frame's Machine.v3Epoch (D1)
 	lendTok        *lendTok      // set when a literal was lent to this frame
 	WithCross      bool          // true if called like cross(fn)(...). expects crossing() after.

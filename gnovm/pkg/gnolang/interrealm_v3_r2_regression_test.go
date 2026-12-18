@@ -65,7 +65,7 @@ func Do(cur realm) int {
 	var mg mut boxlib.Getter = &cp
 	*mg.Get() = 0
 	return g.Read()
-}`}}, "cannot satisfy interface"},
+}`}}, "method Get needs a mut receiver"},
 
 		{"R2-6580-4: cp := *ro; s := cp[:] on *[1]mut *int is read-only", []icbPkg{{
 			"gno.land/r/r2q1/a5", "0.10", `
@@ -310,7 +310,7 @@ type Good struct{ N int }
 func NewGood(n int) mut *Good { return &Good{N: n} }
 func (g *Good) String() string { return "good" }
 `}
-	const roOther = "run: cannot modify object owned by another realm"
+	const roOther = "was reached through a plain interface, so it runs read-only"
 	fakefmt := icbPkg{"gno.land/p/r2q4/fakefmt", "0.9", `
 type Stringer interface{ String() string }
 func SprintAssert(a any) string {

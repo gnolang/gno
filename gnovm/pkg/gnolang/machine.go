@@ -2968,10 +2968,11 @@ func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bi
 		m.v3Epoch = 0
 		m.Alloc.v3Epoch = 0
 	}
-	if m.decideV3ReadOnly(&f, cs, &fr, recv, isDefer) && !m.v3ReadOnly {
+	if ro, via := m.decideV3ReadOnly(&f, cs, &fr, recv, isDefer); ro && !m.v3ReadOnly {
 		m.v3ReadOnly = true
 		m.v3Epoch = nextScratch()
 		m.Alloc.v3Epoch = m.v3Epoch
+		m.LastFrame().v3PlainVia = via
 	}
 }
 
@@ -3533,6 +3534,9 @@ func (m *Machine) PopAsPointer(lx Expr) PointerValue {
 // cross-realm ownership check: the target is owned by a realm other than the
 // one writing. Only a crossing call into the owner lines them up.
 func (m *Machine) readonlyAccessPanic(x Expr, target Value) string {
+	if s := m.plainIfaceRefusal(target); s != "" {
+		return s + x.String()
+	}
 	if m.Package != nil && m.Package.PkgID.IsImmutablePkg() && !m.Package.PkgID.IsStdlibPkg() &&
 		!m.viewHoldsOwn(target) {
 		// /p/ code writing an object another realm owns: only that realm's

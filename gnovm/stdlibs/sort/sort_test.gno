@@ -324,18 +324,18 @@ const (
 type testingData struct {
 	desc        string
 	t           *testing.T
-	data        []int
+	data        mut []int
 	maxswap     int // number of swaps allowed
 	ncmp, nswap int
 }
 
 func (d *testingData) Len() int { return len(d.data) }
-func (d *testingData) Less(i, j int) bool {
+func (d mut *testingData) Less(i, j int) bool {
 	d.ncmp++
 	return d.data[i] < d.data[j]
 }
 
-func (d *testingData) Swap(i, j int) {
+func (d mut *testingData) Swap(i, j int) {
 	if d.nswap >= d.maxswap {
 		d.t.Fatalf("%s: used %d swaps sorting slice of %d", d.desc, d.nswap, len(d.data))
 	}
@@ -358,7 +358,7 @@ func lg(n int) int {
 	return i
 }
 
-func testBentleyMcIlroy(t *testing.T, sortFn func(sort.Interface), maxswap func(int) int) {
+func testBentleyMcIlroy(t *testing.T, sortFn func(mut sort.Interface), maxswap func(int) int) {
 	sizes := []int{100, 1023, 1024, 1025}
 	if testing.Short() {
 		sizes = []int{100, 127, 128, 129}
@@ -472,17 +472,17 @@ func TestStableBM(t *testing.T) {
 // See https://www.cs.dartmouth.edu/~doug/mdmspe.pdf for more info.
 type adversaryTestingData struct {
 	t         *testing.T
-	data      []int // item values, initialized to special gas value and changed by Less
-	maxcmp    int   // number of comparisons allowed
-	ncmp      int   // number of comparisons (calls to Less)
-	nsolid    int   // number of elements that have been set to non-gas values
-	candidate int   // guess at current pivot
-	gas       int   // special value for unset elements, higher than everything else
+	data      mut []int // item values, initialized to special gas value and changed by Less
+	maxcmp    int       // number of comparisons allowed
+	ncmp      int       // number of comparisons (calls to Less)
+	nsolid    int       // number of elements that have been set to non-gas values
+	candidate int       // guess at current pivot
+	gas       int       // special value for unset elements, higher than everything else
 }
 
 func (d *adversaryTestingData) Len() int { return len(d.data) }
 
-func (d *adversaryTestingData) Less(i, j int) bool {
+func (d mut *adversaryTestingData) Less(i, j int) bool {
 	if d.ncmp >= d.maxcmp {
 		d.t.Fatalf("used %d comparisons sorting adversary data with size %d", d.ncmp, len(d.data))
 	}
@@ -509,11 +509,11 @@ func (d *adversaryTestingData) Less(i, j int) bool {
 	return d.data[i] < d.data[j]
 }
 
-func (d *adversaryTestingData) Swap(i, j int) {
+func (d mut *adversaryTestingData) Swap(i, j int) {
 	d.data[i], d.data[j] = d.data[j], d.data[i]
 }
 
-func newAdversaryTestingData(t *testing.T, size int, maxcmp int) *adversaryTestingData {
+func newAdversaryTestingData(t *testing.T, size int, maxcmp int) mut *adversaryTestingData {
 	gas := size - 1
 	data := make([]int, size)
 	for i := 0; i < size; i++ {
@@ -552,10 +552,10 @@ type intPairs []struct {
 // IntPairs compare on a only.
 func (d intPairs) Len() int           { return len(d) }
 func (d intPairs) Less(i, j int) bool { return d[i].a < d[j].a }
-func (d intPairs) Swap(i, j int)      { d[i], d[j] = d[j], d[i] }
+func (d mut intPairs) Swap(i, j int)  { d[i], d[j] = d[j], d[i] }
 
 // Record initial order in B.
-func (d intPairs) initB() {
+func (d mut intPairs) initB() {
 	for i := range d {
 		d[i].b = i
 	}
@@ -627,7 +627,7 @@ func TestStability(t *testing.T) {
 
 var countOpsSizes = []int{1e2, 3e2, 1e3, 3e3, 1e4, 3e4, 1e5, 3e5, 1e6}
 
-func countOps(t *testing.T, algo func(sort.Interface), name string) {
+func countOps(t *testing.T, algo func(mut sort.Interface), name string) {
 	sizes := countOpsSizes
 	if testing.Short() {
 		sizes = sizes[:5]

@@ -26,4 +26,4 @@ func main() {
 }
 
 // Error:
-// cannot modify object owned by another realm from library code (call a crossing function of the owning realm): c<VPBlock(1,0)>.N
+// method Bump was called through plain interface gno.land/p/demo/roib.Bumper, so it runs read-only (take it as mut gno.land/p/demo/roib.Bumper): c<VPBlock(1,0)>.N

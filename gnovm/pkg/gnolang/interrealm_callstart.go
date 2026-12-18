@@ -234,14 +234,15 @@ func madeElsewhere(maker PkgID, bmvScratch uint32, realm, actor *Realm, allocScr
 }
 
 // decideV3ReadOnly answers whether a call enters a 0.10 read-only stretch
-// (D1), given decideCallStart's answer cs. Like it, it changes nothing.
-func (m *Machine) decideV3ReadOnly(f *callFacts, cs callStart, fr *Frame, recv TypedValue, isDefer bool) bool {
+// (D1), given decideCallStart's answer cs, and which plain-interface rule made
+// it read-only, if one did (v3PlainVia). Like it, it changes nothing.
+func (m *Machine) decideV3ReadOnly(f *callFacts, cs callStart, fr *Frame, recv TypedValue, isDefer bool) (bool, v3PlainVia) {
 	if cs.kind == startCross || f.fv.IsNative() || m.testRunnerCall() {
-		return false
+		return false, viaNone
 	}
 	src := f.fv.GetSource(m.Store)
 	if src == nil {
-		return false
+		return false, viaNone
 	}
 	scopedBMV := false
 	if !isDefer && recv.IsDefined() && fr.NumValues >= 0 && fr.NumValues < len(m.Values) {
@@ -261,17 +262,34 @@ func (m *Machine) decideV3ReadOnly(f *callFacts, cs callStart, fr *Frame, recv T
 	mutIface := f.cx != nil && f.cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true && !f.plainEmbed
 	ifaceOwn := f.cx != nil && (mutIface || (isIfaceCall(f.cx) && !recvCarriesWrite(src))) &&
 		cs.kind == startKeep && !m.viewOnly && m.Realm != nil && m.Realm == f.pv.GetRealm()
-	ro := src.GetAttribute(ATTR_V3_READONLY) == true || m.plainIfaceMutCall(f.cx, src, fr.LastPackage) ||
-		m.plainIfaceMutValue(f, src) ||
-		(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV && !ifaceOwn) ||
-		m.mutErasedCall(f.cx, f.fv, src, recv.IsDefined())
+	// Same order as one || chain: the checks' cost does not change.
+	via := viaNone
+	ro := src.GetAttribute(ATTR_V3_READONLY) == true
+	if !ro && m.plainIfaceMutCall(f.cx, src, fr.LastPackage) {
+		ro, via = true, viaIfaceCall
+	} else if !ro && m.plainIfaceMutValue(f, src) {
+		ro, via = true, viaIfaceHop
+	} else if !ro {
+		ro = (src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV && !ifaceOwn) ||
+			m.mutErasedCall(f.cx, f.fv, src, recv.IsDefined())
+	}
 	// Called from 0.9 code in a by-value stretch (e.g. a mux handler):
 	// 0.9's stretch rules apply, so the realm's unsaved objects stay writable.
 	if ro && !m.v3ReadOnly && !f.v3Checked && m.viewS3 {
 		ro = false
 	}
-	return ro
+	return ro, via
 }
+
+// v3PlainVia names the plain-interface rule that started a read-only stretch,
+// so a refused write can say so (plainIfaceRefusal).
+type v3PlainVia uint8
+
+const (
+	viaNone      v3PlainVia = iota
+	viaIfaceCall            // a call through a plain interface (plainIfaceMutCall)
+	viaIfaceHop             // a method value or embedded field (plainIfaceMutValue)
+)
 
 // WritesNoState reports whether the running code is read-only or view-only:
 // it may write no realm state, a chain param included.

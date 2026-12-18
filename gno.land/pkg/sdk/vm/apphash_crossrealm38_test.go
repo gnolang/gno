@@ -267,7 +267,12 @@ import (
 // restores ce6f8886; the scenario builds no banker.
 //
 // Re-derived on the merge of port/6495-e into port/6580-e.
-const expectedCrossrealm38Hash = "dd6b01c1482752970cde39bca2c3dd1d04f7ec2cb82e2c2c54a9d542e8639f1e"
+//
+// Bumped by moving sort and encoding/binary to gno 0.10: their source and
+// gnomod.toml are in the stdlib MemPackages; the scenario uses neither.
+//
+// Re-derived on the merge of port/6580-e into stdlib/pilot.
+const expectedCrossrealm38Hash = "e7d70be698f99222de83e5323d2fcfb38423cd23489111637e725eddb6c6ba7c"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()

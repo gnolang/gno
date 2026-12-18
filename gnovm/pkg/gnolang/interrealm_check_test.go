@@ -775,6 +775,26 @@ func Bad(ro *Box) { var i mut Inc = &Outer{Box: ro}; i.inc() }`,
 			wantSub: "promoted mut receiver traverses a non-mut embedded pointer",
 		},
 		{
+			name: "ro_slice_as_mut_iface_needs_mut_recv",
+			src: `package p
+type S []int
+func (s mut S) swap() { s[0], s[1] = s[1], s[0] }
+type Sw interface{ swap() }
+func Bad(ro []int) { var i mut Sw = S(ro); i.swap() }`,
+			wantSub: "cannot use read-only gno.land/p/demo/p.S as mut gno.land/p/demo/p.Sw: method swap needs a mut receiver",
+		},
+		{
+			name: "unmarked_ctor_result_as_mut_iface_needs_mut_recv",
+			src: `package p
+type S []int
+func (s mut S) swap() { s[0], s[1] = s[1], s[0] }
+type Sw interface{ swap() }
+func newS() S { return S{1, 2} }
+func use(i mut Sw) { i.swap() }
+func Bad() { use(newS()) }`,
+			wantSub: "method swap needs a mut receiver",
+		},
+		{
 			name: "assign_mut_map_dropping_value_mut",
 			src: `package p
 type Box struct{ N int }
