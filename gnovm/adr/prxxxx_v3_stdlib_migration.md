@@ -15,9 +15,8 @@ drop without breaking its Go API, and one test-loader bug:
   `0.10` was checked as `0.9` in tests (the keeper reads it).
 
 All four only loosen the `0.10` checker or fix the loader. A `0.9` package
-is never checked, so stored `0.9` code runs as before; the run-time
-additions ((a)-(a4)) apply only to methods whose receiver is `mut` or has
-`mut` fields, which only `0.10` code can declare.
+is never checked, so stored `0.9` code runs as before; the run-time additions
+((a)-(a4)) apply only to receivers that are `mut` or have `mut` fields (`0.10`).
 
 ## Decision
 
@@ -87,12 +86,14 @@ in `tests/stdlibs` wins if it has one.
   (`zz4o_g1`..`g6`, `v3_iface_cb_mut_recv_refused`,
   `v3_keep_stranger_iface_refused`, `v3_iface_embed_method_2`) or run
   (`zz3_k3a`, `v3_fg_rva`, `v3_fg_lib3`).
-- Tests: `TestV3StdlibPlainIfaceMutRecv`, `TestV3StdlibPlainIfaceEmbedded`,
-  `TestV3StdlibPlainIfaceValueRecvMutField`,
-  `TestV3StdlibPlainIfaceValueRecvLibDeclared`, `TestV3StdlibPlainIfaceMutParam`,
-  `TestV3StdlibPlainIfaceMutParam09`, `TestV3StdlibGlobalWriteUserPkgRefused`,
+- Tests: `TestV3StdlibPlainIface*`, `TestV3StdlibGlobalWriteUserPkgRefused`,
   `v3_stdlib_global_write.gno`, `v3_valrecv_iface_mut_refused.gno`,
-  `TestLoadStdlibReadsGnomod`.
+  `v3_plain_iface_bytereader_ro.gno`, `TestLoadStdlibReadsGnomod`.
+- Rule for migrating a package: an interface whose methods change the
+  receiver (readers, writers, hashes, random sources, ciphers) is always taken
+  as `mut I`; plain `I` is for read-only use (`Len`/`Less`, `IsSorted`). A
+  wrong choice compiles and fails at run time (the refusal names the method
+  and interface), so a package's tests must use `0.10` implementations.
 - Rule for stdlib authors (run time, also with `0.9` stdlibs): keep state in
   objects made at init and change them in place; an object made after init
   (a `Seed` that replaces `globalRand`, a cache, a pool) cannot be written by
