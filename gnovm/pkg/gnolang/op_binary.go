@@ -893,7 +893,8 @@ func parseBigdecLiteral(s, kind string) BigdecValue {
 func addAssign(alloc *Allocator, lv, rv *TypedValue) {
 	// set the result in lv.
 	// NOTE this block is replicated in op_assign.go
-	switch baseOf(lv.T) {
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case StringType, UntypedStringType:
 		lv.V = alloc.NewString(lv.GetString() + rv.GetString())
 	case IntType:
@@ -942,7 +943,8 @@ func addAssign(alloc *Allocator, lv, rv *TypedValue) {
 func subAssign(lv, rv *TypedValue) {
 	// set the result in lv.
 	// NOTE this block is replicated in op_assign.go
-	switch baseOf(lv.T) {
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case IntType:
 		lv.SetInt(lv.GetInt() - rv.GetInt())
 	case Int8Type:
@@ -989,7 +991,8 @@ func subAssign(lv, rv *TypedValue) {
 func mulAssign(lv, rv *TypedValue) {
 	// set the result in lv.
 	// NOTE this block is replicated in op_assign.go
-	switch baseOf(lv.T) {
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case IntType:
 		lv.SetInt(lv.GetInt() * rv.GetInt())
 	case Int8Type:
@@ -1032,68 +1035,69 @@ func mulAssign(lv, rv *TypedValue) {
 	}
 }
 
+func divZeroError() *Exception {
+	return &Exception{Value: typedRuntimeError("runtime error: division by zero")}
+}
+
 // for doOpQuo and doOpQuoAssign.
 func quoAssign(lv, rv *TypedValue) *Exception {
-	expt := &Exception{
-		Value: typedRuntimeError("runtime error: division by zero"),
-	}
-
 	// set the result in lv.
 	// NOTE this block is replicated in op_assign.go
-	switch baseOf(lv.T) {
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case IntType:
 		if rv.GetInt() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetInt(lv.GetInt() / rv.GetInt())
 	case Int8Type:
 		if rv.GetInt8() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetInt8(lv.GetInt8() / rv.GetInt8())
 	case Int16Type:
 		if rv.GetInt16() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetInt16(lv.GetInt16() / rv.GetInt16())
 	case Int32Type, UntypedRuneType:
 		if rv.GetInt32() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetInt32(lv.GetInt32() / rv.GetInt32())
 	case Int64Type:
 		if rv.GetInt64() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetInt64(lv.GetInt64() / rv.GetInt64())
 	case UintType:
 		if rv.GetUint() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetUint(lv.GetUint() / rv.GetUint())
 	case Uint8Type:
 		if rv.GetUint8() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetUint8(lv.GetUint8() / rv.GetUint8())
 	case DataByteType:
 		if rv.GetUint8() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetDataByte(lv.GetDataByte() / rv.GetUint8())
 	case Uint16Type:
 		if rv.GetUint16() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetUint16(lv.GetUint16() / rv.GetUint16())
 	case Uint32Type:
 		if rv.GetUint32() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetUint32(lv.GetUint32() / rv.GetUint32())
 	case Uint64Type:
 		if rv.GetUint64() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetUint64(lv.GetUint64() / rv.GetUint64())
 	case Float32Type:
@@ -1104,7 +1108,7 @@ func quoAssign(lv, rv *TypedValue) *Exception {
 		lv.SetFloat64(softfloat.Fdiv64(lv.GetFloat64(), rv.GetFloat64()))
 	case UntypedBigintType:
 		if rv.GetBigInt().Sign() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lb := lv.GetBigInt()
 		lb = big.NewInt(0).Quo(lb, rv.GetBigInt())
@@ -1112,7 +1116,7 @@ func quoAssign(lv, rv *TypedValue) *Exception {
 	case UntypedBigdecType:
 		rb := rv.GetBigDec()
 		if rb.Sign() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.V = bigdecQuo(lv.GetBigDec(), rb)
 	default:
@@ -1127,71 +1131,68 @@ func quoAssign(lv, rv *TypedValue) *Exception {
 
 // for doOpRem and doOpRemAssign.
 func remAssign(lv, rv *TypedValue) *Exception {
-	expt := &Exception{
-		Value: typedRuntimeError("runtime error: division by zero"),
-	}
-
 	// set the result in lv.
 	// NOTE this block is replicated in op_assign.go
-	switch baseOf(lv.T) {
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case IntType:
 		if rv.GetInt() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetInt(lv.GetInt() % rv.GetInt())
 	case Int8Type:
 		if rv.GetInt8() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetInt8(lv.GetInt8() % rv.GetInt8())
 	case Int16Type:
 		if rv.GetInt16() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetInt16(lv.GetInt16() % rv.GetInt16())
 	case Int32Type, UntypedRuneType:
 		if rv.GetInt32() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetInt32(lv.GetInt32() % rv.GetInt32())
 	case Int64Type:
 		if rv.GetInt64() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetInt64(lv.GetInt64() % rv.GetInt64())
 	case UintType:
 		if rv.GetUint() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetUint(lv.GetUint() % rv.GetUint())
 	case Uint8Type:
 		if rv.GetUint8() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetUint8(lv.GetUint8() % rv.GetUint8())
 	case DataByteType:
 		if rv.GetUint8() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetDataByte(lv.GetDataByte() % rv.GetUint8())
 	case Uint16Type:
 		if rv.GetUint16() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetUint16(lv.GetUint16() % rv.GetUint16())
 	case Uint32Type:
 		if rv.GetUint32() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetUint32(lv.GetUint32() % rv.GetUint32())
 	case Uint64Type:
 		if rv.GetUint64() == 0 {
-			return expt
+			return divZeroError()
 		}
 		lv.SetUint64(lv.GetUint64() % rv.GetUint64())
 	case UntypedBigintType:
 		if rv.GetBigInt().Sign() == 0 {
-			return expt
+			return divZeroError()
 		}
 
 		lb := lv.GetBigInt()
@@ -1211,7 +1212,8 @@ func remAssign(lv, rv *TypedValue) *Exception {
 func bandAssign(lv, rv *TypedValue) {
 	// set the result in lv.
 	// NOTE this block is replicated in op_assign.go
-	switch baseOf(lv.T) {
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case IntType:
 		lv.SetInt(lv.GetInt() & rv.GetInt())
 	case Int8Type:
@@ -1250,7 +1252,8 @@ func bandAssign(lv, rv *TypedValue) {
 func bandnAssign(lv, rv *TypedValue) {
 	// set the result in lv.
 	// NOTE this block is replicated in op_assign.go
-	switch baseOf(lv.T) {
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case IntType:
 		lv.SetInt(lv.GetInt() &^ rv.GetInt())
 	case Int8Type:
@@ -1289,7 +1292,8 @@ func bandnAssign(lv, rv *TypedValue) {
 func borAssign(lv, rv *TypedValue) {
 	// set the result in lv.
 	// NOTE this block is replicated in op_assign.go
-	switch baseOf(lv.T) {
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case IntType:
 		lv.SetInt(lv.GetInt() | rv.GetInt())
 	case Int8Type:
@@ -1328,7 +1332,8 @@ func borAssign(lv, rv *TypedValue) {
 func xorAssign(lv, rv *TypedValue) {
 	// set the result in lv.
 	// NOTE this block is replicated in op_assign.go
-	switch baseOf(lv.T) {
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case IntType:
 		lv.SetInt(lv.GetInt() ^ rv.GetInt())
 	case Int8Type:
@@ -1387,22 +1392,24 @@ func shrCheckOverflow(val *big.Int, shift uint64, maxVal *big.Int) {
 	}
 }
 
+func shiftCount(m *Machine, rv *TypedValue) uint64 {
+	if pt, ok := rv.T.(PrimitiveType); ok && pt == UintType {
+		return rv.GetUint()
+	}
+	// Compound assignments preserve the count's width. Check its sign before widening.
+	v := *rv
+	if v.Sign() < 0 {
+		m.Panic(typedRuntimeError(fmt.Sprintf("runtime error: negative shift amount: %v", &v)))
+	}
+	ConvertTo(nil, nil, &v, UintType, false)
+	return v.GetUint()
+}
+
 // for doOpShl and doOpShlAssign.
 func shlAssign(m *Machine, lv, rv *TypedValue) {
-	if rv.Sign() < 0 {
-		m.Panic(typedRuntimeError(fmt.Sprintf("runtime error: negative shift amount: %v", rv)))
-	}
-
-	// doOpShlAssign keeps the count's own integer type, whose N may hold
-	// stale high bytes from a narrowing conversion: convert, don't read raw.
-	// Only after the sign check, as converting wraps a negative count.
-	// No allocation occurs, so pass a nil allocator.
-	ConvertTo(nil, nil, rv, UintType, false)
-	shift := rv.GetUint()
-
-	// set the result in lv.
-	// NOTE: baseOf(rv.T) is always UintType.
-	switch baseOf(lv.T) {
+	shift := shiftCount(m, rv)
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case IntType:
 		if m.Stage == StagePre {
 			shlCheckOverflow(big.NewInt(lv.GetInt()), shift, big.NewInt(math.MaxInt))
@@ -1478,17 +1485,9 @@ func shlAssign(m *Machine, lv, rv *TypedValue) {
 
 // for doOpShr and doOpShrAssign.
 func shrAssign(m *Machine, lv, rv *TypedValue) {
-	if rv.Sign() < 0 {
-		m.Panic(typedRuntimeError(fmt.Sprintf("runtime error: negative shift amount: %v", rv)))
-	}
-
-	// See shlAssign: doOpShrAssign keeps the count's own integer type.
-	ConvertTo(nil, nil, rv, UintType, false)
-	shift := rv.GetUint()
-
-	// set the result in lv.
-	// NOTE: baseOf(rv.T) is always UintType.
-	switch baseOf(lv.T) {
+	shift := shiftCount(m, rv)
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case IntType:
 		if m.Stage == StagePre {
 			shrCheckOverflow(big.NewInt(lv.GetInt()), shift, big.NewInt(math.MaxInt))

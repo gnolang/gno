@@ -605,3 +605,57 @@ func TestCopyStoredCycle(t *testing.T) {
 		require.Zero(t, store.loads)
 	})
 }
+
+func TestConvertGetInt(t *testing.T) {
+	for _, tc := range []struct {
+		pt   PrimitiveType
+		bits uint64
+		want int64
+	}{
+		{IntType, 123, 123}, {Int64Type, math.MaxUint64, -1},
+		{UintType, math.MaxUint64, -1}, {Uint64Type, 1 << 63, math.MinInt64},
+		{Int8Type, 0x1234fe, -2}, {Int16Type, 0x1234fffd, -3},
+		{Int32Type, 0x1234fffffffc, -4}, {UntypedRuneType, 0x1234fffffffb, -5},
+		{Uint8Type, 0xff12, 0x12}, {Uint16Type, 0xff1234, 0x1234},
+		{Uint32Type, 0xff12345678, 0x12345678},
+		{Float32Type, uint64(math.Float32bits(-3.5)), -3},
+		{Float64Type, math.Float64bits(9.75), 9},
+	} {
+		for _, typ := range []Type{tc.pt, &DeclaredType{Name: "Named", Base: tc.pt}} {
+			t.Run(typ.String()+"/"+tc.pt.String(), func(t *testing.T) {
+				// Fill the entire numeric slot, including stale bytes above narrow values.
+				tv := TypedValue{T: Uint64Type}
+				tv.SetUint64(tc.bits)
+				tv.T = typ
+				before := tv
+				require.Equal(t, tc.want, tv.ConvertGetInt())
+				require.Equal(t, before, tv)
+			})
+		}
+	}
+
+	data := TypedValue{T: DataByteType, V: DataByteValue{Base: &ArrayValue{Data: []byte{42}}}, N: [8]byte{7}}
+	if debug {
+		require.PanicsWithValue(t, "should not happen", func() { data.ConvertGetInt() })
+	} else {
+		// ConvertTo reads the numeric slot for Uint8Kind, including DataByteType.
+		require.Equal(t, int64(7), data.ConvertGetInt())
+	}
+	require.PanicsWithValue(t, "cannot convert (undefined) to int", func() { new(TypedValue).ConvertGetInt() })
+	require.PanicsWithValue(t, "cannot convert BigintKind to IntKind", func() { (&TypedValue{T: UntypedBigintType}).ConvertGetInt() })
+}
+
+func TestPrimitiveTypeKind(t *testing.T) {
+	for pt, want := range map[PrimitiveType]Kind{
+		UntypedBoolType: BoolKind, BoolType: BoolKind, UntypedStringType: StringKind, StringType: StringKind,
+		IntType: IntKind, Int8Type: Int8Kind, Int16Type: Int16Kind, UntypedRuneType: Int32Kind, Int32Type: Int32Kind, Int64Type: Int64Kind,
+		UintType: UintKind, Uint8Type: Uint8Kind, DataByteType: Uint8Kind, Uint16Type: Uint16Kind, Uint32Type: Uint32Kind, Uint64Type: Uint64Kind,
+		Float32Type: Float32Kind, Float64Type: Float64Kind, UntypedBigintType: BigintKind, UntypedBigdecType: BigdecKind,
+	} {
+		require.Equal(t, want, pt.Kind(), pt.String())
+	}
+	require.PanicsWithValue(t, "invalid type has no kind", func() { InvalidType.Kind() })
+	for _, pt := range []PrimitiveType{0, -1, IntType | UintType, UntypedBigdecType << 1} {
+		require.PanicsWithValue(t, fmt.Sprintf("unexpected primitive type %%!v(PANIC=String method: unexpected primitive type %d)", int(pt)), func() { pt.Kind() })
+	}
+}

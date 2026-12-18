@@ -42,7 +42,8 @@ func (m *Machine) doOpInc() {
 	// here we can't just switch on the value type
 	// because it could be a type alias
 	// type num int
-	switch baseOf(lv.T) {
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case IntType:
 		lv.SetInt(lv.GetInt() + 1)
 	case Int8Type:
@@ -116,7 +117,8 @@ func (m *Machine) doOpDec() {
 			panic("expected lv.V to be nil for primitive type for OpDec")
 		}
 	}
-	switch baseOf(lv.T) {
+	pt, _ := baseOf(lv.T).(PrimitiveType)
+	switch pt {
 	case IntType:
 		lv.SetInt(lv.GetInt() - 1)
 	case Int8Type:
