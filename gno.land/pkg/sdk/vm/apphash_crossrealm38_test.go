@@ -251,7 +251,10 @@ import (
 // Bumped by the OriginSend banker pin (banker.gno: realm field → any, new
 // bankerPin native). Bisected: base banker.gno with the rest of the change
 // restores ce6f8886; the scenario builds no banker.
-const expectedCrossrealm38Hash = "eacd3f80ae3ab501b57e40737ba5b6316895e38b3a00e77b0f66f452c378e240"
+//
+// Bumped by moving sort and encoding/binary to gno 0.10: their source and
+// gnomod.toml are in the stdlib MemPackages; the scenario uses neither.
+const expectedCrossrealm38Hash = "f37b21d483390e58c6ecf2d31d95ab37b4490fbacb13ba039aded0154146a6ca"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()
