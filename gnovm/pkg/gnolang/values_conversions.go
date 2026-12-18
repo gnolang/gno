@@ -1050,7 +1050,9 @@ func ConvertTo(alloc *Allocator, store Store, tv *TypedValue, t Type, isConst bo
 				base := alloc.NewListArray(nil, n)
 				i := 0
 				for _, r := range str {
-					base.List[i] = typedRune(r)
+					// The element type may be declared, `type Mode rune`.
+					base.List[i].T = cbt.Elt
+					base.List[i].SetInt32(r)
 					i++
 				}
 				tv.V = alloc.NewSlice(base, 0, n, n)

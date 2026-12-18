@@ -1,9 +1,8 @@
 # A realm deletes an object another realm still holds a reference to. Using the
 # kept reference to write is refused (owner stays "victim"). Under R2a a warm
 # by-value copy can be saved, but loaded from the store it has no crossing id,
-# so a later call through it is refused and writes nothing. The exemption covers
-# a reference to an object deleted earlier in the transaction only while that
-# object is still in memory.
+# so a later call through it is refused and writes nothing. A deleted object
+# keeps its children loaded, so a cold copy acts as a warm one.
 
 loadpkg gno.land/p/zc/pp $WORK/pp
 loadpkg gno.land/r/zc/rv $WORK/rv
@@ -11,9 +10,9 @@ loadpkg gno.land/r/zc/rs $WORK/rs
 gnoland start
 
 gnokey maketx call -pkgpath gno.land/r/zc/rv -func Init -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
-# A1 copies the deleted object and runs its value: refused.
+# A1 copies the deleted object and runs its value: refused, cold or warm.
 ! gnokey maketx call -pkgpath gno.land/r/zc/rs -func A1 -args false -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
-stderr 'unexpected object with id'
+stderr 'read-only'
 ! gnokey maketx call -pkgpath gno.land/r/zc/rs -func A1 -args true -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
 stderr 'read-only'
 # A2 hands the copy to the realm whose code its value is: the save is allowed,
@@ -36,13 +35,16 @@ stdout 'victim'
 stderr 'A5 kept'
 
 gnokey maketx call -pkgpath gno.land/r/zc/rv -func Init -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
-# A2c is A2 with the copied object cold: the copy itself is refused before the
-# save (a different guard), so no later call is possible.
-! gnokey maketx call -pkgpath gno.land/r/zc/rs -func A2c -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
-stderr 'unexpected object with id'
-# A5c is A5 with the object cold: the exemption does not cover it.
-! gnokey maketx call -pkgpath gno.land/r/zc/rs -func A5c -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
-stderr 'unexpected object with id'
+# A2c is A2 with the copied object cold: deleting it keeps its children
+# loaded, so the copy is saved as in A2 and a call through it is refused.
+gnokey maketx call -pkgpath gno.land/r/zc/rs -func A2c -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+stdout OK!
+! gnokey maketx call -pkgpath gno.land/r/zc/rv -func RunKept -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+stderr 'gno.land/r/zc/rv''s code is read-only here'
+# A5c is A5 with the object cold: saved into the stranger's own realm.
+gnokey maketx call -pkgpath gno.land/r/zc/rv -func Init -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+gnokey maketx call -pkgpath gno.land/r/zc/rs -func A5c -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+stdout OK!
 
 gnokey query vm/qeval --data 'gno.land/r/zc/rv.Owner'
 stdout 'victim'

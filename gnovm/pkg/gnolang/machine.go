@@ -1863,6 +1863,11 @@ const (
 	OpCPUSlopeEmbedExpand   = 200 // embedWalk: per embedded type added to a level (built once per walk)
 	OpCPUSlopeEmbedScan     = 25  // embedWalk: per level entry scanned, per name looked up
 	OpCPUSlopeEmbedTrailHop = 135 // embedWalk: per hop of a found name's trail, once per hit
+	// Readonly walk (TypedValue.IsReadonlyBy) heap-item step: ceil(3 x
+	// 191.73), the worst 95% upper ns/step of BenchmarkShallowReadonlyStep
+	// with a 3x allowance for the reference box's unmeasured DRAM latency;
+	// see readonlystep_bench_m5_arm64.txt.
+	OpCPUSlopeReadonlyStep = 576 // per heap-item step after the first
 	// TODO: OpCPUSlopeBytesCmp is an arbitrary number; needs benchmarking.
 	OpCPUSlopeBytesCmp = 1 // per-byte cost for string and []byte comparisons (hardware-optimized memcmp)
 
@@ -2513,7 +2518,7 @@ func (m *Machine) PeekType(offset int) Type {
 
 func (m *Machine) PushValueFromBlock(tv TypedValue) {
 	if hiv, ok := tv.V.(*HeapItemValue); ok {
-		tv = hiv.Value
+		tv = *fillValueTV(m.Store, &hiv.Value)
 	}
 	m.PushValue(tv)
 }
@@ -3646,7 +3651,7 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID, recordWrite bool) b
 	}
 	//  - tv is a real object residing in external realm (unless it is the
 	//    executing package's own data, stamped ownPkgID).
-	return tv.IsReadonlyBy(rid, ownPkgID)
+	return tv.IsReadonlyBy(m.Store, m.GasMeter, rid, ownPkgID)
 }
 
 // isExternalRealmCheck returns true if base is a real Object belonging to
@@ -3800,6 +3805,7 @@ func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue, forWrite boo
 	default:
 		panic("should not happen")
 	}
+	fillValueTV(m.Store, pv.TV)
 	return
 }
 
@@ -4129,7 +4135,7 @@ func (m *Machine) viewOwns(tv *TypedValue) bool {
 	if rv, ok := tv.V.(RefValue); ok && rv.PkgPath != "" {
 		return rv.PkgPath == m.viewRealm.Path
 	}
-	return !tv.IsReadonlyBy(m.viewRealm.ID, PkgID{})
+	return !tv.IsReadonlyBy(m.Store, m.GasMeter, m.viewRealm.ID, PkgID{})
 }
 
 // scratchObject returns the object a write through tv lands in, if any,

@@ -53,7 +53,7 @@ func (m *Machine) doOpEval() {
 		if nx.Path.Depth == 0 {
 			// Name is in uverse (global).
 			gv := Uverse().GetBlock(nil).GetPointerTo(nil, nx.Path)
-			m.PushValue(gv.Deref())
+			m.PushValue(gv.Deref(m.Store))
 			return
 		}
 		// Get value from scope.
@@ -65,8 +65,8 @@ func (m *Machine) doOpEval() {
 		for i := uint8(1); i < nx.Path.Depth; i++ {
 			b = b.GetParent(m.Store)
 		}
-		ptr := b.GetPointerToInt(m.Store, int(nx.Path.Index))
-		m.PushValue(ptr.Deref())
+		ptr := b.pointerToSlot(m.Store, int(nx.Path.Index))
+		m.PushValue(ptr.Deref(m.Store))
 		return
 	}
 	switch x := x.(type) {

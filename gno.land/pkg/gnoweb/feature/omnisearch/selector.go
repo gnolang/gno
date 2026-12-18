@@ -203,9 +203,12 @@ func (s *Selector) minTerm() int {
 	return MinTermLen
 }
 
-// capResults clones rather than reslices: callers pre-size against the whole
-// package, so a reslice would pin that array for the life of the page. It
-// reports whether it cut, so the cut is never silent.
+// resolverRowLimit is the most rows a resolver builds: the MaxResults a group
+// shows, plus one so capResults can tell the reader that more matched.
+const resolverRowLimit = MaxResults + 1
+
+// capResults clones rather than reslices, so the page never pins the array
+// a resolver built. It reports whether it cut, so the cut is never silent.
 func capResults(rs []Result) ([]Result, bool) {
 	if len(rs) > MaxResults {
 		return slices.Clone(rs[:MaxResults]), true
