@@ -18,4 +18,4 @@ func main(cur realm) {
 }
 
 // Error:
-// method add was called through plain interface gno.land/r/demo/zz4og5.adder, so it runs read-only (take it as mut gno.land/r/demo/zz4og5.adder): b<VPBlock(1,0)>.V
+// method add was called through plain interface gno.land/r/demo/v3assertifacemutrecvro.adder, so it runs read-only (take it as mut gno.land/r/demo/v3assertifacemutrecvro.adder): b<VPBlock(1,0)>.V
