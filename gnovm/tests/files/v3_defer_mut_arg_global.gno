@@ -1,6 +1,6 @@
-// PKGPATH: gno.land/r/demo/zz3k4a
+// PKGPATH: gno.land/r/demo/v3defermutargglobal
 // GNO: 0.10
-package zz3k4a
+package v3defermutargglobal
 
 type Box struct{ V int }
 

@@ -1,6 +1,6 @@
-// PKGPATH: gno.land/r/demo/zz3k3a
+// PKGPATH: gno.land/r/demo/v3ifacemutparamcall
 // GNO: 0.10
-package zz3k3a
+package v3ifacemutparamcall
 
 type Box struct{ V int }
 

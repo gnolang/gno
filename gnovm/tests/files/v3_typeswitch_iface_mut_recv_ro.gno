@@ -1,6 +1,6 @@
-// PKGPATH: gno.land/r/demo/zz4og1
+// PKGPATH: gno.land/r/demo/v3typeswitchifacemutrecvro
 // GNO: 0.10
-package zz4og1
+package v3typeswitchifacemutrecvro
 
 type Box struct{ V int }
 
@@ -11,8 +11,11 @@ type adder interface{ add(int) }
 var saved = &Box{V: 1}
 
 func main(cur realm) {
-	var ai adder = saved
-	ai.add(5)
+	var x any = saved
+	switch v := x.(type) {
+	case adder:
+		v.add(5)
+	}
 	println("box:", saved.V)
 }
 

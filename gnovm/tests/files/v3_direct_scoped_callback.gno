@@ -1,6 +1,6 @@
-// PKGPATH: gno.land/r/demo/zz3k3c
+// PKGPATH: gno.land/r/demo/v3directscopedcallback
 // GNO: 0.10
-package zz3k3c
+package v3directscopedcallback
 
 type Box struct{ V int }
 
@@ -15,8 +15,8 @@ type T struct{}
 func (T) do(f scoped func()) { f() }
 
 func main(cur realm) {
-	var d doer = T{}
-	d.do(func() { box.V++ })
+	var t T
+	t.do(func() { box.V++ })
 	println("V:", box.V)
 }
 
