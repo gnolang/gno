@@ -83,6 +83,7 @@ in `tests/stdlibs` wins if it has one.
 - Tests: `TestV3StdlibPlainIfaceMutRecv`, `TestV3StdlibPlainIfaceMutParam`,
   `TestV3StdlibPlainIfaceMutParam09`, `TestV3StdlibGlobalWriteUserPkgRefused`,
   `v3_stdlib_global_write.gno`, `TestLoadStdlibReadsGnomod`.
-- Known limit (run time, also with `0.9` stdlibs): an object a stdlib
-  allocates after init (`rand.Seed` replacing `globalRand`) is not writable
-  from a later read-only stretch of a `0.10` realm.
+- Rule for stdlib authors (run time, also with `0.9` stdlibs): keep state in
+  objects made at init and change them in place; an object made after init
+  (a `Seed` that replaces `globalRand`, a cache, a pool) cannot be written by
+  a later read-only `0.10` caller, so that call fails. No stdlib does this today.
