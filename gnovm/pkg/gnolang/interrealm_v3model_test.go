@@ -139,11 +139,11 @@ func v3Refusals(f v3Facts) (refs []v3Ref) {
 			ref(w, "§6.2.1 vic.GN written outside RW(vic)")
 		}
 	case "a", "c", "d":
-		switch {
-		case f.form == "lit_each":
+		switch f.form {
+		case "lit_each":
 			// A literal handed to a plain func() parameter is fn_esc: captures read-only.
 			ref(w, "§6.2.4 fn_esc captures project ro")
-		case f.form == "litcall" || f.form == "lit_eachS":
+		case "litcall", "lit_eachS":
 			// fn_scoped: frame mode and Γ; o is read-only only when atk got it from vic.Obj().
 			if f.target == "a" && w == "atk" {
 				ref(w, "§3.1 o from vic.Obj() is read-only")
