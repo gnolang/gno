@@ -1,6 +1,6 @@
-// PKGPATH: gno.land/r/demo/zz3h1
+// PKGPATH: gno.land/r/demo/v3scopedmutmethodvalue
 // GNO: 0.10
-package zz3h1
+package v3scopedmutmethodvalue
 
 type Acc struct{ N int }
 

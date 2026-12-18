@@ -1,6 +1,6 @@
-// PKGPATH: gno.land/r/demo/zz4og5
+// PKGPATH: gno.land/r/demo/v3assertifacemutrecvro
 // GNO: 0.10
-package zz4og5
+package v3assertifacemutrecvro
 
 type Box struct{ V int }
 

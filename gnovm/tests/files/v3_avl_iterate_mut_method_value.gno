@@ -1,6 +1,6 @@
-// PKGPATH: gno.land/r/demo/zz3h3
+// PKGPATH: gno.land/r/demo/v3avliteratemutmethodvalue
 // GNO: 0.10
-package zz3h3
+package v3avliteratemutmethodvalue
 
 import "gno.land/p/nt/avl/v0"
 

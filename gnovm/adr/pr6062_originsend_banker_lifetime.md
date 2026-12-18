@@ -4,7 +4,7 @@
 
 Implemented. Verified against the full test suite. The `realm` field was
 later replaced by a pin the store refuses, so that v3 does not treat the
-banker as scoped: see `prxxxx_originsend_banker_pin.md`.
+banker as scoped: see `pr6580_originsend_banker_pin.md`.
 
 ## The problem
 

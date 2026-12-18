@@ -1,6 +1,6 @@
-// PKGPATH: gno.land/r/demo/zz3k3d
+// PKGPATH: gno.land/r/demo/v3ifacescopedcallback
 // GNO: 0.10
-package zz3k3d
+package v3ifacescopedcallback
 
 type Box struct{ V int }
 
@@ -15,8 +15,8 @@ type T struct{}
 func (T) do(f scoped func()) { f() }
 
 func main(cur realm) {
-	var t T
-	t.do(func() { box.V++ })
+	var d doer = T{}
+	d.do(func() { box.V++ })
 	println("V:", box.V)
 }
 

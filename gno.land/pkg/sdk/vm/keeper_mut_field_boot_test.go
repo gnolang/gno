@@ -24,7 +24,7 @@ func r3f1Files(path, name, body string) []*std.MemFile {
 // A /p/ package with a mut mark inside an exported type, and a realm that
 // writes through it: one transaction or two must give the same answer, and a
 // restarted node must accept what deploy accepted.
-func TestR3F1DeployAndBootAgree(t *testing.T) {
+func TestMutFieldDeployAndBootAgree(t *testing.T) {
 	const lib, dep = "gno.land/p/test/ifc", "gno.land/r/test/dep"
 	accepted := map[bool]bool{}
 	for _, oneTx := range []bool{true, false} {

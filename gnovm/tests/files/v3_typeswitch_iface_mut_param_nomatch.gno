@@ -1,6 +1,6 @@
-// PKGPATH: gno.land/r/demo/zz4og4
+// PKGPATH: gno.land/r/demo/v3typeswitchifacemutparamnomatch
 // GNO: 0.10
-package zz4og4
+package v3typeswitchifacemutparamnomatch
 
 type Box struct{ V int }
 
