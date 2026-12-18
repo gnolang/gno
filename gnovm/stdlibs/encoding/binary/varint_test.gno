@@ -193,7 +193,7 @@ func TestBufferTooBigWithOverflow(t *testing.T) {
 	}
 }
 
-func testOverflow(t *testing.T, buf []byte, x0 uint64, n0 int, err0 error) {
+func testOverflow(t *testing.T, buf mut []byte, x0 uint64, n0 int, err0 error) {
 	x, n := Uvarint(buf)
 	if x != 0 || n != n0 {
 		t.Errorf("Uvarint(% X): got x = %d, n = %d; want 0, %d", buf, x, n, n0)
