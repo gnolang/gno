@@ -567,6 +567,10 @@ func ifaceMethodMutMismatch(store Store, it *InterfaceType, xt Type, isMutIface,
 		if !mft.IsCrossing() && len(mft.Params) > 0 && (isMutIface || !IsMutType(mft.Params[0].Type)) {
 			recvDecl := mft.Params[0].Type
 			if ContainsBoundaryMutType(recvDecl) && !pathMut {
+				// Only xt's own mark is missing (every hop is mut): say so.
+				if _, _, hopsMut, _ := resolveV3ConcreteMethod(store, im.originPkg(it.PkgPath), xt, im.Name, true); !rootMut && hopsMut {
+					return im.Name, v3NeedsMutRecv, true
+				}
 				return im.Name, "promoted mut receiver traverses a non-mut embedded pointer", true
 			}
 			// Compare the resolved embedded receiver's effective mutability

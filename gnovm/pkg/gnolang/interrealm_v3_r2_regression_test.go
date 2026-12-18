@@ -65,7 +65,7 @@ func Do(cur realm) int {
 	var mg mut boxlib.Getter = &cp
 	*mg.Get() = 0
 	return g.Read()
-}`}}, "cannot satisfy interface"},
+}`}}, "method Get needs a mut receiver"},
 
 		{"R2-6580-4: cp := *ro; s := cp[:] on *[1]mut *int is read-only", []icbPkg{{
 			"gno.land/r/r2q1/a5", "0.10", `

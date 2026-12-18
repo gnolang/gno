@@ -55,6 +55,8 @@ func isV3Call(store Store, caller *PackageValue, fv *FuncValue) bool {
 // Interrealm v3 static & Bucket B diagnostic messages.
 const (
 	v3PlainIfaceHides            = "takes a mut/scoped parameter or returns a scoped value"
+	v3NeedsMutRecv               = "needs a mut receiver"
+	refuseV3ROToMutIface         = "interrealm v3: cannot use read-only %s as %s: method %s needs a mut receiver (pass a mut value)"
 	refuseV3BoundaryMutParam     = "interrealm v3 (Law B1): exported realm function/crossing signature %s cannot take mut parameter %s of type %s"
 	refuseV3BoundaryMutResult    = "interrealm v3 (Law B1): exported realm function/crossing signature %s cannot return mut type %s"
 	refuseV3BoundaryMutRecv      = "interrealm v3 (Law B1): exported non-crossing realm method %s cannot have mut receiver %s (add cur realm to make it crossing)"
@@ -2655,6 +2657,9 @@ func (c *v3Checker) checkMutCompat(actual, expected Type) {
 	if isIface && len(it.Methods) > 0 {
 		if _, actIface := baseOf(actual).(*InterfaceType); !actIface {
 			if mname, reason, bad := ifaceMethodMutMismatch(c.store, it, actual, IsMutType(expected), IsMutType(actual)); bad {
+				if reason == v3NeedsMutRecv {
+					panic(fmt.Sprintf(refuseV3ROToMutIface, qualTypeString(actual), qualTypeString(expected), mname))
+				}
 				if !IsMutType(expected) && reason == v3PlainIfaceHides {
 					panic(fmt.Sprintf(
 						"interrealm v3: cannot satisfy non-mut interface %s with %s because method %s %s (use mut %s)",
