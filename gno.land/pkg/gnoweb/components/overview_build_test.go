@@ -7,6 +7,7 @@ import (
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
+	"github.com/gnolang/gno/tm2/pkg/std"
 	"github.com/stretchr/testify/require"
 )
 
@@ -105,6 +106,108 @@ func TestBugsNotInDoc_NoteLongerThanDocFree(t *testing.T) {
 	long := strings.Repeat("y", 8<<10+1)
 	got := bugsNotInDoc([]string{long, doc, doc, doc, doc}, doc)
 	require.Equal(t, []string{long}, got)
+}
+
+func TestBugsNotInDoc_QdocMarkdown(t *testing.T) {
+	t.Parallel()
+	// The package doc comes from qdoc as Markdown while each note keeps its raw
+	// text: a note in the package comment must still be found there when the
+	// Markdown escapes it, links it or joins its lines (#6492).
+	tests := []struct {
+		name string
+		src  string // comments before "package foo"
+		kept []string
+	}{
+		{
+			name: "plain",
+			src:  "// Package foo.\n//\n// BUG(a): plain note is broken.",
+		},
+		{
+			name: "escaped characters",
+			src:  "// Package foo.\n//\n// BUG(a): *emphasis* _under_ `tick` <tag> back\\slash [br] x.",
+		},
+		{
+			name: "line breaks",
+			src:  "// Package foo.\n//\n// BUG(a): note spanning\n// two lines\n// is broken.",
+		},
+		{
+			name: "line start escapes",
+			src:  "// Package foo.\n//\n// BUG(a): first\n//\n// - not a list\n// 1. not a list\n// # not a heading",
+		},
+		{
+			name: "doc links and urls",
+			src:  "// Package foo.\n//\n// BUG(a): see [Hello], [strings.Split], [Nope] and https://example.com/x_(y).",
+		},
+		{
+			name: "code block",
+			src:  "// Package foo.\n//\n// BUG(a): first\n//\n//\tcode \\* [here](x)",
+		},
+		{
+			name: "note followed by package prose",
+			src:  "// Package foo.\n//\n// BUG(a): in the package comment.\n//\n// More *package* prose.",
+		},
+		{
+			name: "floating note",
+			src:  "// BUG(a): floating *note* is broken.\n\n// Package foo.",
+			kept: []string{"floating *note* is broken.\n"},
+		},
+		{
+			name: "near miss is kept",
+			src:  "// BUG(a): note *one* is broken.\n\n// Package foo: note one is broken.",
+			kept: []string{"note *one* is broken.\n"},
+		},
+		{
+			name: "mixed",
+			src:  "// BUG(b): floating note.\n\n// Package foo.\n//\n// BUG(a): inline *note*\n// is broken.",
+			kept: []string{"floating note.\n"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d, err := doc.NewDocumentableFromMemPkg(&std.MemPackage{
+				Name: "foo", Path: "gno.land/r/demo/foo",
+				Files: []*std.MemFile{{Name: "foo.gno", Body: tc.src + "\npackage foo\n\nfunc Hello() {}\n"}},
+			}, true, "", "")
+			require.NoError(t, err)
+			jdoc, err := d.WriteJSONDocumentation(nil)
+			require.NoError(t, err)
+			require.NotEmpty(t, jdoc.Bugs)
+			require.Equal(t, tc.kept, bugsNotInDoc(jdoc.Bugs, jdoc.PackageDoc),
+				"PackageDoc %q, Bugs %q", jdoc.PackageDoc, jdoc.Bugs)
+		})
+	}
+}
+
+func TestBugsNotInDoc_BudgetOnPlainText(t *testing.T) {
+	t.Parallel()
+	// The budget is charged on the text searched: a 1 MiB doc of "\\*" escapes
+	// is 512 KiB once unescaped, so four 128-byte notes fit and the fifth is
+	// kept without a search, though its text is in the doc.
+	note := strings.Repeat("*", 128)
+	got := bugsNotInDoc([]string{note, note, note, note, note}, strings.Repeat(`\*`, 1<<19))
+	require.Equal(t, []string{note}, got)
+}
+
+func TestPlainMarkdown(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ md, want string }{
+		{"", ""},
+		{"a  b\n\nc\t d\n", "a b c d"},
+		{`\*a\* \_b\_ \` + "`" + `c\` + "`" + ` \<d> e\\f`, "*a* _b_ `c` <d> e\\f"},
+		{`\- item`, "- item"},
+		{`1\. num`, "1. num"},
+		{`\[x] y]`, "x y"},
+		{"see [Hello](#Hello) now", "see Hello now"},
+		{"[https://e.com/x\\_(y)](https://e.com/x_(y)) z", "https://e.com/x_(y) z"},
+		{"[a](b) ](c)", "a (c)"},
+		{"p\n\n\tcode \\* [x](y)\n", `p code \* x(y)`},
+		{"[unterminated](url", "unterminated"},
+	}
+	for _, tc := range tests {
+		require.Equal(t, tc.want, plainMarkdown(tc.md), "plainMarkdown(%q)", tc.md)
+	}
+	require.Equal(t, "a b x", plainNote(" a\n\tb [x]\n"))
 }
 
 func TestDeriveQuality(t *testing.T) {
