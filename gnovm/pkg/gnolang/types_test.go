@@ -698,3 +698,66 @@ func TestDeclareWith_NestedBlockNeedsOwnLocation(t *testing.T) {
 	}()
 	m.Eval(m.MustParseExpr("func() int { { type t int; return int(t(1)) } }()"))
 }
+
+// TestDeclaredTypeIDWrittenForm pins the written form of a declared type's
+// identity: it keys stored types and decides typed equality.
+func TestDeclaredTypeIDWrittenForm(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		dt   *DeclaredType
+		want TypeID
+	}{
+		{
+			name: "package level",
+			dt:   &DeclaredType{PkgPath: "gno.land/r/demo/boards", Name: "BoardID"},
+			want: "gno.land/r/demo/boards.BoardID",
+		},
+		{
+			name: "function level",
+			dt: &DeclaredType{
+				PkgPath: "gno.land/r/demo/boards",
+				Name:    "localType",
+				ParentLoc: Location{
+					PkgPath: "gno.land/r/demo/boards",
+					File:    "boards.gno",
+					Span:    Span{Pos: Pos{Line: 42, Column: 3}, End: Pos{Line: 50, Column: 1}},
+				},
+			},
+			want: "gno.land/r/demo/boards[gno.land/r/demo/boards/boards.gno:42:3-50:1].localType",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.dt.TypeID(); got != tt.want {
+				t.Fatalf("first TypeID() = %q, want %q", got, tt.want)
+			}
+			if got := tt.dt.TypeID(); got != tt.want {
+				t.Fatalf("memoized TypeID() = %q, want %q", got, tt.want)
+			}
+			// String() builds the same form through separate code.
+			if got := TypeID(tt.dt.String()); got != tt.want {
+				t.Fatalf("String() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeclaredTypeIDStaleMemoPanics(t *testing.T) {
+	t.Parallel()
+
+	if !debugAssert {
+		t.Skip("requires -tags debugAssert")
+	}
+	dt := &DeclaredType{PkgPath: "gno.land/r/demo/boards", Name: "BoardID"}
+	dt.TypeID()
+	dt.Name = "Changed"
+	defer func() {
+		if recover() == nil {
+			t.Fatal("TypeID() returned a stale memoized typeid")
+		}
+	}()
+	dt.TypeID()
+}

@@ -6,14 +6,12 @@ import "testing"
 // the typeid has already been computed and memoized. This is the overwhelmingly
 // common case at runtime (map keys, typed ==, type assertions, per-commit
 // assertTypeIsPublic all re-call TypeID() on already-sealed named types).
-//
-// The benchmark body is identical regardless of the implementation under test;
-// only (*DeclaredType).TypeID() itself changes between the baseline and the fix.
+// It should not allocate, except under -tags debugAssert, which recomputes the
+// typeid to check it.
 
 var benchTypeIDSink TypeID
 
-// Package/file-level declaration: ParentLoc is zero, so the cached-path
-// assertion (baseline) costs one fmt.Sprintf.
+// Package/file-level declaration: ParentLoc is zero.
 func BenchmarkDeclaredTypeID_Cached_PackageLevel(b *testing.B) {
 	dt := &DeclaredType{
 		PkgPath: "gno.land/r/demo/boards",
@@ -27,9 +25,7 @@ func BenchmarkDeclaredTypeID_Cached_PackageLevel(b *testing.B) {
 	}
 }
 
-// Function-level declaration: ParentLoc is non-zero, so the cached-path
-// assertion (baseline) costs three fmt.Sprintf (typeidf + Location.String +
-// Span.String).
+// Function-level declaration: ParentLoc is non-zero.
 func BenchmarkDeclaredTypeID_Cached_FuncLevel(b *testing.B) {
 	dt := &DeclaredType{
 		PkgPath: "gno.land/r/demo/boards",
