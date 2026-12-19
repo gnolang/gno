@@ -481,6 +481,16 @@ func (alloc *Allocator) AllocateFunc() {
 	alloc.Allocate(allocFunc)
 }
 
+func (alloc *Allocator) AllocateClosure(captures int64) {
+	alloc.Allocate(closureSize(captures))
+}
+
+// closureSize is a FuncValue with its Captures, one TypedValue each. Both
+// the live charge and the GC recount use it, so they agree.
+func closureSize(captures int64) int64 {
+	return overflow.Addp(allocFunc, overflow.Mulp(allocTypedValue, captures))
+}
+
 func (alloc *Allocator) AllocateMap() {
 	// Only the map header is charged; items are charged on insertion via
 	// AllocateMapItem. The make() size hint is intentionally ignored — see
@@ -879,8 +889,7 @@ func (fv *FuncValue) GetShallowSize() int64 {
 		return 0
 	}
 
-	var ss int64
-	ss = allocFunc
+	ss := closureSize(int64(len(fv.Captures)))
 	// RefNode is not value, put it here
 	// for convinence
 	if _, ok := fv.Source.(RefNode); ok {

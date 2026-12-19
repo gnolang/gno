@@ -19,9 +19,14 @@ func nestedLink(depth int) string {
 // destination CommonMark rejects and goldmark alone accepts.
 func TestExtLabelValueRejectsLinkDestinations(t *testing.T) {
 	plain, ours := goldmark.New(), goldmark.New(goldmark.WithExtensions(ExtLabelValue))
-	for _, src := range []string{"[a](<b<c>)\n", "[a](\n<b<c>)\n", nestedLink(33)} {
-		assert.Contains(t, renderMarkdownString(t, plain, src), "<a href=", "goldmark renders no link for %q", src)
-		assert.NotContains(t, renderMarkdownString(t, ours, src), "<a href=", "%q", src)
+	for src, want := range map[string]string{
+		"[a](<b<c>)\n":            "<p>[a](&lt;b<!-- raw HTML omitted -->)</p>\n",
+		"[a](\n<b<c>)\n":          "<p>[a](\n&lt;b<!-- raw HTML omitted -->)</p>\n",
+		"[a](<b<c>)\n\n[a]: /u\n": "<p><a href=\"/u\">a</a>(&lt;b<!-- raw HTML omitted -->)</p>\n",
+		nestedLink(33):            "<p>" + strings.TrimSpace(nestedLink(33)) + "</p>\n",
+	} {
+		assert.NotEqual(t, want, renderMarkdownString(t, plain, src), "goldmark alone renders %q as CommonMark does", src)
+		assert.Equal(t, want, renderMarkdownString(t, ours, src), "%q", src)
 	}
 }
 
@@ -70,6 +75,16 @@ func TestForeignLinkDestinationParseIsNotQuadratic(t *testing.T) {
 	for _, link := range []string{"[b](<y ", "[b](y"} {
 		assertLinear(t, newProductionLikeMarkdown(), func(n int) string {
 			return "<gno-foreign>\n" + strings.Repeat(link, n) + "\n</gno-foreign>\n"
-		}, 4000)
+		}, 16000)
 	}
+}
+
+// TestForeignNestedLabelParseIsNotQuadratic renders a <gno-foreign> body of n
+// nested labels around 256n lines, then of 4n. Past 998 open brackets goldmark
+// stops resolving labels, so 4n stays under that. n and 4n are multiples of 32,
+// so both leave 32 labels open around the body.
+func TestForeignNestedLabelParseIsNotQuadratic(t *testing.T) {
+	assertLinear(t, newProductionLikeMarkdown(), func(n int) string {
+		return "<gno-foreign>\n" + strings.Repeat("[", n) + strings.Repeat("x\n", 256*n) + strings.Repeat("]", n) + "\n</gno-foreign>\n"
+	}, 224)
 }

@@ -52,6 +52,31 @@ func installStep(t *testing.T) []string {
 	return workflowStep(t, "      - name: Install the build tools in the container")
 }
 
+const noGnorootStepName = "      - name: Assert a trimmed gnoland starts without GNOROOT"
+
+// The check that a trimmed gnoland starts without GNOROOT runs on every native
+// row, the ubuntu:22.04 container's included, and reads the node's height with
+// curl and jq. The image has neither, and the check hides a missing command
+// behind its retry loop, so without them it fails on the container's row
+// whatever gnoland does: v1.9.0-rc.1 could not publish for want of them.
+func TestReleaseContainerInstallsTheNoGnorootCheckTools(t *testing.T) {
+	t.Parallel()
+
+	step := workflowStep(t, noGnorootStepName)
+	require.Contains(t, step, "        if: matrix.native", "the check runs on the native rows")
+	native := grepOne(t, releaseChainTagWorkflow, `(?m)^ +container: ubuntu:\S+\n +goos: linux\n +goarch: amd64\n +native: (\S+)`)
+	assert.Equal(t, "true", native, "the ubuntu:22.04 container's row is native, so it runs the check")
+
+	var packages []string
+	for _, line := range installStep(t) {
+		if _, list, ok := strings.Cut(line, "apt-get install -y --no-install-recommends "); ok {
+			packages = append(packages, strings.Fields(list)...)
+		}
+	}
+	require.NotEmpty(t, packages, "the container's install step has no apt-get install line")
+	assert.Subset(t, packages, []string{"curl", "jq"}, "the check reads the node's height with curl and jq, which the container must install")
+}
+
 // glibcScript returns the glibc step's run script, without its YAML
 // indentation.
 func glibcScript(t *testing.T) string {
