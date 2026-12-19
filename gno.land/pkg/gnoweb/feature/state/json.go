@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
+	"github.com/gnolang/gno/gno.land/pkg/sdk/vm/utils"
 )
 
 // pkgJSONWrapper is the paginated `?state&json` response shape. Names /
@@ -59,8 +60,8 @@ func (h *Handler) serveJSON(ctx context.Context, w http.ResponseWriter, u *webur
 }
 
 // serveJSONPassthrough writes the upstream amino JSON as-is for the
-// already-bounded oid/tid endpoints (single object / single type, capped
-// by maxRPCResponseSize on the fetch side).
+// already-bounded oid/tid endpoints: one object or one type, which the
+// client refuses past vm.MaxQueryOutputBytes.
 func (h *Handler) serveJSONPassthrough(ctx context.Context, w http.ResponseWriter, u *weburl.GnoURL, fetch func(context.Context) ([]byte, error)) int {
 	raw, err := fetch(ctx)
 	if err != nil {
@@ -109,7 +110,7 @@ func (h *Handler) serveJSONPackage(ctx context.Context, w http.ResponseWriter, u
 	}
 
 	total := min(len(parsed.Names), len(parsed.Values))
-	start, end := clampSliceWindow(offset, limit, total)
+	start, end := utils.ClampSliceWindow(offset, limit, total)
 
 	body, err := json.Marshal(pkgJSONWrapper{
 		PkgPath: u.Path,

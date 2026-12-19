@@ -8,7 +8,7 @@
         "items": [
           "users/discover-gnoland",
           "users/explore-with-gnoweb",
-          "users/interact-with-gnokey",
+          "users/using-gnokey",
           "users/example-boards",
           "users/third-party-wallets",
           "users/power-users"
@@ -25,6 +25,7 @@
           "builders/editor-setup",
           "builders/tutorial-minisocial",
           "builders/rpc-clients",
+          "builders/query-state-api",
           "builders/contributor-guide",
           "builders/running-a-node"
         ]
@@ -35,22 +36,30 @@
         "items": [
           "resources/effective-gno",
           "resources/gno-packages",
+          "resources/community-packages",
           "resources/gno-data-structures",
           "resources/gnoland-networks",
+          "resources/rpc-endpoints",
           "resources/users-and-teams",
           "resources/gas-fees",
           "resources/storage-deposit",
           "resources/gno-stdlibs",
           "resources/configuring-gno-projects",
+          "resources/gnokey",
           "resources/gnodev",
           "resources/gno-testing",
           "resources/realms",
           "resources/gno-interrealm",
+          "resources/gno-interrealm-v2",
+          "resources/gno-security",
+          "resources/gno-security-guide",
+          "resources/gno-ai-contract-review",
           "resources/gno-memory-model",
           "resources/comparison-of-ways-to-interact-with-gnoland",
           "resources/glossary",
           "resources/go-gno-compatibility",
           "resources/gnoconnect",
+          "resources/sign-data",
           {
             "type": "link",
             "label": "Gno Examples",

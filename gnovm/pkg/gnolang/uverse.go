@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	bm "github.com/gnolang/gno/gnovm/pkg/benchops"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
@@ -65,11 +66,15 @@ var gErrorType = &DeclaredType{
 
 // IsErrorType returns true if the given type implements the error interface.
 // This is useful for checking function return types without a TypedValue.
-func IsErrorType(t Type) bool {
+// gm meters the embedded-field BFS walk that error-satisfaction runs; runtime
+// callers on attacker-reachable paths (e.g. result formatting over an
+// attacker-declared return type) pass the tx meter so the walk is billed. nil
+// is a no-op, for callers off any metered path.
+func IsErrorType(gm types.GasMeter, t Type) bool {
 	if t == nil {
 		return false
 	}
-	return IsImplementedBy(gErrorType, t)
+	return isImplementedBy(gm, gErrorType, t)
 }
 
 var gStringerType = &DeclaredType{
@@ -295,13 +300,42 @@ func newRealmHIVFromFields(alloc *Allocator, fields []TypedValue) TypedValue {
 	// alloc.NewHeapItem would stamp PkgID = currentRealmID, which
 	// routes through cross-realm finalize. Inline-construct the
 	// HeapItemValue instead, doing accounting but no stamp.
+	//
+	// Charge what GCVisitorFn counts for the value built below, one call
+	// per object: the pointer, the heap item, the struct and its fields.
+	alloc.AllocatePointer()
 	alloc.AllocateHeapItem()
+	alloc.AllocateStruct()
+	alloc.AllocateStructFields(int64(len(fields)))
+	var values int64
+	for _, f := range fields {
+		if f.V != nil {
+			values += f.V.GetShallowSize()
+		}
+	}
+	alloc.Allocate(values)
 	sv := &StructValue{Fields: fields}
 	hiv := &HeapItemValue{Value: TypedValue{T: gConcreteRealmType, V: sv}}
 	return TypedValue{
 		T: gConcreteRealmPtrType,
 		V: PointerValue{TV: &hiv.Value, Base: hiv, Index: 0},
 	}
+}
+
+// detachedRealmCopy returns rlm's fields under a fresh HIV with a
+// sub-token's parent cleared, so the copy is never current.
+func detachedRealmCopy(alloc *Allocator, store Store, rlm TypedValue) TypedValue {
+	sv := derefRealmStruct(store, &rlm)
+	if sv == nil {
+		// Never return rlm itself: it may be a live cur.
+		panic("detachedRealmCopy: value is not a realm struct")
+	}
+	fields := make([]TypedValue, len(sv.Fields))
+	copy(fields, sv.Fields)
+	if len(fields) > realmFieldParent {
+		fields[realmFieldParent] = TypedValue{}
+	}
+	return newRealmHIVFromFields(alloc, fields)
 }
 
 // realmSubpathOf returns the sub-token subpath, or "" for primary curs
@@ -341,10 +375,11 @@ var gOriginRealmTV TypedValue
 // errPersistRealm / refusePersistRealmHIV); origin realms are exempted
 // from the panic only because they're the shared chain-root marker that
 // captured curs transitively reference, not a user-stashable value.
-func isOriginRealmHIV(hiv *HeapItemValue) bool {
+func isOriginRealmHIV(store Store, hiv *HeapItemValue) bool {
 	if hiv == nil || hiv.Value.T != gConcreteRealmType {
 		return false
 	}
+	fillValueTV(store, &hiv.Value)
 	sv, ok := hiv.Value.V.(*StructValue)
 	if !ok || len(sv.Fields) < 3 {
 		return false
@@ -363,8 +398,8 @@ const errPersistRealm = "cannot persist realm value: realm values are ephemeral 
 // refusePersistRealmHIV panics with errPersistRealm if hiv is a
 // non-origin realm value. Used at every save/attach hook to keep the
 // guard logic in one place.
-func refusePersistRealmHIV(hiv *HeapItemValue) {
-	if hiv == nil || isOriginRealmHIV(hiv) {
+func refusePersistRealmHIV(store Store, hiv *HeapItemValue) {
+	if hiv == nil || isOriginRealmHIV(store, hiv) {
 		return
 	}
 	if t := hiv.Value.T; t == gConcreteRealmType || t == gConcreteRealmPtrType {
@@ -553,11 +588,12 @@ func isValidSubpathSegment(seg string) bool {
 // value-receiver form) to its underlying *StructValue. Returns nil when
 // the TypedValue's shape doesn't match (no PointerValue/StructValue), so
 // callers that don't know the shape can bail safely.
-func derefRealmStruct(tv *TypedValue) *StructValue {
+func derefRealmStruct(store Store, tv *TypedValue) *StructValue {
 	if pv, ok := tv.V.(PointerValue); ok {
 		if pv.TV == nil {
 			return nil
 		}
+		fillValueTV(store, pv.TV)
 		sv, _ := pv.TV.V.(*StructValue)
 		return sv
 	}
@@ -600,7 +636,7 @@ func realmIsCurrentOnMachine(m *Machine, tv *TypedValue) bool {
 	// Sub()'s own entry guard deliberately does NOT use it (see
 	// nativeSub).
 	checkHIV := recvHIV
-	if sv := derefRealmStruct(tv); realmSubpathOf(sv) != "" {
+	if sv := derefRealmStruct(m.Store, tv); realmSubpathOf(sv) != "" {
 		checkHIV = realmParentOf(sv)
 		if checkHIV == nil {
 			return false
@@ -626,8 +662,8 @@ func topmostCrossingFrameCurHIV(m *Machine) *HeapItemValue {
 // PresentedRealmAt returns the presented identity at the given height of
 // the live crossing chain: the topmost crossing frame's Cur at height 0,
 // then one .prev per height step. Each prev slot holds the realm value
-// presented at that crossing — cross(rlm) stores rlm verbatim, including
-// sub-realm tokens — which is what keeps unsafe.{Current,Previous}Realm
+// presented at that crossing — cross(rlm) stores a copy of rlm's fields,
+// sub-realm tokens included — which is what keeps unsafe.{Current,Previous}Realm
 // in agreement with cur/cur.Previous() for sub-identities. ok is false
 // when no crossing frame carries a Cur, when the value at the requested
 // height is the origin-shaped terminal (own prev truly-nil; the
@@ -639,7 +675,7 @@ func PresentedRealmAt(m *Machine, height int) (addr, pkgPath string, ok bool) {
 		return "", "", false
 	}
 	for h := 0; h <= height; h++ {
-		sv := derefRealmStruct(&v)
+		sv := derefRealmStruct(m.Store, &v)
 		if sv == nil || len(sv.Fields) <= realmFieldPrev {
 			return "", "", false // non-realm shape
 		}
@@ -743,6 +779,18 @@ func UverseNode() *PackageNode {
 	return uverseNode
 }
 
+// pushNewSlice pushes a slice of type t over av, of length l and capacity c,
+// for the make and append natives. av is reachable only from the caller until
+// the push, and NewSlice allocates, so av is anchored across that call. A
+// caller that filled av under its own anchor pops it first; nothing allocates
+// in between. See Allocator.anchors.
+func (m *Machine) pushNewSlice(t Type, av *ArrayValue, l, c int) {
+	m.Alloc.PushAnchorValue(av)
+	sv := m.Alloc.NewSlice(av, 0, l, c)
+	m.Alloc.PopAnchor()
+	m.PushValue(TypedValue{T: t, V: sv})
+}
+
 func makeUverseNode() {
 	// NOTE: uverse node is hidden, thus the leading dot in pkgPath=".uverse".
 	uverseNode = NewPackageNode("uverse", uversePkgPath, nil)
@@ -757,8 +805,8 @@ func makeUverseNode() {
 
 	// Primitive types
 	undefined := TypedValue{}
-	def("._", undefined)   // special, path is zero.
-	def("iota", undefined) // special
+	def("._", undefined)           // special, path is zero.
+	def(iotaIdentifier, undefined) // special
 	def("nil", undefined)
 	def("bool", asValue(BoolType))
 	def("byte", asValue(Uint8Type))
@@ -813,6 +861,11 @@ func makeUverseNode() {
 				// arg1 PointerValue is not a pointer,
 				// so the modification here is only local.
 				newArrayValue := m.Alloc.NewDataArray(nil, len(arg1String))
+				// The copy is reachable only from this Go local until append
+				// returns, and the rest of append allocates, so anchor it
+				// until then. See Allocator.anchors.
+				m.Alloc.PushAnchorValue(newArrayValue)
+				defer m.Alloc.PopAnchor()
 				m.incrCPU(OpCPUSlopeCopyPrimitive * int64(len(arg1String)))
 				copy(newArrayValue.Data, []byte(arg1String))
 				arg1.TV = &TypedValue{
@@ -866,24 +919,23 @@ func makeUverseNode() {
 								arrayValue.Data[:arg1Length],
 								arg1Base.Data[arg1Offset:arg1EndIndex])
 						}
-						m.PushValue(TypedValue{
-							T: arg0Type,
-							V: m.Alloc.NewSlice(arrayValue, 0, arg1Length, arg1Length),
-						})
+						m.pushNewSlice(arg0Type, arrayValue, arg1Length, arg1Length)
 						return
 					} else {
 						// append(nil, *SliceValue) new list ---------
 						arrayValue := m.Alloc.NewListArray(nil, arg1Length)
+						// The list is a Go local until pushed, and each
+						// element copy allocates, so anchor it through
+						// the copies. See Allocator.anchors.
+						m.Alloc.PushAnchor(arrayValue.List)
 						if arg1Length > 0 {
 							m.incrCPU(OpCPUSlopeCopyElement * int64(arg1Length))
 							for i := range arg1Length {
-								arrayValue.List[i] = arg1Base.List[arg1Offset+i].unrefCopy(m.Alloc, m.Store)
+								arrayValue.List[i] = arg1Base.List[arg1Offset+i].Copy(m.Alloc, m.Store)
 							}
 						}
-						m.PushValue(TypedValue{
-							T: arg0Type,
-							V: m.Alloc.NewSlice(arrayValue, 0, arg1Length, arg1Length),
-						})
+						m.Alloc.PopAnchor()
+						m.pushNewSlice(arg0Type, arrayValue, arg1Length, arg1Length)
 						return
 					}
 				default:
@@ -950,9 +1002,7 @@ func makeUverseNode() {
 									}
 									for i := start; i != end; i += step {
 										oldElem := list[dstStart+i]
-										// unrefCopy will resolve references and copy their values
-										// to copy by value rather than by reference.
-										newElem := arg1Base.List[arg1Offset+i].unrefCopy(m.Alloc, m.Store)
+										newElem := arg1Base.List[arg1Offset+i].Copy(m.Alloc, m.Store)
 										list[dstStart+i] = newElem
 
 										m.Realm.DidUpdate(m,
@@ -1030,20 +1080,19 @@ func makeUverseNode() {
 									arg1Base.Data[arg1Offset:arg1Offset+arg1Length])
 							}
 						}
-						m.PushValue(TypedValue{
-							T: arg0Type,
-							V: m.Alloc.NewSlice(arrayValue, 0, newLength, newLength),
-						})
+						m.pushNewSlice(arg0Type, arrayValue, newLength, newLength)
 						return
 					} else {
 						// append(*SliceValue, *SliceValue) new list ---------
 						arrayLen := arg0Length + arg1Length
 						arrayValue := m.Alloc.NewListArray(nil, arrayLen)
+						// Anchored through the copies, as above.
+						m.Alloc.PushAnchor(arrayValue.List)
 						if arg0Length > 0 {
 							if arg0Base.Data == nil {
 								m.incrCPU(OpCPUSlopeCopyElement * int64(arg0Length))
 								for i := range arg0Length {
-									arrayValue.List[i] = arg0Base.List[arg0Offset+i].unrefCopy(m.Alloc, m.Store)
+									arrayValue.List[i] = arg0Base.List[arg0Offset+i].Copy(m.Alloc, m.Store)
 								}
 							} else {
 								panic("should not happen")
@@ -1054,7 +1103,7 @@ func makeUverseNode() {
 							if arg1Base.Data == nil {
 								m.incrCPU(OpCPUSlopeCopyElement * int64(arg1Length))
 								for i := range arg1Length {
-									arrayValue.List[arg0Length+i] = arg1Base.List[arg1Offset+i].unrefCopy(m.Alloc, m.Store)
+									arrayValue.List[arg0Length+i] = arg1Base.List[arg1Offset+i].Copy(m.Alloc, m.Store)
 								}
 							} else {
 								m.incrCPU(OpCPUSlopeCopyPrimitive * int64(arg1Length))
@@ -1065,10 +1114,8 @@ func makeUverseNode() {
 								)
 							}
 						}
-						m.PushValue(TypedValue{
-							T: arg0Type,
-							V: m.Alloc.NewSlice(arrayValue, 0, arrayLen, arrayLen),
-						})
+						m.Alloc.PopAnchor()
+						m.pushNewSlice(arg0Type, arrayValue, arrayLen, arrayLen)
 						return
 					}
 				// ------------------------------------------------------------
@@ -1155,7 +1202,7 @@ func makeUverseNode() {
 					for i := range minl {
 						dstev := dstv.GetElementPointer(m.Store, i, bdt.Elt)
 						srcev := src.TV.GetPointerAtIndexInt(m.Store, i)
-						dstev.Assign2(m, m.Alloc, m.Store, m.Realm, srcev.Deref(), false)
+						dstev.Assign2(m, m.Alloc, m.Store, m.Realm, srcev.Deref(m.Store), false)
 					}
 				}
 				res0 := TypedValue{
@@ -1210,7 +1257,7 @@ func makeUverseNode() {
 					for i := start; i != end; i += step {
 						dstev := dstv.GetElementPointer(m.Store, i, bdt.Elt)
 						srcev := srcv.GetElementPointer(m.Store, i, bst.Elt)
-						dstev.Assign2(m, m.Alloc, m.Store, m.Realm, srcev.Deref(), false)
+						dstev.Assign2(m, m.Alloc, m.Store, m.Realm, srcev.Deref(m.Store), false)
 					}
 				}
 				res0 := TypedValue{
@@ -1233,7 +1280,7 @@ func makeUverseNode() {
 		nil, // results
 		func(m *Machine) {
 			arg0, arg1 := m.LastBlock().GetParams2(m.Store)
-			itv := arg1.Deref()
+			itv := arg1.Deref(m.Store)
 			switch baseOf(arg0.TV.T).(type) {
 			case *MapType:
 				if arg0.TV.V == nil {
@@ -1311,41 +1358,30 @@ func makeUverseNode() {
 				et := bt.Elem()
 				switch vargsl {
 				case 1:
-					lv := vargs.TV.GetPointerAtIndexInt(m.Store, 0).Deref()
+					lv := vargs.TV.GetPointerAtIndexInt(m.Store, 0).Deref(m.Store)
 					li := int(lv.ConvertGetInt())
 					if li < 0 {
 						m.Panic(typedRuntimeError("runtime error: makeslice: len out of range"))
 					}
 					if et.Kind() == Uint8Kind {
 						arrayValue := m.Alloc.NewDataArray(nil, li)
-						m.PushValue(TypedValue{
-							T: tt,
-							V: m.Alloc.NewSlice(arrayValue, 0, li, li),
-						})
+						m.pushNewSlice(tt, arrayValue, li, li)
 						return
 					} else {
 						arrayValue := m.Alloc.NewListArray(nil, li)
-						if et.Kind() == InterfaceKind {
-							// leave as is
-						} else {
-							// init zero elements with concrete type.
-							// No CPU charge: for primitives defaultTypedValue is a
-							// zero-cost struct literal; for composite types it
-							// allocates via m.Alloc (covered by alloc gas).
-							for i := range li {
-								arrayValue.List[i] = defaultTypedValue(m.Alloc, et)
-							}
-						}
-						m.PushValue(TypedValue{
-							T: tt,
-							V: m.Alloc.NewSlice(arrayValue, 0, li, li),
-						})
+						// init zero elements with concrete type. The list
+						// is a Go local until pushed, so anchor it through
+						// the fill. See Allocator.anchors.
+						m.Alloc.PushAnchor(arrayValue.List)
+						fillDefaultList(m.Alloc, arrayValue.List, et, PkgID{})
+						m.Alloc.PopAnchor()
+						m.pushNewSlice(tt, arrayValue, li, li)
 						return
 					}
 				case 2:
-					lv := vargs.TV.GetPointerAtIndexInt(m.Store, 0).Deref()
+					lv := vargs.TV.GetPointerAtIndexInt(m.Store, 0).Deref(m.Store)
 					li := int(lv.ConvertGetInt())
-					cv := vargs.TV.GetPointerAtIndexInt(m.Store, 1).Deref()
+					cv := vargs.TV.GetPointerAtIndexInt(m.Store, 1).Deref(m.Store)
 					ci := int(cv.ConvertGetInt())
 
 					if li < 0 {
@@ -1360,40 +1396,28 @@ func makeUverseNode() {
 
 					if et.Kind() == Uint8Kind {
 						arrayValue := m.Alloc.NewDataArray(nil, ci)
-						m.PushValue(TypedValue{
-							T: tt,
-							V: m.Alloc.NewSlice(arrayValue, 0, li, ci),
-						})
+						m.pushNewSlice(tt, arrayValue, li, ci)
 						return
 					} else {
 						arrayValue := m.Alloc.NewListArray(nil, ci)
-						if et := bt.Elem(); et.Kind() == InterfaceKind {
-							// leave as is
-						} else {
-							// Initialize all elements within capacity with default
-							// type values. These need to be initialized because future
-							// slice operations could get messy otherwise. Simple capacity
-							// expansions like `a = a[:cap(a)]` would make it trivial to
-							// initialize zero values at the time of the slice operation.
-							// But sequences of operations like:
-							// 		a := make([]int, 1, 10)
-							// 		a = a[7:cap(a)]
-							// 		a = a[3:5]
-							//
-							// require a bit more work to handle correctly, requiring that
-							// all new TypedValue slice elements be checked to ensure they have
-							// a value for every slice operation, which is not desirable.
-							// No CPU charge: for primitives defaultTypedValue is a
-							// zero-cost struct literal; for composite types it
-							// allocates via m.Alloc (covered by alloc gas).
-							for i := range ci {
-								arrayValue.List[i] = defaultTypedValue(m.Alloc, et)
-							}
-						}
-						m.PushValue(TypedValue{
-							T: tt,
-							V: m.Alloc.NewSlice(arrayValue, 0, li, ci),
-						})
+						// Initialize all elements within capacity with default
+						// type values. These need to be initialized because future
+						// slice operations could get messy otherwise. Simple capacity
+						// expansions like `a = a[:cap(a)]` would make it trivial to
+						// initialize zero values at the time of the slice operation.
+						// But sequences of operations like:
+						// 		a := make([]int, 1, 10)
+						// 		a = a[7:cap(a)]
+						// 		a = a[3:5]
+						//
+						// require a bit more work to handle correctly, requiring that
+						// all new TypedValue slice elements be checked to ensure they have
+						// a value for every slice operation, which is not desirable.
+						// Anchored as in the case above.
+						m.Alloc.PushAnchor(arrayValue.List)
+						fillDefaultList(m.Alloc, arrayValue.List, et, PkgID{})
+						m.Alloc.PopAnchor()
+						m.pushNewSlice(tt, arrayValue, li, ci)
 						return
 					}
 				default:
@@ -1445,12 +1469,18 @@ func makeUverseNode() {
 			tt := arg0.TV.GetType()
 			m.Alloc.checkConstructionTime(tt)
 			tv := defaultTypedValue(m.Alloc, tt)
+			// tv is a Go local until pushed, and the heap item and the
+			// pointer type below allocate, so anchor it until then. See
+			// Allocator.anchors.
+			m.Alloc.PushAnchor([]TypedValue{tv})
 			m.Alloc.AllocatePointer()
 			hi := m.Alloc.NewHeapItem(tt, tv)
+			pt := m.Alloc.NewType(&PointerType{
+				Elt: tt,
+			})
+			m.Alloc.PopAnchor()
 			m.PushValue(TypedValue{
-				T: m.Alloc.NewType(&PointerType{
-					Elt: tt,
-				}),
+				T: pt,
 				V: PointerValue{
 					TV:    &hi.Value,
 					Base:  hi,
@@ -1511,7 +1541,7 @@ func makeUverseNode() {
 		nil, // results
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(m.Store)
-			ex := arg0.TV.Copy(m.Alloc)
+			ex := arg0.TV.Copy(m.Alloc, m.Store)
 			// m.Panic(ex) also works, but after return will immediately OpPanic2.
 			// This should be the only place .pushPanic() is called
 			// outside of op_*.go doOp*() functions.
@@ -1573,7 +1603,7 @@ func makeUverseNode() {
 		),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			addr := sv.Fields[0].GetString()
 			m.PushValue(TypedValue{T: gAddressType, V: StringValue(addr)})
 		},
@@ -1585,7 +1615,7 @@ func makeUverseNode() {
 		),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			path := sv.Fields[1].GetString()
 			m.PushValue(typedString(path))
 		},
@@ -1597,14 +1627,15 @@ func makeUverseNode() {
 		),
 		func(m *Machine) {
 			// Return the prev field verbatim when it carries a realm
-			// value (non-nil prev). At the chain root or after a
-			// testing.SetRealm UserRealm override, the prev field is a
-			// truly-nil TypedValue — in that case panic to match
-			// runtime.PreviousRealm()'s walk-end behavior, so user code
-			// has a consistent boundary signal across both APIs and
-			// can use defer-recover if it needs to detect the EOA root.
+			// value (non-nil prev); installCrossingCur stored it detached.
+			// At the chain root or after a testing.SetRealm UserRealm
+			// override, the prev field is a truly-nil TypedValue — in
+			// that case panic to match runtime.PreviousRealm()'s walk-end
+			// behavior, so user code has a consistent boundary signal
+			// across both APIs and can use defer-recover if it needs to
+			// detect the EOA root.
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			prev := sv.Fields[2]
 			if prev.T == nil { // truly-nil — no previous beyond this.
 				m.PanicString("frame not found: cannot seek beyond origin caller override")
@@ -1624,7 +1655,7 @@ func makeUverseNode() {
 		Flds("", "bool"),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			m.PushValue(typedBool(sv.Fields[1].GetString() != ""))
 		},
 	)
@@ -1633,7 +1664,7 @@ func makeUverseNode() {
 		Flds("", "bool"),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			m.PushValue(typedBool(sv.Fields[1].GetString() == ""))
 		},
 	)
@@ -1642,7 +1673,7 @@ func makeUverseNode() {
 		Flds("", "bool"),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			addr := sv.Fields[0].GetString()
 			path := sv.Fields[1].GetString()
 			m.PushValue(typedBool(realmIsUserRun(addr, path)))
@@ -1653,7 +1684,7 @@ func makeUverseNode() {
 		Flds("", "bool"),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			addr := sv.Fields[0].GetString()
 			path := sv.Fields[1].GetString()
 			m.PushValue(typedBool(path == "" || realmIsUserRun(addr, path)))
@@ -1664,7 +1695,7 @@ func makeUverseNode() {
 		Flds("", "bool"),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			m.PushValue(typedBool(realmIsEphemeral(sv.Fields[1].GetString())))
 		},
 	)
@@ -1723,7 +1754,7 @@ func makeUverseNode() {
 			arg0, arg1 := m.LastBlock().GetParams2(nil)
 			recv := arg0.TV
 			subpath := arg1.TV.GetString()
-			sv := derefRealmStruct(recv)
+			sv := derefRealmStruct(m.Store, recv)
 			host := sv.Fields[realmFieldPkgPath].GetString()
 			synthesized := host + subRealmSep + subpath
 			// Charge before any work (so failed calls pay too) with the
@@ -1781,7 +1812,7 @@ func makeUverseNode() {
 		Flds("", "string"),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			path := sv.Fields[realmFieldPkgPath].GetString()
 			_, sub, _ := strings.Cut(path, subRealmSep)
 			m.PushValue(typedString(sub))
@@ -1794,7 +1825,7 @@ func makeUverseNode() {
 		),
 		func(m *Machine) {
 			arg0 := m.LastBlock().GetParams1(nil)
-			sv := derefRealmStruct(arg0.TV)
+			sv := derefRealmStruct(m.Store, arg0.TV)
 			addr := sv.Fields[0].GetString()
 			path := sv.Fields[1].GetString()
 			m.PushValue(typedString("realm{" + path + ":" + addr + "}"))
@@ -1927,9 +1958,11 @@ func makeUverseNode() {
 // StructType.pkgID, Interface/StructType effective counts, StructType.comparable
 // (filled at runtime via isEql) — none of which is safe to fill from multiple
 // goroutines. Computing them here once makes the shared type graph immutable.
-// Per-store types are unaffected (each is preprocessed by a single goroutine).
-// DeclaredType.methodIndex is not pre-filled: it builds only past
-// methodIndexThreshold, which no uverse singleton reaches.
+//
+// Per-store types are affected too, which this comment used to deny: a
+// defaultStore's cacheNodes map is shared by every store forked from it, and
+// concurrent queries read those nodes. They are sealed on publication instead,
+// by seal.go, whose walk this shares. Only the roots differ.
 //
 // The set of shared types is everything reachable from the uverse block — both
 // the named types installed via def() (any, error, the primitives, address,
@@ -1937,89 +1970,23 @@ func makeUverseNode() {
 // types include shared interfaces like `any`) — plus a few roots not bound to a
 // name in the block (gConcreteRealmPtrType, gByteSliceType).
 func sealUverseTypes() {
-	seen := make(map[Type]bool)
-	var seal func(t Type)
-	seal = func(t Type) {
-		if t == nil || seen[t] {
-			return
-		}
-		seen[t] = true
-		switch ct := t.(type) {
-		case *PointerType:
-			ct.TypeID()
-			seal(ct.Elt)
-		case *SliceType:
-			ct.TypeID()
-			seal(ct.Elt)
-		case *ArrayType:
-			ct.TypeID()
-			seal(ct.Elt)
-		case *ChanType:
-			ct.TypeID()
-			seal(ct.Elt)
-		case *MapType:
-			ct.TypeID()
-			seal(ct.Key)
-			seal(ct.Value)
-		case *FuncType:
-			ct.TypeID()
-			if len(ct.Params) > 0 {
-				// Method lookups (findEmbeddedFieldType) return
-				// the bound type and TypeID it at runtime (VerifyImplementedBy),
-				// so seal the bound's own typeid too, not just create it.
-				ct.BoundType().TypeID()
-			}
-			for i := range ct.Params {
-				seal(ct.Params[i].Type)
-			}
-			for i := range ct.Results {
-				seal(ct.Results[i].Type)
-			}
-		case *StructType:
-			ct.TypeID()
-			ct.GetPkgID()
-			isComparable(ct) // fill the comparable tristate
-			effectiveStructSurface(ct, map[Type]struct{}{})
-			for i := range ct.Fields {
-				seal(ct.Fields[i].Type)
-			}
-		case *InterfaceType:
-			if ct.Generic != "" {
-				return // generic uverse type: no TypeID, never concurrently filled
-			}
-			ct.TypeID()
-			effectiveInterfaceMethods(ct, map[Type]struct{}{})
-			for i := range ct.Methods {
-				seal(ct.Methods[i].Type)
-			}
-		case *DeclaredType:
-			ct.TypeID()
-			ct.GetPkgID()
-			seal(ct.Base)
-			for i := range ct.Methods {
-				seal(ct.Methods[i].T)
-			}
-		default:
-			// PrimitiveType, PackageType, TypeType, etc.
-			ct.TypeID()
-		}
-	}
+	s := newSealer()
 	for _, t := range []Type{
 		gErrorType, gStringerType, gAddressType, gRealmType,
 		gConcreteRealmType, gConcreteRealmPtrType, gByteSliceType,
 		gPackageType, gTypeType,
 	} {
-		seal(t)
+		s.sealType(t)
 	}
 	// Walk everything reachable from the uverse block: named types installed
 	// via def() (TypeValue) and the native builtin signatures (*FuncValue),
-	// whose parameter/result types include shared interfaces such as `any`.
+	// whose parameter/result types include shared interfaces like `any`.
 	for i := range uverseNode.Values {
 		switch v := uverseNode.Values[i].V.(type) {
 		case TypeValue:
-			seal(v.Type)
+			s.sealType(v.Type)
 		case *FuncValue:
-			seal(v.GetType(nil))
+			s.sealType(v.GetType(nil))
 		}
 	}
 }
@@ -2037,10 +2004,40 @@ func copyListToData(dst []byte, tvs []TypedValue) {
 	}
 }
 
-func copyListToRunes(dst []rune, tvs []TypedValue) {
+// runesStringLen returns the length of string(runes) for the runes in tvs.
+func runesStringLen(tvs []TypedValue) int {
+	size := 0
 	for i := range tvs {
-		dst[i] = tvs[i].GetInt32()
+		n := utf8.RuneLen(tvs[i].GetInt32())
+		if n < 0 {
+			n = utf8.RuneLen(utf8.RuneError)
+		}
+		size += n
 	}
+	return size
+}
+
+// listToString builds the size-byte string of the bytes, or runes, in tvs.
+func listToString(tvs []TypedValue, size int, runes bool) string {
+	var b strings.Builder
+	b.Grow(size)
+	if !runes {
+		for i := range tvs {
+			b.WriteByte(tvs[i].GetUint8())
+		}
+		return b.String()
+	}
+	var buf [256]byte
+	n := 0
+	for i := range tvs {
+		if n > len(buf)-utf8.UTFMax {
+			b.Write(buf[:n])
+			n = 0
+		}
+		n += utf8.EncodeRune(buf[n:], tvs[i].GetInt32())
+	}
+	b.Write(buf[:n])
+	return b.String()
 }
 
 func consumeGas(m *Machine, amount types.Gas) {
@@ -2068,10 +2065,10 @@ func uversePrint(m *Machine, xv PointerValue, newline bool) {
 	defer mw.Flush() // LIFO: runs before Release, after the loop (normal or panic).
 	xvl := xv.TV.GetLength()
 	for i := range xvl {
-		if i != 0 {
+		if newline && i != 0 { // only println separates operands
 			mw.WriteByte(' ')
 		}
-		ev := xv.TV.GetPointerAtIndexInt(m.Store, i).Deref()
+		ev := xv.TV.GetPointerAtIndexInt(m.Store, i).Deref(m.Store)
 		ev.Fprint(mw, m)
 	}
 	if newline {
@@ -2109,7 +2106,7 @@ func formatUverseOutput(m *Machine, xv PointerValue, newline bool) []byte {
 			return bNewline
 		}
 	case 1:
-		ev := xv.TV.GetPointerAtIndexInt(m.Store, 0).Deref()
+		ev := xv.TV.GetPointerAtIndexInt(m.Store, 0).Deref(m.Store)
 		res := ev.Sprint(m)
 		if newline {
 			res += "\n"
@@ -2119,10 +2116,10 @@ func formatUverseOutput(m *Machine, xv PointerValue, newline bool) []byte {
 		var buf bytes.Buffer
 
 		for i := range xvl {
-			if i != 0 { // Not the last item.
+			if newline && i != 0 { // only println separates operands
 				buf.WriteByte(' ')
 			}
-			ev := xv.TV.GetPointerAtIndexInt(m.Store, i).Deref()
+			ev := xv.TV.GetPointerAtIndexInt(m.Store, i).Deref(m.Store)
 			res := ev.Sprint(m)
 			buf.WriteString(res)
 		}

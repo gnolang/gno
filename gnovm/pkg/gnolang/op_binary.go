@@ -377,9 +377,24 @@ func (m *Machine) doOpShl() {
 		}
 	}
 
-	// Per-N gas for BigInt Shl: charge per-kilobit of shift amount.
+	// Per-N gas for BigInt Shl: charge per-kilobit of BOTH the shift amount
+	// (output growth) and the current input bit width. Charging only the
+	// shift amount left chained shifts undercharged — e.g.
+	// 1<<10000<<10000<<... grows the operand by ~10000 bits each step (each
+	// shift is within maxBigintShift, so the per-shift cap never trips) while
+	// gas stayed flat, so the accumulating O(bits) copy cost was free. The
+	// incrCPUBigUnary term (mirroring doOpShr) makes gas track operand size.
 	if lv.T == UntypedBigintType {
-		m.incrCPU(int64(rv.GetUint()) * OpCPUSlopeBigIntShl / 1024)
+		// Clamp before the multiply: rv is unvalidated here (shlAssign
+		// enforces maxBigintShift only later), so an amount above
+		// ~2.4e17 makes int64(rv.GetUint())*OpCPUSlopeBigIntShl wrap
+		// negative and incrCPU panics "gas must not be negative"
+		// instead of the real "shift amount exceeds maximum". Anything
+		// over the cap panics in shlAssign regardless, so clamping
+		// cannot under-charge an operation that actually runs.
+		shift := min(rv.GetUint(), uint64(maxBigintShift))
+		m.incrCPU(int64(shift) * OpCPUSlopeBigIntShl / 1024)
+		m.incrCPUBigUnary(lv, OpCPUSlopeBigIntShl)
 	}
 
 	// lv << rv
@@ -537,8 +552,8 @@ func isEql(m *Machine, lv, rv *TypedValue, viaIface bool) bool {
 		elemIsIface := baseOf(et).Kind() == InterfaceKind
 		for i := range la.GetLength() {
 			m.incrCPU(OpCPUEql)
-			li := la.GetElementPointer(m.Store, i, et).Deref()
-			ri := ra.GetElementPointer(m.Store, i, et).Deref()
+			li := la.GetElementPointer(m.Store, i, et).Deref(m.Store)
+			ri := ra.GetElementPointer(m.Store, i, et).Deref(m.Store)
 			if !isEql(m, &li, &ri, elemIsIface) {
 				return false
 			}
@@ -562,8 +577,8 @@ func isEql(m *Machine, lv, rv *TypedValue, viaIface bool) bool {
 				continue
 			}
 			m.incrCPU(OpCPUEql)
-			lf := ls.GetPointerToInt(m.Store, i).Deref()
-			rf := rs.GetPointerToInt(m.Store, i).Deref()
+			lf := ls.GetPointerToInt(m.Store, i).Deref(m.Store)
+			rf := rs.GetPointerToInt(m.Store, i).Deref(m.Store)
 			// An interface-typed field is a fresh boundary: the recursive call
 			// gets viaIface=true and checks the field's own dynamic type.
 			fieldIsIface := baseOf(lt.Fields[i].Type).Kind() == InterfaceKind
@@ -1378,6 +1393,11 @@ func shlAssign(m *Machine, lv, rv *TypedValue) {
 		m.Panic(typedRuntimeError(fmt.Sprintf("runtime error: negative shift amount: %v", rv)))
 	}
 
+	// doOpShlAssign keeps the count's own integer type, whose N may hold
+	// stale high bytes from a narrowing conversion: convert, don't read raw.
+	// Only after the sign check, as converting wraps a negative count.
+	// No allocation occurs, so pass a nil allocator.
+	ConvertTo(nil, nil, rv, UintType, false)
 	shift := rv.GetUint()
 
 	// set the result in lv.
@@ -1462,6 +1482,8 @@ func shrAssign(m *Machine, lv, rv *TypedValue) {
 		m.Panic(typedRuntimeError(fmt.Sprintf("runtime error: negative shift amount: %v", rv)))
 	}
 
+	// See shlAssign: doOpShrAssign keeps the count's own integer type.
+	ConvertTo(nil, nil, rv, UintType, false)
 	shift := rv.GetUint()
 
 	// set the result in lv.

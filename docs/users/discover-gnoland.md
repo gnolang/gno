@@ -20,12 +20,12 @@ discover what's available on Gno.land.
 To interact with Gno.land (sending transactions, deploying contracts, etc.),
 you'll need a wallet:
 
-- [gnokey](./interact-with-gnokey.md) - The official command-line wallet for Gno.land
+- [gnokey](./using-gnokey.md) - The official command-line wallet for Gno.land
 - [Third-party wallets](./third-party-wallets.md) - Browser extensions and other wallet options
 
 ### Useful Resources
 
-- [Staging network](https://staging.gno.land) - A rolling development testnet running the latest code from master
+- [Testnet](https://latest.testnets.gno.land) - The current testnet, which runs mainnet's code and has a faucet
 - [Faucet Hub](https://faucet.gno.land) - Get testnet tokens for experimenting
 - [Awesome Gno](https://github.com/gnoverse/awesome-gno) - A curated list of tools, tutorials, and projects
 

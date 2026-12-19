@@ -1,13 +1,11 @@
 package gnolang
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"go/ast"
-	gofmt "go/format"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -79,6 +77,9 @@ var (
 // IsRealmPath determines whether the given pkgpath is for a realm, and as such
 // should persist the global state. It also excludes _test paths.
 func IsRealmPath(pkgPath string) bool {
+	if !hasLetter(pkgPath, 'r') {
+		return false
+	}
 	match := ReGnoUserPkgPath.Match(pkgPath)
 	if match == nil || match.Get("LETTER") != "r" {
 		return false
@@ -92,8 +93,18 @@ func IsRealmPath(pkgPath string) bool {
 // IsEphemeralPath determines whether the given pkgpath is for an ephemeral realm.
 // Ephemeral realms are temporary and don't persist state between transactions.
 func IsEphemeralPath(pkgPath string) bool {
+	if !hasLetter(pkgPath, 'e') {
+		return false
+	}
 	match := ReGnoUserPkgPath.Match(pkgPath)
 	return match != nil && match.Get("LETTER") == "e"
+}
+
+// hasLetter checks a necessary condition for matching ReGnoUserPkgPath
+// with the given letter.
+func hasLetter(pkgPath string, letter byte) bool {
+	i := strings.IndexByte(pkgPath, '/')
+	return i >= 0 && i+2 < len(pkgPath) && pkgPath[i+1] == letter && pkgPath[i+2] == '/'
 }
 
 // IsSyntheticPath determines whether the given pkgPath is a compiler-internal
@@ -194,25 +205,6 @@ func IsUserlib(pkgPath string) bool {
 
 func IsTestFile(file string) bool {
 	return strings.HasSuffix(file, "_test.gno") || strings.HasSuffix(file, "_filetest.gno")
-}
-
-// IsTestPkgPath reports whether pkgPath denotes a "test-namespace"
-// package — one whose purpose is to host VM-test fixtures, exploit
-// probes, and other test-only support code. Test-namespace packages
-// are allowed to use the `cross` keyword and may be imported only
-// from other test-namespace packages or from test files
-// (_test.gno / _filetest.gno).
-//
-// The set is currently hand-listed (rather than a single prefix like
-// gno.land/p/testing/) so the migration can be staged: rules can be
-// enforced now without moving the packages. A future cleanup will
-// collapse the list as packages move under a single namespace.
-func IsTestPkgPath(pkgPath string) bool {
-	return pkgPath == "gno.land/p/demo/tests" ||
-		strings.HasPrefix(pkgPath, "gno.land/p/demo/tests/") ||
-		strings.HasPrefix(pkgPath, "gno.land/p/test/") ||
-		pkgPath == "gno.land/r/tests/vm" ||
-		strings.HasPrefix(pkgPath, "gno.land/r/tests/vm/")
 }
 
 //----------------------------------------
@@ -776,8 +768,40 @@ func (mptype MemPackageType) ExcludeGno(fname string, pname Name) bool {
 //
 // Filtering, parsing, and validation is performed separately.
 func ReadMemPackage(dir string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
+	return readMemPackage(osFiles{}, dir, pkgPath, mptype)
+}
+
+// ReadMemPackageFS is [ReadMemPackage] reading the directory dir of fsys, a
+// slash-separated path as [io/fs] requires.
+func ReadMemPackageFS(fsys fs.FS, dir string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
+	return readMemPackage(fsFiles{fsys}, dir, pkgPath, mptype)
+}
+
+// memPackageFiles is where ReadMemPackage and ReadMemPackageFromList read
+// directories and files: the operating system, or an fs.FS. Not os.DirFS:
+// ReadMemPackageFromList takes absolute paths, which an fs.FS cannot name,
+// and diagnostics must keep the real "path/file.gno:line:" form.
+type memPackageFiles interface {
+	readDir(dir string) ([]fs.DirEntry, error)
+	readFile(name string) ([]byte, error)
+	join(elem ...string) string
+}
+
+type osFiles struct{}
+
+func (osFiles) readDir(dir string) ([]fs.DirEntry, error) { return os.ReadDir(dir) }
+func (osFiles) readFile(name string) ([]byte, error)      { return os.ReadFile(name) }
+func (osFiles) join(elem ...string) string                { return filepath.Join(elem...) }
+
+type fsFiles struct{ fsys fs.FS }
+
+func (f fsFiles) readDir(dir string) ([]fs.DirEntry, error) { return fs.ReadDir(f.fsys, dir) }
+func (f fsFiles) readFile(name string) ([]byte, error)      { return fs.ReadFile(f.fsys, name) }
+func (fsFiles) join(elem ...string) string                  { return path.Join(elem...) }
+
+func readMemPackage(files memPackageFiles, dir string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
 	mptype = mptype.Decide(pkgPath)
-	files, err := os.ReadDir(dir)
+	entries, err := files.readDir(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -798,12 +822,12 @@ func ReadMemPackage(dir string, pkgPath string, mptype MemPackageType) (*std.Mem
 		goodFiles = append(goodFiles, ".go")
 	}
 	// Construct list of files to add to mpkg.
-	list := make([]string, 0, len(files))
+	list := make([]string, 0, len(entries))
 	filetestsDir := ""
-	for _, file := range files {
+	for _, file := range entries {
 		if file.IsDir() && file.Name() == "filetests" {
 			// Process filetests dir below
-			filetestsDir = filepath.Join(dir, file.Name())
+			filetestsDir = files.join(dir, file.Name())
 			continue
 		}
 		// Ignore directories and hidden files, only include allowed files & extensions,
@@ -816,25 +840,25 @@ func ReadMemPackage(dir string, pkgPath string, mptype MemPackageType) (*std.Mem
 			endsWithAny(file.Name(), badFileXtns) {
 			continue
 		}
-		list = append(list, filepath.Join(dir, file.Name()))
+		list = append(list, files.join(dir, file.Name()))
 	}
 	if filetestsDir != "" {
 		// Add filetest files from the subdir
-		filetestsFiles, err := os.ReadDir(filetestsDir)
+		filetestsFiles, err := files.readDir(filetestsDir)
 		if err != nil {
 			return nil, err
 		}
 		for _, file := range filetestsFiles {
 			if strings.HasSuffix(file.Name(), "_filetest.gno") {
-				checkPath := filepath.Join(dir, file.Name())
+				checkPath := files.join(dir, file.Name())
 				if slices.Contains(list, checkPath) {
 					return nil, fmt.Errorf("cannot add %q in filetests: same filename in package dir %q", file.Name(), dir)
 				}
-				list = append(list, filepath.Join(filetestsDir, file.Name()))
+				list = append(list, files.join(filetestsDir, file.Name()))
 			}
 		}
 	}
-	return ReadMemPackageFromList(list, pkgPath, mptype)
+	return readMemPackageFromList(files, list, pkgPath, mptype)
 }
 
 func endsWithAny(str string, suffixes []string) bool {
@@ -908,6 +932,10 @@ func osFileExists(fpath string) bool {
 // NOTE: panics if package name is invalid (characters must be alphanumeric or
 // _, lowercase, and must start with a letter).
 func ReadMemPackageFromList(list []string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
+	return readMemPackageFromList(osFiles{}, list, pkgPath, mptype)
+}
+
+func readMemPackageFromList(files memPackageFiles, list []string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
 	mptype.Validate(pkgPath)
 	mptype = mptype.Decide(pkgPath)
 	mpkg := &std.MemPackage{
@@ -920,8 +948,8 @@ func ReadMemPackageFromList(list []string, pkgPath string, mptype MemPackageType
 	var pkgNameFTDiffers bool // filetest pkg name is inconsistent
 	var errs error            // all errors minus filetest pkg name errors.
 	for _, fpath := range list {
-		fname := filepath.Base(fpath)
-		bz, err := os.ReadFile(fpath)
+		fname := filepath.Base(fpath) // also splits the slash-separated fs.FS paths
+		bz, err := files.readFile(fpath)
 		if err != nil {
 			return nil, err
 		}
@@ -1168,6 +1196,11 @@ func ValidateMemPackage(mpkg *std.MemPackage) error {
 	return ValidateMemPackageAny(mpkg)
 }
 
+// ErrMemPackageInfo reports a std.MemPackage that arrived with its Info field
+// set. Callers match on it to name the refusal, since every other validation
+// failure here is about a path or a file.
+var ErrMemPackageInfo = errors.New("info field is not accepted")
+
 // Validates everything about mpkg, including that all files are within the
 // scope of its type.  It does not validate whether mpkg is runnable or
 // storable.
@@ -1195,6 +1228,11 @@ func ValidateMemPackageAny(mpkg *std.MemPackage) (errs error) {
 	// Check mpkg.Type/mptype.
 	mptype := mpkg.Type.(MemPackageType)
 	mptype.Validate(mpkg.Path)
+	// Info is amino field 5, typed any, so a message can carry any registered
+	// value there. Nothing produces or reads it, so refuse it.
+	if mpkg.Info != nil {
+		return fmt.Errorf("invalid package %q: %w", mpkg.Path, ErrMemPackageInfo)
+	}
 	// ...
 	goodFileXtns := goodFileXtns
 	if mptype.IsStdlib() { // Allow transpilation to work on stdlib with native functions.
@@ -1310,45 +1348,4 @@ func MustPackageNameFromFileBody(name, body string) Name {
 		panic(err)
 	}
 	return pkgName
-}
-
-// ========================================
-// WriteToMemPackage writes Go AST to a mempackage
-// This is useful for preparing prior version code for the preprocessor.
-func WriteToMemPackage(gofset *token.FileSet, gofs []*ast.File, mpkg *std.MemPackage, create bool) error {
-	for _, gof := range gofs {
-		fpath := gofset.File(gof.Pos()).Name()
-		_, fname := filepath.Split(fpath)
-		if strings.HasPrefix(fname, ".") {
-			// Hidden files like .gnobuiltins.gno that
-			// start with a dot should not get written to
-			// the mempackage.
-			continue
-		}
-		mfile := mpkg.GetFile(fname)
-		if mfile == nil {
-			if create {
-				mfile = mpkg.NewFile(fname, "")
-			} else {
-				return fmt.Errorf("missing memfile %q", mfile)
-			}
-		}
-		err := WriteToMemFile(gofset, gof, mfile)
-		if err != nil {
-			return fmt.Errorf("writing to mempackage %q: %w",
-				mpkg.Path, err)
-		}
-	}
-	return nil
-}
-
-func WriteToMemFile(gofset *token.FileSet, gof *ast.File, mfile *std.MemFile) error {
-	var buf bytes.Buffer
-	err := gofmt.Node(&buf, gofset, gof)
-	if err != nil {
-		return fmt.Errorf("writing to memfile %q: %w",
-			mfile.Name, err)
-	}
-	mfile.Body = buf.String()
-	return nil
 }

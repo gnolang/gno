@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
@@ -13,6 +15,63 @@ import (
 	storetypes "github.com/gnolang/gno/tm2/pkg/store/types"
 	"github.com/stretchr/testify/require"
 )
+
+// Ristretto keys entries by hash only, so a hit must check the stored path:
+// an entry under a's key that holds another path's ID must not be returned.
+func TestPkgIDFromPkgPathCacheChecksPath(t *testing.T) {
+	cache := pkgIDFromPkgPathCache()
+	t.Cleanup(cache.Clear)
+
+	a := "gno.land/r/test/a"
+	want := PkgIDFromPkgPath(a)
+	cache.Clear()
+	cache.Set(a, pkgIDCacheEntry{path: "gno.land/r/test/b"}, 0)
+	cache.Wait()
+	_, ok := cache.Get(a)
+	require.True(t, ok, "planted entry should be cached")
+	require.Equal(t, want, PkgIDFromPkgPath(a))
+}
+
+// Queries can name any path, so the cache must bound the bytes it keeps,
+// whether the path is long or a short path cut from a long string.
+func TestPkgIDFromPkgPathCacheBoundsBytes(t *testing.T) {
+	cache := pkgIDFromPkgPathCache()
+	t.Cleanup(cache.Clear)
+
+	heapAlloc := func() int64 {
+		runtime.GC()
+		runtime.GC()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		return int64(ms.HeapAlloc)
+	}
+	pad := strings.Repeat("a", 1<<20)
+	n := 4 * pkgIDCacheMaxCost / len(pad)
+	for _, tc := range []struct {
+		name string
+		path func(i int) string
+	}{
+		{"long path", func(i int) string {
+			return fmt.Sprintf("gno.land/r/x/%d%s", i, pad)
+		}},
+		{"short path cut from a long string", func(i int) string {
+			p := fmt.Sprintf("gno.land/r/x/%d", i)
+			return (p + pad)[:len(p)]
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache.Clear()
+			before := heapAlloc()
+			for i := range n {
+				PkgIDFromPkgPath(tc.path(i))
+			}
+			cache.Wait()
+			retained := heapAlloc() - before
+			t.Logf("%d paths retained %d bytes", n, retained)
+			require.Less(t, retained, int64(pkgIDCacheMaxCost+1<<20))
+		})
+	}
+}
 
 // printOwnershipTree logs the ownership chain for the given object IDs,
 // showing each object's type, hash (first 8 bytes), and owner.
@@ -245,4 +304,68 @@ func main() {
 		require.Equal(t, storedHash, recomputed,
 			"object %s: stored hash should equal HashBytes(stored bytes)", oid)
 	}
+}
+
+// loadedClosureCharge persists a realm whose init stores a closure in f,
+// loads that closure in a fresh store and returns what the load charged
+// and the RefValue slot size the charge includes.
+func loadedClosureCharge(t *testing.T, body string) (int64, int64) {
+	t.Helper()
+	baseStore := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{})
+	iavlStore := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{})
+	st := NewStore(NewAllocator(math.MaxInt64), baseStore, iavlStore)
+	pkgPath := "gno.land/r/test_closure_load"
+	txSt := st.BeginTransaction(nil, nil, nil, nil)
+	m := NewMachineWithOptions(MachineOptions{PkgPath: pkgPath, Store: txSt, Output: io.Discard})
+	m.RunMemPackage(&std.MemPackage{
+		Type: MPUserProd, Name: "test_closure_load", Path: pkgPath,
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModLatest(pkgPath)},
+			{Name: "a.gno", Body: "package test_closure_load\n\nvar f func() int\n\nfunc init() {\n" + body + "\n}\n"},
+		},
+	}, true)
+	txSt.Write()
+
+	pkgOID := ObjectIDFromPkgPath(pkgPath)
+	for nt := uint64(1); nt < 64; nt++ {
+		oid := ObjectID{PkgID: pkgOID.PkgID, NewTime: nt}
+		if fv, ok := loadObjectFromDB(baseStore, oid).(*FuncValue); !ok || !fv.IsClosure {
+			continue
+		}
+		alloc := NewAllocator(math.MaxInt64)
+		fresh := NewStore(alloc, baseStore, iavlStore)
+		_, before := alloc.Status()
+		obj := fresh.GetObject(oid)
+		_, after := alloc.Status()
+		return after - before, internalRefSize(obj)
+	}
+	t.Fatal("no closure persisted")
+	return 0, 0
+}
+
+func TestClosureLoadChargesCaptures(t *testing.T) {
+	none, noneRefs := loadedClosureCharge(t, "\tf = func() int { return 0 }")
+	eight, eightRefs := loadedClosureCharge(t, "\ta, b, c, d, e, g, h, i := 1, 2, 3, 4, 5, 6, 7, 8\n\tf = func() int { return a + b + c + d + e + g + h + i }")
+	require.Equal(t, int64(8*allocTypedValue), (eight-eightRefs)-(none-noneRefs),
+		"a loaded closure must be charged one TypedValue per capture")
+}
+
+func TestShallowOriginRealmReload(t *testing.T) {
+	st := newShallowStore()
+	origin := NewOriginRealmTV(nil)
+	hiv := realmHIV(&origin)
+	sv := hiv.Value.V.(*StructValue)
+	pid := NewRealm("gno.land/r/test/origin").ID
+	sv.ID = ObjectID{PkgID: pid, NewTime: 1}
+	hiv.ID = ObjectID{PkgID: pid, NewTime: 2}
+	st.SetObject(sv)
+	st.SetObject(hiv)
+	st.ClearObjectCache()
+	reloaded := st.GetObject(hiv.ID).(*HeapItemValue)
+	require.IsType(t, RefValue{}, reloaded.Value.V)
+	reloadedOrigin := TypedValue{T: origin.T, V: PointerValue{Base: reloaded, TV: &reloaded.Value}}
+	copied := detachedRealmCopy(nil, st, reloadedOrigin)
+	require.NotSame(t, reloaded, realmHIV(&copied))
+	require.True(t, isOriginRealmHIV(st, realmHIV(&copied)))
+	require.True(t, isOriginRealmHIV(st, reloaded))
 }

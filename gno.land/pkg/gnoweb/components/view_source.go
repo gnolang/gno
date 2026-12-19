@@ -2,7 +2,6 @@ package components
 
 import (
 	"regexp"
-	"strings"
 )
 
 const (
@@ -21,6 +20,7 @@ type SourceData struct {
 	FileLines    int
 	FileCounter  int
 	FileDownload string
+	FileEdit     string
 	FileSource   Component
 }
 
@@ -44,13 +44,13 @@ func (d SourceData) ArticleClasses() string {
 }
 
 type SourceTocData struct {
-	Icon         string
-	OverviewLink string
-	ReadmeFile   SourceTocItem
-	LicenseFile  SourceTocItem
-	GnoFiles     []SourceTocItem
-	GnoTestFiles []SourceTocItem
-	TomlFiles    []SourceTocItem
+	Listed, Total int
+	Icon          string
+	ReadmeFile    SourceTocItem
+	LicenseFile   SourceTocItem
+	GnoFiles      []SourceTocItem
+	GnoTestFiles  []SourceTocItem
+	TomlFiles     []SourceTocItem
 }
 
 // SourceTocItem represents an item in the source view table of contents.
@@ -69,37 +69,56 @@ type sourceViewParams struct {
 	FileCounter  int
 	PkgPath      string
 	FileDownload string
+	FileEdit     string
 	ComponentTOC Component
 }
 
 // SourceView creates a new View for displaying source code and its table of contents.
 func SourceView(data SourceData) *View {
 	tocData := SourceTocData{
-		Icon:         "file",
-		OverviewLink: data.PkgPath + "$source",
+		Icon: "file",
 	}
 
-	for _, file := range data.Files {
+	// Past the cap, the TOC keeps its README, license and open file, then
+	// code, tests and config. Names it never shows are dropped first.
+	files, cut := listedFiles(data.Files, func(name string) int {
+		c := ClassifyFile(name)
+		switch {
+		case !c.IsReadme && !c.IsLicense && !c.IsGno && !c.IsToml:
+			return -1
+		case c.IsReadme || c.IsLicense || name == data.FileName:
+			return 0
+		case c.IsTest:
+			return 2
+		case c.IsGno:
+			return 1
+		}
+		return 3
+	})
+	if cut {
+		tocData.Listed, tocData.Total = len(files), len(data.Files)
+	}
+	for _, file := range files {
+		c := ClassifyFile(file)
 		item := SourceTocItem{
 			Link: data.PkgPath + "$source&file=" + file,
 			Text: file,
 		}
 
 		switch {
-		case file == ReadmeFileName:
+		case c.IsReadme:
 			tocData.ReadmeFile = item
 
-		case strings.HasSuffix(file, "_test.gno") || strings.HasSuffix(file, "_filetest.gno"):
+		case c.IsTest:
 			tocData.GnoTestFiles = append(tocData.GnoTestFiles, item)
 
-		case strings.HasSuffix(file, ".gno"):
+		case c.IsGno:
 			tocData.GnoFiles = append(tocData.GnoFiles, item)
 
-		case strings.HasSuffix(file, ".toml"):
+		case c.IsToml:
 			tocData.TomlFiles = append(tocData.TomlFiles, item)
-		}
 
-		if ReLicenseFileName.MatchString(file) {
+		case c.IsLicense:
 			tocData.LicenseFile = item
 		}
 	}
@@ -119,7 +138,10 @@ func SourceView(data SourceData) *View {
 		FileCounter:  data.FileCounter,
 		PkgPath:      data.PkgPath,
 		FileDownload: data.FileDownload,
+		FileEdit:     data.FileEdit,
 	}
 
-	return NewTemplateView(SourceViewType, "renderSource", viewData)
+	view := NewTemplateView(SourceViewType, "renderSource", viewData)
+	view.SkipTargetInBody = true // on the content header
+	return view
 }

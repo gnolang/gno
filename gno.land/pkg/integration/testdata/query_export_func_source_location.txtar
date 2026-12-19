@@ -1,0 +1,25 @@
+loadpkg gno.land/r/test/funcsrc $WORK/realm
+
+gnoland start
+
+gnokey query vm/qeval_json --data "gno.land/r/test/funcsrc.MakeFns(1)"
+stdout '"@type":"/gno.RefNode"'
+
+! gnokey query vm/qeval_json --data "gno.land/r/test/funcsrc.MakeFns(50000)"
+stderr 'export size limit exceeded'
+stdout 'estimated response size exceeds'
+
+-- realm/gnomod.toml --
+module = "gno.land/r/test/funcsrc"
+gno = "0.9"
+
+-- realm/realm.gno --
+package funcsrc
+
+func MakeFns(n int) []func() {
+	fns := make([]func(), n)
+	for i := range fns {
+		fns[i] = func() {}
+	}
+	return fns
+}
