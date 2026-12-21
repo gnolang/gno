@@ -312,7 +312,12 @@ func handleTx(bz []byte, upaths uniqPaths) error {
 
 // handleQuery processes the query and returns relevant paths.
 func handleQuery(path string, data []byte, upaths uniqPaths) error {
-	switch path {
+	parts := strings.SplitN(strings.TrimPrefix(path, "/"), "/", 3)
+	if len(parts) < 2 {
+		return fmt.Errorf("unhandled: %q", path)
+	}
+	endpoint, _, _ := strings.Cut(parts[1], "?")
+	switch parts[0] + "/" + endpoint {
 	case ".app/simulate":
 		return handleTx(data, upaths)
 	case "vm/qrender", "vm/qfile", "vm/qfuncs", "vm/qeval", "vm/qeval_json":
