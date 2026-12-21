@@ -1188,6 +1188,23 @@ func (app *BaseApp) SetHaltHeight(height uint64) {
 	app.haltHeight = height
 }
 
+// HaltHeight returns the height set by SetHaltHeight, or 0 when none is set.
+// Like SetHaltHeight, it is meant for the goroutine that runs the blocks.
+func (app *BaseApp) HaltHeight() uint64 {
+	return app.haltHeight
+}
+
+// LastBlockChainID returns the chain ID of the last block header the app
+// published, which at startup is the one loaded from disk. It returns "" before
+// the first block.
+func (app *BaseApp) LastBlockChainID() string {
+	header := app.getLastBlockHeader()
+	if header == nil {
+		return ""
+	}
+	return header.GetChainID()
+}
+
 // SetQueryTimeout sets the wall-clock limit of one custom-route query, such as
 // vm/qeval. Zero disables it. A query is not consensus, so this is node-local;
 // .app/simulate, CheckTx and DeliverTx never see it.
