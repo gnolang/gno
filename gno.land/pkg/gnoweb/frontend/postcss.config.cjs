@@ -64,7 +64,7 @@ module.exports = (ctx) => {
 				variables: true,
 				defaultExtractor: (content) => content.match(/[\w-:/%.]+(?<!:)/g) || [],
 			}),
-			cssnano({ preset: "default" }),
+			cssnano(),
 		);
 	}
 
