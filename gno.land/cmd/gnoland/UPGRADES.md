@@ -60,6 +60,67 @@ gnokey query params/node:p:halt_height
 gnokey query params/node:p:halt_min_version
 ```
 
+A halt proposal can also record the release the chain resumes with, so that
+operators and their tooling can fetch and check the exact artifacts before the
+halt. `r/sys/params.NewSetHaltWithArtifactsRequest` sets these two keys next to
+the two above and shows their values in the proposal's description:
+
+| Param | Type | Meaning |
+|---|---|---|
+| `node:p:halt_image` | `string` | `vX.Y.Z@sha256:<hex>`: digest of the release's multi-platform image index. `""` = none. |
+| `node:p:halt_binaries` | `[]string` | `<os>/<arch>=vX.Y.Z@sha256:<hex>`: sha256 of each release binary, one version for the list, at most 16 entries. |
+
+A live chain keeps the `r/sys/params` it was deployed with at genesis, so a
+chain launched before that helper (mainnet included) does not have it. There,
+the generic `NewSysParamStringPropRequest` / `NewSysParamStringsPropRequest`
+write the two keys, one proposal per key, and a halt with artifacts takes three
+proposals: `NewSetHaltRequest`, one for `halt_image`, one for `halt_binaries`.
+The generic proposals' description names only the key: voters read the value in
+the transaction that created the proposal.
+
+**These keys need a coordinated upgrade.** A binary that predates them refuses
+a proposal that writes one, and a binary that has them accepts it, so a release
+that adds them must not be rolled out node by node: a proposal executing while
+both binaries run would split the network. Ship it behind a halt, like any
+change to what a transaction can do. That halt cannot carry artifacts itself:
+the first halt that can is the next one.
+
+The node checks each key's format, and that the binaries name one version, when
+the proposal executes, and nothing else: it does not enforce the digests, and
+the [restart gates](#restart-gates) use `halt_min_version` only. It also does
+not check that the artifacts name `halt_min_version`, since the three proposals
+execute separately, in any order. `NewSetHaltWithArtifactsRequest` checks that
+when the proposal is created; with the generic factories, it is a check for
+voters to make before they vote: each value's version must be the
+`halt_min_version` voted for the same halt, and all three proposals must
+execute before `halt_height`. An artifact proposal that executes after the
+halt, or whose halt proposal fails, leaves values that look current to a
+reader. Where the three are separate proposals, nothing on chain ties the
+artifacts to a given halt: treat them as advisory, and have a person confirm
+them, before a tool acts on them alone.
+
+`halt_min_version` is a floor: the restart gates accept any release at or
+above it. Release artifacts recorded in the halt proposal (see "The post-halt
+handoff file", proposed in gnolang/gno#6562) name the exact release governance
+voted for; they do not turn the floor into an exact pin. A node that catches up
+across several halts runs, for each range of blocks, the release named for the
+halt that opens it, not the newest release that meets the floor: a later
+release may compute those blocks differently.
+
+For tooling:
+
+- Use a value only when its version equals `halt_min_version`. A halt proposal
+  that sets only the height and the floor (`NewSetHaltRequest`, including its
+  cancel) leaves the previous artifacts in place; they are then stale, and a
+  floor for another version tells them apart. A floor for the same version
+  does not: artifacts recorded for it stay in force until they are cleared,
+  with `NewSetHaltWithArtifactsRequest` at height 0 or the generic factories.
+- The recorded digest names the artifacts governance voted for; it does not
+  replace the release's own checks. Verify the artifact's signature and
+  provenance from the release workflow as before. Whether tooling may take a
+  higher patch of the same release in place of the recorded artifacts (a fix
+  cut after the vote, which the floor accepts) is not settled yet (#6239).
+
 The height must be strictly greater than the height at which the proposal
 executes, but nothing enforces a *minimum* notice period — a proposal executing
 at height H can legally set H+1.
