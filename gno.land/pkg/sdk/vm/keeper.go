@@ -387,11 +387,16 @@ func (vm *VMKeeper) migrateStdlibs(logger *slog.Logger) {
 	}
 }
 
-// addedMemFiles returns the files of want that have lacks, in want's order.
-// Every file of have must be in want, unchanged: an existing stdlib can only
-// gain files (see gno.Machine.ExtendPackage).
+// addedMemFiles returns the .gno files of want that have lacks, in want's
+// order. Every .gno file of have must be in want, unchanged: an existing
+// stdlib can only gain code (see gno.Machine.ExtendPackage). Other files
+// (README.md, gnomod.toml) never run, so they are not compared; they are
+// stored with the next extension of their stdlib.
 func addedMemFiles(have, want *std.MemPackage) ([]string, error) {
 	for _, hf := range have.Files {
+		if !strings.HasSuffix(hf.Name, ".gno") {
+			continue
+		}
 		wf := want.GetFile(hf.Name)
 		switch {
 		case wf == nil:
@@ -402,26 +407,16 @@ func addedMemFiles(have, want *std.MemPackage) ([]string, error) {
 	}
 	var added []string
 	for _, wf := range want.Files {
-		if have.GetFile(wf.Name) == nil {
+		if strings.HasSuffix(wf.Name, ".gno") && have.GetFile(wf.Name) == nil {
 			added = append(added, wf.Name)
 		}
 	}
 	return added, nil
 }
 
-// extendStdlibPackage stores memPkg, a stdlib whose stored files it keeps
-// unchanged, running its added files into the stored package.
+// extendStdlibPackage stores memPkg, a stdlib whose stored .gno files it keeps
+// unchanged, running its added ones into the stored package.
 func extendStdlibPackage(memPkg *std.MemPackage, added []string, store gno.Store) {
-	var gnoFiles []string
-	for _, f := range added {
-		if strings.HasSuffix(f, ".gno") {
-			gnoFiles = append(gnoFiles, f)
-		}
-	}
-	if len(gnoFiles) == 0 { // nothing to run, such as a README
-		store.ReplaceMemPackage(memPkg, gno.MPStdlibAll)
-		return
-	}
 	m := gno.NewMachineWithOptions(gno.MachineOptions{
 		PkgPath:            memPkg.Path,
 		Store:              store,
@@ -429,7 +424,7 @@ func extendStdlibPackage(memPkg *std.MemPackage, added []string, store gno.Store
 		BoundedPanicRender: true,
 	})
 	defer m.Release()
-	m.ExtendPackage(memPkg, gnoFiles)
+	m.ExtendPackage(memPkg, added)
 }
 
 // PopulateStdlibCache populates the stdlib byte cache on the gno store.

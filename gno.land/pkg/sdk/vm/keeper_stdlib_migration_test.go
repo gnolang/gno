@@ -142,6 +142,21 @@ func (b *Builder) Twice() int { return 2 * b.Len() }
 		func() { boot(env, upgraded, true) })
 }
 
+// Files other than .gno never run, so a release that edits, adds or removes
+// one stops no node, at a halt or outside one, and writes nothing.
+func TestInitializeIgnoresNonGnoFiles(t *testing.T) {
+	env := storeWithoutStdlib(t, "")
+	upgraded := copyFS(t, gnovm.Stdlibs())
+	f := upgraded["errors/README.md"]
+	upgraded["errors/README.md"] = &fstest.MapFile{Data: append(append([]byte{}, f.Data...), "\nA docs fix.\n"...)}
+	upgraded["strings/README.md"] = &fstest.MapFile{Data: []byte("# strings\n")}
+	delete(upgraded, "unicode/README.md")
+	for _, upgrade := range []bool{false, true} {
+		vmk, _ := boot(env, upgraded, upgrade)
+		require.Equal(t, string(f.Data), vmk.gnoStore.GetMemFile("errors", "README.md").Body, "upgrade=%v", upgrade)
+	}
+}
+
 // An added file may not import a package stored after the one it extends:
 // boot preprocesses packages in that order and the extended package keeps its
 // place, so the next boot would reach the import before building its package.

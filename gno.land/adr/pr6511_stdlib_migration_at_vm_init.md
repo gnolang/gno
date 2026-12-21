@@ -28,7 +28,7 @@ deterministic, if it runs at the same point on every node.
 `VMKeeper.Initialize` brings the stored stdlibs in line with the embedded ones,
 after rebuilding the stored packages and before type-checking them
 (`migrateStdlibs`). For each stdlib of `stdlibs.InitOrder()`, it compares the
-stored production files with the embedded ones:
+stored production `.gno` files with the embedded ones:
 
 - **the same:** nothing to do. This is every boot but one.
 - **missing:** the stdlib is run into the store from the embedded sources,
@@ -38,8 +38,11 @@ stored production files with the embedded ones:
 - **any other change** (a file removed or edited): refused, naming the stdlib
   and the file.
 
-Only production files are compared, as only they are run. A release that only
-changes a stdlib's test files leaves the stored test files as they were.
+Only production `.gno` files are compared, as only they are run. A release
+that only changes a stdlib's test files, or its other files (`README.md`,
+`gnomod.toml`, which `ParseCheckGnoMod` ignores for stdlibs), leaves the
+stored ones as they were, at a halt or outside one; they are stored with the
+next extension of that stdlib, which replaces its whole mempackage.
 
 ### Only at a versioned halt
 
