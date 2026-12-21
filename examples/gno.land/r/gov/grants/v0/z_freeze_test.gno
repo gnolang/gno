@@ -100,7 +100,7 @@ func TestWalletGrantsCountForTheirNamespace(cur realm, t *testing.T) {
 	urequire.NoError(t, err)
 	testing.SetRealm(testing.NewUserRealm(member))
 	text := approveText(mustGet(id), member.String(), "Reviewed.", "")
-	uassert.True(t, strings.Contains(text, "this one included: 1"), text)
+	uassert.True(t, strings.Contains(text, "[the list]("+link("ns/walletteam")+")"), text)
 	uassert.True(t, strings.Contains(text, "check its owner there"))
 	uassert.True(t, strings.Contains(Render("ns/walletteam"), "Wallet team grant"))
 	uassert.False(t, strings.Contains(Render("ns/gov"), "Wallet team grant"))

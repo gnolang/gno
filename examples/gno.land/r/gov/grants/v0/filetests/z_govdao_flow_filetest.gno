@@ -231,7 +231,7 @@ func main(cur realm) {
 // - Grantee: a realm of its own, [`r/test/golf`](/r/test/golf) ([source](/r/test/golf$source)): **read it before voting**. Payouts go to `g14y9694fdtdf8wuwfwturkzftcypv8nyprhpuum`.
 // - Sponsor: `g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5`, whose review is below.
 // - Verifier: none.
-// - Grants filed by this namespace, this one included: 1 ([list](/r/gov/grants/v0:ns/test)).
+// - Grants in the grantee's namespace: [the list](/r/gov/grants/v0:ns/test).
 // - Pool when proposed: 0.001 GNOT available of 0.001 GNOT.
 // - Must execute before 2009-04-14 23:31 UTC, or the request expires.
 // - Reports, reviewer checklist: [grant #1](/r/gov/grants/v0:grant/1).

@@ -603,9 +603,9 @@ func approveText(g gp.Grant, sponsor, review string, verifier address) string {
 	} else {
 		b.WriteString("- Verifier: none.\n")
 	}
-	_, n := nsGrants(namespace(g.Grantee), 0)
-	b.WriteString("- Grants filed by this namespace, this one included: " + count(n) +
-		" ([list](" + link("ns/"+namespace(g.Grantee)) + ")).\n")
+	// Linked, not counted: in the sponsor's transaction, nsGrants would walk up to
+	// twice gp.MaxListed grants, those of every DAO hosted in the namespace included.
+	b.WriteString("- Grants in the grantee's namespace: [the list](" + link("ns/"+namespace(g.Grantee)) + ").\n")
 	b.WriteString("- Pool when proposed: " + gnot(Available()) + " available of " + gnot(Balance()) + ".")
 	if Available() < g.Total() {
 		b.WriteString(" **Short by " + gnot(g.Total()-Available()) + ": execution fails until the pool is funded.**")
