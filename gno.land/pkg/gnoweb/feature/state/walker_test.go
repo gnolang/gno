@@ -152,7 +152,7 @@ func TestDecodeObjectJSON_Struct(t *testing.T) {
 }
 
 // TestExportRefValueCycle ensures ExportRefValue produces a non-expandable
-// "<cycle :N>" placeholder while preserving the type's kind (pointer here),
+// "<same as :N>" placeholder while preserving the type's kind (pointer here),
 // mirroring TS testDecodeCycleRef behavior.
 func TestExportRefValueCycle(t *testing.T) {
 	t.Parallel()
@@ -172,7 +172,29 @@ func TestExportRefValueCycle(t *testing.T) {
 	assert.Equal(t, "self", nodes[0].Name)
 	assert.Equal(t, "pointer", nodes[0].Kind, "kind preserved from PointerType")
 	assert.False(t, nodes[0].Expandable)
-	assert.Equal(t, "<cycle :1>", nodes[0].Value)
+	assert.Equal(t, "<same as :1>", nodes[0].Value)
+}
+
+// TestPointerCycle covers n.next = n: the pointer's Base is the
+// ExportRefValue, not its V.
+func TestPointerCycle(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["next"],
+		"values": [
+			{"T": {"@type": "/gno.PointerType", "Elt": {"@type": "/gno.RefType", "ID": "gno.land/r/test.Node"}},
+			 "V": {"@type": "/gno.PointerValue", "Base": {"@type": "/gno.ExportRefValue", "ObjectID": ":1"}, "Index": "0"}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+
+	assert.Equal(t, "pointer", nodes[0].Kind)
+	assert.False(t, nodes[0].Expandable)
+	assert.Equal(t, "<same as :1>", nodes[0].Value)
 }
 
 // TestHeapItemValueUnwrap verifies that a HeapItemValue is transparently
@@ -294,8 +316,16 @@ func TestDecodeStringTruncated(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, nodes, 1)
 
-	assert.Less(t, len(nodes[0].Value), len(long)+10, "long strings should be truncated, not echoed")
-	assert.Contains(t, nodes[0].Value, "...", "truncated strings end with ellipsis")
+	assert.Equal(t, `"`+long[:256]+`"… (truncated: first 256 of 300 bytes shown)`, nodes[0].Value)
+}
+
+func TestCutString(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "abc", cutString("abc", 3))
+	assert.Equal(t, "ab", cutString("abc", 2))
+	assert.Equal(t, "a", cutString("aé", 2), "the cut does not split a rune")
+	assert.Equal(t, "aé", cutString("aéb", 3))
 }
 
 func makeLongString(n int) string {
@@ -426,6 +456,7 @@ func TestDecodeFuncInline(t *testing.T) {
 	f := nodes[0]
 	assert.Equal(t, "func", f.Kind)
 	require.NotNil(t, f.Source, "inline func should expose a source location")
+	assert.Equal(t, "/r/test", f.Source.PkgPath)
 	assert.Equal(t, "test.gno", f.Source.File)
 	assert.Equal(t, 5, f.Source.StartLine)
 	assert.Equal(t, 7, f.Source.EndLine)
@@ -632,7 +663,7 @@ func TestDecodeClosureMultipleCaptures(t *testing.T) {
 }
 
 // TestDecodeArrayBytes covers byte arrays (Data field) — they should render
-// as a "[N]byte{...}" placeholder, not enumerate every byte.
+// in hex like the text form, not enumerate every byte.
 func TestDecodeArrayBytes(t *testing.T) {
 	t.Parallel()
 
@@ -653,8 +684,42 @@ func TestDecodeArrayBytes(t *testing.T) {
 	assert.Equal(t, "array", a.Kind)
 	require.NotNil(t, a.Length)
 	assert.Equal(t, 5, *a.Length)
-	assert.Equal(t, "[5]byte{...}", a.Value, "byte arrays summarized, not expanded")
+	assert.Equal(t, "0x68656C6C6F", a.Value, "byte arrays in hex, not expanded")
 	assert.False(t, a.Expandable)
+}
+
+// TestDecodeSliceBytes covers []byte("hello world")[6:]: a byte slice shows
+// its own window of the array's Data.
+func TestDecodeSliceBytes(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["data"],
+		"values": [
+			{"T": {"@type": "/gno.SliceType", "Elt": {"@type": "/gno.PrimitiveType", "value": "4096"}, "Vrd": false},
+			 "V": {"@type": "/gno.SliceValue", "Base": {"@type": "/gno.ArrayValue", "Data": "aGVsbG8gd29ybGQ="},
+				"Offset": "6", "Length": "5", "Maxcap": "5"}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+
+	s := nodes[0]
+	assert.Equal(t, "slice", s.Kind)
+	require.NotNil(t, s.Length)
+	assert.Equal(t, 5, *s.Length)
+	assert.Equal(t, "0x776F726C64", s.Value)
+}
+
+func TestHexBytes(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "0x", hexBytes([]byte{}))
+	assert.Equal(t, "0xDEAD", hexBytes([]byte{0xde, 0xad}))
+	b := []byte(strings.Repeat("\xab", maxHexBytes+2))
+	assert.Equal(t, "0x"+strings.Repeat("AB", maxHexBytes)+"… (truncated: first 128 of 130 bytes shown)", hexBytes(b))
 }
 
 // TestDecodePrimitives_Variants exercises every primitive type kind that
@@ -785,6 +850,84 @@ func TestDecodePointerInline(t *testing.T) {
 	require.Len(t, p.Children, 1, "inline pointer exposes its target as child")
 	assert.Equal(t, "*", p.Children[0].Name)
 	assert.Equal(t, "7", p.Children[0].Value)
+}
+
+// TestDecodePointerHeapItemBase covers a pointer to an escaped value that is
+// not stored, as eval returns `&T{}`: no TV, its target inline in the Base.
+func TestDecodePointerHeapItemBase(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["p"],
+		"values": [
+			{"T": {"@type": "/gno.PointerType", "Elt": {"@type": "/gno.PrimitiveType", "value": "32"}},
+			 "V": {"@type": "/gno.PointerValue", "TV": null,
+				"Base": {"@type": "/gno.HeapItemValue", "Value": {"T": {"@type": "/gno.PrimitiveType", "value": "32"}, "N": "BwAAAAAAAAA="}},
+				"Index": "0"}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	require.Len(t, nodes[0].Children, 1, "the pointer exposes its target, not nil")
+	assert.Equal(t, "7", nodes[0].Children[0].Value)
+}
+
+// TestDecodeTypedNil covers a nil of each nilable kind: a type and no V.
+func TestDecodeTypedNil(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["p", "s", "m", "f"],
+		"values": [
+			{"T": {"@type": "/gno.PointerType", "Elt": {"@type": "/gno.RefType", "ID": "gno.land/r/sys/users.UserData"}}},
+			{"T": {"@type": "/gno.SliceType", "Elt": {"@type": "/gno.PrimitiveType", "value": "32"}, "Vrd": false}},
+			{"T": {"@type": "/gno.MapType", "Key": {"@type": "/gno.PrimitiveType", "value": "16"}, "Value": {"@type": "/gno.PrimitiveType", "value": "32"}}},
+			{"T": {"@type": "/gno.FuncType", "Params": [], "Results": []}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 4)
+	for _, n := range nodes {
+		assert.Equal(t, "nil", n.Value, n.Name)
+	}
+}
+
+// TestDecodeRefTypeString covers a declared string type such as address,
+// whose type comes as a RefType.
+func TestDecodeRefTypeString(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `{
+		"names": ["addr", "byAddr"],
+		"values": [
+			{"T": {"@type": "/gno.RefType", "ID": ".uverse.address"},
+			 "V": {"@type": "/gno.StringValue", "value": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"}},
+			{"T": {"@type": "/gno.MapType", "Key": {"@type": "/gno.RefType", "ID": ".uverse.address"}, "Value": {"@type": "/gno.PrimitiveType", "value": "32"}},
+			 "V": {"@type": "/gno.MapValue", "List": {"List": [
+				{"Key": {"T": {"@type": "/gno.RefType", "ID": ".uverse.address"}, "V": {"@type": "/gno.StringValue", "value": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"}},
+				 "Value": {"T": {"@type": "/gno.PrimitiveType", "value": "32"}, "N": "AQAAAAAAAAA="}}]}}}
+		]
+	}`
+
+	nodes, err := decodePkgJSON([]byte(fixture))
+	require.NoError(t, err)
+	require.Len(t, nodes, 2)
+	assert.Equal(t, KindRef, nodes[0].Kind, "as peekTopLevelKind has it")
+	assert.Equal(t, "address", nodes[0].Type, "a built-in type has no package")
+	assert.Equal(t, `"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"`, nodes[0].Value)
+	assert.Equal(t, "address", typeName(&gno.DeclaredType{PkgPath: uversePkgPath, Name: "address", Base: gno.StringType}))
+
+	// map[address]int: the key is the address, not its type.
+	assert.Equal(t, "map[address]int", nodes[1].Type)
+	require.Len(t, nodes[1].Children, 1)
+	assert.Equal(t, `"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"`, nodes[1].Children[0].Name)
+	assert.Equal(t, "1", nodes[1].Children[0].Value)
+
+	assert.Equal(t, `""`, previewTypedValue(gno.TypedValue{T: gno.StringType}), "an empty string has no V")
 }
 
 // TestDecodeObjectJSON_Map covers the qobject_json path for a MapValue —
@@ -1324,13 +1467,13 @@ func TestWalkerDepthBound(t *testing.T) {
 	assert.Equal(t, "1", nodes[0].Value, "shallow walk produces real value")
 
 	// At-cap: walker short-circuits to sentinel regardless of input.
-	got := decodeTypedValueAt(maxDecodeDepth, "deep", capturedIntTV(t))
+	got := explorerDecoder.decodeTypedValueAt(maxDecodeDepth, "deep", capturedIntTV(t))
 	assert.Equal(t, "(too deep)", got.Type, "at-cap walk yields sentinel")
 	assert.Equal(t, "truncated", got.Kind)
 	assert.Empty(t, got.Children, "sentinel has no children")
 
 	// One slot below cap: still walks normally — bound is exclusive at depth-=cap.
-	below := decodeTypedValueAt(maxDecodeDepth-1, "below", capturedIntTV(t))
+	below := explorerDecoder.decodeTypedValueAt(maxDecodeDepth-1, "below", capturedIntTV(t))
 	assert.NotEqual(t, "truncated", below.Kind, "depth < cap walks normally")
 	assert.Equal(t, "1", below.Value, "depth < cap still decodes value")
 }
@@ -1470,7 +1613,7 @@ func TestDecodeTypedValue_HeapItemChainRespectsDepth(t *testing.T) {
 		inner = gno.TypedValue{T: gno.IntType, V: hiv}
 	}
 
-	node := decodeTypedValue("root", inner)
+	node := explorerDecoder.decodeTypedValue("root", inner)
 	assert.Equal(t, KindTruncated, node.Kind,
 		"chain must hit the depth limit (sentinel), not silently unwind past it")
 }
@@ -1557,7 +1700,7 @@ func TestPointeeOfInterfaceFieldKeepsConcreteType(t *testing.T) {
 
 	v, err := pointedTo(w, intPtr(0))
 	require.NoError(t, err)
-	nodes := decodeValueChildrenTyped(v, stringer, "gno.land/r/x/ifc.Stringer", DefaultPageRenderConfig())
+	nodes := explorerDecoder.decodeValueChildrenTyped(v, stringer, "gno.land/r/x/ifc.Stringer", DefaultPageRenderConfig())
 	require.Len(t, nodes, 1)
 	assert.Equal(t, "ifc.T", nodes[0].Type)
 	assert.Equal(t, KindPrimitive, nodes[0].Kind)
@@ -1618,7 +1761,7 @@ func TestDecodeBoundMethodLazyBind(t *testing.T) {
 		Method:   "Get",
 		Receiver: gno.TypedValue{T: gno.RefType{ID: "gno.land/r/test.Impl"}},
 	}
-	nodes := decodeValueChildren(DefaultPageRenderConfig(), bmv)
+	nodes := explorerDecoder.decodeValueChildren(DefaultPageRenderConfig(), bmv)
 	require.Len(t, nodes, 1)
 	assert.Equal(t, "(method)", nodes[0].Name)
 	assert.Equal(t, "test.Impl", nodes[0].Type)
