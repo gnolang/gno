@@ -102,8 +102,9 @@ func (h *Handler) servePackagePage(ctx context.Context, w http.ResponseWriter, r
 	peekEnd := min(realmTotal, maxSidebarTOC)
 	allKinds := make([]string, peekEnd)
 	allTypes := make([]string, peekEnd)
+	allBases := make([]string, peekEnd)
 	for i := range peekEnd {
-		allKinds[i], allTypes[i] = peekTopLevelKind(resp.Values[i])
+		allKinds[i], allTypes[i], allBases[i] = peekTopLevelKind(resp.Values[i])
 	}
 	pageLimit := limit
 	if pageLimit <= 0 {
@@ -160,6 +161,7 @@ func (h *Handler) servePackagePage(ctx context.Context, w http.ResponseWriter, r
 	sidebarAnchors := anchors[:realmTotal]
 	sidebarKinds := allKinds
 	sidebarTypes := allTypes
+	sidebarBases := allBases
 	sidebarOffset := offset
 	sidebarLimit := pageLimit
 	if search != "" {
@@ -167,6 +169,7 @@ func (h *Handler) servePackagePage(ctx context.Context, w http.ResponseWriter, r
 		sidebarAnchors = make([]string, 0, len(indices))
 		sidebarKinds = make([]string, 0, len(indices))
 		sidebarTypes = make([]string, 0, len(indices))
+		sidebarBases = make([]string, 0, len(indices))
 		for _, idx := range indices {
 			sidebarNames = append(sidebarNames, resp.Names[idx])
 			sidebarAnchors = append(sidebarAnchors, anchors[idx])
@@ -175,12 +178,13 @@ func (h *Handler) servePackagePage(ctx context.Context, w http.ResponseWriter, r
 			}
 			if idx < len(allTypes) {
 				sidebarTypes = append(sidebarTypes, allTypes[idx])
+				sidebarBases = append(sidebarBases, allBases[idx])
 			}
 		}
 		sidebarOffset = 0
 		sidebarLimit = len(indices)
 	}
-	sidebar, truncated := BuildPackageSidebarFull(u.Path, sidebarNames, sidebarAnchors, sidebarKinds, sidebarTypes, sidebarOffset, sidebarLimit)
+	sidebar, truncated := BuildPackageSidebarFull(u.Path, sidebarNames, sidebarAnchors, sidebarKinds, sidebarTypes, sidebarBases, sidebarOffset, sidebarLimit)
 	// Empty realm → no sidebar at all. Filter-yields-zero keeps the shell.
 	if realmTotal == 0 {
 		sidebar = nil

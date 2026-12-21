@@ -651,3 +651,43 @@ func TestServePackagePageFullPageWithoutHXRequest(t *testing.T) {
 		t.Errorf("full-page response missing doc-index island; body head=%s", head(body, 600))
 	}
 }
+
+// TestServePageDeclaredStringStyledAsString: an address shows as a string
+// everywhere it is drawn: sidebar and card icons and value colour, in both
+// views, under search, on the object page and as a nested struct field.
+func TestServePageDeclaredStringStyledAsString(t *testing.T) {
+	t.Parallel()
+
+	const addr = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+	const addrTV = `{"T":{"@type":"/gno.RefType","ID":".uverse.address"},"V":{"@type":"/gno.StringValue","value":"` + addr + `"}}`
+	check := func(t *testing.T, body string, icons, types int) {
+		t.Helper()
+		if !strings.Contains(body, addr) {
+			t.Fatal("address not rendered")
+		}
+		if strings.Contains(body, "ico-kind-ref") || strings.Contains(body, `data-type="address"`) {
+			t.Error("address styled by its type name, not as a string")
+		}
+		if n := strings.Count(body, "#ico-kind-string"); n < icons {
+			t.Errorf("string icon x%d, want >= %d", n, icons)
+		}
+		if n := strings.Count(body, `data-type="string"`); n < types {
+			t.Errorf(`data-type="string" x%d, want >= %d`, n, types)
+		}
+	}
+
+	h := newPageHandler(&pageMockClient{pkgBytes: []byte(`{"names":["owner"],"values":[` + addrTV + `]}`)})
+	for _, q := range []url.Values{{}, {"search": {"own"}}, {"view": {"tree"}}} {
+		check(t, servePageReq(t, h, q, "/r/demo").Body.String(), 3, 1) // 2 TOC links + card
+	}
+
+	obj := `{"objectid":"` + validOID + `","value":{"@type":"/gno.StructValue","ObjectInfo":{"ID":"` + validOID + `"},"Fields":[` + addrTV + `]}}`
+	h = newPageHandler(&pageMockClient{objBytes: map[string][]byte{validOID: []byte(obj)}})
+	check(t, servePageReq(t, h, url.Values{"oid": {validOID}}, "/r/demo").Body.String(), 3, 1)
+	check(t, servePageReq(t, h, url.Values{"oid": {validOID}, "view": {"tree"}}, "/r/demo").Body.String(), 1, 1)
+
+	nested := `{"objectid":"` + validOID + `","value":{"@type":"/gno.StructValue","ObjectInfo":{"ID":"` + validOID + `"},"Fields":[` +
+		`{"T":{"@type":"/gno.RefType","ID":"gno.land/r/demo.Inner"},"V":{"@type":"/gno.StructValue","Fields":[` + addrTV + `]}}]}}`
+	h = newPageHandler(&pageMockClient{objBytes: map[string][]byte{validOID: []byte(nested)}})
+	check(t, servePageReq(t, h, url.Values{"oid": {validOID}}, "/r/demo").Body.String(), 1, 2)
+}

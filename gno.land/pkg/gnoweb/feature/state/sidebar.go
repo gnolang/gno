@@ -136,6 +136,7 @@ func buildTOC(nodes []StateNode) []StateTOCEntry {
 			Anchor:     anchor,
 			Kind:       n.Kind,
 			Type:       n.Type,
+			Base:       n.Base,
 			PrettyHref: template.URL("#" + anchor + "-pretty"), //nolint:gosec
 			TreeHref:   template.URL("#" + anchor + "-tree"),   //nolint:gosec
 			OnPage:     true,
@@ -150,7 +151,7 @@ func buildTOC(nodes []StateNode) []StateTOCEntry {
 // ones point to the cross-page state URL stamped with the right offset.
 // Returns (sidebar, truncated) — truncated is true when allNames exceeds
 // the cap, so the template can render the "+N more" hint.
-func BuildPackageSidebarFull(pkgPath string, allNames, anchors, allKinds, allTypes []string, currentOffset, limit int) (*StateSidebar, bool) {
+func BuildPackageSidebarFull(pkgPath string, allNames, anchors, allKinds, allTypes, allBases []string, currentOffset, limit int) (*StateSidebar, bool) {
 	total := len(allNames)
 	if limit <= 0 {
 		limit = maxTopLevelDecls
@@ -173,9 +174,12 @@ func BuildPackageSidebarFull(pkgPath string, allNames, anchors, allKinds, allTyp
 		if i < len(allKinds) {
 			kind = allKinds[i]
 		}
-		typ := ""
+		typ, base := "", ""
 		if i < len(allTypes) {
 			typ = allTypes[i]
+		}
+		if i < len(allBases) {
+			base = allBases[i]
 		}
 		onPage := i >= currentOffset && i < pageEnd
 		var prettyHref, treeHref template.URL
@@ -195,6 +199,7 @@ func BuildPackageSidebarFull(pkgPath string, allNames, anchors, allKinds, allTyp
 			Anchor:     anchor,
 			Kind:       kind,
 			Type:       typ,
+			Base:       base,
 			PrettyHref: prettyHref,
 			TreeHref:   treeHref,
 			OnPage:     onPage,

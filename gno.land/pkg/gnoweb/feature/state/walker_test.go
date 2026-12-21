@@ -1573,14 +1573,14 @@ func TestPeekTopLevelKind(t *testing.T) {
 	t.Run("primitive int", func(t *testing.T) {
 		t.Parallel()
 		tv := gno.TypedValue{T: gno.IntType}
-		kind, typ := peekTopLevelKind(tv)
+		kind, typ, _ := peekTopLevelKind(tv)
 		assert.Equal(t, KindPrimitive, kind)
 		assert.Equal(t, "int", typ)
 	})
 
 	t.Run("nil typed value", func(t *testing.T) {
 		t.Parallel()
-		kind, typ := peekTopLevelKind(gno.TypedValue{})
+		kind, typ, _ := peekTopLevelKind(gno.TypedValue{})
 		assert.Equal(t, KindNil, kind)
 		assert.Equal(t, "<nil>", typ)
 	})
@@ -1591,7 +1591,7 @@ func TestPeekTopLevelKind(t *testing.T) {
 			T: gno.IntType,
 			V: gno.RefValue{PkgPath: "gno.land/r/x"},
 		}
-		kind, _ := peekTopLevelKind(tv)
+		kind, _, _ := peekTopLevelKind(tv)
 		assert.Equal(t, KindPackage, kind)
 	})
 
@@ -1602,7 +1602,7 @@ func TestPeekTopLevelKind(t *testing.T) {
 			T: ft,
 			V: gno.RefValue{ObjectID: gno.ObjectID{NewTime: 1}},
 		}
-		kind, typ := peekTopLevelKind(tv)
+		kind, typ, _ := peekTopLevelKind(tv)
 		assert.Equal(t, KindFunc, kind)
 		assert.Contains(t, typ, "func(")
 	})
@@ -1624,4 +1624,43 @@ func TestDecodeBoundMethodLazyBind(t *testing.T) {
 	assert.Equal(t, "test.Impl", nodes[0].Type)
 	assert.Equal(t, "Get (resolved at call)", nodes[0].Value)
 	assert.Equal(t, KindFunc, nodes[0].Kind)
+}
+
+// TestDecodeDeclaredStringType: a value of a declared string type (address,
+// type Name string) arrives with a RefType, so the walker must read it from
+// its StringValue. The row, the sidebar entry and a map key of that type all
+// show it as a string, and a uverse type is named as in Gno.
+func TestDecodeDeclaredStringType(t *testing.T) {
+	t.Parallel()
+
+	const addr = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+	pkg := []byte(`{"names":["owner","vote"],"values":[` +
+		`{"T":{"@type":"/gno.RefType","ID":".uverse.address"},"V":{"@type":"/gno.StringValue","value":"` + addr + `"}},` +
+		`{"T":{"@type":"/gno.RefType","ID":"gno.land/r/gov/dao.VoteOption"},"V":{"@type":"/gno.StringValue","value":"YES"}}]}`)
+	nodes, err := decodePkgJSON(pkg)
+	require.NoError(t, err)
+	assert.Equal(t, []StateNode{
+		{Name: "owner", Type: "address", Base: "string", Kind: KindPrimitive, Value: `"` + addr + `"`},
+		{Name: "vote", Type: "dao.VoteOption", Base: "string", Kind: KindPrimitive, Value: `"YES"`},
+	}, nodes)
+
+	resp, err := parsePackage(pkg)
+	require.NoError(t, err)
+	for i, tv := range resp.Values {
+		kind, typ, base := peekTopLevelKind(tv)
+		assert.Equal(t, nodes[i].Kind, kind, "sidebar kind must match the row")
+		assert.Equal(t, nodes[i].Type, typ, "sidebar type must match the row")
+		assert.Equal(t, nodes[i].Base, base, "sidebar icon must match the row")
+	}
+
+	obj := []byte(`{"objectid":"ffffffffffffffffffffffffffffffffffffffff:9","value":{"@type":"/gno.MapValue","List":{"List":[` +
+		`{"Key":{"T":{"@type":"/gno.RefType","ID":".uverse.address"},"V":{"@type":"/gno.StringValue","value":"` + addr + `"}},` +
+		`"Value":{"T":{"@type":"/gno.PrimitiveType","value":"32"},"N":"AQAAAAAAAAA="}}]}}}`)
+	children, err := decodeObjectJSON(obj)
+	require.NoError(t, err)
+	require.Len(t, children, 1)
+	assert.Equal(t, `"`+addr+`"`, children[0].Name)
+
+	// The &tid= path gets the declared type itself, not a RefType.
+	assert.Equal(t, "address", typeName(&gno.DeclaredType{PkgPath: ".uverse", Name: "address", Base: gno.StringType}))
 }
