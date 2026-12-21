@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gnolang/gno/gno.land/pkg/gnoweb/components"
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/indexer"
 )
 
@@ -49,6 +50,203 @@ func TestComputeActivityCountsTheWindow(t *testing.T) {
 	}
 	if a.Partial {
 		t.Error("a fully read window must not be partial")
+	}
+}
+
+// changingRate switches block intervals at height change, produced at t0.
+type changingRate struct {
+	*fakeIndexer
+	change        int
+	before, after time.Duration
+}
+
+func (f changingRate) Block(ctx context.Context, height int) (*indexer.Block, error) {
+	b, err := f.fakeIndexer.Block(ctx, height)
+	if err != nil {
+		return nil, err
+	}
+	interval := f.after
+	if height < f.change {
+		interval = f.before
+	}
+	b.Time = f.t0.Add(time.Duration(height-f.change) * interval)
+	return b, nil
+}
+
+func TestWeeklyUsersAcrossRateChanges(t *testing.T) {
+	t.Parallel()
+
+	const pkg = "gno.land/r/demo/page"
+	for _, tc := range []struct {
+		name                       string
+		tip, change                int
+		before, after              time.Duration
+		early, wantFrom, wantUsers int
+	}{
+		// The earlier call is over nine days old in the first case and five days old in the second.
+		{"faster", 700_000, 680_000, 2 * time.Second, time.Second, 300_000, 387_600, 1},
+		{"slower", 700_000, 680_000, time.Second, 2 * time.Second, 288_000, 115_200, 2},
+		// A chain with few blocks can still span more than a week.
+		{"gap", 4, 3, 8 * 24 * time.Hour, time.Second, 2, 3, 1},
+		{"tip alone", 4, 3, time.Second, 8 * 24 * time.Hour, 2, 4, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			recent := tc.tip - 1
+			f := changingRate{
+				fakeIndexer: &fakeIndexer{tip: tc.tip, t0: time.Unix(int64(tc.change), 0), calls: map[int][]indexer.Tx{
+					tc.early: {call(tc.early, true, "early", pkg)},
+					recent:   {call(recent, true, "recent", pkg)},
+				}},
+				change: tc.change, before: tc.before, after: tc.after,
+			}
+			a, err := computeActivity(t.Context(), f, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var card components.PackageCard
+			fillActivity(&card, a, pkg)
+			if card.WeeklyUsers != tc.wantUsers || card.AtLeast || a.Partial {
+				t.Errorf("weekly users = %d, at least = %t, partial = %t; want %d, complete", card.WeeklyUsers, card.AtLeast, a.Partial, tc.wantUsers)
+			}
+			start, err := f.Block(t.Context(), tc.wantFrom)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.From != tc.wantFrom || !a.Since.Equal(start.Time) {
+				t.Errorf("window starts at %d (%v), want %d (%v)", a.From, a.Since, tc.wantFrom, start.Time)
+			}
+		})
+	}
+}
+
+type jitteredChain struct {
+	changingRate
+	lookups int
+}
+
+func (f *jitteredChain) Block(ctx context.Context, height int) (*indexer.Block, error) {
+	f.lookups++
+	b, err := f.changingRate.Block(ctx, height)
+	if err != nil {
+		return nil, err
+	}
+	b.Time = b.Time.Add(time.Duration(height%7) * 10 * time.Millisecond)
+	return b, nil
+}
+
+func TestWindowStartLookups(t *testing.T) {
+	t.Parallel()
+
+	// A small rate change and jitter put the estimate about 300 blocks
+	// either side of the cutoff. Each Block call is a serial round trip.
+	for _, tc := range []struct {
+		name     string
+		before   time.Duration
+		wantFrom int
+	}{
+		{"estimate too early", time.Second + 500*time.Microsecond, 795_493},
+		{"estimate too late", time.Second - 500*time.Microsecond, 794_908},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := &jitteredChain{changingRate: changingRate{
+				fakeIndexer: &fakeIndexer{tip: 1_400_000, t0: time.Unix(0, 0)},
+				change:      1_380_000, before: tc.before, after: time.Second,
+			}}
+			from, _, _, err := windowStart(t.Context(), f, f.tip)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("from %d, %d block lookups", from, f.lookups)
+			if from != tc.wantFrom {
+				t.Errorf("window starts at %d, want %d", from, tc.wantFrom)
+			}
+			if f.lookups > 8 {
+				t.Errorf("made %d block lookups, want at most 8", f.lookups)
+			}
+		})
+	}
+}
+
+// limitedHistory models an indexer whose first block can be above one.
+type limitedHistory struct {
+	changingRate
+	first int
+	err   error
+}
+
+func (f limitedHistory) Block(ctx context.Context, height int) (*indexer.Block, error) {
+	if height < f.first {
+		return nil, f.err
+	}
+	return f.changingRate.Block(ctx, height)
+}
+
+func TestWeeklyUsersWithLimitedHistory(t *testing.T) {
+	t.Parallel()
+
+	const (
+		pkg = "gno.land/r/demo/page"
+		tip = 1_400_000
+	)
+	for _, tc := range []struct {
+		name     string
+		first    int
+		recent   time.Duration
+		wantFrom int
+	}{
+		{"estimate at boundary", 704_053, 1001 * time.Millisecond, 795_805},
+		{"estimate inside week", 704_053, 1100 * time.Millisecond, 797_783},
+		{"estimate below first block", 750_000, 900 * time.Millisecond, 793_787},
+		{"rate probe below first block", 1_385_000, 41 * time.Second, 1_385_249},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			from := tc.wantFrom
+			f := limitedHistory{
+				changingRate: changingRate{
+					fakeIndexer: &fakeIndexer{tip: tip, t0: time.Unix(0, 0), calls: map[int][]indexer.Tx{
+						from - 1: {call(from-1, true, "old", pkg)},
+						from:     {call(from, true, "inside", pkg)},
+						tip:      {call(tip, true, "tip", pkg)},
+					}},
+					change: 1_380_000, before: 1001 * time.Millisecond, after: tc.recent,
+				},
+				first: tc.first, err: indexer.ErrNotFound,
+			}
+			a, err := computeActivity(t.Context(), f, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var card components.PackageCard
+			fillActivity(&card, a, pkg)
+			if a.From != from || card.WeeklyUsers != 2 || card.AtLeast || a.Partial {
+				t.Errorf("from %d, users %d, partial %t; want %d, 2 users, complete", a.From, card.WeeklyUsers, a.Partial, from)
+			}
+		})
+	}
+}
+
+func TestWindowStartNeedsAConfirmedBoundary(t *testing.T) {
+	t.Parallel()
+
+	// The first available block falls just inside the week. Its predecessor
+	// could also be in the week, so a complete count cannot be established.
+	for _, want := range []error{indexer.ErrNotFound, errors.New("indexer down")} {
+		f := limitedHistory{
+			changingRate: changingRate{
+				fakeIndexer: &fakeIndexer{tip: 1_400_000, t0: time.Unix(0, 0)},
+				change:      1_380_000, before: 1001 * time.Millisecond, after: 1001 * time.Millisecond,
+			},
+			first: 795_805, err: want,
+		}
+		if _, err := computeActivity(t.Context(), f, nil); !errors.Is(err, want) {
+			t.Errorf("got %v, want %v", err, want)
+		}
 	}
 }
 
