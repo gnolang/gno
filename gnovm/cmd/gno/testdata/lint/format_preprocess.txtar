@@ -1,0 +1,37 @@
+# A preprocess refusal gets its code, a readable span and a cross(cur) fix.
+
+! gno lint ./alpha
+cmp stderr text.golden
+
+! gno lint -format=json ./alpha
+cmp stderr json.golden
+
+-- gnowork.toml --
+-- alpha/gnomod.toml --
+module = "gno.land/r/test/alpha"
+gno = "0.9"
+
+-- alpha/alpha.gno --
+package alpha
+
+import "gno.land/r/test/beta"
+
+func Do(cur realm) {
+	beta.Set(cur, 1)
+}
+
+-- beta/gnomod.toml --
+module = "gno.land/r/test/beta"
+gno = "0.9"
+
+-- beta/beta.gno --
+package beta
+
+var x int
+
+func Set(cur realm, v int) { x = v }
+
+-- text.golden --
+gno.land/r/test/alpha:gno.land/r/test/alpha/alpha.gno:6:2-18: cannot cur-call to external realm function gno.land/r/test/beta.beta<VPBlock(2,0)>.Set from gno.land/r/test/alpha (code=gnoPreprocessError)
+-- json.golden --
+{"kind":"gnoPreprocessError","code":"GNO2009","severity":"error","message":"cannot cur-call to external realm function gno.land/r/test/beta.beta\u003cVPBlock(2,0)\u003e.Set from gno.land/r/test/alpha","location":"gno.land/r/test/alpha:gno.land/r/test/alpha/alpha.gno:6:2-18","span":{"file":"alpha/alpha.gno","line":6,"col":2,"end_line":6,"end_col":18},"title":"cur-call into another realm","help":["write `cross(cur)` to enter the other realm"],"fixes":[{"title":"enter the callee's realm with `cross(cur)`","applicability":"maybe-incorrect","edits":[{"span":{"file":"alpha/alpha.gno","line":6,"col":11,"end_line":6,"end_col":14},"new_text":"cross(cur)"}]}],"doc_url":"https://github.com/gnolang/gno/blob/master/docs/resources/gno-interrealm.md#realm-context-rules"}

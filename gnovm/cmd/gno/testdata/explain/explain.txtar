@@ -1,0 +1,26 @@
+# gno explain lists codes and explains one.
+
+gno explain
+stdout '^GNO2007  crossing call without a realm argument$'
+
+gno explain gno2009
+cmp stdout gno2009.golden
+
+! gno explain GNO9999
+stderr 'unknown code "GNO9999"'
+
+-- gno2009.golden --
+GNO2009: cur-call into another realm
+
+Passing `cur` keeps the caller's identity, which is only allowed for crossing functions of the caller's own realm. Calling another realm's crossing function must enter that realm.
+
+Wrong:
+
+    other.Set(cur, 1)
+
+Right:
+
+    other.Set(cross(cur), 1)
+
+Fix: write `cross(cur)` to enter the other realm
+See: https://github.com/gnolang/gno/blob/master/docs/resources/gno-interrealm.md#realm-context-rules

@@ -79,6 +79,7 @@ make fmt                        # Format all code
   - `effective-gno.md` — idiomatic Gno patterns
   - `go-gno-compatibility.md` — what works and what doesn't vs Go
   - `gno-testing.md` — testing patterns for `.gno` files
+  - `gno-diagnostics.md` — lint error codes, `-format=json` output, `gno explain`
   - `gno-packages.md` — package structure and conventions
   - `gno-security-guide.md` — security patterns and known vulnerability families (see Gno Security Semantics below)
 
