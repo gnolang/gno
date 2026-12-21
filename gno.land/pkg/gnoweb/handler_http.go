@@ -102,7 +102,7 @@ type AliasTarget struct {
 	Title       string
 	Description string
 
-	file *staticFile // a static page read from disk, re-read when it changes
+	file *staticFile // a static page read from disk; see NewStaticFileAlias
 }
 
 // resolve returns t, with a static page's file as it is on disk now.

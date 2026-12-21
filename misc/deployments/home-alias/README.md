@@ -23,8 +23,8 @@ The purpose of this solution is either:
 
 A line `<!-- latest-blogposts -->` in `home-override.md` is replaced by the three
 most recent posts of `r/gnoland/blog`, refreshed on every round of `gnoalias.sh`
-(every 5 minutes). The script only rewrites `home.md`: gnoweb re-reads a static alias
-file when its modification time changes, so nothing restarts. If the query
+(every 5 minutes). The script only rewrites `home.md`: gnoweb picks up the new
+file on the next request, so nothing restarts. If the query
 fails, the current page stays as it is, unless `home-override.md` was edited
 since: it is then served without the posts until a round succeeds. The posts come
 from mainnet and link to `https://gno.land`; on mainnet, set `BLOG_LINK_BASE=`

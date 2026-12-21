@@ -1,4 +1,4 @@
-# ADR: gnoweb re-reads static alias files when they change
+# ADR: gnoweb re-reads static alias files on every request
 
 ## Context
 
@@ -13,18 +13,13 @@ access to its host, and a default command that restarted every
 ## Decision
 
 A static alias built from a file (`NewStaticFileAlias`, used by
-`parseAliases`) keeps its path. When the page is served
-(`prepareIndexBodyView`), gnoweb stats the file and re-reads it if its size
-or modification time changed. A file modified less than two seconds before
-it was read is read again on the next request, so a write within the same
-timestamp tick, or an in-place write caught halfway, is not cached as
-current. The two seconds count on either side of the clock, so a
-modification time far ahead of it (clock skew) does not mean a read per
-request. If the file cannot be read, the last content read keeps being
-served, and gnoweb logs a warning when reads start failing. A path that
-stats as a FIFO or a device is not opened and counts as unreadable. A
-missing file still fails at startup, and so does a path that is not a
-regular file (`static:/dev/stdin`, `static:<(cmd)`), which master accepted.
+`parseAliases`) keeps its path. Each time the page is served
+(`prepareIndexBodyView`), gnoweb reads the file again. If the file cannot be
+read, the last content read keeps being served rather than failing the
+page, and gnoweb logs a warning when reads start failing. A path that stats
+as a FIFO or a device is not opened and counts as unreadable. A missing file
+still fails at startup, and so does a path that is not a regular file
+(`static:/dev/stdin`, `static:<(cmd)`), which master accepted.
 
 `gnoalias.sh` now only writes `home.md` (a new file renamed over the old
 one, so a read never sees half a file). Its reload command is optional, for
@@ -34,9 +29,13 @@ or mounts its socket.
 ## Alternatives considered
 
 - A file watcher (fsnotify): a new dependency, and unreliable across bind
-  mounts and the symlink swaps of Kubernetes ConfigMaps. A stat per request
+  mounts and the symlink swaps of Kubernetes ConfigMaps. A read per request
   costs microseconds next to the markdown render, and follows symlinks.
-- A minimum interval between checks: not worth it at this cost; it would
+- Re-reading only when the file's size or modification time changes: saves
+  a read that costs microseconds, but needs a settle window for writes
+  within one timestamp tick and for clock skew, and misses a file made
+  unreadable in place.
+- A minimum interval between reads: not worth it at this cost; it would
   matter on a slow network filesystem.
 - A reload signal (SIGHUP): still needs a process that can signal gnoweb,
   which is what the Docker socket was for.

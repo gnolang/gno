@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/rs/xid"
 
@@ -233,11 +232,7 @@ func TestStaticFileAliasServesReloadedPage(t *testing.T) {
 	router, err := NewRouter(log.NewTestingLogger(t), cfg)
 	require.NoError(t, err)
 
-	next := path + ".new"
-	require.NoError(t, os.WriteFile(next, []byte("# New Home"), 0o644))
-	earlier := time.Now().Add(-time.Minute)
-	require.NoError(t, os.Chtimes(next, earlier, earlier))
-	require.NoError(t, os.Rename(next, path))
+	require.NoError(t, os.WriteFile(path, []byte("# New Home"), 0o644))
 
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
