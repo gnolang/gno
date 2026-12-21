@@ -29,4 +29,4 @@ func main() {
 
 // Output:
 // 1000000 100
-// Allocator{maxBytes:2000000, bytes:38024}
+// Allocator{maxBytes:2000000, bytes:38046}
