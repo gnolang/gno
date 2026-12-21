@@ -306,18 +306,20 @@ func (m *Conn) SetWriteDeadline(t time.Time) error {
 }
 
 type (
-	startDelegate  func() error
-	stringDelegate func() string
+	startDelegate     func() error
+	stringDelegate    func() string
+	isRunningDelegate func() bool
 )
 
 type MConn struct {
-	FlushFn   flushStopDelegate
-	StartFn   startDelegate
-	StopFn    stopDelegate
-	SendFn    sendDelegate
-	TrySendFn trySendDelegate
-	StatusFn  statusDelegate
-	StringFn  stringDelegate
+	FlushFn     flushStopDelegate
+	StartFn     startDelegate
+	StopFn      stopDelegate
+	IsRunningFn isRunningDelegate
+	SendFn      sendDelegate
+	TrySendFn   trySendDelegate
+	StatusFn    statusDelegate
+	StringFn    stringDelegate
 }
 
 func (m *MConn) FlushStop() {
@@ -340,6 +342,14 @@ func (m *MConn) Stop() error {
 	}
 
 	return nil
+}
+
+func (m *MConn) IsRunning() bool {
+	if m.IsRunningFn != nil {
+		return m.IsRunningFn()
+	}
+
+	return false
 }
 
 func (m *MConn) Send(ch byte, data []byte) bool {

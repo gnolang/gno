@@ -1,6 +1,7 @@
 package mempool
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -200,7 +201,13 @@ func (memR *Reactor) Receive(chID byte, src p2p.PeerConn, msgBytes []byte) {
 	case *TxMessage:
 		mempoolID := memR.ids.GetForPeer(src)
 		err := memR.mempool.CheckTxWithInfo(msg.Tx, nil, TxInfo{SenderID: mempoolID})
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrTxInCache):
+			// Every peer gossiping a transaction sends it, so each copy after
+			// the first is expected. Logging the error would add its verbose
+			// form to each line
+			memR.Logger.Debug("Tx already in cache", "tx", txID(msg.Tx))
+		case err != nil:
 			memR.Logger.Info("Could not check tx", "tx", txID(msg.Tx), "err", err)
 		}
 		// broadcasting happens from go routines per peer

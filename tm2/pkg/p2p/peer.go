@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -33,6 +34,7 @@ type multiplexConn interface {
 	FlushStop()
 	Start() error
 	Stop() error
+	IsRunning() bool
 	Send(byte, []byte) bool
 	TrySend(byte, []byte) bool
 	SetLogger(*slog.Logger)
@@ -150,7 +152,9 @@ func (p *peer) FlushStop() {
 func (p *peer) OnStop() {
 	p.BaseService.OnStop()
 
-	if err := p.mConn.Stop(); err != nil {
+	// A connection that failed stopped itself before reporting the error that
+	// stops the peer, so it being stopped already is the expected outcome then
+	if err := p.mConn.Stop(); err != nil && !errors.Is(err, service.ErrAlreadyStopped) {
 		p.Logger.Error(
 			"unable to gracefully close mConn",
 			"err",
@@ -210,6 +214,13 @@ func (p *peer) Set(key string, data any) {
 // knowing about the given chID.
 func (p *peer) hasChannel(chID byte) bool {
 	return slices.Contains(p.nodeInfo.Channels, chID)
+}
+
+// connRunning reports whether the peer's connection runs. A connection that
+// fails stops itself before it reports the error that stops the peer, so for
+// a moment the peer runs on a stopped connection
+func (p *peer) connRunning() bool {
+	return p.mConn.IsRunning()
 }
 
 func (p *peer) createMConnection(
