@@ -2,6 +2,7 @@ package amino
 
 import (
 	"fmt"
+	"math/big"
 	"reflect"
 )
 
@@ -15,6 +16,8 @@ import (
 // `.UnmarshalAmino(<any>) error`, the pair will be used to copy.
 // If .MarshalAmino() or .UnmarshalAmino() returns an error, this
 // function will panic.
+// By default, channels and functions keep referring to the same channel
+// or closure.
 func DeepCopy(o any) (r any) {
 	if o == nil {
 		return nil
@@ -51,7 +54,7 @@ func _deepCopy(src, dst reflect.Value) {
 
 	case reflect.Interface:
 		cpy := reflect.New(src.Elem().Type())
-		deepCopy(src.Elem(), cpy.Elem())
+		deepCopy(addressable(src.Elem()), cpy.Elem())
 		dst.Set(cpy.Elem())
 		return
 
@@ -104,6 +107,11 @@ func _deepCopy(src, dst reflect.Value) {
 		case timeType:
 			dst.Set(src)
 			return
+		case reflect.TypeFor[big.Int]():
+			// The magnitude is stored in an unexported slice.
+			n := addressable(src).Addr().Interface().(*big.Int)
+			dst.Addr().Interface().(*big.Int).Set(n)
+			return
 		default:
 			for i := range src.NumField() {
 				if !isExported(src.Type().Field(i)) {
@@ -121,7 +129,7 @@ func _deepCopy(src, dst reflect.Value) {
 		keys := src.MapKeys()
 		for _, key := range keys {
 			val := reflect.New(src.Type().Elem()).Elem()
-			deepCopy(src.MapIndex(key), val)
+			deepCopy(addressable(src.MapIndex(key)), val)
 			cpy.SetMapIndex(key, val)
 		}
 		dst.Set(cpy)
@@ -140,6 +148,9 @@ func _deepCopy(src, dst reflect.Value) {
 		dst.SetFloat(src.Float())
 	case reflect.String:
 		dst.SetString(src.String())
+	case reflect.Complex64, reflect.Complex128, reflect.Uintptr,
+		reflect.Chan, reflect.Func:
+		dst.Set(src)
 
 	default:
 		panic(fmt.Sprintf("unsupported type %v", src.Kind()))
@@ -148,6 +159,17 @@ func _deepCopy(src, dst reflect.Value) {
 
 //----------------------------------------
 // misc.
+
+// Map entries and concrete values inside interfaces need a temporary
+// so callAminoCopy can use methods with pointer receivers.
+func addressable(src reflect.Value) reflect.Value {
+	if src.CanAddr() {
+		return src
+	}
+	tmp := reflect.New(src.Type()).Elem()
+	tmp.Set(src)
+	return tmp
+}
 
 // Call .DeepCopy() method if possible.
 func callDeepCopy(src, dst reflect.Value) bool {
