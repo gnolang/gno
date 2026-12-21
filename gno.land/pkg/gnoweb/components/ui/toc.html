@@ -7,7 +7,7 @@ UI - TOC component
   <li>
     <a class="c-with-icon" href="{{ .Link }}">
       <svg class="c-icon">
-        <use href="#ico-{{ $.Icon }}"></use>
+        <use href="#ico-{{ or .Icon $.Icon }}"></use>
       </svg>
       <span>{{ .Text }}</span>
     </a>
@@ -34,6 +34,7 @@ UI - TOC Source component
 =================================================================================== */}}
 {{- define "ui/toc_source" }}
 <div class="b-source-toc c-stack">
+  {{- template "ui/files_truncated" . }}
   <!-- README File Section -->
   {{ if .ReadmeFile.Link }}
   <a class="c-with-icon" href="{{ .ReadmeFile.Link }}">

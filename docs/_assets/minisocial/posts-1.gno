@@ -19,7 +19,7 @@ func CreatePost(cur realm, text string) error {
 	// Append the new post to the list
 	posts = append(posts, &Post{
 		text:      text,                     // Set the input text
-		author:    cur.Previous().Address(), // The author is the caller: the user or realm that called this function
+		author:    cur.Previous().Address(), // The author of the address is the previous realm, the realm that called this one
 		createdAt: time.Now(),               // Capture the time of the transaction, in this case the block timestamp
 	})
 

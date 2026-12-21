@@ -231,17 +231,27 @@ func TestGnoPrintAndPrintln(t *testing.T) {
 		{
 			"print with 2 args",
 			`print("1", 2)`,
-			"1 2",
+			"12",
 		},
 		{
 			"print with 3 args",
 			`print("1", 2, "*")`,
-			"1 2 *",
+			"12*",
 		},
 		{
 			"print with own spaces",
 			`print("1 ", 2, "*")`,
-			"1  2 *",
+			"1 2*",
+		},
+		{
+			"print with space args",
+			`print("1", " ", 2, " ", "*")`,
+			"1 2 *",
+		},
+		{
+			"print with only space args",
+			`print(" ", " ")`,
+			"  ",
 		},
 		{
 			"println with no args",
@@ -319,14 +329,14 @@ func TestRealmLegacyThreeFieldShape(t *testing.T) {
 		t.Fatalf("realmParentOf(legacy) = %v, want nil", got)
 	}
 	hiv := &HeapItemValue{Value: TypedValue{T: gConcreteRealmType, V: sv}}
-	if !isOriginRealmHIV(hiv) {
+	if !isOriginRealmHIV(nil, hiv) {
 		t.Fatal("legacy 3-field origin must remain persistence-exempt")
 	}
 
 	// A sub-token with a truly-nil prev must NOT be origin-exempt:
 	// exempting it would make the sub-token persistable.
 	sub := newSubRealmHIVPointer(nil, "addr", "example.com/r/host#x", TypedValue{}, "x", TypedValue{})
-	if isOriginRealmHIV(realmHIV(&sub)) {
+	if isOriginRealmHIV(nil, realmHIV(&sub)) {
 		t.Fatal("nil-prev sub-token must not be persistence-exempt")
 	}
 }
@@ -377,5 +387,35 @@ func TestSubRealmPathErrorTotalCap(t *testing.T) {
 	tooLong := okSub + "a"
 	if e := subRealmPathError(host, tooLong, host+subRealmSep+tooLong); e == "" {
 		t.Error("257-byte synthesized accepted, want rejected")
+	}
+}
+
+// Every realm value mint charges the allocator what the GC recount
+// counts for it, the copy a crossing call stores as prev included.
+func TestRealmValueMintCharged(t *testing.T) {
+	t.Parallel()
+	prim := newRealmHIVPointer(nil, "g1caller", "gno.land/r/test/vault", gOriginRealmTV)
+	sub := newSubRealmHIVPointer(nil, "g1sub", "gno.land/r/test/vault#x", gOriginRealmTV, "x", prim)
+	mints := map[string]func(*Allocator) TypedValue{
+		"crossing mint":  func(a *Allocator) TypedValue { return NewConcreteRealm(a, "gno.land/r/test/evil", prim) },
+		"primary copy":   func(a *Allocator) TypedValue { return detachedRealmCopy(a, nil, prim) },
+		"sub-token copy": func(a *Allocator) TypedValue { return detachedRealmCopy(a, nil, sub) },
+	}
+	// Mark the values a mint points at as counted already, as a recount
+	// reaching them first would.
+	const cycle = 1 << 40
+	var visits int64
+	seen := GCVisitorFn(cycle, NewAllocator(1<<30), &visits)
+	seen(prim.V)
+	seen(sub.V)
+	for name, mint := range mints {
+		alloc := NewAllocator(1 << 30)
+		out := mint(alloc)
+		_, charged := alloc.Status()
+		gc := NewAllocator(1 << 30)
+		GCVisitorFn(cycle, gc, &visits)(out.V)
+		if _, counted := gc.Status(); charged != counted {
+			t.Errorf("%s: charged %d bytes, GC counts %d", name, charged, counted)
+		}
 	}
 }

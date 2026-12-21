@@ -19,12 +19,13 @@ import (
 // X_ work + return push); no separate dispatch overhead constant.
 //
 // Two-slope (Slope2/PostSlope2) is supported by the runtime for natives
-// whose cost depends on two independent dimensions. Only
-// crypto/merkle.innerHash uses it today: it hashes two unbounded byte
-// slices, so each one carries its own per-byte slope. Every other row
-// uses a single slope — for the store-backed natives the per-byte work
-// happens inside the metered KVStore (gctx), so the empirical per-byte
-// CPU cost in the dispatcher is negligible.
+// whose cost depends on two independent dimensions: crypto/merkle.innerHash
+// and verifySimpleProof each hash two unbounded byte slices, the
+// crypto/bls12381 rows charge their keys and their message, which
+// hash-to-curve reads in full, and crypto/modexp prices its work and its
+// modulus apart. Every other row uses a single slope — for the store-backed
+// natives the per-byte work happens inside the metered KVStore (gctx), so the
+// empirical per-byte CPU cost in the dispatcher is negligible.
 
 // Re-export the gnolang SizeKind constants for readable table literals.
 const (
@@ -94,10 +95,11 @@ type nativeGasEntry struct {
 // today, so the table stays single-slope; the schema fields support
 // future natives that genuinely scale on both dimensions.
 //
-// 72 entries — exhaustive coverage of gnovm/stdlibs/generated.go.
-// The trailing 10 IBC-crypto entries (crypto/bn254, crypto/cometbls,
-// crypto/keccak256, crypto/merkle, crypto/modexp) are draft fits measured
-// on Intel Xeon Silver 4114; the chain/markdown rows and the rest are on
+// 74 entries — exhaustive coverage of gnovm/stdlibs/generated.go.
+// The trailing 12 IBC-crypto entries (crypto/bls12381, crypto/bn254,
+// crypto/cometbls, crypto/keccak256, crypto/merkle, crypto/modexp) are draft
+// fits on Intel Xeon Silver 4114 (bls12381: measured on Apple M4 Pro and
+// scaled toward it, see its rows); the chain/markdown rows and the rest are on
 // Apple M2. The whole table must be regenerated on the reference Xeon 8168
 // before any consensus-relevant deployment; the IBC rows are flagged
 // "draft" in their trailing comment to make that obvious.
@@ -164,7 +166,7 @@ var calibratedNativeGas = []nativeGasEntry{
 	{Pkg: "chain/runtime/unsafe", Fn: "getRealm", Base: 1003, Slope: 1319, SlopeIdx: -1, SlopeKind: SizeNumCallFrames},                                           // mirrors chain/runtime.getRealm
 	{Pkg: "chain/runtime/unsafe", Fn: "originSend", Base: 280, SlopeIdx: -1, SlopeKind: SizeFlat},                                                                // mirrors chain/banker.originSend
 	{Pkg: "time", Fn: "now", Base: 47, SlopeIdx: -1, SlopeKind: SizeFlat},                                                                                        // flat, median 46.9ns
-	{Pkg: "chain", Fn: "emit", Base: 362, Slope: 40218, SlopeIdx: 1, SlopeKind: SizeLenSlice},                                                                    // fit base=361.9ns slope=39.2750ns/N (=40218/1024) R²=0.955
+	{Pkg: "chain", Fn: "emit", Base: 362, Slope: 40218, SlopeIdx: 1, SlopeKind: SizeLenSlice},                                                                    // fit base=361.9ns slope=39.2750ns/N (=40218/1024) R²=0.955; X_emit adds WriteCostPerByte, 14 gas, per byte of the event's amino encoding
 	{Pkg: "chain/params", Fn: "SetStrings", Base: 1601, Slope: 39842, SlopeIdx: 1, SlopeKind: SizeLenSlice},                                                      // fit base=1601.1ns slope=38.9082ns/N (=39842/1024) R²=0.993
 	{Pkg: "chain/params", Fn: "UpdateParamStrings", Base: 1298, Slope: 24077, SlopeIdx: 1, SlopeKind: SizeLenSlice},                                              // fit base=1298.0ns slope=23.5122ns/N (=24077/1024) R²=1.000
 	{Pkg: "chain/params", Fn: "GetStrings", Base: 1601, SlopeIdx: -1, SlopeKind: SizeFlat, PostSlope: 23215, PostSlopeIdx: 2, PostSlopeKind: SizeReturnLen},      // mirrors chain/params keying plus sys/params strings return cost
@@ -190,8 +192,25 @@ var calibratedNativeGas = []nativeGasEntry{
 	{Pkg: "crypto/bn254", Fn: "g1Add", Base: 14883, SlopeIdx: -1, SlopeKind: SizeFlat},                            // draft, median 14883ns (input fixed 128B)
 	{Pkg: "crypto/bn254", Fn: "g1Mul", Base: 44465, SlopeIdx: -1, SlopeKind: SizeFlat},                            // draft, median 44465ns (input fixed 96B)
 	{Pkg: "crypto/bn254", Fn: "pairingCheck", Base: 457574, Slope: 1786890, SlopeIdx: 0, SlopeKind: SizeLenBytes}, // draft fit base=457574ns slope=1745.4ns/N (=1786890/1024) on 1..4 pairs
-	{Pkg: "crypto/cometbls", Fn: "verifyZKP", Base: 2632556, SlopeIdx: -1, SlopeKind: SizeFlat},                   // draft, median 2.63ms (full Groth16 verify; proof always 384B, header 116B)
-	{Pkg: "crypto/merkle", Fn: "leafHash", Base: 3528, Slope: 32911, SlopeIdx: 0, SlopeKind: SizeLenBytes},        // draft fit base=3528ns slope=32.14ns/N (=32911/1024) on 0..4096 bytes
+	// bls12381 was measured on Apple M4 Pro (base 0.88ms, 40us per 48-byte key
+	// for decompression + subgroup check) and scaled by 2.3x toward the Xeon
+	// Silver 4114 the rows around it use; regenerate with the rest of the table.
+	//
+	// Both rows also charge msg per byte (Slope2): hash-to-curve runs SHA-256
+	// over all of it, and nothing bounds it (adr/native_input_bounds.md). On
+	// the M4 that is 0.34ns/B (BenchmarkMsgGrowth, 32B..4MiB); the 2.3x
+	// scaling does not carry over, since the M4 hashes with SHA instructions
+	// the Xeon Silver 4114 lacks, so the rows borrow crypto/sha256.sum256's
+	// per-byte rate instead, which bounds the hashing on either machine. A
+	// 32-byte signing root pays 278 gas for it.
+	{Pkg: "crypto/bls12381", Fn: "fastAggregateVerify", Base: 2024000, Slope: 1962000, SlopeIdx: 0, SlopeKind: SizeLenBytes, Slope2: 8906, Slope2Idx: 1, Slope2Kind: SizeLenBytes}, // draft, M4 fit x2.3: base=2.02ms slope=1916ns/B (=1962000/1024) on 1..512 keys; msg at sha256's 8.70ns/B
+	// fastAggregateVerifyExcluding does the same per-key work as
+	// fastAggregateVerify (decompression, subgroup check, one addition) on the
+	// excluded keys, plus the aggregate's decoding; priced from the same fit,
+	// draft until benchmarked on its own.
+	{Pkg: "crypto/bls12381", Fn: "fastAggregateVerifyExcluding", Base: 2116000, Slope: 1962000, SlopeIdx: 1, SlopeKind: SizeLenBytes, Slope2: 8906, Slope2Idx: 2, Slope2Kind: SizeLenBytes}, // draft, base=2.02ms+one key, slope on excluded bytes; msg as above
+	{Pkg: "crypto/cometbls", Fn: "verifyZKP", Base: 2632556, SlopeIdx: -1, SlopeKind: SizeFlat},                                                                                             // draft, median 2.63ms (full Groth16 verify; proof always 384B, header 116B)
+	{Pkg: "crypto/merkle", Fn: "leafHash", Base: 3528, Slope: 32911, SlopeIdx: 0, SlopeKind: SizeLenBytes},                                                                                  // draft fit base=3528ns slope=32.14ns/N (=32911/1024) on 0..4096 bytes
 	// innerHash hashes 0x01||left||right, so its cost is O(len(left)+len(right))
 	// — leafHash's shape over two operands instead of one, and nothing bounds
 	// either. Both operands therefore carry leafHash's per-byte rate, which
@@ -205,7 +224,11 @@ var calibratedNativeGas = []nativeGasEntry{
 	// on each of len(left) and len(right).
 	{Pkg: "crypto/merkle", Fn: "innerHash", Base: 7513, Slope: 32911, SlopeIdx: 0, SlopeKind: SizeLenBytes, Slope2: 32911, Slope2Idx: 1, Slope2Kind: SizeLenBytes},
 	{Pkg: "crypto/merkle", Fn: "hashFromByteSlices", Base: 4839, Slope: 188621, SlopeIdx: 0, SlopeKind: SizeLenBytes}, // draft fit base=4839ns slope=184.2ns/N (=188621/1024) on encoded 1..512 items
-	{Pkg: "crypto/merkle", Fn: "verifySimpleProof", Base: 4567, Slope: 53533, SlopeIdx: 4, SlopeKind: SizeLenBytes},   // draft fit base=4567ns slope=52.3ns/N (=53533/1024) on aunts 96..320 bytes
+	// The leaf is hashed twice, so Slope2 is twice leafHash's rate on it.
+	// rootHash has no slope: X_verifySimpleProof copies it only at 32 bytes.
+	//
+	// Draft fit base=4567ns slope=52.3ns/N (=53533/1024) on aunts 96..320 bytes.
+	{Pkg: "crypto/merkle", Fn: "verifySimpleProof", Base: 4567, Slope: 53533, SlopeIdx: 4, SlopeKind: SizeLenBytes, Slope2: 65822, Slope2Idx: 1, Slope2Kind: SizeLenBytes},
 	// modExp is charged on two independent components, because it has two:
 	//
 	//   - Slope, on SizeModExpWork at SlopeIdx=1: the exponentiation itself. The

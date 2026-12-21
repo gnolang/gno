@@ -2,9 +2,11 @@ package stdlibs
 
 import (
 	"math"
+	"reflect"
 	"testing"
 
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
+	"github.com/gnolang/gno/tm2/pkg/store"
 )
 
 // realm.Sub charges gas by mirroring chain.packageAddress's calibrated
@@ -240,5 +242,75 @@ func TestInnerHashGasMetersBothOperands(t *testing.T) {
 	if inner.Slope < leaf.Slope || inner.Slope2 < leaf.Slope {
 		t.Errorf("innerHash per-operand rates (%d, %d) below leafHash's %d — both hash their input at the same rate",
 			inner.Slope, inner.Slope2, leaf.Slope)
+	}
+}
+
+// Both crypto/bls12381 natives decode and subgroup-check one 48-byte key per
+// key passed, and hash all of msg to the curve, so each must meter its key
+// list per byte (pubkeys, param 0, for fastAggregateVerify; excluded, param 1,
+// for fastAggregateVerifyExcluding; pricing the fixed 48-byte aggregate
+// instead would leave the key work unpriced) and msg per byte as well (param
+// 1 and 2), at no less than crypto/sha256.sum256's rate.
+func TestBLS12381GasMetersKeysAndMsg(t *testing.T) {
+	t.Parallel()
+	type want struct{ keys, msg int8 }
+	wants := map[string]want{
+		"fastAggregateVerify":          {keys: 0, msg: 1},
+		"fastAggregateVerifyExcluding": {keys: 1, msg: 2},
+	}
+	var sha *nativeGasEntry
+	for i, e := range calibratedNativeGas {
+		if e.Pkg == "crypto/sha256" && e.Fn == "sum256" {
+			sha = &calibratedNativeGas[i]
+		}
+	}
+	if sha == nil {
+		t.Fatal("crypto/sha256 sum256 row missing from calibratedNativeGas")
+	}
+	for i := range calibratedNativeGas {
+		e := &calibratedNativeGas[i]
+		w, ok := wants[e.Fn]
+		if e.Pkg != "crypto/bls12381" || !ok {
+			continue
+		}
+		delete(wants, e.Fn)
+		if e.SlopeKind != SizeLenBytes || e.SlopeIdx != w.keys || e.Slope == 0 {
+			t.Errorf("%s must meter its keys (param %d) per byte; got Slope=%d SlopeIdx=%d SlopeKind=%d",
+				e.Fn, w.keys, e.Slope, e.SlopeIdx, e.SlopeKind)
+		}
+		if e.Slope2Kind != SizeLenBytes || e.Slope2Idx != w.msg || e.Slope2 < sha.Slope {
+			t.Errorf("%s must meter msg (param %d) per byte at no less than sha256's %d; got Slope2=%d Slope2Idx=%d Slope2Kind=%d",
+				e.Fn, w.msg, sha.Slope, e.Slope2, e.Slope2Idx, e.Slope2Kind)
+		}
+	}
+	if len(wants) != 0 {
+		t.Fatalf("crypto/bls12381 rows missing from calibratedNativeGas: %v", wants)
+	}
+}
+
+// The CodeFence row prices len(content) only, so a minCount past the cap must
+// cost the allocator gas of the capped fence rather than size a longer one.
+func TestCodeFenceGasStopsAtMinCountCap(t *testing.T) {
+	t.Parallel()
+	fence := NativeResolver("chain/markdown", "CodeFence")
+	if fence == nil {
+		t.Fatal("chain/markdown.CodeFence is not registered")
+	}
+	call := func(minCount int) (fenceLen int, gas int64) {
+		meter := store.NewGasMeter(math.MaxInt64)
+		m := &gno.Machine{Alloc: gno.NewAllocator(500_000_000), Stage: gno.StageRun}
+		m.Alloc.SetGasMeter(meter)
+		m.Blocks = []*gno.Block{{Values: []gno.TypedValue{
+			gno.Go2GnoValue(nil, nil, reflect.ValueOf("")),
+			gno.Go2GnoValue(nil, nil, reflect.ValueOf(minCount)),
+		}}}
+		fence(m)
+		return len(m.PopValue().GetString()), meter.GasConsumed()
+	}
+	capLen, capGas := call(1024)
+	hugeLen, hugeGas := call(1 << 24)
+	if hugeLen != capLen || hugeGas != capGas {
+		t.Errorf("CodeFence(\"\", 1<<24) built %d backticks for %d allocator gas; the cap builds %d for %d",
+			hugeLen, hugeGas, capLen, capGas)
 	}
 }

@@ -32,7 +32,7 @@ func (m *Machine) doOpIndex1() {
 		}
 		// Read-only: pass nilRealm so map key attach DidUpdate is a no-op.
 		res := xv.GetPointerAtIndex(m, nilRealm, m.Alloc, m.Store, iv)
-		*xv = res.Deref() // reuse as result
+		*xv = res.Deref(m.Store) // reuse as result
 	}
 }
 
@@ -80,7 +80,7 @@ func (m *Machine) doOpSelector() {
 	default:
 		m.incrCPU(OpCPUSelectorField)
 	}
-	res := xv.getPointerToFromTV(m.GasMeter, m.Alloc, m.Store, sx.Path, m.Package.PkgPath).Deref()
+	res := xv.getPointerToFromTV(m.GasMeter, m.Alloc, m.Store, sx.Path, m.Package.PkgPath).Deref(m.Store)
 	if debug {
 		m.Printf("-v[S] %v\n", xv)
 		m.Printf("+v[S] %v\n", res)
@@ -117,7 +117,7 @@ func (m *Machine) doOpSlice() {
 			m.pushPanic(typedRuntimeError("runtime error: nil pointer dereference"))
 			return
 		}
-		*xv = xv.V.(PointerValue).Deref()
+		*xv = xv.V.(PointerValue).Deref(m.Store)
 	}
 	// fill default based on xv
 	if sx.High == nil {
@@ -157,29 +157,12 @@ func (m *Machine) doOpStar() {
 			return
 		}
 
-		pv := xv.V.(PointerValue)
-		if pv.TV.T == DataByteType {
-			tv := TypedValue{T: bt.Elt}
-			dbv := pv.TV.V.(DataByteValue)
-			tv.SetUint8(dbv.GetByte())
-			m.PushValue(tv)
-		} else {
-			pvtv := *pv.TV
-			if xpt, ok := baseOf(xv.T).(*PointerType); ok {
-				// When a pointer was converted to a different
-				// declared pointer type, the dereferenced value
-				// should have the element type of the pointer,
-				// not the original stored type.
-				// e.g. type Foo struct{X int}; type Bar struct{X int};
-				// *((*Foo)(&Bar{})) is Foo, not Bar.
-				// But do not overwrite for interface element
-				// types; the concrete type must be preserved.
-				if xpt.Elem().Kind() != InterfaceKind {
-					pvtv.T = xpt.Elem()
-				}
-			}
-			m.PushValue(pvtv)
+		pvtv := xv.V.(PointerValue).Deref(m.Store)
+		// Converted pointers use their element type; interfaces retain the concrete type.
+		if bt.Elt.Kind() != InterfaceKind {
+			pvtv.T = bt.Elt
 		}
+		m.PushValue(pvtv)
 	case *TypeType:
 		t := xv.GetType()
 		pt := &PointerType{Elt: t}
@@ -437,25 +420,26 @@ func (m *Machine) doOpArrayLit() {
 	at := m.PeekValue(1 + ne).V.(TypeValue).Type
 	m.Alloc.checkConstructionTime(at)
 	bt := baseOf(at).(*ArrayType)
-	// construct array value.
-	av := defaultArrayValue(m.Alloc, bt)
+	// construct array value. The elements given are copied in below, and
+	// fillDefaultList writes the rest.
+	av := newArrayValue(m.Alloc, at)
+	al, ad := av.List, av.Data
+	// al is a Go local until av is pushed below; anchor it so the
+	// element copies and defaults are counted as they are made (see
+	// doOpSliceLit). Data arrays hold no TypedValues and are allocated
+	// whole, so they need no anchor.
+	if al != nil {
+		m.Alloc.PushAnchor(al)
+		defer m.Alloc.PopAnchor()
+	}
 	if 0 < ne {
-		al, ad := av.List, av.Data
-		// al is a Go local until av is pushed below; anchor it so the
-		// element copies are counted as they are made (see doOpSliceLit).
-		// Data arrays hold no TypedValues and are allocated whole, so
-		// they need no anchor.
-		if al != nil {
-			m.Alloc.PushAnchor(al)
-			defer m.Alloc.PopAnchor()
-		}
 		vs := m.PopValues(ne)
 		set := make([]bool, bt.Len)
 		var idx int64
 		for i, v := range vs {
 			if kx := x.Elts[i].Key; kx != nil {
-				// XXX why convert?
-				k := kx.(*ConstExpr).ConvertGetInt()
+				// preprocess converted every key to an int ConstExpr.
+				k := kx.(*ConstExpr).GetInt()
 				if set[k] {
 					// array index has already been assigned
 					panic(fmt.Sprintf("duplicate index %d in array or slice literal", k))
@@ -464,7 +448,7 @@ func (m *Machine) doOpArrayLit() {
 				if al == nil {
 					ad[k] = v.GetUint8()
 				} else {
-					al[k] = v.Copy(m.Alloc)
+					al[k] = v.Copy(m.Alloc, m.Store)
 				}
 				idx = k + 1
 			} else {
@@ -476,11 +460,14 @@ func (m *Machine) doOpArrayLit() {
 				if al == nil {
 					ad[idx] = v.GetUint8()
 				} else {
-					al[idx] = v.Copy(m.Alloc)
+					al[idx] = v.Copy(m.Alloc, m.Store)
 				}
 				idx++
 			}
 		}
+	}
+	if al != nil {
+		fillDefaultList(m.Alloc, al, bt.Elt, getDeclaredPkgID(at))
 	}
 	// pop array type.
 	if debug {
@@ -597,7 +584,7 @@ func (m *Machine) doOpSliceLit2() {
 				// slice index has already been assigned
 				panic(fmt.Sprintf("duplicate index %d in array or slice literal", idx))
 			}
-			es[idx] = vtv.Copy(m.Alloc)
+			es[idx] = vtv.Copy(m.Alloc, m.Store)
 		}
 		// fill in empty values.
 		ste := st.Elem()
@@ -647,10 +634,10 @@ func (m *Machine) doOpMapLit() {
 		// TODO: future optimization
 		// omitType := baseOf(mt).Elem().Kind() != InterfaceKind
 		for i := range ne {
-			ktv := kvs[i*2].Copy(m.Alloc)
+			ktv := kvs[i*2].Copy(m.Alloc, m.Store)
 			vtv := kvs[i*2+1]
 			ptr := mv.GetPointerForKey(m.Alloc, m.GasMeter, m.Store, ktv)
-			*ptr.TV = vtv.Copy(m.Alloc)
+			*ptr.TV = vtv.Copy(m.Alloc, m.Store)
 		}
 	}
 	// pop map type.
@@ -709,8 +696,8 @@ func (m *Machine) doOpStructLit() {
 		}
 		m.PopCopyValues(fs)
 	} else {
-		// field values are by name and may be out of order.
-		fillDefaultStructFields(m.Alloc, st, fs)
+		// field values are by name and may be out of order; the fields
+		// not named are filled with defaults after.
 		fsset := make([]bool, len(fs))
 		ftvs := m.PopValues(el)
 		for i := range el {
@@ -729,8 +716,9 @@ func (m *Machine) doOpStructLit() {
 				panic(fmt.Sprintf("duplicate field name %s in struct literal", fnx.Name))
 			}
 			fsset[fnx.Path.Index] = true
-			fs[fnx.Path.Index] = ftv.Copy(m.Alloc)
+			fs[fnx.Path.Index] = ftv.Copy(m.Alloc, m.Store)
 		}
+		fillDefaultStructFields(m.Alloc, st, fs)
 	}
 	// construct and push value.
 	m.PopValue() // baseOf() is st
@@ -746,23 +734,20 @@ func (m *Machine) doOpFuncLit() {
 	x := m.PopExpr().(*FuncLitExpr)
 	ft := m.PopValue().V.(TypeValue).Type.(*FuncType)
 	lb := m.LastBlock()
-	m.Alloc.AllocateFunc()
+	// Charge before the captures are read from the store.
+	m.Alloc.AllocateClosure(int64(len(x.HeapCaptures)))
 	m.incrCPU(OpCPUSlopeFuncLit * int64(len(x.HeapCaptures)))
 
-	// First copy closure captured heap values
-	// to *FuncValue. Later during doOpCall a block
-	// will be created that copies these values for
-	// every invocation of the function.
-	captures := make([]TypedValue, 0, len(x.HeapCaptures))
+	// Captures holds the captured heap items. doOpCall copies them into
+	// the new block on every invocation.
+	var captures []TypedValue
 	if m.Stage == StagePre {
 		// TODO static block items aren't heap items.
 		// continue
 	} else {
+		captures = make([]TypedValue, 0, len(x.HeapCaptures))
 		for _, nx := range x.HeapCaptures {
 			ptr := lb.GetPointerToDirect(m.Store, nx.Path)
-			// check that ptr.TV is a heap item value.
-			// it must be in the form of:
-			// {T:heapItemType{},V:HeapItemValue{...}}
 			if _, ok := ptr.TV.T.(heapItemType); !ok {
 				panic("should not happen, should be heapItemType: " + nx.String())
 			}
@@ -787,7 +772,7 @@ func (m *Machine) doOpFuncLit() {
 	}
 	// Closures belong to wherever they were evaluated
 	// (currentRealmID), not their lexical PkgPath. FuncType has no
-	// declaring-realm semantics on its own — pass nil.
+	// declaring realm of its own, so pass nil.
 	m.Alloc.stampPkgID(&fv.ObjectInfo, nil)
 	m.PushValue(TypedValue{
 		T: ft,
@@ -796,9 +781,17 @@ func (m *Machine) doOpFuncLit() {
 }
 
 func (m *Machine) doOpConvert() {
-	xv := m.PopValue().Copy(m.Alloc)
+	xv := m.PopValue().Copy(m.Alloc, m.Store)
 	t := m.PopValue().GetType()
+	m.convertValue(&xv, t)
+	m.PushValue(xv)
+}
 
+// convertValue converts xv, a copy the caller owns, to t in place. Besides
+// explicit conversions, it applies the implicit named<->unnamed conversion the
+// preprocessor records in ATTR_ASSIGN_CONVERT, so both get the same gas
+// and the same inter-realm checks. It never touches m.Values.
+func (m *Machine) convertValue(xv *TypedValue, t Type) {
 	// Gas based on conversion variant. Both directions allocate and copy,
 	// so they share the same flat cost; []byte→string additionally pays a
 	// per-byte slope below (string→[]byte's copy is covered by alloc gas).
@@ -823,7 +816,7 @@ func (m *Machine) doOpConvert() {
 	// victim authority. Blocking the conversion here (m.IsReadonly is
 	// the cross-realm ownership check) stops the launder before any
 	// method dispatch. See zrealm_launder_g_typepun.gno.
-	if xv.T != nil && !xv.T.IsImmutable() && m.IsReadonly(&xv) {
+	if xv.T != nil && !xv.T.IsImmutable() && m.IsReadonly(xv) {
 		if xvdt, ok := xv.T.(*DeclaredType); ok &&
 			xvdt.PkgPath == m.Realm.Path {
 			// Except allow conversion when xv.T is m.Realm's own
@@ -836,7 +829,7 @@ func (m *Machine) doOpConvert() {
 				// Allow conversion from []byte to string
 				// As it does not modify the value stored in the slice.
 			} else {
-				panic("illegal conversion of readonly or externally stored value")
+				m.PanicString("illegal conversion of readonly or externally stored value")
 			}
 		}
 	}
@@ -845,9 +838,11 @@ func (m *Machine) doOpConvert() {
 	// converting realm cannot forge values of types it doesn't
 	// declare, otherwise it could fabricate "trusted" objects to
 	// hand back to the declaring realm.
-	if tdt, ok := t.(*DeclaredType); ok && !tdt.IsImmutable() && m.Realm != nil {
-		if IsRealmPath(tdt.PkgPath) && tdt.PkgPath != m.Realm.Path {
-			panic("illegal conversion to external realm type")
+	if tdt, ok := unwrapPointerType(t).(*DeclaredType); ok && !tdt.IsImmutable() && m.Realm != nil {
+		// A nil pointer points at nothing, so it forges nothing.
+		isNilPtr := t.Kind() == PointerKind && xv.V == nil
+		if IsRealmPath(tdt.PkgPath) && tdt.PkgPath != m.Realm.Path && !isNilPtr {
+			m.PanicString("illegal conversion to external realm type")
 		}
 	}
 
@@ -870,6 +865,5 @@ func (m *Machine) doOpConvert() {
 		}
 	}
 
-	ConvertTo(m.Alloc, m.Store, &xv, t, false)
-	m.PushValue(xv)
+	ConvertTo(m.Alloc, m.Store, xv, t, false)
 }

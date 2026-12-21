@@ -108,8 +108,9 @@ const (
 
 // Transform node `n` of `ftype`/`index` in context `ns` during `stage`.
 // Return a new node to replace the old one, or the node will be deleted (or
-// set to nil).  NOTE: Do not mutate stack or ns.  NOTE: Consider using
-// TranscribeB() which is safer.
+// set to nil).  NOTE: Do not mutate stack or ns, and do not keep ns past
+// the call: the walk writes later nodes into its backing array, so keep
+// slices.Clone(ns) instead.  NOTE: Consider using TranscribeB() which is safer.
 //
 // Returns:
 //   - TRANS_CONTINUE to visit children recursively;
@@ -130,11 +131,21 @@ func Transcribe(n Node, t Transform) (nn Node) {
 	}
 	ns := make([]Node, 0, 32)
 	var nc TransCtrl
-	nn = transcribe(t, ns, TRANS_ROOT, 0, n, &nc)
+	nn = transcribe(t, &ns, TRANS_ROOT, 0, n, &nc)
 	return
 }
 
-func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc *TransCtrl) (nn Node) {
+// transcribe visits n, then pops what it pushed onto nns, the node stack the
+// whole walk shares, so a stack grown for one child stays grown for the next.
+func transcribe(t Transform, nns *[]Node, ftype TransField, index int, n Node, nc *TransCtrl) Node {
+	depth := len(*nns)
+	nn := transcribeNode(t, nns, ftype, index, n, nc)
+	*nns = (*nns)[:depth]
+	return nn
+}
+
+func transcribeNode(t Transform, nns *[]Node, ftype TransField, index int, n Node, nc *TransCtrl) (nn Node) {
+	ns := *nns
 	// transcribe n on the way in.
 	var c TransCtrl
 	nn, c = t(ns, ftype, index, n, TRANS_ENTER)
@@ -142,8 +153,8 @@ func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc 
 		return
 	}
 
-	// push nn to node stack.
-	nns := append(ns, nn)
+	// push nn to node stack; transcribe pops it.
+	*nns = append(ns, nn)
 
 	// visit any children of n.
 	switch cnn := nn.(type) {
@@ -271,7 +282,6 @@ func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc 
 		} else {
 			cnn = cnn2.(*FuncLitExpr)
 		}
-		// iterate over Body; its length can change if a statement is decomposed.
 		for idx := 0; idx < len(cnn.Body); idx++ {
 			cnn.Body[idx] = transcribe(t, nns, TRANS_FUNCLIT_BODY, idx, cnn.Body[idx], &c).(Stmt)
 			if stopOrSkip(nc, c) {
@@ -375,7 +385,6 @@ func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc 
 		} else {
 			cnn = cnn2.(*BlockStmt)
 		}
-		// iterate over Body; its length can change if a statement is decomposed.
 		for idx := 0; idx < len(cnn.Body); idx++ {
 			cnn.Body[idx] = transcribe(t, nns, TRANS_BLOCK_BODY, idx, cnn.Body[idx], &c).(Stmt)
 			if stopOrSkip(nc, c) {
@@ -384,7 +393,6 @@ func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc 
 		}
 	case *BranchStmt:
 	case *DeclStmt:
-		// iterate over Body; its length can change if a statement is decomposed.
 		for idx := 0; idx < len(cnn.Body); idx++ {
 			cnn.Body[idx] = transcribe(t, nns, TRANS_DECL_BODY, idx, cnn.Body[idx], &c).(SimpleDeclStmt)
 			if stopOrSkip(nc, c) {
@@ -428,7 +436,6 @@ func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc 
 				return
 			}
 		}
-		// iterate over Body; its length can change if a statement is decomposed.
 		for idx := 0; idx < len(cnn.Body); idx++ {
 			cnn.Body[idx] = transcribe(t, nns, TRANS_FOR_BODY, idx, cnn.Body[idx], &c).(Stmt)
 			if stopOrSkip(nc, c) {
@@ -477,7 +484,6 @@ func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc 
 		} else {
 			cnn = cnn2.(*IfCaseStmt)
 		}
-		// iterate over Body; its length can change if a statement is decomposed.
 		for idx := 0; idx < len(cnn.Body); idx++ {
 			cnn.Body[idx] = transcribe(t, nns, TRANS_IF_CASE_BODY, idx, cnn.Body[idx], &c).(Stmt)
 			if stopOrSkip(nc, c) {
@@ -513,7 +519,6 @@ func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc 
 				return
 			}
 		}
-		// iterate over Body; its length can change if a statement is decomposed.
 		for idx := 0; idx < len(cnn.Body); idx++ {
 			cnn.Body[idx] = transcribe(t, nns, TRANS_RANGE_BODY, idx, cnn.Body[idx], &c).(Stmt)
 			if stopOrSkip(nc, c) {
@@ -546,7 +551,6 @@ func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc 
 		if stopOrSkip(nc, c) {
 			return
 		}
-		// iterate over Body; its length can change if a statement is decomposed.
 		for idx := 0; idx < len(cnn.Body); idx++ {
 			cnn.Body[idx] = transcribe(t, nns, TRANS_SELECTCASE_BODY, idx, cnn.Body[idx], &c).(Stmt)
 			if stopOrSkip(nc, c) {
@@ -616,7 +620,6 @@ func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc 
 				return
 			}
 		}
-		// iterate over Body; its length can change if a statement is decomposed.
 		for idx := 0; idx < len(cnn.Body); idx++ {
 			cnn.Body[idx] = transcribe(t, nns, TRANS_SWITCHCASE_BODY, idx, cnn.Body[idx], &c).(Stmt)
 			if stopOrSkip(nc, c) {
@@ -641,7 +644,6 @@ func transcribe(t Transform, ns []Node, ftype TransField, index int, n Node, nc 
 		} else {
 			cnn = cnn2.(*FuncDecl)
 		}
-		// iterate over Body; its length can change if a statement is decomposed.
 		for idx := 0; idx < len(cnn.Body); idx++ {
 			cnn.Body[idx] = transcribe(t, nns, TRANS_FUNC_BODY, idx, cnn.Body[idx], &c).(Stmt)
 			if stopOrSkip(nc, c) {

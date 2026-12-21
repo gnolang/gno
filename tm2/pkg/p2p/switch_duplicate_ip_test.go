@@ -17,7 +17,7 @@ import (
 
 // newLoopbackTransport spins up a real MultiplexTransport listening on the
 // loopback address.
-func newLoopbackTransport(t *testing.T, network, moniker string) *MultiplexTransport {
+func newLoopbackTransport(t *testing.T, network, moniker string, opts ...TransportOption) *MultiplexTransport {
 	t.Helper()
 
 	key := types.GenerateNodeKey()
@@ -37,7 +37,7 @@ func newLoopbackTransport(t *testing.T, network, moniker string) *MultiplexTrans
 		Channels:   []byte{42},
 	}
 
-	tr := NewMultiplexTransport(info, *key, conn.DefaultMConnConfig(), log.NewNoopLogger())
+	tr := NewMultiplexTransport(info, *key, conn.DefaultMConnConfig(), log.NewNoopLogger(), opts...)
 	require.NoError(t, tr.Listen(*na))
 
 	t.Cleanup(func() { _ = tr.Close() })
@@ -118,7 +118,7 @@ func TestSwitchRejectsDuplicateIP(t *testing.T) {
 func TestSwitchAllowsDuplicateIPWhenEnabled(t *testing.T) {
 	t.Parallel()
 
-	serverTr := newLoopbackTransport(t, "dev", "server")
+	serverTr := newLoopbackTransport(t, "dev", "server", WithTransportAllowDuplicateIP(true))
 
 	sw := NewMultiplexSwitch(
 		serverTr,
@@ -164,11 +164,11 @@ func TestSwitchClosesRejectedDuplicateIPConn(t *testing.T) {
 }
 
 // TestSwitchClosesRejectedOverCapacityConn is the same property on the
-// inbound-limit branch, which shares rejectInbound with the same-IP guard.
+// inbound-limit branch, which shares rejectConn with the same-IP guard.
 func TestSwitchClosesRejectedOverCapacityConn(t *testing.T) {
 	t.Parallel()
 
-	serverTr := newLoopbackTransport(t, "dev", "server")
+	serverTr := newLoopbackTransport(t, "dev", "server", WithTransportAllowDuplicateIP(true))
 
 	// One slot, and duplicate IPs allowed so the same-IP guard does not take
 	// the decision first.

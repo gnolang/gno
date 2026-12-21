@@ -3,6 +3,7 @@ package gnolang
 import (
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/gnolang/gno/tm2/pkg/db/memdb"
@@ -36,6 +37,20 @@ func TestTransactionStore(t *testing.T) {
 	m.SetActivePackage(pv)
 	m.RunMain()
 
+	const runPath = "gno.land/e/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/run"
+	mr := NewMachineWithOptions(MachineOptions{Store: txSt, Output: io.Discard})
+	_, rpv := mr.RunMemPackage(&std.MemPackage{
+		Type: MPUserProd,
+		Name: "main",
+		Path: runPath,
+		Files: []*std.MemFile{
+			{Name: "run.gno", Body: "package main; func main() { if true { println(1) } }"},
+		},
+	}, false)
+	mr.SetActivePackage(rpv)
+	mr.RunMain()
+	assert.NotNil(t, txSt.GetBlockNodeSafe(PackageNodeLocation(runPath)))
+
 	// mem package should only exist in txSt
 	// (check both memPackage and types - one is stored directly in the db,
 	// the other uses txlog)
@@ -56,6 +71,10 @@ func TestTransactionStore(t *testing.T) {
 	res := st.GetMemPackage("gno.vm/t/hello")
 	assert.NotNil(t, res)
 	assert.Equal(t, txSt.GetMemPackage("gno.vm/t/hello"), res)
+	assert.NotNil(t, st.GetBlockNodeSafe(PackageNodeLocation("gno.vm/t/hello")))
+	for loc := range st.cacheNodes.Iterate() {
+		assert.NotEqual(t, runPath, loc.PkgPath, "ephemeral node published: %v", loc)
+	}
 	helloA := st.GetType("gno.vm/t/hello.A")
 	assert.NotNil(t, helloA)
 	// Normalize nil vs empty slice: amino-unmarshal of an empty repeated field
@@ -507,4 +526,19 @@ func TestFindByPrefixDeDupesSplitPackages(t *testing.T) {
 			return true
 		})
 	}
+}
+
+// TestMemPackageReadsPastPkgPathLimit pins that a path longer than any stored
+// package reads as missing, even where its key would exceed the store's key
+// length cap, so a query naming one answers "not found" instead of panicking.
+func TestMemPackageReadsPastPkgPathLimit(t *testing.T) {
+	base := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{}).CacheWrap()
+	iavl := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{}).CacheWrap()
+	st := NewStore(nil, base, iavl)
+
+	path := "gno.land/r/" + strings.Repeat("a", storetypes.MaxKeyLen)
+	assert.Nil(t, st.GetMemPackage(path))
+	assert.Nil(t, st.GetMemPackageAll(path))
+	assert.Nil(t, st.GetMemFile(path, "x.gno"))
+	assert.Nil(t, st.GetInertPackage(path))
 }

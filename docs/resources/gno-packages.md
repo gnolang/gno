@@ -46,7 +46,7 @@ Ephemeral packages are temporary, user-executed code that:
 
 Example: `gno.land/e/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/run` (A user's run script)
 
-For more details on ephemeral packages and the `maketx run` command, see [Interacting with gnokey](../users/interact-with-gnokey.md#run).
+For more details on ephemeral packages and the `maketx run` command, see [`gnokey` command reference](gnokey.md#run).
 
 ### Import rules
 
@@ -160,7 +160,7 @@ Deployed under `gno.land/p/nt/avl/v0`, the AVL package provides a gas-efficient 
 structure for storing key-value data. It is one option in the broader family of
 tree-backed indexes, useful when you need access to large datasets.
 
-See [Effective Gno](./effective-gno.md#choose-storage-types-by-access-pattern) for storage-type guidance
+See [Effective Gno](./effective-gno.md#prefer-avltree-over-map-for-scalable-storage) for storage-type guidance
 and the [package README](../../examples/gno.land/p/nt/avl/v0/README.md) for technical details.
 
 #### Usage example:

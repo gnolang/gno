@@ -330,7 +330,9 @@ func NormalizeBreaks(s string) string {
 // folds every newline to a single space (so paragraph structure is
 // erased) and escapes inline-active CommonMark punctuation:
 //
-//	\ * _ [ ] ( ) ~ > - + . ! ` # < &
+//	\ * _ [ ] ( ) ~ > - + . ! ` # < & $
+//
+// ($ is gnoweb's math delimiter: unescaped, it could open a formula.)
 //
 // Two characters are intentionally NOT escaped:
 //
@@ -390,6 +392,7 @@ func InlineText(s string) string {
 //	=== or --- on its own line after non-blank text       | escaped (no setext promotion of the line above)
 //	<gno-card>, <gno-columns>, any <gno-…>/</gno-…> at    | escaped (wildcard match) → literal text
 //	  line-start                                          |
+//	<gno-button …/> anywhere, code included               | escaped (\<gno-button) → literal text
 //	| a | b | GFM table row (line-leading `|`)            | escaped → literal `| a | b |`
 //	<!--, <script>, <pre>, <style>, <textarea>, <?…?>,    | escaped (\<…) → literal text;
 //	  <!DOCTYPE…>, <![CDATA[…]]> at line-start            |   blocks goldmark from opening a
@@ -555,6 +558,7 @@ func Block(s string) string {
 //	----------------------------------------------|--------------------------------------------------
 //	  --- escaped / stripped / folded ---         |
 //	<gno-card>, any <gno-…>/</gno-…> at line-start| escaped (wildcard match) [SAME]
+//	<gno-button …/> anywhere, code included       | escaped (\<gno-button) [SAME]
 //	<!--, <script>, <pre>, <style>, <textarea>,   | escaped (\<…) [SAME] — Types 1-5 don't close
 //	  <?…?>, <!DOCTYPE…>, <![CDATA[…]]>           |   on blank lines, so `\n\n` envelope
 //	  at line-start (CM §4.6 HTML block types 1-5)|   doesn't isolate them; explicit escape
@@ -895,6 +899,7 @@ func Blockquote(text string) string {
 //	----------------------------------------------|------------------------------------------------
 //	  --- escaped / stripped / folded ---         |
 //	<gno-card>, any <gno-…>/</gno-…> at line-start| escaped (wildcard match) [SAME]
+//	<gno-button …/> anywhere, code included       | escaped (\<gno-button) [SAME]
 //	<!--, <script>, <pre>, <style>, <textarea>,   | escaped (\<…) [SAME] — CM §4.6 Types 1-5
 //	  <?…?>, <!DOCTYPE…>, <![CDATA[…]]>           |   don't close on blank lines; without escape
 //	  at line-start                               |   they would swallow chrome past the `> ` quote
@@ -964,9 +969,10 @@ func BlockquoteRich(text string) string {
 //	![alt](src "TITLE")
 //	[label]: url "TITLE"
 //
-// Escapes the inline-active set plus `"` and `'` (the title delimiters
-// that aren't already in the inline set; `(` and `)` are), so the
-// caller can choose any of the three title-quote styles safely.
+// Escapes the inline-active set except `$` (a title is never parsed as
+// math), plus `"` and `'` (the title delimiters that aren't already in
+// the inline set; `(` and `)` are), so the caller can choose any of the
+// three title-quote styles safely.
 //
 // Pick the right helper for the slot — markdown title and HTML
 // attribute share the look but use different escape rules:

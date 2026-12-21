@@ -2,6 +2,7 @@ package components
 
 import (
 	"io"
+	"strings"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/weburl"
 	"github.com/gnolang/gno/gnovm/pkg/doc"
@@ -11,7 +12,8 @@ const OverviewViewType ViewType = "overview-view"
 
 // DocRenderer renders markdown doc strings and source code to HTML.
 // RenderSource applies syntax highlighting based on the file extension in name.
-// Implementations must be safe for concurrent use and HTML-safe by construction.
+// Implementations must be HTML-safe by construction; the overview template
+// calls one from a single goroutine as it writes each symbol.
 type DocRenderer interface {
 	RenderDocumentation(w io.Writer, src []byte) error
 	RenderSource(w io.Writer, name string, src []byte) error
@@ -101,21 +103,14 @@ type ImportLink struct {
 	External bool
 }
 
-// FileLink is a file entry rendered in the Files section.
-type FileLink struct {
-	Name      string
-	Link      string
-	IsTest    bool
-	IsReadme  bool
-	IsLicense bool
-}
+// PathSegments is Path cut after each slash, for a template to offer a line
+// break there before any inside a segment.
+func (l ImportLink) PathSegments() []string { return PathSegments(l.Path) }
 
-// SubpackageLink is a direct child package rendered in the Subdirectories section.
-type SubpackageLink struct {
-	Name     string
-	Path     string
-	Synopsis string
-}
+// PathSegments cuts a package path after each slash. A long path then wraps
+// between segments, so an address stays whole on its line where it fits:
+// two lookalike addresses are compared at a glance only when unbroken.
+func PathSegments(p string) []string { return strings.SplitAfter(p, "/") }
 
 // OverviewInput aggregates the data required to build an OverviewData.
 type OverviewInput struct {
@@ -123,10 +118,14 @@ type OverviewInput struct {
 	Files       []string
 	Doc         *doc.JSONDocumentation
 	Sources     map[string][]byte
-	Subpaths    []string
 	Readme      Component
 	Domain      string
 	DocRenderer DocRenderer
+	// DepsURL is the page listing the package's importers, set only when
+	// this deployment can compute them.
+	DepsURL string
+	// Subpackages are the packages one level below, as listing cards.
+	Subpackages []PackageCard
 }
 
 // OverviewData is the full payload passed to the overview template.
@@ -145,14 +144,21 @@ type OverviewData struct {
 	Types       []TypeEntry
 	Consts      []ValueGroup
 	Vars        []ValueGroup
-	Imports     []ImportLink
 	Files       []FileLink
-	Subpackages []SubpackageLink
+	Subpackages []PackageCard
 	Bugs        []string
+
+	// DocUnavailable is set when the package's doc could not be read: the
+	// page then lacks its symbols and the file details, and says so.
+	DocUnavailable bool
 
 	// SymbolsTruncated is set when funcs/types/values were capped at
 	// maxOverviewSymbols; the template then shows a "view full source" notice.
 	SymbolsTruncated bool
+
+	// Graph draws the package between what it imports and, when an indexer
+	// can tell, what imports it.
+	Graph DepGraph
 
 	ComponentTOC Component
 }

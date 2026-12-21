@@ -26,7 +26,7 @@ func TestExtCodeExpand_FencedGoBlock(t *testing.T) {
 	out := buf.String()
 	require.Contains(t, out, `<details class="b-doc-example">`)
 	require.Contains(t, out, `<summary>Example</summary>`)
-	require.Contains(t, out, `class="chroma-`) // chroma highlight classes present
+	require.Contains(t, out, `<span class="chroma-nx">fmt</span>`) // go tokens, not the plain lexer
 	require.Contains(t, out, `</details>`)
 }
 

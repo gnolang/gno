@@ -552,8 +552,8 @@ func isEql(m *Machine, lv, rv *TypedValue, viaIface bool) bool {
 		elemIsIface := baseOf(et).Kind() == InterfaceKind
 		for i := range la.GetLength() {
 			m.incrCPU(OpCPUEql)
-			li := la.GetElementPointer(m.Store, i, et).Deref()
-			ri := ra.GetElementPointer(m.Store, i, et).Deref()
+			li := la.GetElementPointer(m.Store, i, et).Deref(m.Store)
+			ri := ra.GetElementPointer(m.Store, i, et).Deref(m.Store)
 			if !isEql(m, &li, &ri, elemIsIface) {
 				return false
 			}
@@ -577,8 +577,8 @@ func isEql(m *Machine, lv, rv *TypedValue, viaIface bool) bool {
 				continue
 			}
 			m.incrCPU(OpCPUEql)
-			lf := ls.GetPointerToInt(m.Store, i).Deref()
-			rf := rs.GetPointerToInt(m.Store, i).Deref()
+			lf := ls.GetPointerToInt(m.Store, i).Deref(m.Store)
+			rf := rs.GetPointerToInt(m.Store, i).Deref(m.Store)
 			// An interface-typed field is a fresh boundary: the recursive call
 			// gets viaIface=true and checks the field's own dynamic type.
 			fieldIsIface := baseOf(lt.Fields[i].Type).Kind() == InterfaceKind
@@ -1393,6 +1393,11 @@ func shlAssign(m *Machine, lv, rv *TypedValue) {
 		m.Panic(typedRuntimeError(fmt.Sprintf("runtime error: negative shift amount: %v", rv)))
 	}
 
+	// doOpShlAssign keeps the count's own integer type, whose N may hold
+	// stale high bytes from a narrowing conversion: convert, don't read raw.
+	// Only after the sign check, as converting wraps a negative count.
+	// No allocation occurs, so pass a nil allocator.
+	ConvertTo(nil, nil, rv, UintType, false)
 	shift := rv.GetUint()
 
 	// set the result in lv.
@@ -1477,6 +1482,8 @@ func shrAssign(m *Machine, lv, rv *TypedValue) {
 		m.Panic(typedRuntimeError(fmt.Sprintf("runtime error: negative shift amount: %v", rv)))
 	}
 
+	// See shlAssign: doOpShrAssign keeps the count's own integer type.
+	ConvertTo(nil, nil, rv, UintType, false)
 	shift := rv.GetUint()
 
 	// set the result in lv.

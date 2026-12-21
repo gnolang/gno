@@ -4,8 +4,8 @@ package vm
 
 import (
 	"path/filepath"
-	"strings"
 
+	"github.com/gnolang/gno/gnovm"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	bft "github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
@@ -39,6 +39,24 @@ func setupTestEnvCold() testEnv {
 }
 
 func _setupTestEnv(cacheStdlibs bool) testEnv {
+	env, mcw := setupTestEnvNoStdlibs()
+	ctx := env.ctx
+	vmk := env.vmk
+	stdlibCtx := vmk.MakeGnoTransactionStore(ctx.WithMultiStore(mcw))
+	if cacheStdlibs {
+		vmk.LoadStdlibCached(stdlibCtx, gnovm.Stdlibs())
+	} else {
+		vmk.LoadStdlib(stdlibCtx, gnovm.Stdlibs())
+	}
+	vmk.CommitGnoTransactionStore(stdlibCtx)
+	mcw.MultiWrite()
+	vmk.PopulateStdlibCache()
+	return env
+}
+
+// setupTestEnvNoStdlibs returns an environment whose keeper is initialized on
+// an empty store, and the cache-wrapped multistore it was initialized on.
+func setupTestEnvNoStdlibs() (testEnv, store.MultiStore) {
 	db := memdb.NewMemDB()
 
 	baseCapKey := store.NewStoreKey("baseCapKey")
@@ -66,19 +84,9 @@ func _setupTestEnv(cacheStdlibs bool) testEnv {
 
 	mcw := ms.MultiCacheWrap()
 	vmk.Initialize(log.NewNoopLogger(), mcw)
-	stdlibCtx := vmk.MakeGnoTransactionStore(ctx.WithMultiStore(mcw))
-	stdlibsDir := filepath.Join("..", "..", "..", "..", "gnovm", "stdlibs")
-	if cacheStdlibs {
-		vmk.LoadStdlibCached(stdlibCtx, stdlibsDir)
-	} else {
-		vmk.LoadStdlib(stdlibCtx, stdlibsDir)
-	}
-	vmk.CommitGnoTransactionStore(stdlibCtx)
-	mcw.MultiWrite()
-	vmk.PopulateStdlibCache()
 	vmh := NewHandler(vmk)
 
-	return testEnv{ctx: ctx, vmk: vmk, bankk: bankk, acck: acck, prmk: prmk, vmh: vmh}
+	return testEnv{ctx: ctx, vmk: vmk, bankk: bankk, acck: acck, prmk: prmk, vmh: vmh}, mcw
 }
 
 // examplesDir returns the path to the examples directory relative to this test file.
@@ -109,25 +117,6 @@ func loadExamplePackage(pkgPath string) []*std.MemFile {
 // It reads the package from disk and deploys it using the provided VMKeeper.
 func deployExamplePackage(env testEnv, ctx sdk.Context, deployer crypto.Address, pkgPath string) error {
 	files := loadExamplePackage(pkgPath)
-	msg := NewMsgAddPackage(deployer, pkgPath, files)
-	return env.vmk.AddPackage(ctx, msg)
-}
-
-// deployExamplePackageWithPatch deploys a package from the examples directory,
-// applying string replacements to the source files before deployment.
-// patches is a map of old string -> new string replacements to apply.
-func deployExamplePackageWithPatch(env testEnv, ctx sdk.Context, deployer crypto.Address, pkgPath string, patches map[string]string) error {
-	files := loadExamplePackage(pkgPath)
-	// Apply patches to all files
-	for i, f := range files {
-		body := f.Body
-		for old, new := range patches {
-			body = strings.ReplaceAll(body, old, new)
-		}
-		if body != f.Body {
-			files[i] = &std.MemFile{Name: f.Name, Body: body}
-		}
-	}
 	msg := NewMsgAddPackage(deployer, pkgPath, files)
 	return env.vmk.AddPackage(ctx, msg)
 }

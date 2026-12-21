@@ -1,6 +1,8 @@
 package consensus
 
 import (
+	"context"
+	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -27,6 +29,23 @@ const (
 	VoteSetBitsChannel = byte(0x23)
 
 	maxMsgSize = 1048576 // 1MB; NOTE/TODO: keep in sync with types.PartSet sizes.
+
+	// Each channel's RecvMessageCapacity is the largest message a peer sends on
+	// it: the largest bit array or part its messages carry, plus msgFieldsBytes
+	// for every other field, a part's proof, the type URL and amino's framing.
+	// The largest message of each type fits with 543 bytes to spare at least
+	// (TestChannelCapacityFitsLargestMessage). A message past its channel's
+	// capacity stops the connection before it is decoded.
+	msgFieldsBytes = 1024
+
+	// A bit array takes at most one varint per 64 bits on the wire.
+	partsBitArrayBytes = (types.MaxBlockPartsCount + 63) / 64 * binary.MaxVarintLen64
+	votesBitArrayBytes = (types.MaxVotesCount + 63) / 64 * binary.MaxVarintLen64
+
+	maxStateMsgSize       = partsBitArrayBytes + msgFieldsBytes       // NewValidBlockMessage
+	maxDataMsgSize        = types.BlockPartSizeBytes + msgFieldsBytes // BlockPartMessage
+	maxVoteMsgSize        = msgFieldsBytes                            // VoteMessage
+	maxVoteSetBitsMsgSize = votesBitArrayBytes + msgFieldsBytes       // VoteSetBitsMessage
 )
 
 // -----------------------------------------------------------------------------
@@ -128,28 +147,29 @@ func (conR *ConsensusReactor) GetChannels() []*p2p.ChannelDescriptor {
 			ID:                  StateChannel,
 			Priority:            5,
 			SendQueueCapacity:   100,
-			RecvMessageCapacity: maxMsgSize,
+			RecvBufferCapacity:  maxStateMsgSize,
+			RecvMessageCapacity: maxStateMsgSize,
 		},
 		{
 			ID:                  DataChannel, // maybe split between gossiping current block and catchup stuff
 			Priority:            10,          // once we gossip the whole block there's nothing left to send until next height or round
 			SendQueueCapacity:   100,
-			RecvBufferCapacity:  50 * 4096,
-			RecvMessageCapacity: maxMsgSize,
+			RecvBufferCapacity:  maxDataMsgSize,
+			RecvMessageCapacity: maxDataMsgSize,
 		},
 		{
 			ID:                  VoteChannel,
 			Priority:            5,
 			SendQueueCapacity:   100,
-			RecvBufferCapacity:  100 * 100,
-			RecvMessageCapacity: maxMsgSize,
+			RecvBufferCapacity:  maxVoteMsgSize,
+			RecvMessageCapacity: maxVoteMsgSize,
 		},
 		{
 			ID:                  VoteSetBitsChannel,
 			Priority:            1,
 			SendQueueCapacity:   2,
 			RecvBufferCapacity:  1024,
-			RecvMessageCapacity: maxMsgSize,
+			RecvMessageCapacity: maxVoteSetBitsMsgSize,
 		},
 	}
 }
@@ -205,24 +225,26 @@ func (conR *ConsensusReactor) RemovePeer(peer p2p.PeerConn, reason any) {
 // NOTE: blocks on consensus state for proposals, block parts, and votes
 func (conR *ConsensusReactor) Receive(chID byte, src p2p.PeerConn, msgBytes []byte) {
 	if !conR.IsRunning() {
-		conR.Logger.Debug("Receive", "src", src, "chId", chID, "bytes", msgBytes)
+		conR.Logger.Debug("Receive", "src", src, "chId", chID, "bytes", len(msgBytes))
 		return
 	}
 
 	msg, err := decodeMsg(msgBytes)
 	if err != nil {
-		conR.Logger.Error("Error decoding message", "src", src, "chId", chID, "msg", msg, "err", err, "bytes", msgBytes)
+		conR.Logger.Error("Error decoding message", "src", src, "chId", chID, "err", err, "bytes", len(msgBytes))
 		conR.Switch.StopPeerForError(src, err)
 		return
 	}
 
 	if err = msg.ValidateBasic(); err != nil {
-		conR.Logger.Error("Peer sent us invalid msg", "peer", src, "msg", msg, "err", err)
+		conR.Logger.Error("Peer sent us invalid msg", "peer", src, "type", reflect.TypeOf(msg), "err", err)
 		conR.Switch.StopPeerForError(src, err)
 		return
 	}
 
-	conR.Logger.Debug("Receive", "src", src, "chId", chID, "msg", msg)
+	height, round := msgHeightRound(msg)
+	conR.Logger.Debug("Receive", "src", src, "chId", chID, "type", reflect.TypeOf(msg),
+		"height", height, "round", round, "bytes", len(msgBytes))
 
 	// Get peer states
 	ps, ok := src.Get(types.PeerStateKey).(*PeerState)
@@ -277,7 +299,7 @@ func (conR *ConsensusReactor) Receive(chID byte, src p2p.PeerConn, msgBytes []by
 
 	case DataChannel:
 		if conR.FastSync() {
-			conR.Logger.Debug("Ignoring message received during fastSync", "msg", msg)
+			conR.Logger.Debug("Ignoring message received during fastSync", "type", reflect.TypeOf(msg))
 			return
 		}
 		switch msg := msg.(type) {
@@ -295,7 +317,7 @@ func (conR *ConsensusReactor) Receive(chID byte, src p2p.PeerConn, msgBytes []by
 
 	case VoteChannel:
 		if conR.FastSync() {
-			conR.Logger.Debug("Ignoring message received during fastSync", "msg", msg)
+			conR.Logger.Debug("Ignoring message received during fastSync", "type", reflect.TypeOf(msg))
 			return
 		}
 		switch msg := msg.(type) {
@@ -317,7 +339,7 @@ func (conR *ConsensusReactor) Receive(chID byte, src p2p.PeerConn, msgBytes []by
 
 	case VoteSetBitsChannel:
 		if conR.FastSync() {
-			conR.Logger.Debug("Ignoring message received during fastSync", "msg", msg)
+			conR.Logger.Debug("Ignoring message received during fastSync", "type", reflect.TypeOf(msg))
 			return
 		}
 		switch msg := msg.(type) {
@@ -466,6 +488,10 @@ OUTER_LOOP:
 		// Send proposal Block parts?
 		if rs.ProposalBlockParts.HasHeader(prs.ProposalBlockPartsHeader) {
 			if index, ok := rs.ProposalBlockParts.BitArray().Sub(prs.ProposalBlockParts.Copy()).PickRandom(); ok {
+				if wait := conR.takeBlockPart(ps, &ps.proposalParts, prs.ProposalBlockPartsHeader); wait > 0 {
+					time.Sleep(wait)
+					continue OUTER_LOOP
+				}
 				part := rs.ProposalBlockParts.GetPart(index)
 				msg := &BlockPartMessage{
 					Height: rs.Height, // This tells peer that this part applies to us.
@@ -475,6 +501,10 @@ OUTER_LOOP:
 				logger.Debug("Sending block part", "height", prs.Height, "round", prs.Round)
 				if peer.Send(DataChannel, amino.MustMarshalAny(msg)) {
 					ps.SetHasProposalBlockPart(prs.Height, prs.Round, index)
+				} else {
+					// Send fails at once to a peer whose node info leaves out DataChannel,
+					// so wait before the next try or this loop spins.
+					time.Sleep(conR.conS.config.PeerGossipSleepDuration)
 				}
 				continue OUTER_LOOP
 			}
@@ -488,8 +518,13 @@ OUTER_LOOP:
 			if prs.ProposalBlockParts == nil {
 				blockMeta := conR.conS.blockStore.LoadBlockMeta(prs.Height)
 				if blockMeta == nil {
-					panic(fmt.Sprintf("Failed to load block %d when blockStore is at %d",
-						prs.Height, conR.conS.blockStore.Height()))
+					// A peer announces its own height, so it may name one this node
+					// never stored: any height below InitialHeight on a chain that
+					// started above 1. This routine has no recover.
+					heightLogger.Error("Failed to load block meta for peer block parts",
+						"ourHeight", rs.Height, "blockstoreHeight", conR.conS.blockStore.Height())
+					time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+					continue OUTER_LOOP
 				}
 				ps.InitProposalBlockParts(blockMeta.BlockID.PartsHeader)
 				// continue the loop since prs is a copy and not effected by this initialization
@@ -520,6 +555,10 @@ OUTER_LOOP:
 				if peer.Send(DataChannel, amino.MustMarshalAny(msg)) {
 					// NOTE[ZM]: A peer might have received different proposal msg so this Proposal msg will be rejected!
 					ps.SetHasProposal(rs.Proposal)
+				} else {
+					// Send fails at once to a peer whose node info leaves out DataChannel,
+					// so wait before the next try or this loop spins.
+					time.Sleep(conR.conS.config.PeerGossipSleepDuration)
 				}
 			}
 			// ProposalPOL: lets peer know which POL votes we have so far.
@@ -561,6 +600,10 @@ func (conR *ConsensusReactor) gossipDataForCatchup(logger *slog.Logger, rs *csty
 			time.Sleep(conR.conS.config.PeerGossipSleepDuration)
 			return
 		}
+		if wait := conR.takeBlockPart(ps, &ps.catchupParts, prs.ProposalBlockPartsHeader); wait > 0 {
+			time.Sleep(wait)
+			return
+		}
 		// Load the part
 		part := conR.conS.blockStore.LoadBlockPart(prs.Height, index)
 		if part == nil {
@@ -580,11 +623,20 @@ func (conR *ConsensusReactor) gossipDataForCatchup(logger *slog.Logger, rs *csty
 			ps.SetHasProposalBlockPart(prs.Height, prs.Round, index)
 		} else {
 			logger.Debug("Sending block part for catchup failed")
+			// Send fails at once to a peer whose node info leaves out DataChannel,
+			// so wait before the next try or this loop spins.
+			time.Sleep(conR.conS.config.PeerGossipSleepDuration)
 		}
 		return
 	}
 	// logger.Info("No parts to send in catch-up, sleeping")
 	time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+}
+
+// takeBlockPart takes one part of the block with this header from budget and
+// returns zero, or how long to wait for a free part.
+func (conR *ConsensusReactor) takeBlockPart(ps *PeerState, budget *partBudget, header types.PartSetHeader) time.Duration {
+	return ps.takeBlockPart(budget, header, conR.conS.config.PeerBlockPartResendInterval, time.Now())
 }
 
 func (conR *ConsensusReactor) gossipVotesRoutine(peer p2p.PeerConn, ps *PeerState) {
@@ -637,7 +689,11 @@ OUTER_LOOP:
 			// which contains precommit signatures for prs.Height.
 			commit := conR.conS.blockStore.LoadBlockCommit(prs.Height)
 			if commit == nil {
+				// The peer names its own height, so this is nil for every height
+				// below InitialHeight. The sleep is what keeps the loop off the
+				// CPU while the peer sits there.
 				logger.Warn("Failed to load block commit for catchup", "height", prs.Height)
+				time.Sleep(conR.conS.config.PeerGossipSleepDuration)
 				continue OUTER_LOOP
 			}
 			if ps.PickSendVote(commit) {
@@ -896,6 +952,19 @@ type PeerState struct {
 
 	mtx sync.Mutex // NOTE: Modify below using setters, never directly.
 	cstypes.PeerStateExposed
+
+	// Block parts sent from the current proposal and from the block store,
+	// counted by this node, so the peer cannot clear them as it clears PRS.
+	proposalParts partBudget
+	catchupParts  partBudget
+}
+
+// partBudget lets copiesPerBlock copies of a block go to a peer unpaced, then
+// one more part per PeerBlockPartResendInterval.
+type partBudget struct {
+	header types.PartSetHeader
+	used   int       // parts taken and not yet given back
+	refill time.Time // when the running interval started
 }
 
 // NewPeerState returns a new PeerState for the given Peer
@@ -1001,12 +1070,55 @@ func (ps *PeerState) SetHasProposalBlockPart(height int64, round int, index int)
 	ps.PRS.ProposalBlockParts.SetIndex(index, true)
 }
 
+// copiesPerBlock is how many full copies of a block go to a peer at full
+// speed: the first send, the parts in flight sent again each time the peer
+// announces a partial bit array, and one re-send after the peer clears it.
+// A peer still downloading at a polka announces on every later prevote.
+const copiesPerBlock = 4
+
+// takeBlockPart takes one part of the block with this header from budget and
+// returns zero, or how long to wait for a free part. A zero interval never waits.
+func (ps *PeerState) takeBlockPart(budget *partBudget, header types.PartSetHeader, interval time.Duration, now time.Time) time.Duration {
+	ps.mtx.Lock()
+	defer ps.mtx.Unlock()
+
+	// A new block starts a fresh budget.
+	if !budget.header.Equals(header) {
+		*budget = partBudget{header: header, refill: now}
+	}
+
+	// Give back one part for each whole interval since the last refill.
+	if interval > 0 {
+		if intervals := int(now.Sub(budget.refill) / interval); intervals > 0 {
+			budget.used = max(budget.used-intervals, 0)
+			budget.refill = budget.refill.Add(time.Duration(intervals) * interval)
+		}
+	}
+
+	// Budget spent: wait until the next part comes back.
+	if budget.used >= copiesPerBlock*header.Total {
+		sinceRefill := now.Sub(budget.refill)
+		return max(interval-sinceRefill, 0) // never negative, even with a zero interval
+	}
+
+	budget.used++
+	return 0
+}
+
 // PickSendVote picks a vote and sends it to the peer.
 // Returns true if vote was sent.
 func (ps *PeerState) PickSendVote(votes types.VoteSetReader) bool {
 	if vote, ok := ps.PickVoteToSend(votes); ok {
 		msg := &VoteMessage{vote}
-		ps.logger.Debug("Sending vote message", "ps", ps, "vote", vote)
+		// The peer's own messages size ProposalPOL and ProposalBlockParts, so
+		// log where the peer is and its votes, which the local validator set
+		// sizes, rather than its whole state.
+		if ps.logger.Enabled(context.Background(), slog.LevelDebug) { // GetRoundState locks and copies
+			prs := ps.GetRoundState()
+			ps.logger.Debug("Sending vote message", "peer", ps.peer.ID(),
+				"peerHeight", prs.Height, "peerRound", prs.Round, "peerStep", prs.Step,
+				"peerPrevotes", prs.Prevotes, "peerPrecommits", prs.Precommits, "vote", vote)
+		}
 		if ps.peer.Send(VoteChannel, amino.MustMarshalAny(msg)) {
 			ps.SetHasVote(vote)
 			return true
@@ -1193,8 +1305,11 @@ func (ps *PeerState) SetHasVote(vote *types.Vote) {
 }
 
 func (ps *PeerState) setHasVote(height int64, round int, type_ types.SignedMsgType, index int) {
-	logger := ps.logger.With("peerH/R", fmt.Sprintf("%d/%d", ps.PRS.Height, ps.PRS.Round), "H/R", fmt.Sprintf("%d/%d", height, round))
-	logger.Debug("setHasVote", "type", type_, "index", index)
+	// With and Sprintf allocate even when the logger drops the debug line.
+	if ps.logger.Enabled(context.Background(), slog.LevelDebug) {
+		logger := ps.logger.With("peerH/R", fmt.Sprintf("%d/%d", ps.PRS.Height, ps.PRS.Round), "H/R", fmt.Sprintf("%d/%d", height, round))
+		logger.Debug("setHasVote", "type", type_, "index", index)
+	}
 
 	// NOTE: some may be nil BitArrays -> no side effects.
 	psVotes := ps.getVoteBitArray(height, round, type_)
@@ -1347,9 +1462,25 @@ func (ps *PeerState) StringIndented(indent string) string {
 // Messages
 
 // ConsensusMessage is a message that can be sent and received on the ConsensusReactor
+//
+// Only this package's types have assertConsensusMessage, so amino refuses a
+// registered type of any other package before decoding it, and neither its
+// decode error nor its ValidateBasic error, either of which can quote what a
+// peer sent at any length, reaches the log.
 type ConsensusMessage interface {
 	ValidateBasic() error
+	assertConsensusMessage()
 }
+
+func (*NewRoundStepMessage) assertConsensusMessage()  {}
+func (*NewValidBlockMessage) assertConsensusMessage() {}
+func (*ProposalMessage) assertConsensusMessage()      {}
+func (*ProposalPOLMessage) assertConsensusMessage()   {}
+func (*BlockPartMessage) assertConsensusMessage()     {}
+func (*VoteMessage) assertConsensusMessage()          {}
+func (*HasVoteMessage) assertConsensusMessage()       {}
+func (*VoteSetMaj23Message) assertConsensusMessage()  {}
+func (*VoteSetBitsMessage) assertConsensusMessage()   {}
 
 func decodeMsg(bz []byte) (msg ConsensusMessage, err error) {
 	if len(bz) > maxMsgSize {
@@ -1357,6 +1488,32 @@ func decodeMsg(bz []byte) (msg ConsensusMessage, err error) {
 	}
 	err = amino.Unmarshal(bz, &msg)
 	return
+}
+
+// msgHeightRound returns the height and round msg is about, for the log: a
+// ProposalPOLMessage gives its POL round.
+func msgHeightRound(msg ConsensusMessage) (int64, int) {
+	switch m := msg.(type) {
+	case *NewRoundStepMessage:
+		return m.Height, m.Round
+	case *NewValidBlockMessage:
+		return m.Height, m.Round
+	case *ProposalMessage:
+		return m.Proposal.Height, m.Proposal.Round
+	case *ProposalPOLMessage:
+		return m.Height, m.ProposalPOLRound
+	case *BlockPartMessage:
+		return m.Height, m.Round
+	case *VoteMessage:
+		return m.Vote.Height, m.Vote.Round
+	case *HasVoteMessage:
+		return m.Height, m.Round
+	case *VoteSetMaj23Message:
+		return m.Height, m.Round
+	case *VoteSetBitsMessage:
+		return m.Height, m.Round
+	}
+	return 0, 0
 }
 
 // -------------------------------------
