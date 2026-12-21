@@ -41,18 +41,21 @@ func largestMessages(t *testing.T) map[byte][]ConsensusMessage {
 		address[i] = 0xff
 	}
 
-	// The deepest proof a part of the largest block carries.
+	// The deepest proof of the largest part set a header admits, at the last
+	// index that deep since it encodes longest, over the part's own bytes.
+	partBytes := bytes.Repeat([]byte{0xff}, types.BlockPartSizeBytes)
 	_, proofs := merkle.SimpleProofsFromByteSlices(make([][]byte, types.MaxBlockPartsCount))
 	proof := proofs[0]
 	for _, p := range proofs {
-		if len(p.Aunts) > len(proof.Aunts) {
+		if len(p.Aunts) >= len(proof.Aunts) {
 			proof = p
 		}
 	}
 	for i := range proof.Aunts {
 		proof.Aunts[i] = hash
 	}
-	proof.LeafHash = hash
+	// A one-leaf tree's root is its leaf's hash.
+	proof.LeafHash = merkle.SimpleHashFromByteSlices([][]byte{partBytes})
 
 	return map[byte][]ConsensusMessage{
 		StateChannel: {
@@ -102,8 +105,8 @@ func largestMessages(t *testing.T) map[byte][]ConsensusMessage {
 				Height: math.MaxInt64,
 				Round:  math.MaxInt,
 				Part: &types.Part{
-					Index: math.MaxInt,
-					Bytes: bytes.Repeat([]byte{0xff}, types.BlockPartSizeBytes),
+					Index: proof.Index,
+					Bytes: partBytes,
 					Proof: *proof,
 				},
 			},

@@ -19,12 +19,18 @@ func main(cur realm) {
 	mCurCross := t.M(cross(cur))
 	println("cross: t.M(cross) returns a different realm (new capture):", mCurCross != cur)
 	println("cross: returned cur same pkg path:", mCurCross.PkgPath() == cur.PkgPath())
-	// After cross-call, the inner cur's prev is the caller's cur (main's).
+	// The crossing call stores a copy of main's cur as prev, never main's
+	// cur itself, so a callee keeping Previous() holds a value that is
+	// never current. Every read returns that one stored copy.
 	println("cross: returned.Previous() == main's cur:", mCurCross.Previous() == cur)
+	println("cross: returned.Previous() same address:", mCurCross.Previous().Address() == cur.Address())
+	println("cross: returned.Previous() stable across reads:", mCurCross.Previous() == mCurCross.Previous())
 }
 
 // Output:
 // non-cross: t.M(cur) returns same realm as caller cur: true
 // cross: t.M(cross) returns a different realm (new capture): true
 // cross: returned cur same pkg path: true
-// cross: returned.Previous() == main's cur: true
+// cross: returned.Previous() == main's cur: false
+// cross: returned.Previous() same address: true
+// cross: returned.Previous() stable across reads: true
