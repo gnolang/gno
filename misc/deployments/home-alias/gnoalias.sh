@@ -27,14 +27,18 @@ qrender() {
 # latest_blogposts prints the first row of the blog index, as laid out by
 # RenderHome in p/gnoland/blog/v0: the three most recent posts in a
 # <gno-columns> grid. Titles become bold paragraphs above their date, so they
-# stay out of the page's table of contents.
+# stay out of the page's table of contents. Any other line is dropped, so a
+# title written over several lines cannot open a block (an HTML comment, a
+# code fence) that hides the rest of the page.
 latest_blogposts() {
   qrender https://rpc.gno.land "gno.land/r/gnoland/blog:" | awk -v base="${BLOG_LINK_BASE-https://gno.land}" '
     /^<gno-columns>$/ { on = 1 }
     !on { next }
-    { gsub(/\]\(\/r\/gnoland\/blog/, "](" base "/r/gnoland/blog") }
-    /^### / { print "**" substr($0, 5) "**"; print ""; next }
-    { print }
+    /^### / {
+      gsub(/\]\(\/r\/gnoland\/blog/, "](" base "/r/gnoland/blog")
+      print "**" substr($0, 5) "**"; print ""; next
+    }
+    /^(<gno-columns>|<gno-columns-sep>|<\/gno-columns>|[0-9][0-9] [A-Z][a-z][a-z] [0-9][0-9][0-9][0-9])$/ { print }
     /^<\/gno-columns>$/ { exit }'
 }
 
