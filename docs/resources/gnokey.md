@@ -413,6 +413,7 @@ instead of the latest one. The available queries:
 - `vm/qinertpaths` - list package paths parked awaiting approval
 - `vm/qpkgmeta_json` - whether one package path is live, inert or absent
 - `vm/qstorage` - a realm's storage usage and locked deposit
+- `vm/qlatestversion` - the latest deployed version and gap info for a versioned package
 
 For the machine-readable variants (`vm/qeval_json`, `vm/qobject_json`, and
 friends), see [Query state API](../builders/query-state-api.md).
@@ -763,3 +764,35 @@ data: storage: 1297109, deposit: 129710900
 
 `storage` is the bytes the realm uses and `deposit` the `ugnot` it has locked;
 see [Storage deposit](./storage-deposit.md).
+
+### `vm/qlatestversion`
+
+Returns information about the deployed versions of a package, including the
+highest version, the missing version count, and the first gap:
+
+```bash
+gnokey query vm/qlatestversion --data "gno.land/p/demo/avl" -remote https://rpc.gno.land:443
+```
+
+Sample Output (sequential versions v0, v1, v2 deployed):
+
+```json
+{"latest": "v2", "missing": 0}
+```
+
+Sample Output (v0, v1, v3 deployed — v2 is missing):
+
+```json
+{"latest": "v3", "first_missing": "v2", "missing": 1}
+```
+
+- `latest` — the highest deployed version (e.g. `"v5"`)
+- `first_missing` — the first version gap, if any (omitted when `missing` is 0)
+- `missing` — total count of missing versions between v0 and latest
+
+`gnokey maketx addpkg` uses this query to soft-check version gaps when deploying a
+`/vN` package. If a predecessor version is missing it prints a warning to stderr,
+and if the gap from the latest on-chain version exceeds 5 it blocks the deploy
+unless `--force` is passed. The check is best-effort: network errors, unreachable
+remotes, and nodes that do not support the query are ignored silently so offline
+or older-node usage is unaffected.
