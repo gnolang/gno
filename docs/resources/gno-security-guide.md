@@ -4,7 +4,8 @@ This guide consolidates the practical security learnings from auditing
 cross-realm attack vectors in the Gno VM. It is the long-form companion
 to `gno-security.md` (which defines the numbered threat classes) and
 assumes the vocabulary of `gno-interrealm.md` (realm-context,
-realm-storage-context, borrow rules, `cur realm`, `IsCurrent()`).
+realm-storage-context, borrow rules, `cur realm`). `IsCurrent()` is covered
+in `gno-interrealm-v2.md`.
 
 The goal: tell a realm author what they must do, and what they must
 *not* do, to keep their realm's state safe from external manipulation.
@@ -407,7 +408,7 @@ a secondary `rlm realm` parameter.
 
 Storing a `realm` value (whether `cur` or `cur.Previous()`) into a
 struct field, map value, package-level variable, or closure capture
-panics at attachment time or transaction finalize:
+panics when the crossing call that stored it returns and the realm is saved:
 `cannot persist realm value: realm values are ephemeral and tied to
 a call frame`.
 
@@ -672,8 +673,6 @@ Before deploying a realm:
 // gno.land/r/example/counter
 package counter
 
-import "chain"
-
 // /r/-declared data type. (A) satisfied.
 type Counter struct {
     value int
@@ -684,10 +683,10 @@ type Counter struct {
 // the methods exposed below.
 var gCounter *Counter
 
-func init() {
+func init(cur realm) {
     // m.Realm = /r/example/counter during init; allocation
-    // stamps PkgID = /r/example/counter.
-    gCounter = &Counter{value: 0, owner: address("")}
+    // stamps PkgID = /r/example/counter. The deployer owns it.
+    gCounter = &Counter{value: 0, owner: cur.Previous().Address()}
 }
 
 // Public read. Returns a value, not a pointer.
