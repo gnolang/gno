@@ -106,12 +106,6 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 
 	appOpts = append(appOpts, sdk.SetPruningOptions(cfg.PruneStrategy.Options()))
 
-	// Block sync may hold the app's commits in memory between flush points:
-	// gno.land's stores, the bptree and the plain store, never iterate their
-	// database inside a block. nodeParamsKeeper below asks for a flush point
-	// when a block writes a halt param.
-	appOpts = append(appOpts, sdk.AllowDeferredCommits())
-
 	// Create BaseApp.
 	baseApp := sdk.NewBaseApp("gnoland", cfg.Logger, cfg.DB, baseKey, mainKey, appOpts...)
 	baseApp.SetAppVersion("dev")
@@ -297,13 +291,22 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 		return nil, err
 	}
 
-	// Initialize the VMKeeper. It loads from the stdlibs embedded in the
-	// binary any stdlib the store, written by an earlier binary, lacks, but
-	// only when booting at a governance halt that names a version.
+	// Initialize the VMKeeper. It brings the stored stdlibs in line with the
+	// embedded ones, which a chain upgraded in place may lack, but only when
+	// booting right after a governance halt that names a version.
 	ms := baseApp.GetCacheMultiStore()
-	vmk.AtUpgradeHalt = atUpgradeHalt(prmk, ms, baseApp.LastBlockHeight())
+	upgrade := atUpgradeHalt(prmk, ms, baseApp.LastBlockHeight())
+	vmk.SetStdlibs(gnovm.Stdlibs(), upgrade)
 	vmk.Initialize(cfg.Logger, ms)
 	ms.MultiWrite() // XXX why was't this needed?
+
+	// Block sync may hold the app's commits in memory between flush points:
+	// gno.land's stores never iterate their database inside a block. Not at a
+	// versioned halt's boot: holding would write the plain store's share of
+	// the stdlib migration now, and the bptree's only with the next commit.
+	if !upgrade {
+		sdk.AllowDeferredCommits()(baseApp)
+	}
 
 	// Verify node startup constraints set by governance halt proposals.
 	if err := checkNodeStartupParams(prmk, baseApp.GetCacheMultiStore(), baseApp.LastBlockHeight(), cfg.SkipUpgradeHeight); err != nil {

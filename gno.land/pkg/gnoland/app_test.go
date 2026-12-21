@@ -42,6 +42,7 @@ import (
 	storebptree "github.com/gnolang/gno/tm2/pkg/store/bptree"
 	"github.com/gnolang/gno/tm2/pkg/store/dbadapter"
 	"github.com/gnolang/gno/tm2/pkg/store/types"
+	"github.com/gnolang/gno/tm2/pkg/version"
 )
 
 // Tests that NewAppWithOptions works even when only providing a simple DB.
@@ -4950,4 +4951,65 @@ func TestAppDefersCommitsAfterRestart(t *testing.T) {
 	deferrer := restarted.(abci.DeferredCommitter)
 	require.True(t, deferrer.DeferCommits(true))
 	require.NotPanics(t, func() { deferrer.DeferCommits(false) })
+}
+
+// TestAppRefusesDeferringAtUpgradeHalt pins that the boot at a versioned halt
+// does not let block sync hold its commits: holding would write the plain
+// store's share of the stdlib migration ahead of the bptree's, which waits
+// for the next commit, and a restart in between would find a half-migrated
+// store.
+func TestAppRefusesDeferringAtUpgradeHalt(t *testing.T) {
+	t.Parallel()
+
+	db := memdb.NewMemDB()
+	app, err := NewAppWithOptions(TestAppOptions(db))
+	require.NoError(t, err)
+	baseApp := app.(*sdk.BaseApp)
+
+	privKey := getDummyKey(t)
+	addr := privKey.PubKey().Address()
+	gen := gnoGenesisState(t)
+	gen.Balances = []Balance{{Address: addr, Amount: std.Coins{{Denom: "ugnot", Amount: 10_000_000_000}}}}
+	res := baseApp.InitChain(abci.RequestInitChain{
+		AppState:        gen,
+		ChainID:         "test-chain",
+		ConsensusParams: &abci.ConsensusParams{Block: &abci.BlockParams{MaxGas: 3_000_000_000}},
+	})
+	require.True(t, res.IsOK(), "%v", res.Error)
+	baseApp.Commit()
+
+	block := func(height int64, seq uint64, msg std.Msg) {
+		t.Helper()
+		baseApp.BeginBlock(abci.RequestBeginBlock{Header: &bft.Header{ChainID: "test-chain", Height: height}})
+		txBytes, err := amino.Marshal(createAndSignTxWithAccSeq(t, []std.Msg{msg}, "test-chain", privKey, 0, seq))
+		require.NoError(t, err)
+		res := baseApp.DeliverTx(abci.RequestDeliverTx{Tx: txBytes})
+		require.True(t, res.IsOK(), "block %d: %s", height, res.Log)
+		baseApp.EndBlock(abci.RequestEndBlock{Height: height})
+		baseApp.Commit()
+	}
+
+	// Block 3 schedules a halt after block 4, naming this binary's version.
+	const path = "gno.land/r/sys/params"
+	block(2, 0, vm.NewMsgAddPackage(addr, path, []*std.MemFile{
+		{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(path)},
+		{Name: "halt.gno", Body: `package params
+
+import prms "sys/params"
+
+func Halt(cur realm, height int64, version string) {
+	prms.SetSysParamInt64("node", "p", "halt_height", height)
+	prms.SetSysParamString("node", "p", "halt_min_version", version)
+}
+`},
+	}))
+	block(3, 1, vm.NewMsgCall(addr, nil, path, "Halt", []string{"4", version.Version}))
+	baseApp.BeginBlock(abci.RequestBeginBlock{Header: &bft.Header{ChainID: "test-chain", Height: 4}})
+	baseApp.EndBlock(abci.RequestEndBlock{Height: 4})
+	baseApp.Commit()
+
+	restarted, err := NewAppWithOptions(TestAppOptions(db))
+	require.NoError(t, err)
+	require.False(t, restarted.(abci.DeferredCommitter).DeferCommits(true),
+		"the app defers its commits at the boot of a versioned halt")
 }
