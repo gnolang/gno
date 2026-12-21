@@ -442,8 +442,8 @@ data: {
 }
 ```
 
-`height` is always `0`, since module queries leave it unset. The state
-itself is read at the latest block, or at `-height` if given.
+`height` is the block the state was read at: the latest block, or `-height`
+if given.
 
 In `data`, the `BaseAccount` object is the TM2 struct for account data, and
 gno.land adds an `attributes` field next to it:
