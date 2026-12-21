@@ -338,8 +338,8 @@ restart cannot recover from.
   (`consensus/replay.go:239`), so the version on disk is what was loaded. While
   holding, rootmulti refuses the live `.store` query that BaseApp falls back to
   (`baseapp.go:513-532`), which would answer from held writes and register a
-  reader that makes pruning panic (`tm2/pkg/bptree/nodedb.go:532-540`,
-  `tm2/pkg/store/bptree/store.go:144-147`). A fresh node, with nothing on disk
+  reader that holds pruning back (`tm2/pkg/bptree/nodedb.go:532-540`,
+  `tm2/pkg/store/bptree/store.go:144-148`). A fresh node, with nothing on disk
   until its first flush point, refuses every store and custom query and
   `Simulate` until then:
   custom queries would read an empty version 0 (`rootmulti/store.go:174-202`),

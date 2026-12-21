@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/crypto/keys"
 	"github.com/gnolang/gno/tm2/pkg/testutils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // newTestKeybase generates a new test key-base
@@ -97,20 +100,26 @@ func exportKey(
 	return execExport(cfg, cmdIO)
 }
 
+// exportTestKey exports a fresh key, without an armor passphrase, to outputPath
+func exportTestKey(t *testing.T, outputPath string) error {
+	t.Helper()
+
+	kb, kbHome := newTestKeybase(t)
+	info, err := addRandomKeyToKeybase(kb, "key name", "password")
+	require.NoError(t, err)
+
+	return exportKey(testExportKeyOpts{
+		testCmdKeyOptsBase: testCmdKeyOptsBase{
+			kbHome:  kbHome,
+			keyName: info.GetName(),
+		},
+		outputPath: outputPath,
+	}, strings.NewReader("password\n\n"))
+}
+
 // TestExport_ExportKey makes sure the key can be exported correctly
 func TestExport_ExportKey(t *testing.T) {
 	t.Parallel()
-
-	// numLines returns the number of new lines
-	// in a string
-	numLines := func(s string) int {
-		n := strings.Count(s, "\n")
-		if len(s) > 0 && !strings.HasSuffix(s, "\n") {
-			n++
-		}
-
-		return n
-	}
 
 	const (
 		keyName  = "key name"
@@ -155,12 +164,7 @@ func TestExport_ExportKey(t *testing.T) {
 
 			// Add an initial key to the key base
 			info, err := addRandomKeyToKeybase(kb, keyName, password)
-			if err != nil {
-				t.Fatalf(
-					"unable to create a key base account, %v",
-					err,
-				)
-			}
+			require.NoError(t, err)
 
 			outputFile, outputCleanupFn := testutils.NewTestFile(t)
 			t.Cleanup(func() {
@@ -168,7 +172,7 @@ func TestExport_ExportKey(t *testing.T) {
 			})
 
 			// Make sure the command executes correctly
-			assert.NoError(
+			require.NoError(
 				t,
 				exportKey(
 					testExportKeyOpts{
@@ -184,16 +188,86 @@ func TestExport_ExportKey(t *testing.T) {
 
 			// Make sure the encrypted armor has been written to disk
 			buff, err := os.ReadFile(outputFile.Name())
-			if err != nil {
-				t.Fatalf(
-					"unable to read temporary file from disk, %v",
-					err,
-				)
-			}
+			require.NoError(t, err)
 
-			assert.Greater(t, numLines(string(buff)), 1)
+			assert.Contains(t, string(buff), "-----BEGIN TENDERMINT PRIVATE KEY-----")
+			assert.Contains(t, string(buff), "-----END TENDERMINT PRIVATE KEY-----")
 		})
 	}
+}
+
+func TestExport_ExportKeyFileMode(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("file permission modes are not supported on Windows")
+	}
+
+	for _, name := range []string{"new", "existing", "symlink"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			outputPath := filepath.Join(t.TempDir(), "key.armor")
+			targetPath := outputPath
+			var (
+				held *os.File
+				err  error
+			)
+			if name != "new" {
+				require.NoError(t, os.WriteFile(outputPath, nil, 0o644))
+				require.NoError(t, os.Chmod(outputPath, 0o644))
+
+				// A reader that opened the old file must not see the new armor
+				held, err = os.Open(outputPath)
+				require.NoError(t, err)
+				t.Cleanup(func() { held.Close() })
+			}
+			if name == "symlink" {
+				outputPath = filepath.Join(filepath.Dir(targetPath), "key-link.armor")
+				require.NoError(t, os.Symlink(targetPath, outputPath))
+			}
+
+			require.NoError(t, exportTestKey(t, outputPath))
+
+			if name == "symlink" {
+				linkInfo, err := os.Lstat(outputPath)
+				require.NoError(t, err)
+				assert.NotZero(t, linkInfo.Mode()&os.ModeSymlink)
+			}
+			fileInfo, err := os.Stat(targetPath)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o600), fileInfo.Mode().Perm())
+			contents, err := os.ReadFile(targetPath)
+			require.NoError(t, err)
+			assert.Contains(t, string(contents), "-----BEGIN TENDERMINT PRIVATE KEY-----")
+			assert.Contains(t, string(contents), "-----END TENDERMINT PRIVATE KEY-----")
+
+			if held != nil {
+				stale, err := io.ReadAll(held)
+				require.NoError(t, err)
+				assert.Empty(t, string(stale))
+			}
+		})
+	}
+}
+
+func TestExport_RejectDanglingSymlink(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires privileges on Windows")
+	}
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "missing.armor")
+	link := filepath.Join(dir, "key-link.armor")
+	require.NoError(t, os.Symlink(target, link))
+
+	require.Error(t, exportTestKey(t, link))
+	got, err := os.Readlink(link)
+	require.NoError(t, err)
+	assert.Equal(t, target, got)
+	_, err = os.Stat(target)
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestExport_ExportKeyWithEmptyName(t *testing.T) {
@@ -210,6 +284,21 @@ func TestExport_ExportKeyWithEmptyName(t *testing.T) {
 		},
 		nil,
 	)
-	assert.Error(t, err)
 	assert.EqualError(t, err, "key to be exported shouldn't be empty")
+}
+
+func TestExport_ExportKeyWithEmptyOutputPath(t *testing.T) {
+	t.Parallel()
+
+	_, kbHome := newTestKeybase(t)
+	err := exportKey(
+		testExportKeyOpts{
+			testCmdKeyOptsBase: testCmdKeyOptsBase{
+				kbHome:  kbHome,
+				keyName: "key name",
+			},
+		},
+		nil,
+	)
+	assert.EqualError(t, err, "output path shouldn't be empty")
 }

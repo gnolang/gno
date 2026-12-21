@@ -148,7 +148,7 @@ func (c lazyComponent) Render(w io.Writer) error {
 		err = c.render.RenderDocumentation(&buf, []byte(c.src))
 	}
 	if err != nil {
-		_, err = io.WriteString(w, template.HTMLEscapeString(c.src))
+		_, err = io.WriteString(w, `<pre class="gno-render-plaintext">`+template.HTMLEscapeString(c.src)+`</pre>`)
 		return err
 	}
 	_, err = buf.WriteTo(w)

@@ -113,7 +113,7 @@ func (w *limitWriter) Write(p []byte) (int, error) {
 func TestWriteStringTo(t *testing.T) {
 	tv := typedString(strings.Repeat("hello \"world\" ", 1000))
 	w := &limitWriter{max: 4096}
-	require.ErrorIs(t, tv.WriteStringTo(w), errLimit)
+	require.ErrorIs(t, tv.WriteStringTo(w, nil), errLimit)
 	require.LessOrEqual(t, w.n, 4096)
 
 	// The writer refusing early must also spare the heap: a long string is
@@ -123,7 +123,7 @@ func TestWriteStringTo(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	require.ErrorIs(t, long.WriteStringTo(&limitWriter{max: 4096}), errLimit)
+	require.ErrorIs(t, long.WriteStringTo(&limitWriter{max: 4096}, nil), errLimit)
 	runtime.ReadMemStats(&after)
 	// TotalAlloc is process-global, so only the order of magnitude is asserted.
 	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(n/8))
@@ -173,7 +173,7 @@ func TestWriteStringToTypeString(t *testing.T) {
 	for name, tv := range typeStringValues(fanType(8, 6)) { // 8^6 leaves, ~2MB rendered
 		allocs := testing.AllocsPerRun(3, func() {
 			// Under maxExprTypeTextBytes, where a type value's text is cut.
-			require.ErrorIs(t, tv.WriteStringTo(&limitWriter{max: 512}), errLimit, name)
+			require.ErrorIs(t, tv.WriteStringTo(&limitWriter{max: 512}, nil), errLimit, name)
 		})
 		require.Less(t, allocs, 100.0, name)
 	}
@@ -869,6 +869,35 @@ func BenchmarkProtectedString_Primitive_String(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = tv.String()
+	}
+}
+
+// TestBigintStringBitCap pins where a bigint stops rendering as digits, through
+// the method, the streaming formatter behind TypedValue.String, and a ConstExpr.
+func TestBigintStringBitCap(t *testing.T) {
+	shl := func(n uint) *big.Int { return new(big.Int).Lsh(big.NewInt(1), n) }
+	atCap := shl(ratOverflowBits - 1)
+	pastCap := shl(ratOverflowBits)
+	summary := fmt.Sprintf("<bigint, bits=%d>", ratOverflowBits+1)
+
+	tests := []struct {
+		name string
+		v    *big.Int
+		want string
+	}{
+		{"at the cap", atCap, atCap.String()},
+		{"past the cap", pastCap, summary},
+		{"negative past the cap", new(big.Int).Neg(pastCap), summary},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			biv := BigintValue{V: tc.v}
+			tv := TypedValue{T: UntypedBigintType, V: biv}
+			wantTyped := "(" + tc.want + " <untyped> bigint)"
+			assert.Equal(t, tc.want, biv.String())
+			assert.Equal(t, wantTyped, tv.String())
+			assert.Equal(t, "(const "+wantTyped+")", ConstExpr{TypedValue: tv}.String())
+		})
 	}
 }
 

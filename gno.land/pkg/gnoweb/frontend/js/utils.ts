@@ -98,6 +98,21 @@ export interface EvalResult {
 	unavailable: boolean;
 }
 
+// postJSON posts body as JSON, the form gnoweb's /_/api endpoints take: a
+// cross-site request needs a preflight they never approve.
+function postJSON(
+	url: string,
+	body: object,
+	signal?: AbortSignal,
+): Promise<Response> {
+	return fetch(url, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+		signal,
+	});
+}
+
 // postEval evaluates expression in pkgPath through gnoweb's /_/api/eval.
 // signal aborts a request a newer one supersedes.
 export async function postEval(
@@ -106,12 +121,11 @@ export async function postEval(
 	signal?: AbortSignal,
 ): Promise<EvalResult> {
 	try {
-		const response = await fetch("/_/api/eval", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ pkg_path: pkgPath, expression }),
+		const response = await postJSON(
+			"/_/api/eval",
+			{ pkg_path: pkgPath, expression },
 			signal,
-		});
+		);
 		const json = await response.json().catch(() => ({}));
 		const { status } = response;
 		if (status === 429 || status >= 500) {
@@ -131,6 +145,61 @@ export async function postEval(
 	} catch {
 		const text = "gnoweb could not be reached, try again shortly";
 		return { text, isError: false, unavailable: true };
+	}
+}
+
+// A bech32 account address. Same shape as omnisearch addressPattern, whose
+// prefix is `g` on every shipped binary and which the rest of gnoweb assumes
+// too.
+export const ADDRESS_PATTERN = /^g1[02-9ac-hj-np-z]{38}$/;
+
+// isAddress checks a bech32 address's checksum (BIP-173), as the server
+// does: the shape alone lets a typo through.
+export function isAddress(s: string): boolean {
+	if (!ADDRESS_PATTERN.test(s)) return false;
+	const charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+	const sep = s.lastIndexOf("1");
+	const hrp = [...s.slice(0, sep)].map((c) => c.charCodeAt(0));
+	const values = [
+		...hrp.map((c) => c >> 5),
+		0,
+		...hrp.map((c) => c & 31),
+		...[...s.slice(sep + 1)].map((c) => charset.indexOf(c)),
+	];
+	const gen = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+	let chk = 1;
+	for (const v of values) {
+		const top = chk >>> 25;
+		chk = ((chk & 0x1ffffff) << 5) ^ v;
+		for (let i = 0; i < 5; i++) if (((top >>> i) & 1) !== 0) chk ^= gen[i];
+	}
+	return chk === 1;
+}
+
+// TxResult is a transaction as /_/api/tx-result reports it.
+export interface TxResult {
+	hash: string;
+	height: number;
+	success: boolean;
+	gas_used: number;
+	fee: string;
+	error?: string;
+}
+
+// postTxResult asks gnoweb's /_/api/tx-result for the node's height, a
+// transaction, or why the request is wrong. Null when it could not answer (a
+// rate limit, a busy or unreachable indexer): a watch asks again.
+export async function postTxResult(
+	body: Record<string, string | number>,
+	signal?: AbortSignal,
+): Promise<{ height?: number; tx?: TxResult; error?: string } | null> {
+	try {
+		const response = await postJSON("/_/api/tx-result", body, signal);
+		const { status } = response;
+		if (status === 429 || status >= 500) return null;
+		return await response.json();
+	} catch {
+		return null;
 	}
 }
 

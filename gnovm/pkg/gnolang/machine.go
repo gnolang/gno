@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -335,6 +336,14 @@ func assertBorrowedRealm(pkgPath string, r *Realm) {
 // NOTE: package paths not beginning with gno.land will be allowed to override,
 // to support cases of stdlibs processed through [RunMemPackagesWithOverrides].
 func (m *Machine) PreprocessAllFilesAndSaveBlockNodes() {
+	// Every stored package was admitted when it was deployed, and a cap here
+	// could only stop the node from starting: what preprocess charges stays
+	// in memory whether or not the node restarts. So the walk charges an
+	// uncapped allocator, and the store's own comes back unchanged, since
+	// BeginTransaction copies its cap into every transaction's allocator.
+	saved := m.Store.GetAllocator()
+	m.Store.SetAllocator(NewAllocator(math.MaxInt64))
+	defer m.Store.SetAllocator(saved)
 	ch := m.Store.IterMemPackage()
 	for mpkg := range ch {
 		// IterMemPackage never yields nil: its producer already skips
@@ -577,26 +586,28 @@ func (m *Machine) Stacktrace() (stacktrace Stacktrace) {
 		return
 	}
 
-	calls := make([]StacktraceCall, 0, len(m.Frames))
-	for i := len(m.Frames) - 1; i >= 0; i-- {
-		fr := &m.Frames[i]
-		if fr.IsCall() && fr.Func.Name != "panic" {
-			calls = append(calls, StacktraceCall{
-				CallExpr: fr.Source.(*CallExpr),
-				IsDefer:  fr.IsDefer,
-				FuncLoc:  fr.Func.GetSource(m.Store).GetLocation(),
-				FuncName: stacktraceFuncName(fr),
-			})
+	// Past maxStacktraceSize calls only the outermost and innermost halves are
+	// kept. Each kept call is found by a binary search on numTraceCalls.
+	const halfMax = maxStacktraceSize / 2
+	total := m.numTraceCalls()
+	listed := min(total, maxStacktraceSize)
+	stacktrace.NumFramesElided = total - listed
+	calls := make([]StacktraceCall, 0, listed)
+	for k := range listed {
+		n := listed - k
+		if k < halfMax {
+			n = total - k
 		}
-	}
-
-	// if the stacktrace is too long, we trim it down to maxStacktraceSize
-	if len(calls) > maxStacktraceSize {
-		const halfMax = maxStacktraceSize / 2
-
-		stacktrace.NumFramesElided = len(calls) - maxStacktraceSize
-		calls = append(calls[:halfMax], calls[len(calls)-halfMax:]...)
-		calls = calls[:len(calls):len(calls)] // makes remaining part of "calls" GC'able
+		i := sort.Search(len(m.Frames), func(j int) bool {
+			return m.Frames[j].numTraceCalls >= n
+		})
+		fr := &m.Frames[i]
+		calls = append(calls, StacktraceCall{
+			CallExpr: fr.Source.(*CallExpr),
+			IsDefer:  fr.IsDefer,
+			FuncLoc:  fr.Func.GetSource(m.Store).GetLocation(),
+			FuncName: stacktraceFuncName(fr),
+		})
 	}
 
 	stacktrace.Calls = calls
@@ -1693,6 +1704,11 @@ const (
 	OpCPUSlopeEmbedExpand   = 200 // embedWalk: per embedded type added to a level (built once per walk)
 	OpCPUSlopeEmbedScan     = 25  // embedWalk: per level entry scanned, per name looked up
 	OpCPUSlopeEmbedTrailHop = 135 // embedWalk: per hop of a found name's trail, once per hit
+	// Readonly walk (TypedValue.IsReadonlyBy) heap-item step: ceil(3 x
+	// 191.73), the worst 95% upper ns/step of BenchmarkShallowReadonlyStep
+	// with a 3x allowance for the reference box's unmeasured DRAM latency;
+	// see readonlystep_bench_m5_arm64.txt.
+	OpCPUSlopeReadonlyStep = 576 // per heap-item step after the first
 	// TODO: OpCPUSlopeBytesCmp is an arbitrary number; needs benchmarking.
 	OpCPUSlopeBytesCmp = 1 // per-byte cost for string and []byte comparisons (hardware-optimized memcmp)
 
@@ -2335,7 +2351,7 @@ func (m *Machine) PeekType(offset int) Type {
 
 func (m *Machine) PushValueFromBlock(tv TypedValue) {
 	if hiv, ok := tv.V.(*HeapItemValue); ok {
-		tv = hiv.Value
+		tv = *fillValueTV(m.Store, &hiv.Value)
 	}
 	m.PushValue(tv)
 }
@@ -2584,11 +2600,21 @@ func (m *Machine) PushFrameBasic(s Stmt) {
 		NumExprs:  len(m.Exprs),
 		NumStmts:  len(m.Stmts),
 		NumBlocks: len(m.Blocks),
+
+		numTraceCalls: m.numTraceCalls(),
 	}
 	if debug {
 		m.Printf("+F %#v\n", fr)
 	}
 	m.Frames = append(m.Frames, fr)
+}
+
+// numTraceCalls returns how many frames on the stack a stacktrace lists.
+func (m *Machine) numTraceCalls() int {
+	if len(m.Frames) == 0 {
+		return 0
+	}
+	return m.Frames[len(m.Frames)-1].numTraceCalls
 }
 
 // TODO: track breaks/panics/returns on frame and
@@ -2622,6 +2648,11 @@ func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, is
 		Defers:        nil,
 		IsDefer:       isDefer,
 		LastException: m.Exception,
+
+		numTraceCalls: m.numTraceCalls(),
+	}
+	if fv.Name != "panic" {
+		fr.numTraceCalls++
 	}
 	if debug {
 		if m.Package == nil {
@@ -3168,7 +3199,7 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
 	}
 	//  - tv is a real object residing in external realm (unless it is the
 	//    executing package's own data, stamped ownPkgID).
-	return tv.IsReadonlyBy(m.Realm.ID, ownPkgID)
+	return tv.IsReadonlyBy(m.Store, m.GasMeter, m.Realm.ID, ownPkgID)
 }
 
 // isExternalRealm returns true if base is a real Object belonging to
@@ -3295,6 +3326,7 @@ func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerV
 	default:
 		panic("should not happen")
 	}
+	fillValueTV(m.Store, pv.TV)
 	return
 }
 
