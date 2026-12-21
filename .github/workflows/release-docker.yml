@@ -62,7 +62,7 @@ jobs:
 
       # The git tag itself is the only tag: never the commit, since a final
       # release shares its last candidate's commit, so a commit tag would move
-      # between them; and never `latest`, since a final is published days
+      # between them; and never `latest`, since a final is published
       # before the chain switches to it. misc/release/promote-release.sh moves
       # the CLI images' `latest` then, never gnoland's. The action's own
       # default adds `latest` to every tag build, so it is turned off. See

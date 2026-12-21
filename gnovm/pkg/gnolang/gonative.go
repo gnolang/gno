@@ -307,7 +307,9 @@ func Gno2GoValue(tv *TypedValue, rv reflect.Value) (ret reflect.Value) {
 			// do nothing
 		} else {
 			rve := reflect.New(rv.Type().Elem()).Elem()
-			rv2 := Gno2GoValue(tv.V.(PointerValue).TV, rve)
+			// Native callers provide deeply filled values.
+			elem := tv.V.(PointerValue).Deref(nil)
+			rv2 := Gno2GoValue(&elem, rve)
 			rv.Set(rv2.Addr())
 		}
 	case *ArrayType:

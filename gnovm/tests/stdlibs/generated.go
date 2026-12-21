@@ -197,13 +197,15 @@ var nativeFuncs = [...]NativeFunc{
 		[]gno.FieldTypeExpr{
 			{NameExpr: *gno.Nx("r0"), Type: gno.X("any")},
 		},
-		false,
+		true,
 		1,
 		func(m *gno.Machine) {
 			b := m.LastBlock()
 			p0 := *(b.GetPointerTo(nil, gno.NewValuePathBlock(1, 0, "")).TV)
 
-			r0 := testlibs_fmt.X_getPtrElem(p0)
+			r0 := testlibs_fmt.X_getPtrElem(
+				m,
+				p0)
 
 			m.PushValue(r0)
 		},

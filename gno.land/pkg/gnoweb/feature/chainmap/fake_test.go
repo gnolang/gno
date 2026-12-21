@@ -1,9 +1,11 @@
 package chainmap
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -91,8 +93,6 @@ func (f *fakeIndexer) DeploysQuoting(_ context.Context, pkgPath string, lower, u
 	return out, f.deploysErr
 }
 
-func (f *fakeIndexer) URL() string { return "https://indexer.test/graphql/query" }
-
 // call builds a MsgCall transaction.
 func call(height int, ok bool, caller, pkg string) indexer.Tx {
 	tx := indexer.Tx{Height: height, Success: ok, Messages: make([]indexer.Message, 1)}
@@ -132,3 +132,24 @@ func (f fakeImports) Imports(_ context.Context, pkgPath string) ([]string, error
 	}
 	return imps, nil
 }
+
+// syncBuffer is a bytes.Buffer safe for a logger's concurrent writes.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// logger writes text records to b.
+func (b *syncBuffer) logger() *slog.Logger { return slog.New(slog.NewTextHandler(b, nil)) }
