@@ -72,6 +72,40 @@ func TestPreprocessClosureScanGas(t *testing.T) {
 		require.Equal(t, plain, added("copy"))
 	})
 
+	// Range expressions, switch tags, switch case expressions, and expression
+	// rewrites (embedded selectors, implicit named conversions, shift RHS)
+	// preprocess with preprocess1 so their closures run coda once with the
+	// enclosing stack: local parameter reads are scanned once (not doubled),
+	// and outer captures pay the full enclosing closure-stack scan and capture
+	// charges.
+	t.Run("range_and_switch_single_scan_and_full_capture", func(t *testing.T) {
+		localAdded := func(shape string) int64 {
+			return closureScanGas(t, rangeSwitchLocalScanSrc(shape, 64)) -
+				closureScanGas(t, rangeSwitchLocalScanSrc(shape, 0))
+		}
+		plainLocal := localAdded("plain")
+		require.Greater(t, plainLocal, int64(0))
+		for _, shape := range []string{
+			"range", "switch_tag", "typeswitch_tag", "switch_case",
+			"embed_selector", "convert_type", "shift",
+		} {
+			require.Equal(t, plainLocal, localAdded(shape), "local scan mismatch for %s", shape)
+		}
+
+		captureAdded := func(shape string) int64 {
+			return closureScanGas(t, rangeSwitchCaptureScanSrc(shape, 8, 64)) -
+				closureScanGas(t, rangeSwitchCaptureScanSrc(shape, 8, 0))
+		}
+		plainOneBlock := captureAdded("plain1")
+		plainTwoBlocks := captureAdded("plain2")
+		for _, shape := range []string{"range", "switch_tag", "typeswitch_tag", "embed_selector", "shift"} {
+			require.Equal(t, plainOneBlock, captureAdded(shape), "capture scan mismatch for %s", shape)
+		}
+		for _, shape := range []string{"switch_case", "convert_type"} {
+			require.Equal(t, plainTwoBlocks, captureAdded(shape), "capture scan mismatch for %s", shape)
+		}
+	})
+
 	// A closure captures each name once, so distinct names pay a capture
 	// apiece under every closure, while repeated reads of one name share it.
 	// Each closure's block also pays for the slots it copies as it grows,
@@ -173,6 +207,44 @@ func builtinArgClosureScanSrc(shape string, depth, refs int) string {
 		"copy":   "b := make([]byte, 1)\ncopy(b, %s)\n",
 	}[shape]
 	return "package closure_scan\n\nfunc measure(x int) {\n" + fmt.Sprintf(body, arg) + "}\n"
+}
+
+func rangeSwitchLocalScanSrc(shape string, refs int) string {
+	reads := strings.Repeat("_ = a\n", refs)
+	const decls = "type inner struct { items []int; key int }\n" +
+		"type outer struct { inner }\n" +
+		"type myArr [1]int\n"
+	body := map[string]string{
+		"plain":          "_ = func(a int) []int {\n" + reads + "return nil\n}(0)\n",
+		"range":          "for range func(a int) []int {\n" + reads + "return nil\n}(0) {}\n",
+		"switch_tag":     "switch func(a int) int {\n" + reads + "return 0\n}(0) {}\n",
+		"typeswitch_tag": "switch func(a int) any {\n" + reads + "return 0\n}(0).(type) {\ncase int:\n}\n",
+		"switch_case":    "switch 0 {\ncase func(a int) int {\n" + reads + "return 0\n}(0):\n}\n",
+		"embed_selector": "for range func(a int) outer {\n" + reads + "return outer{}\n}(0).items {}\n",
+		"convert_type":   "switch (myArr{0}) {\ncase func(a int) [1]int {\n" + reads + "return [1]int{0}\n}(0):\n}\n",
+		"shift":          "switch 1 << func(a int) int {\n" + reads + "return 0\n}(0) {}\n",
+	}[shape]
+	return "package closure_scan\n\n" + decls + "func measure() {\n" + body + "}\n"
+}
+
+func rangeSwitchCaptureScanSrc(shape string, depth, refs int) string {
+	reads := strings.Repeat("_ = x\n", refs)
+	const decls = "type inner struct { items []int; key int }\n" +
+		"type outer struct { inner }\n" +
+		"type myArr [1]int\n"
+	inner := map[string]string{
+		"plain1":         "{\n_ = func() []int {\n" + reads + "return nil\n}()\n}\n",
+		"plain2":         "{\n{\n_ = func() int {\n" + reads + "return 0\n}()\n}\n}\n",
+		"range":          "for range func() []int {\n" + reads + "return nil\n}() {}\n",
+		"switch_tag":     "switch func() int {\n" + reads + "return 0\n}() {}\n",
+		"typeswitch_tag": "switch func() any {\n" + reads + "return 0\n}().(type) {\ncase int:\n}\n",
+		"switch_case":    "switch 0 {\ncase func() int {\n" + reads + "return 0\n}():\n}\n",
+		"embed_selector": "for range func() outer {\n" + reads + "return outer{}\n}().items {}\n",
+		"convert_type":   "switch (myArr{0}) {\ncase func() [1]int {\n" + reads + "return [1]int{0}\n}():\n}\n",
+		"shift":          "switch 1 << func() int {\n" + reads + "return 0\n}() {}\n",
+	}[shape]
+	return "package closure_scan\n\n" + decls + "func measure(x int) {\n" +
+		strings.Repeat("_ = func() {\n", depth) + inner + strings.Repeat("}\n", depth) + "}\n"
 }
 
 // closureScanGas preprocesses src and returns the CPU gas it charged.
