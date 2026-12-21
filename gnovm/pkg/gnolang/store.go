@@ -94,6 +94,9 @@ type Store interface {
 	// of them, in that order.
 	AddPackageExtension(path string, files []string)
 	GetPackageExtension(path string) []string
+	// PackageBootOrder returns the stored package paths in the order boot
+	// preprocesses them (IterMemPackage).
+	PackageBootOrder() []string
 	GetMemPackage(path string) *std.MemPackage
 	GetMemPackageAll(path string) *std.MemPackage
 	GetMemFile(path string, name string) *std.MemFile
@@ -1067,6 +1070,18 @@ func (ds *defaultStore) incGetPackageIndexCounter() uint64 {
 		ds.baseStore.Set(ds.gctx, ctrkey, []byte(nextbz))
 		return uint64(ctr) + 1
 	}
+}
+
+func (ds *defaultStore) PackageBootOrder() []string {
+	ctrbz := ds.baseStore.Get(ds.gctx, []byte(backendPackageIndexCtrKey()))
+	if ctrbz == nil {
+		return nil
+	}
+	ctr, err := strconv.Atoi(string(ctrbz))
+	if err != nil {
+		panic(err)
+	}
+	return ds.indexedPackagePaths(uint64(ctr))
 }
 
 // indexedPackagePaths returns the indexed paths in index order, each once, at

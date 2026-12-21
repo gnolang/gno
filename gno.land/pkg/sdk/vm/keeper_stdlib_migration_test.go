@@ -142,6 +142,24 @@ func (b *Builder) Twice() int { return 2 * b.Len() }
 		func() { boot(env, upgraded, true) })
 }
 
+// An added file may not import a package stored after the one it extends:
+// boot preprocesses packages in that order and the extended package keeps its
+// place, so the next boot would reach the import before building its package.
+func TestInitializeRefusesImportOfLaterPackage(t *testing.T) {
+	env := storeWithoutStdlib(t, "")
+	upgraded := copyFS(t, gnovm.Stdlibs())
+	upgraded["strings/ext.gno"] = &fstest.MapFile{Data: []byte(`package strings
+
+import "math/bits"
+
+func Ext() int { return bits.Len(8) }
+`)}
+	require.PanicsWithValue(t,
+		`extending package "strings": file "ext.gno" imports "math/bits", which is stored after it; `+
+			`an extension can only import packages stored before the one it extends`,
+		func() { boot(env, upgraded, true) })
+}
+
 // A stdlib extended with a new file keeps every existing object and name: a
 // realm's stored reference into it still resolves, new code sees the added
 // declarations, and both survive a further reboot, although the added file
@@ -187,7 +205,9 @@ func Call() string { return Up("abc") + strings.Repeat("-", 2) }
 	upgraded := copyFS(t, gnovm.Stdlibs())
 	upgraded["strings/aaa_extension.gno"] = &fstest.MapFile{Data: []byte(`package strings
 
-var ExtraVar = Repeat("x", 3)
+import "unicode/utf8" // stored before strings, which already imports it
+
+var ExtraVar = Repeat("x", utf8.RuneLen('é')+1)
 
 func Extra() string { return "extra:" + ExtraVar }
 

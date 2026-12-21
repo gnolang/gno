@@ -113,6 +113,14 @@ type is not re-saved, so the VM would never see the method while go/types,
 reading the new file, accepts calls to it. A new type with its methods, in the
 added files, is fine.
 
+An added file may also not import a package stored after the one it extends
+(`checkExtensionImports`). Boot preprocesses packages in index
+order, and the extended stdlib keeps its index (step 5), so the next boot
+would reach the import before building the package it names; the halt boot
+itself would succeed, as every package is preprocessed before the migration
+runs. This rules out importing a stdlib added in the same release, which
+always takes an index after every stored package.
+
 1. **Run the new files into the existing package.** `runFileDecls` already
    runs extra files into a package node that has a file set, predefining only
    them, so their names take block indices after the existing ones;

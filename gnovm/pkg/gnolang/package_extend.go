@@ -45,6 +45,7 @@ func (m *Machine) ExtendPackage(mpkg *std.MemPackage, added []string) {
 	}
 	fset := m.ParseMemPackageAsType(sub, sub.Type.(MemPackageType).AsRunnable())
 	checkExtensionMethods(path, fset)
+	checkExtensionImports(path, fset, m.Store.PackageBootOrder())
 	pv.deriveFBlocksMap(m.Store)
 	updates := m.runFileDecls(false, fset.Files...)
 	pv.deriveFBlocksMap(m.Store)
@@ -108,6 +109,26 @@ func checkExtensionMethods(path string, fset *FileSet) {
 			if nx, ok := recv.(*NameExpr); !ok || !declared[nx.Name] {
 				panic(fmt.Sprintf("extending package %q: file %q declares method %s on a type it does not declare; "+
 					"an extension cannot add methods to an existing type", path, fn.FileName, fd.Name))
+			}
+		}
+	}
+}
+
+// checkExtensionImports panics if an added file imports a package stored
+// after path: boot preprocesses packages in that order, and the extended
+// package keeps its place (ReplaceMemPackage), so the next boot would reach
+// the import first.
+func checkExtensionImports(path string, fset *FileSet, order []string) {
+	pos := slices.Index(order, path)
+	for _, fn := range fset.Files {
+		for _, d := range fn.Decls {
+			id, ok := d.(*ImportDecl)
+			if !ok {
+				continue
+			}
+			if i := slices.Index(order, id.PkgPath); i < 0 || i > pos {
+				panic(fmt.Sprintf("extending package %q: file %q imports %q, which is stored after it; "+
+					"an extension can only import packages stored before the one it extends", path, fn.FileName, id.PkgPath))
 			}
 		}
 	}
