@@ -10,9 +10,15 @@ import (
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/gnovm/stdlibs"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
+	"github.com/gnolang/gno/tm2/pkg/db/memdb"
 	"github.com/gnolang/gno/tm2/pkg/log"
+	authm "github.com/gnolang/gno/tm2/pkg/sdk/auth"
+	bankm "github.com/gnolang/gno/tm2/pkg/sdk/bank"
+	pm "github.com/gnolang/gno/tm2/pkg/sdk/params"
 	"github.com/gnolang/gno/tm2/pkg/std"
 	"github.com/gnolang/gno/tm2/pkg/store"
+	storebptree "github.com/gnolang/gno/tm2/pkg/store/bptree"
+	"github.com/gnolang/gno/tm2/pkg/store/dbadapter"
 	"github.com/stretchr/testify/require"
 )
 
@@ -207,6 +213,64 @@ func Both() string { return strings.Extra() + strings.ToUpper("y") + strings.Pai
 	vmk, _ = boot(env, upgraded, false)
 	require.Contains(t, eval(vmk, "gno.land/r/test/holder", "Call()"), `"ABC--"`, "stored reference after a reboot")
 	require.Contains(t, eval(vmk, "gno.land/r/test/extuser", "Both()"), `"extra:xxxYpq"`, "new code after a reboot")
+}
+
+// A node that stops after the halt boot's migration, before the next block
+// commits, finds on disk the state before the migration and makes it again:
+// the plain store's writes wait in the collector for the commit that writes
+// the bptree's. The app keeps it so by not holding commits at that boot
+// (TestAppRefusesDeferringAtUpgradeHalt): holding first writes the collector.
+func TestInitializeRemigratesAfterRestartBeforeCommit(t *testing.T) {
+	db := memdb.NewMemDB()
+	baseKey := store.NewStoreKey("baseCapKey")
+	iavlKey := store.NewStoreKey("iavlCapKey")
+	open := func() store.CommitMultiStore {
+		cms := store.NewCommitMultiStore(db)
+		cms.MountStoreWithDB(baseKey, dbadapter.StoreConstructor, db)
+		cms.MountStoreWithDB(iavlKey, storebptree.FastStoreConstructor, db)
+		require.NoError(t, cms.LoadLatestVersion())
+		return cms
+	}
+	prmk := pm.NewParamsKeeper(iavlKey)
+	acck := authm.NewAccountKeeper(iavlKey, prmk.ForModule(authm.ModuleName), std.ProtoBaseAccount, std.ProtoBaseSessionAccount)
+	bankk := bankm.NewBankKeeper(acck, prmk.ForModule(bankm.ModuleName), iavlKey, []string{"ugnot"})
+	boot := func(cms store.CommitMultiStore, fsys fs.FS, upgrade bool) *VMKeeper {
+		vmk := NewVMKeeper(baseKey, iavlKey, acck, bankk, prmk)
+		vmk.SetStdlibs(fsys, upgrade)
+		mcw := cms.MultiCacheWrap()
+		vmk.Initialize(log.NewNoopLogger(), mcw)
+		mcw.MultiWrite() // as NewAppWithOptions does
+		return vmk
+	}
+
+	// Genesis on the old binary, missing a stdlib.
+	cms := open()
+	vmk := NewVMKeeper(baseKey, iavlKey, acck, bankk, prmk)
+	mcw := cms.MultiCacheWrap()
+	vmk.Initialize(log.NewNoopLogger(), mcw)
+	tx := vmk.gnoStore.BeginTransaction(nil, nil, nil, nil)
+	for _, lib := range stdlibs.InitOrder() {
+		if lib != migratedStdlib {
+			loadStdlibPackage(lib, gnovm.Stdlibs(), tx)
+		}
+	}
+	tx.Write()
+	mcw.MultiWrite()
+	cms.Commit()
+
+	// The release adds that stdlib and extends strings.
+	upgraded := copyFS(t, gnovm.Stdlibs())
+	upgraded["strings/ext.gno"] = &fstest.MapFile{Data: []byte("package strings\n\nfunc Ext() string { return \"ext\" }\n")}
+	boot(open(), upgraded, true)
+
+	// Restart before the next commit: the halt boot again, on what the disk
+	// holds, which completes, and a later boot finds nothing to do.
+	cms = open()
+	require.NotPanics(t, func() { boot(cms, upgraded, true) })
+	cms.Commit()
+	vmk = boot(open(), upgraded, false)
+	require.Equal(t, []string{"ext.gno"}, vmk.gnoStore.GetPackageExtension("strings"))
+	require.NotNil(t, vmk.gnoStore.GetMemPackage(migratedStdlib))
 }
 
 // copyFS returns a writable copy of fsys.

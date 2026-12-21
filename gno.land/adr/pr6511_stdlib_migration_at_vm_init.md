@@ -60,7 +60,18 @@ height each node happens to boot, and split the network; this way only the
 node that makes the mistake stops.
 
 A node that crashes after the migration but before committing the next block
-boots at the halt height again and migrates again from the same state. A node
+boots at the halt height again and migrates again from the same state. That
+holds because nothing of the migration reaches the disk before that commit:
+the plain store's writes wait in the database's collector, and the bptree's
+in its tree, and the commit writes both in one batch. Block sync's deferred
+commits (#6334) would break it: turning holding on first writes what the
+collector holds, so the plain store's share would land alone, and the next
+boot would extend a package whose objects already list the added files. The
+app therefore does not allow deferred commits at that boot (`app.go`,
+`TestAppRefusesDeferringAtUpgradeHalt`); block sync then writes each block
+as it applies it, as before #6334. At the halt the node is at the tip, so
+this costs nothing, except to a node that boots the new binary long after
+the chain resumed, which syncs the blocks it missed more slowly. A node
 joining from genesis replays each version over its own range (the release
 ledger, `gno.land/pkg/upgrades`), so it boots the new binary at the same halt
 height and makes the same writes.
