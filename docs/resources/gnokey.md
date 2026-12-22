@@ -39,6 +39,8 @@ follow [Getting started](../builders/getting-started.md). If you don't have
 | [`broadcast`](../../gno.land/cmd/gnokey/README.md#airgapped-signing) | broadcast a signed transaction |
 | [`verify`](../../gno.land/cmd/gnokey/README.md#verifying-a-signature) | verify a transaction signature |
 | [`multisign`](../../gno.land/cmd/gnokey/README.md#multisig-k-of-n) | combine multisig signatures |
+| [`sign-data`](../users/using-gnokey.md#proving-you-control-an-address) | sign a text to prove control of an address, off-chain |
+| [`verify-data`](../users/using-gnokey.md#proving-you-control-an-address) | verify a `sign-data` proof |
 | `version` | print the `gnokey` binary version |
 
 ## Making transactions
