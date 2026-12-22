@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
-	"github.com/gnolang/gno/tm2/pkg/bft/rpc/config"
 	ctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/core/types"
 	rpc "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/server"
 	rpctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/types"
@@ -31,12 +30,6 @@ func (env *Environment) ABCIQuery(ctx *rpctypes.Context, path string, data []byt
 	}
 	if !env.Config.AllowEvalQueries && env.EvalQuerier != nil && env.EvalQuerier.QueryIsEval(path) {
 		return nil, rpctypes.NewHTTPStatusError(http.StatusForbidden, "expression queries disabled (rpc.allow_eval_queries = false)")
-	}
-	policy := env.Config.SimulatePolicy
-	if filter := env.SimulateFilter; policy != "" && policy != config.SimulateAll && filter != nil && filter.QueryIsSimulate(path) {
-		if policy != config.SimulateNoCode || !filter.CanSimulateWithoutCode(data) {
-			return nil, rpctypes.NewHTTPStatusError(http.StatusForbidden, "simulation refused by rpc.simulate_policy = "+policy)
-		}
 	}
 	resQuery, err := env.ProxyAppQuery.QuerySync(abci.RequestQuery{
 		Path:   path,

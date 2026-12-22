@@ -105,7 +105,7 @@ func (app *BaseApp) Simulate(txBytes []byte) (result Result) {
 		defer app.preCommitSimulateMu.Unlock()
 
 		ctx := app.getContextForTx(RunTxModeSimulate, txBytes)
-		return app.runSimulation(ctx, txBytes)
+		return app.runTx(ctx, txBytes)
 	}
 
 	// Load an immutable snapshot of committed state at the given height.
@@ -124,14 +124,7 @@ func (app *BaseApp) Simulate(txBytes []byte) (result Result) {
 		WithMinGasPrices(app.minGasPrices).
 		WithConsensusParams(app.consensusParams)
 
-	return app.runSimulation(ctx, txBytes)
-}
-
-func (app *BaseApp) runSimulation(ctx Context, txBytes []byte) Result {
-	ctx, stop := app.armQueryDeadline(ctx)
-	defer stop()
-	// Reinstall the initial meter so WithGasMeter applies the newly armed deadline.
-	return app.runTx(ctx.WithGasMeter(ctx.GasMeter()), txBytes)
+	return app.runTx(ctx, txBytes)
 }
 
 func (app *BaseApp) Deliver(tx Tx, ctxFns ...ContextFn) (result Result) {

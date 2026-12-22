@@ -14,13 +14,6 @@ const (
 	defaultConfigDir = "config"
 )
 
-// Simulation policies for .app/simulate. An omitted policy allows all simulations.
-const (
-	SimulateAll    = "all"
-	SimulateNoCode = "no_code"
-	SimulateNone   = "none"
-)
-
 // RPCConfig defines the configuration options for the Tendermint RPC server
 type RPCConfig struct {
 	RootDir string `json:"home" toml:"home"`
@@ -89,9 +82,8 @@ type RPCConfig struct {
 
 	// Whether abci_query serves the paths that run code on the node, such as
 	// ".app/simulate" and "vm/qeval". false refuses them; every other path stays open.
-	AllowCodeExecution bool   `json:"allow_code_execution" toml:"allow_code_execution" comment:"Whether abci_query serves the paths that run code on the node, such as\n \".app/simulate\" and \"vm/qeval\". false refuses them; every other path stays open."`
-	AllowEvalQueries   bool   `json:"allow_eval_queries" toml:"allow_eval_queries" comment:"Allow expression queries such as vm/qeval and vm/qeval_json."`
-	SimulatePolicy     string `json:"simulate_policy" toml:"simulate_policy" comment:"Simulation policy for .app/simulate (all, no_code, none)."`
+	AllowCodeExecution bool `json:"allow_code_execution" toml:"allow_code_execution" comment:"Whether abci_query serves the paths that run code on the node, such as\n \".app/simulate\" and \"vm/qeval\". false refuses them; every other path stays open."`
+	AllowEvalQueries   bool `json:"allow_eval_queries" toml:"allow_eval_queries" comment:"Allow expression queries such as vm/qeval and vm/qeval_json."`
 
 	// The path to a file containing certificate that is used to create the HTTPS server.
 	// Might be either absolute path or path related to tendermint's config directory.
@@ -133,7 +125,6 @@ func DefaultRPCConfig() *RPCConfig {
 		MaxBatchRequests:   1000,
 		AllowCodeExecution: true,
 		AllowEvalQueries:   true,
-		SimulatePolicy:     SimulateAll,
 
 		TLSCertFile: "",
 		TLSKeyFile:  "",
@@ -152,11 +143,6 @@ func TestRPCConfig() *RPCConfig {
 // ValidateBasic performs basic validation (checking param bounds, etc.) and
 // returns an error if any check fails.
 func (cfg *RPCConfig) ValidateBasic() error {
-	switch cfg.SimulatePolicy {
-	case "", SimulateAll, SimulateNoCode, SimulateNone:
-	default:
-		return errors.New("simulate_policy must be all, no_code or none")
-	}
 	if cfg.GRPCMaxOpenConnections < 0 {
 		return errors.New("grpc_max_open_connections can't be negative")
 	}

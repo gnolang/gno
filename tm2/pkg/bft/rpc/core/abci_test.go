@@ -67,11 +67,6 @@ func TestABCIQuery_AllowCodeExecution(t *testing.T) {
 
 	for name, setup := range map[string]func(*Environment){
 		"true serves every path": func(*Environment) {},
-		"empty simulation policy allows all": func(env *Environment) {
-			env.Config.SimulatePolicy = ""
-			env.SimulateFilter = policyFilter{t, ""}
-			require.NoError(t, env.Config.ValidateBasic())
-		},
 		"false serves every path for an app that cannot tell": func(env *Environment) {
 			env.Config.AllowCodeExecution = false
 			env.QueryRunsCode = nil
@@ -113,18 +108,15 @@ func TestABCIQuery_AllowCodeExecution(t *testing.T) {
 func TestABCIQuery_CodeExecutionOverEveryTransport(t *testing.T) {
 	t.Parallel()
 
-	for _, policy := range []string{"master", "none", "no_code"} {
+	for _, policy := range []string{"master", "eval"} {
 		t.Run(policy, func(t *testing.T) {
 			t.Parallel()
 			env, conn := newCodeExecutionEnv(policy != "master")
-			evalMsg, simMsg := "rpc.allow_code_execution = false", "rpc.allow_code_execution = false"
+			refusedPath, refusedMsg := ".app/simulate", "rpc.allow_code_execution = false"
 			if policy != "master" {
 				env.Config.AllowEvalQueries = false
-				env.Config.SimulatePolicy = policy
-				env.EvalQuerier = policyFilter{t, policy}
-				env.SimulateFilter = policyFilter{t, policy}
-				evalMsg = "rpc.allow_eval_queries = false"
-				simMsg = "rpc.simulate_policy = " + policy
+				env.EvalQuerier = evalPaths{}
+				refusedPath, refusedMsg = "vm/qeval", "rpc.allow_eval_queries = false"
 			}
 			routes := env.Routes(false)
 			mux := http.NewServeMux()
@@ -142,7 +134,7 @@ func TestABCIQuery_CodeExecutionOverEveryTransport(t *testing.T) {
 			assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 
 			// Single JSON-RPC request.
-			single, err := rpctypes.MapToRequest(rpctypes.JSONRPCIntID(1), "abci_query", map[string]any{"path": ".app/simulate"})
+			single, err := rpctypes.MapToRequest(rpctypes.JSONRPCIntID(1), "abci_query", map[string]any{"path": refusedPath})
 			require.NoError(t, err)
 			payload, err := json.Marshal(single)
 			require.NoError(t, err)
@@ -152,11 +144,11 @@ func TestABCIQuery_CodeExecutionOverEveryTransport(t *testing.T) {
 			require.NoError(t, json.NewDecoder(resp.Body).Decode(&answer))
 			resp.Body.Close()
 			require.NotNil(t, answer.Error)
-			assert.Contains(t, answer.Error.Data, simMsg)
+			assert.Contains(t, answer.Error.Data, refusedMsg)
 
 			// One JSON-RPC batch holding a refused and a served call.
 			batch := make([]rpctypes.RPCRequest, 0, 2)
-			for i, path := range []string{".app/simulate", "vm/qfile"} {
+			for i, path := range []string{refusedPath, "vm/qfile"} {
 				req, err := rpctypes.MapToRequest(rpctypes.JSONRPCIntID(i), "abci_query", map[string]any{"path": path})
 				require.NoError(t, err)
 				batch = append(batch, req)
@@ -170,7 +162,7 @@ func TestABCIQuery_CodeExecutionOverEveryTransport(t *testing.T) {
 			resp.Body.Close()
 			require.Len(t, answers, 2) // answered in request order
 			require.NotNil(t, answers[0].Error)
-			assert.Contains(t, answers[0].Error.Data, simMsg)
+			assert.Contains(t, answers[0].Error.Data, refusedMsg)
 			assert.Nil(t, answers[1].Error)
 
 			// WebSocket.
@@ -183,23 +175,15 @@ func TestABCIQuery_CodeExecutionOverEveryTransport(t *testing.T) {
 			var wsAnswer rpctypes.RPCResponse
 			require.NoError(t, ws.ReadJSON(&wsAnswer))
 			require.NotNil(t, wsAnswer.Error)
-			assert.Contains(t, wsAnswer.Error.Data, evalMsg)
+			assert.Contains(t, wsAnswer.Error.Data, refusedMsg)
 
 			assert.Equal(t, []string{"vm/qfile"}, conn.received())
 		})
 	}
 }
 
-type policyFilter struct {
-	t      *testing.T
-	policy string
-}
+type evalPaths struct{}
 
-func (policyFilter) QueryIsEval(path string) bool {
+func (evalPaths) QueryIsEval(path string) bool {
 	return path == "vm/qeval" || path == "vm/qeval_json"
-}
-func (policyFilter) QueryIsSimulate(path string) bool { return path == ".app/simulate" }
-func (f policyFilter) CanSimulateWithoutCode([]byte) bool {
-	assert.Equal(f.t, "no_code", f.policy, "none must refuse before decoding")
-	return false
 }

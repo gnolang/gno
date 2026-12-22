@@ -80,9 +80,8 @@ type Environment struct {
 	// path; ABCIQuery refuses those when Config.AllowCodeExecution is false.
 	// Nil refuses nothing. The node takes it from an application that
 	// implements abci.CodeExecutionQuerier.
-	QueryRunsCode  func(path string) bool
-	EvalQuerier    abci.EvalQuerier
-	SimulateFilter abci.SimulateTxFilter
+	QueryRunsCode func(path string) bool
+	EvalQuerier   abci.EvalQuerier
 
 	// Internal state. Populated by Start; nil before.
 	mtx          sync.Mutex

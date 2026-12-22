@@ -114,7 +114,6 @@ func NewAppWithOptions(cfg *AppOptions) (abci.Application, error) {
 
 	// Create BaseApp.
 	baseApp := sdk.NewBaseApp("gnoland", cfg.Logger, cfg.DB, baseKey, mainKey, appOpts...)
-	baseApp.SetSimulateCodeFilter(txCarriesCode)
 	baseApp.SetAppVersion("dev")
 
 	// Set mounts for BaseApp's MultiStore.

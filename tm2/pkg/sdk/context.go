@@ -3,7 +3,6 @@ package sdk
 import (
 	"context"
 	"log/slog"
-	"sync/atomic"
 	"time"
 
 	"github.com/gnolang/gno/tm2/pkg/amino"
@@ -123,33 +122,7 @@ func (c Context) WithVoteInfos(voteInfo []abci.VoteInfo) Context {
 	return c
 }
 
-// The ante handler replaces the simulation meter, including at height zero.
-type simulationGasMeter struct {
-	store.GasMeter
-	expired *atomic.Bool
-}
-
-// An ante panic unwinds before runTx receives the replacement meter.
-type simulationTimeoutError struct {
-	store.DeadlineExceededError
-	gasUsed int64
-}
-
-func (e simulationTimeoutError) Unwrap() error { return e.DeadlineExceededError }
-
-func (m simulationGasMeter) ConsumeGas(amount store.Gas, descriptor string) {
-	m.GasMeter.ConsumeGas(amount, descriptor)
-	if m.expired.Load() {
-		panic(simulationTimeoutError{store.DeadlineExceededError{Descriptor: descriptor}, m.GasConsumed()})
-	}
-}
-
 func (c Context) WithGasMeter(meter store.GasMeter) Context {
-	if c.mode == RunTxModeSimulate && meter != nil {
-		if expired := QueryDeadline(c); expired != nil {
-			meter = simulationGasMeter{meter, expired}
-		}
-	}
 	c.gasMeter = meter
 	return c
 }

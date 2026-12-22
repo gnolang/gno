@@ -114,10 +114,3 @@ func (BaseApplication) Close() error {
 type EvalQuerier interface {
 	QueryIsEval(path string) bool
 }
-
-// SimulateTxFilter lets RPC reject all simulations before decoding, or
-// selectively allow transactions that the application classifies as code-free.
-type SimulateTxFilter interface {
-	QueryIsSimulate(path string) bool
-	CanSimulateWithoutCode(data []byte) bool
-}

@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gnolang/gno/gno.land/pkg/gnoclient"
 	"github.com/gnolang/gno/gno.land/pkg/integration"
 	vm "github.com/gnolang/gno/gno.land/pkg/sdk/vm"
 	"github.com/gnolang/gno/gnovm/pkg/gnoenv"
@@ -30,16 +29,6 @@ type answeringClient struct {
 
 func (c answeringClient) ABCIQuery(context.Context, string, []byte) (*ctypes.ResultABCIQuery, error) {
 	return &ctypes.ResultABCIQuery{Response: c.resp}, nil
-}
-
-func TestSimulationTimeoutLeavesApprovalUndecided(t *testing.T) {
-	rpc := answeringClient{resp: abci.ResponseQuery{
-		ResponseBase: abci.ResponseBase{Error: std.QueryTimeoutError{}},
-	}}
-	client := gnoclient.Client{RPCClient: rpc}
-	res, err := client.SimulateResult(&std.Tx{})
-	require.ErrorIs(t, err, std.QueryTimeoutError{})
-	require.Equal(t, verdictUnknown, classifySimulate(res, err))
 }
 
 // TestNodeAnswersAboutItselfAreNotAMiss pins the line between "nothing is
