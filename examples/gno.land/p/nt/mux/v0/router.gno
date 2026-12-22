@@ -26,35 +26,7 @@ func (r *Router) Render(reqPath string) string {
 	reqParts := strings.Split(clearPath, "/")
 
 	for _, route := range r.routes {
-		patParts := strings.Split(route.Pattern, "/")
-		wildcard := false
-		for _, part := range patParts {
-			if part == "*" {
-				wildcard = true
-				break
-			}
-		}
-		if !wildcard && len(patParts) != len(reqParts) {
-			continue
-		}
-
-		match := true
-		for i := 0; i < len(patParts); i++ {
-			patPart := patParts[i]
-			reqPart := reqParts[i]
-
-			if patPart == "*" {
-				break
-			}
-			if strings.HasPrefix(patPart, "{") && strings.HasSuffix(patPart, "}") {
-				continue
-			}
-			if patPart != reqPart {
-				match = false
-				break
-			}
-		}
-		if match {
+		if routeMatches(route.Pattern, reqParts) {
 			req := &Request{
 				Path:        clearPath,
 				RawPath:     reqPath,
@@ -87,35 +59,7 @@ func (r *Router) RenderRlm(_ int, rlm realm, reqPath string) string {
 	reqParts := strings.Split(clearPath, "/")
 
 	for _, route := range r.routes {
-		patParts := strings.Split(route.Pattern, "/")
-		wildcard := false
-		for _, part := range patParts {
-			if part == "*" {
-				wildcard = true
-				break
-			}
-		}
-		if !wildcard && len(patParts) != len(reqParts) {
-			continue
-		}
-
-		match := true
-		for i := 0; i < len(patParts); i++ {
-			patPart := patParts[i]
-			reqPart := reqParts[i]
-
-			if patPart == "*" {
-				break
-			}
-			if strings.HasPrefix(patPart, "{") && strings.HasSuffix(patPart, "}") {
-				continue
-			}
-			if patPart != reqPart {
-				match = false
-				break
-			}
-		}
-		if match {
+		if routeMatches(route.Pattern, reqParts) {
 			req := &Request{
 				Path:        clearPath,
 				RawPath:     reqPath,
@@ -168,4 +112,25 @@ func (r *Router) HandleErrFunc(pattern string, fn ErrHandlerFunc) {
 // SetNotFoundHandler sets custom message for 404 defaultNotFoundHandler.
 func (r *Router) SetNotFoundHandler(handler NotFoundHandler) {
 	r.NotFoundHandler = handler
+}
+
+// routeMatches reports whether reqParts fits pattern. A "*" matches the
+// rest of the path from its own segment on, which must exist but may be empty.
+func routeMatches(pattern string, reqParts []string) bool {
+	patParts := strings.Split(pattern, "/")
+	for i, patPart := range patParts {
+		if i >= len(reqParts) {
+			return false
+		}
+		if patPart == "*" {
+			return true
+		}
+		if strings.HasPrefix(patPart, "{") && strings.HasSuffix(patPart, "}") {
+			continue
+		}
+		if patPart != reqParts[i] {
+			return false
+		}
+	}
+	return len(patParts) == len(reqParts)
 }
