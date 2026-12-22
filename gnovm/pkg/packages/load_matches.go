@@ -48,7 +48,7 @@ func loadSinglePkg(out io.Writer, fetcher pkgdownload.PackageFetcher, pkgDir str
 	// get package from modcache if the dir is in it
 	modCachePath := gnomod.ModCachePath()
 	if strings.HasPrefix(filepath.Clean(pkg.Dir), modCachePath) {
-		pkgPath, err := filepath.Rel(modCachePath, pkg.Dir)
+		rel, err := filepath.Rel(modCachePath, pkg.Dir)
 		if err != nil {
 			pkg.Errors = append(pkg.Errors, &Error{
 				Pos: pkg.Dir,
@@ -56,6 +56,8 @@ func loadSinglePkg(out io.Writer, fetcher pkgdownload.PackageFetcher, pkgDir str
 			})
 			return pkg
 		}
+		// import paths are slash-separated regardless of the OS
+		pkgPath := filepath.ToSlash(rel)
 		pkg.ImportPath = pkgPath
 		if err := DownloadPackageToCache(out, pkgPath, fetcher); err != nil {
 			pkg.Errors = append(pkg.Errors, &Error{
