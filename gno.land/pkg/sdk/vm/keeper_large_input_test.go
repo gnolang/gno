@@ -375,7 +375,7 @@ func Render(string) string { return strings.Repeat("x", %d) }
 	}
 
 	keeper := measure(func() {
-		s, err := env.vmk.QueryCallString(env.ctx, pkgPath, "Render", []string{""})
+		s, err := env.vmk.QueryRender(env.ctx, pkgPath, "")
 		require.NoError(t, err)
 		require.Len(t, s, n)
 	})

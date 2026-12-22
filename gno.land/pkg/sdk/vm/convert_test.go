@@ -1529,3 +1529,7 @@ func TestConvertArgError(t *testing.T) {
 	_, err := convertArg(nil, "x", gnolang.BoolType)
 	require.Equal(t, argError(`unexpected bool value "x"`), err)
 }
+
+func TestConvertArgRejectsEmptyInterface(t *testing.T) {
+	require.Panics(t, func() { convertArgToGno("x", &gnolang.InterfaceType{}) })
+}

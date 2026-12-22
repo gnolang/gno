@@ -3,6 +3,7 @@ package vm
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/token"
 	"io"
@@ -28,26 +29,9 @@ func (vh vmHandler) queryCall(ctx sdk.Context, req abci.RequestQuery, asJSON boo
 	if len(req.Data) > maxQueryCallDataBytes {
 		return sdk.ABCIResponseQueryFromError(ErrInvalidExpr("qcall request exceeds 256 KiB"))
 	}
-	// Non-nil defaults distinguish omitted fields from explicit null.
-	input := struct {
-		QueryCallRequest
-		Args   []*string `json:"args"`
-		Caller *string   `json:"caller"`
-	}{Args: []*string{}, Caller: new(string)}
-
-	dec := json.NewDecoder(bytes.NewReader(req.Data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&input); err != nil || input.Args == nil || input.Caller == nil || dec.Decode(new(any)) != io.EOF {
-		return sdk.ABCIResponseQueryFromError(ErrInvalidExpr("invalid qcall JSON"))
-	}
-	call := input.QueryCallRequest
-	call.Caller = *input.Caller
-	call.Args = make([]string, len(input.Args))
-	for i, arg := range input.Args {
-		if arg == nil {
-			return sdk.ABCIResponseQueryFromError(ErrInvalidExpr("qcall arguments must be strings"))
-		}
-		call.Args[i] = *arg
+	call, err := decodeQueryCall(req.Data)
+	if err != nil {
+		return sdk.ABCIResponseQueryFromError(err)
 	}
 	run := vh.vm.QueryCall
 	if asJSON {
@@ -62,23 +46,105 @@ func (vh vmHandler) queryCall(ctx sdk.Context, req abci.RequestQuery, asJSON boo
 	return res
 }
 
+var errQueryCallJSON = ErrInvalidExpr("invalid qcall JSON")
+
+// decodeQueryCall walks the keys itself because struct decoding folds case and
+// accepts repeated keys. Explicit null args or caller are rejected.
+func decodeQueryCall(data []byte) (call QueryCallRequest, err error) {
+	invalid := errQueryCallJSON
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return call, invalid
+	}
+	args, caller := []*string{}, new(string)
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		key, _ := tok.(string)
+		if err != nil || seen[key] {
+			return call, invalid
+		}
+		seen[key] = true
+		var dst any
+		switch key {
+		case "pkg_path":
+			dst = &call.PkgPath
+		case "func":
+			dst = &call.Func
+		case "args":
+			dst = &args
+		case "caller":
+			dst = &caller
+		default:
+			return call, invalid
+		}
+		if dec.Decode(dst) != nil {
+			return call, invalid
+		}
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') || args == nil || caller == nil {
+		return call, invalid
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return call, invalid
+	}
+	call.Caller = *caller
+	call.Args = make([]string, len(args))
+	for i, arg := range args {
+		if arg == nil {
+			return call, ErrInvalidExpr("qcall arguments must be strings")
+		}
+		call.Args[i] = *arg
+	}
+	return call, nil
+}
+
 // QueryCall calls an exported function and returns typed text.
 func (vm *VMKeeper) QueryCall(ctx sdk.Context, req QueryCallRequest) (string, error) {
-	return vm.withQueryCallMachine(ctx, req, queryText)
+	return vm.queryPublicCall(ctx, req, queryText)
 }
 
 // QueryCallJSON calls an exported function and returns Amino JSON.
 func (vm *VMKeeper) QueryCallJSON(ctx sdk.Context, req QueryCallRequest) (string, error) {
-	return vm.withQueryCallMachine(ctx, req, queryJSON)
+	return vm.queryPublicCall(ctx, req, queryJSON)
 }
 
-// QueryCallString calls an exported function and extracts a single string.
-func (vm *VMKeeper) QueryCallString(ctx sdk.Context, pkgPath, fn string, args []string) (string, error) {
-	return vm.withQueryCallMachine(ctx, QueryCallRequest{PkgPath: pkgPath, Func: fn, Args: args}, queryString)
+// Like MsgCall, structured calls reject internal packages.
+func (vm *VMKeeper) queryPublicCall(ctx sdk.Context, req QueryCallRequest, format queryFormatter) (string, error) {
+	if _, internal := gno.IsInternalPath(req.PkgPath); internal {
+		return "", ErrInvalidPkgPath(req.PkgPath)
+	}
+	return vm.withQueryCallMachine(ctx, req, format, convertArg)
 }
 
-func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, format queryFormatter) (string, error) {
-	if _, internal := gno.IsInternalPath(req.PkgPath); internal || (!gno.IsRealmPath(req.PkgPath) && !gno.IsPPackagePath(req.PkgPath)) {
+var errArgCount = ErrInvalidExpr("wrong number of arguments")
+
+// QueryRender calls Render with a path and extracts a single string.
+func (vm *VMKeeper) QueryRender(ctx sdk.Context, pkgPath, path string) (string, error) {
+	res, err := vm.withQueryCallMachine(ctx, QueryCallRequest{PkgPath: pkgPath, Func: "Render", Args: []string{path}}, queryString, renderPathArg)
+	if errors.Is(err, FuncNotDeclaredError{}) || errors.Is(err, errArgCount) {
+		err = NoRenderDeclError{}
+	}
+	return res, err
+}
+
+func renderPathArg(alloc *gno.Allocator, path string, t gno.Type) (gno.TypedValue, error) {
+	base := gno.BaseOf(t)
+	if base != gno.StringType {
+		it, ok := base.(*gno.InterfaceType)
+		if !ok || !it.IsEmptyInterface() || it.Generic != "" {
+			return gno.TypedValue{}, NoRenderDeclError{}
+		}
+		// EvalCall expects an interface argument's concrete dynamic type.
+		t = gno.StringType
+	}
+	return gno.TypedValue{T: t, V: alloc.NewString(path)}, nil
+}
+
+type argConverter func(*gno.Allocator, string, gno.Type) (gno.TypedValue, error)
+
+func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, format queryFormatter, convert argConverter) (string, error) {
+	if !gno.IsRealmPath(req.PkgPath) && !gno.IsPPackagePath(req.PkgPath) {
 		return "", ErrInvalidPkgPath(req.PkgPath)
 	}
 	if !token.IsIdentifier(req.Func) || !token.IsExported(req.Func) {
@@ -111,7 +177,7 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 			variadic = ft.Params[fixed].Type.(*gno.SliceType).Elt
 		}
 		if n < fixed || (variadic == nil && n != fixed) {
-			return "", ErrInvalidExpr("wrong number of arguments")
+			return "", errArgCount
 		}
 		target := m.Package
 		if crossing {
@@ -127,10 +193,13 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 			if j < fixed {
 				typ = ft.Params[j].Type
 			}
-			tv, err := convertArg(m.Alloc, s, typ)
+			tv, err := convert(m.Alloc, s, typ)
 			if err != nil {
 				m.Alloc.PopAnchor()
-				return "", ErrInvalidExpr(fmt.Sprintf("argument %d: %s", i, err))
+				if _, ok := err.(argError); ok {
+					err = ErrInvalidExpr(fmt.Sprintf("argument %d: %s", i, err))
+				}
+				return "", err
 			}
 			args[j] = tv
 		}

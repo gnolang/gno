@@ -8,6 +8,7 @@ import (
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
+	"github.com/gnolang/gno/tm2/pkg/std"
 	stypes "github.com/gnolang/gno/tm2/pkg/store/types"
 	"github.com/stretchr/testify/require"
 )
@@ -88,9 +89,9 @@ func Other() interface{} { return failed{} }
 	count, err := env.vmk.QueryEval(queryCtx(env), path, "Count")
 	require.NoError(t, err)
 	require.Equal(t, "(0 int)", count)
-	s, err := env.vmk.QueryCallString(queryCtx(env), path, "Echo", []string{`"); private(); ("`, "1", "2"})
+	s, err := env.vmk.QueryCall(queryCtx(env), QueryCallRequest{PkgPath: path, Func: "Echo", Args: []string{`"); private(); ("`, "1", "2"}})
 	require.NoError(t, err)
-	require.Equal(t, `"); private(); ("`, s)
+	require.Equal(t, `("\"); private(); (\"" string)`, s)
 	size, err := env.vmk.QueryCall(queryCtx(env), QueryCallRequest{PkgPath: path, Func: "Size", Args: []string{"YQ=="}})
 	require.NoError(t, err)
 	require.Equal(t, "(1 int)", size)
@@ -118,20 +119,97 @@ func Other() interface{} { return failed{} }
 	render := env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: "vm/qrender", Data: []byte(path + ":")})
 	require.IsType(t, NoRenderDeclError{}, render.Error)
 	const valid = `{"pkg_path":"gno.land/r/test/direct","func":"Who"}`
+	escaped := query(strings.Replace(valid, "func", `f\u0075nc`, 1))
+	require.NoError(t, escaped.Error, escaped.Log)
 	const prefix = `{"pkg_path":"gno.land/r/test/direct","func":"Who",`
-	for _, bad := range []string{
-		valid + "{}",
-		valid + "!",
-		valid + strings.Repeat(" ", maxQueryCallDataBytes),
-		prefix + `"send":[]}`,
-		strings.Replace(valid, "Who", "private", 1),
-		strings.Replace(valid, "Who", "Who()", 1),
-		strings.Replace(valid, "Who", "Count", 1),
-		strings.Replace(valid, "Who", "Echo", 1),
-		strings.Replace(valid, "test", "internal", 1),
-		prefix + `"caller":"alice"}`,
-		prefix + `"caller":"` + strings.ToUpper(caller) + `"}`,
+	for _, tc := range []struct {
+		data string
+		want error
+	}{
+		{"null", InvalidExprError{}},
+		{valid + "{}", InvalidExprError{}},
+		{valid + "!", InvalidExprError{}},
+		{valid + strings.Repeat(" ", maxQueryCallDataBytes), InvalidExprError{}},
+		{prefix + `"send":[]}`, InvalidExprError{}},
+		{`{"pkg_path":"gno.land/r/test/direct","func":"Echo","args":[""],"PKG_PATH":"gno.land/r/sys/users"}`, InvalidExprError{}},
+		{strings.Replace(valid, "pkg_path", "Pkg_Path", 1), InvalidExprError{}},
+		{prefix + `"func":"Count"}`, InvalidExprError{}},
+		{prefix + `"f\u0075nc":"Who"}`, InvalidExprError{}},
+		{prefix + `"args":[],"args":[""]}`, InvalidExprError{}},
+		{strings.Replace(valid, "Who", "private", 1), InvalidExprError{}},
+		{strings.Replace(valid, "Who", "Who()", 1), InvalidExprError{}},
+		{strings.Replace(valid, "Who", "Count", 1), FuncNotDeclaredError{}},
+		{strings.Replace(valid, "Who", "Echo", 1), InvalidExprError{}},
+		{prefix + `"caller":"alice"}`, std.InvalidAddressError{}},
+		{prefix + `"caller":"` + strings.ToUpper(caller) + `"}`, std.InvalidAddressError{}},
 	} {
-		require.Error(t, query(bad).Error)
+		require.IsType(t, tc.want, query(tc.data).Error, tc.data)
+	}
+}
+
+func TestQueryRenderShape(t *testing.T) {
+	const check = `
+	s, ok := path.(string)
+	if ok && path == any(s) { return "ok:"+s }
+	return "bad"
+}`
+	for _, tc := range []struct {
+		name, decl string
+		ok         bool
+	}{
+		{"any", "func Render(path any) string {" + check, true},
+		{"named", "type A any\nfunc Render(path A) string {" + check, true},
+		{"empty", "type A interface{}\nfunc Render(path A) string {" + check, true},
+		{"alias", "type A = any\nfunc Render(path A) string {" + check, true},
+		{"embedded", "func Render(path interface{ any }) string {" + check, true},
+		{"cross", "func Render(cur realm, path any) string {" + check, true},
+		{"variadic", "func Render(ps ...any) string { path := ps[0]" + check, true},
+		{"strings", `func Render(ps ...string) string { return "ok:"+ps[0] }`, true},
+		{"namedstring", "type P string\n" + `func Render(p P) string { return "ok:"+string(p) }`, true},
+		{"error", `func Render(p error) string { return "" }`, false},
+		{"method", `func Render(p interface{ String() string }) string { return "" }`, false},
+		{"slice", `func Render(p []any) string { return "" }`, false},
+		{"pointer", `func Render(p *any) string { return "" }`, false},
+		{"integer", `func Render(p int) string { return "" }`, false},
+		{"bytes", `func Render(p []byte) string { return "" }`, false},
+		{"arity", `func Render() string { return "" }`, false},
+		{"two", `func Render(a,b string) string { return "" }`, false},
+		{"crossarity", `func Render(cur realm) string { return "" }`, false},
+		{"variable", `var Render = func(p string) string { return "" }`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const pkg = "gno.land/r/test/render"
+			env := setupSizeGuardRealm(t, "render", pkg, "package render\n"+tc.decl)
+			res := env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: "vm/qrender", Data: []byte(pkg + ":42")})
+			if tc.ok {
+				require.NoError(t, res.Error, res.Log)
+				require.Equal(t, "ok:42", string(res.Data))
+			} else {
+				require.IsType(t, NoRenderDeclError{}, res.Error, res.Log)
+			}
+		})
+	}
+}
+
+// Interface parameters and internal paths are qrender's alone. qcall keeps
+// MsgCall's argument and path rules.
+func TestQueryCallRejectsRenderOnlyShapes(t *testing.T) {
+	const src = `func Render(p string) string { return "ok:"+p }
+func Take(x any) string { return "" }`
+	for pkg, want := range map[string]error{
+		"gno.land/r/test/render":            InvalidExprError{},
+		"gno.land/r/test/x/internal/render": InvalidPkgPathError{},
+	} {
+		env := setupSizeGuardRealm(t, "render", pkg, "package render\n"+src)
+		query := func(endpoint, data string) abci.ResponseQuery {
+			return env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: endpoint, Data: []byte(data)})
+		}
+		render := query("vm/qrender", pkg+":42")
+		require.NoError(t, render.Error, render.Log)
+		require.Equal(t, "ok:42", string(render.Data))
+		for _, endpoint := range []string{"vm/qcall", "vm/qcall_json"} {
+			res := query(endpoint, `{"pkg_path":"`+pkg+`","func":"Take","args":["42"]}`)
+			require.IsType(t, want, res.Error, pkg)
+		}
 	}
 }
