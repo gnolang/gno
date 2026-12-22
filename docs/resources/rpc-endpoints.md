@@ -275,22 +275,18 @@ chain tip before that check.
 
 | RPC setting | Default | Effect |
 |---|---|---|
-| `allow_code_execution` | `true` | `false` blocks all VM calls, rendering, expression evaluation and simulation. |
+| `allow_code_execution` | `true` | `false` blocks structured calls, rendering, expression evaluation and simulation. |
 | `allow_eval_queries` | `true` | `false` blocks `vm/qeval` and `vm/qeval_json`. Rendering and [structured calls](../builders/query-state-api.md#vmqcall_json-and-vmqcall) remain available when the master switch is on. |
-| `simulate_policy` | `"all"` | `"none"` blocks `.app/simulate` before transaction decoding. `"no_code"` allows ordinary sends and calls but refuses undecodable transactions and any transaction containing `MsgRun`, `MsgAddPackage` or `MsgEnablePackage`. |
 
 The master switch takes priority. URI refusals return HTTP 403. JSON-RPC
 requests, batch entries and WebSocket requests receive an RPC error.
 
-For a rendering node, disable expression queries and set `simulate_policy`
-to `"none"`. The playground needs expression queries. For wallet gas estimates,
-use `"no_code"` or `"all"`. When simulation is disabled, supply explicit gas
-and fees with `gnokey maketx -simulate skip`. Signed broadcasts remain available.
-
-`application.query_timeout` also limits simulation at gas charges. On timeout,
-the ABCI query returns `QueryTimeoutError` with no simulation result. A client
-can retry or use a fallback gas limit. The transaction outcome is unknown.
-CheckTx, DeliverTx and the block gas limit are unaffected.
+Set `allow_code_execution = false` on a node that only takes transactions:
+`broadcast_tx_*` still works, and `gnokey maketx` needs `-simulate skip`. Keep
+it `true` on a node behind gnoweb, which renders pages through `vm/qrender`.
+Setting `allow_eval_queries = false` there keeps pages and user lookups
+working but disables gnoweb's playground and live action results, which
+evaluate expressions.
 
 ### `abci_info`
 

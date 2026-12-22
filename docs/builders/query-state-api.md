@@ -39,13 +39,24 @@ The optional `caller` is a canonical lowercase Bech32 address. It defaults
 to the empty address. Anyone can supply it. Never use a query result as
 proof of ownership. Calls carry no coins and cannot estimate transaction fees.
 
-The request accepts one JSON object of at most 256 KiB. Unknown fields and
-trailing data are rejected. Responses are limited to 1 MiB. The text endpoint
-prints one typed value per line. The JSON endpoint returns an object with a `results` array
+The request accepts one JSON object of at most 256 KiB. Keys are
+case-sensitive and may appear once. Unknown fields and trailing data are
+rejected. Responses are limited to 1 MiB. The text endpoint prints one typed
+value per line. The JSON endpoint returns an object with a `results` array
 and may include `@error` when the last declared return type implements
 `error` and the value is non-nil.
 
 In Go, pass a `vm.QueryCallRequest` to `Client.QCall` or `Client.QCallJSON`.
+
+| Error | Meaning |
+|---|---|
+| `InvalidExprError` | Invalid request, function name, argument count or argument value. Conversion errors identify the zero-based index in `args`, excluding the implicit realm. |
+| `FuncNotDeclaredError` | The package has no function declaration with that name. Function-valued variables do not qualify. |
+| `InvalidPkgPathError` | Invalid or unavailable package path. |
+| `std.InvalidAddressError` | Invalid caller address. |
+| `StringError` | Called code panicked, the VM exceeded its allocation limit, or the query ran out of gas. |
+| `QueryTimeoutError` | Query exceeded its deadline. |
+| `ExportSizeExceededError` / `ExportDepthExceededError` | Result exceeds the size or nesting limit. |
 
 ### `vm/qeval_json`
 

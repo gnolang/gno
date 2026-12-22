@@ -1,49 +1,55 @@
-# Structured read-only function calls and RPC execution policies
+# Structured read-only function calls
 
 ## Context
 
-A client that knows the function and arguments previously had to assemble a
-Gno expression to query a non-crossing function. Evaluating that expression
-also permitted access to private symbols. Operators could disable code
-execution, but that disabled page rendering and wallet gas estimates too.
+Reading a public function's result used to require `vm/qeval`. The client
+escaped each argument into a Gno expression, and the node parsed and
+preprocessed that expression with access to every symbol in the package,
+private ones included. An operator who wanted to serve these simple reads
+therefore had to allow arbitrary expression evaluation. The only alternative
+was turning code execution off, which also took page rendering down.
 
 ## Decision
 
-Expose `vm/qcall` and `vm/qcall_json` for exported functions in public realms
-and pure packages. Check the declaration kind in the active package before
-loading the function. Convert string arguments under the query allocator and
-enter the VM at `OpPrecall`. Crossing calls start from an empty package like
-`MsgCall` so the stack walk and `cur.Previous()` agree on the caller.
-The VM packs variadic arguments and installs the crossing realm. The call
-expression exists for traces. No caller text is parsed as Gno source.
-`vm/qrender` uses the same dispatch with a single string result.
+Add `vm/qcall` and `vm/qcall_json`. A request names a package, an exported
+function and its string arguments, so the client never writes Gno source and
+the node never parses any. The callable surface is the set of functions
+declared in non-internal realms and pure packages. Arguments follow the same
+conversion rules as `MsgCall`, and crossing calls enter from an empty package
+like `MsgCall`, so the callee sees the origin as its caller. An optional
+address simulates that origin. It is unauthenticated and carries no funds.
+Writes are discarded, and the call runs under the same deadline, gas,
+allocation and response limits as expression queries.
 
-Use the same disposable store, deadline, gas, allocation and response limits
-as expression queries. The optional canonical address supplies a simulated
-origin without authentication or funds. A caller can observe a return value
-under any identity. Realm authors must keep secrets out of query results.
+Errors are typed so clients can branch without reading logs. A bad request,
+including an argument that does not convert, is an `InvalidExprError`. A
+missing function is a `FuncNotDeclaredError`. A panic in the called code stays
+a `StringError`. The full contract is in `docs/builders/query-state-api.md`.
 
-Keep the [RPC transport contract](../../tm2/adr/pr6413_rpc_allow_code_execution.md).
-The master switch has priority. Independently, operators can disable expression
-queries or choose a simulation policy. For `no_code`, gnoland reuses the
-signature policy's classification, including package activation. For `none`,
-the node refuses the path before decoding the transaction. Simulation gas
-meters check the node's deadline even after the ante handler replaces them.
+`vm/qrender` uses the same dispatch, but it renders pages rather than
+exposing a call API. It keeps the path parameters the old `Render(%q)`
+expression accepted (a string, named string or empty interface) and internal
+paths. Like `qcall`, it only calls a declared function, so a function-valued
+`var Render` no longer renders. A `Render` that is missing or cannot take one
+path returns `NoRenderDeclError`, and gnoweb shows the directory.
+
+With structured calls available, `rpc.allow_eval_queries = false` turns off
+expression queries alone, leaving calls and rendering available under the
+existing `rpc.allow_code_execution` switch.
 
 ## Alternatives
 
-Building an escaped call expression would retain parsing and preprocessing
-costs. Changing the transaction dispatcher would also affect historical gas
-accounting. Disabling every simulation would prevent ordinary wallet estimates.
+- Building an escaped call expression on the client keeps the parsing cost
+  and the access to private symbols.
+- Routing queries through the transaction dispatcher would change the gas
+  accounting that past blocks replay with.
+- Accepting interface arguments in `qcall` would tie the `[]string` argument
+  format to one interpretation and let queries accept calls `MsgCall` rejects.
 
 ## Consequences
 
-Existing nodes keep permissive RPC defaults. A slow simulation may now stop
-at the configured timeout. The node reports that timeout as an ABCI query
-error so clients like `gpao` can fall back to configured gas. A transaction
-that ran and failed still returns its verdict in the simulation result.
-Successful `no_code` requests decode twice, once for
-classification and once in the transaction pipeline. CheckTx and DeliverTx
-keep their existing gas meters. The CLA helper prefers public getters. Only a missing
-endpoint or getter triggers a `vm/qeval` lookup of the legacy field. If eval
-is disabled, older realms still need the getters to display signing details.
+Clients move to structured calls where they can. gnoweb's user lookup and the
+CLA helper fall back to `vm/qeval` only when a node predates `qcall` or a
+realm lacks the new getters. A caller address shows a result from any
+identity, so realm authors must keep secrets out of query results. Simulation
+timing and policy are left to a separate change.
