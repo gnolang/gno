@@ -214,7 +214,8 @@ type Node struct {
 	eventStoreService *eventstore.Service
 	firstBlockSignal  <-chan struct{}
 
-	earlyStart    bool                   // start RPC+P2P before genesis time, defer only consensus
+	earlyStart    bool // start RPC+P2P before genesis time, defer only consensus
+	evalQuerier   abci.EvalQuerier
 	queryRunsCode func(path string) bool // from an abci.CodeExecutionQuerier app; nil otherwise
 }
 
@@ -593,12 +594,14 @@ func NewNode(config *cfg.Config,
 	if err != nil {
 		return nil, errors.Wrap(err, "could not create blockchain reactor")
 	}
+	var evalQuerier abci.EvalQuerier
 	var queryRunsCode func(path string) bool
 	if local, ok := clientCreator.(interface{ LocalApp() abci.Application }); ok {
 		app := local.LocalApp()
 		if dc, ok := app.(abci.DeferredCommitter); ok {
 			bcReactor.SetDeferredWrites(dc)
 		}
+		evalQuerier, _ = app.(abci.EvalQuerier)
 		if q, ok := app.(abci.CodeExecutionQuerier); ok {
 			queryRunsCode = q.QueryRunsCode
 		}
@@ -735,6 +738,7 @@ func NewNode(config *cfg.Config,
 		eventStoreService: eventStoreService,
 		firstBlockSignal:  cFirstBlock,
 		queryRunsCode:     queryRunsCode,
+		evalQuerier:       evalQuerier,
 	}
 	node.BaseService = *service.NewBaseService(logger, "Node", node)
 
@@ -903,6 +907,7 @@ func (n *Node) configureRPC() {
 		Logger:        n.Logger.With("module", "rpc"),
 		Config:        *n.config.RPC,
 		QueryRunsCode: n.queryRunsCode,
+		EvalQuerier:   n.evalQuerier,
 	}
 }
 

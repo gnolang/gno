@@ -880,6 +880,7 @@ func TestVmHandlerQueryRunsCode(t *testing.T) {
 	t.Parallel()
 
 	runsCode := []string{
+		"vm/qcall", "vm/qcall_json",
 		"vm/qrender",
 		"vm/qrender?x",
 		"vm/qeval",
@@ -901,6 +902,7 @@ func TestVmHandlerQueryRunsCode(t *testing.T) {
 	}
 	vh := NewHandler(nil)
 	for _, path := range runsCode {
+		assert.Equal(t, strings.HasPrefix(path, "vm/qeval"), vh.QueryIsEval(path))
 		assert.True(t, vh.QueryRunsCode(path), "path %q", path)
 	}
 	for _, path := range runsNoCode {

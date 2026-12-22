@@ -28,6 +28,7 @@ func init() {
 	amino.RegisterGenproto2Type(reflect.TypeOf((*NoRenderDeclError)(nil)).Elem())
 	amino.RegisterGenproto2Type(reflect.TypeOf((*PkgExistError)(nil)).Elem())
 	amino.RegisterGenproto2Type(reflect.TypeOf((*InvalidStmtError)(nil)).Elem())
+	amino.RegisterGenproto2Type(reflect.TypeOf((*FuncNotDeclaredError)(nil)).Elem())
 	amino.RegisterGenproto2Type(reflect.TypeOf((*InvalidExprError)(nil)).Elem())
 	amino.RegisterGenproto2Type(reflect.TypeOf((*TypeCheckError)(nil)).Elem())
 	amino.RegisterGenproto2Type(reflect.TypeOf((*UnauthorizedUserError)(nil)).Elem())
@@ -1089,6 +1090,38 @@ func (goo *InvalidStmtError) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDe
 		switch fnum {
 		default:
 			return fmt.Errorf("unknown field number %d for InvalidStmtError", fnum)
+		}
+	}
+	return nil
+}
+
+func (goo FuncNotDeclaredError) MarshalBinary2(cdc *amino.Codec, buf []byte, offset int) (int, error) {
+	var err error
+	return offset, err
+}
+
+func (goo FuncNotDeclaredError) SizeBinary2(cdc *amino.Codec) (int, error) {
+	var s int
+	return s, nil
+}
+
+func (goo *FuncNotDeclaredError) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int) error {
+	*goo = FuncNotDeclaredError{}
+	var lastFieldNum uint32
+	for len(bz) > 0 {
+		fnum, typ3, n, err := amino.DecodeFieldNumberAndTyp3(bz)
+		_ = typ3
+		if err != nil {
+			return err
+		}
+		if fnum <= lastFieldNum {
+			return fmt.Errorf("encountered fieldNum: %v, but we have already seen fnum: %v", fnum, lastFieldNum)
+		}
+		lastFieldNum = fnum
+		bz = bz[n:]
+		switch fnum {
+		default:
+			return fmt.Errorf("unknown field number %d for FuncNotDeclaredError", fnum)
 		}
 	}
 	return nil

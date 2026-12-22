@@ -182,6 +182,7 @@ func TestTOML_LoadConfig(t *testing.T) {
 		require.NoError(t, loadErr)
 
 		assert.True(t, cfg.RPC.AllowCodeExecution)
+		assert.True(t, cfg.RPC.AllowEvalQueries)
 	})
 }
 

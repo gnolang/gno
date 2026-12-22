@@ -22,6 +22,7 @@ import (
 	ctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/core/types"
 	rpcserver "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/server"
 	rpctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/types"
+	"github.com/gnolang/gno/tm2/pkg/sdk"
 	"github.com/gnolang/gno/tm2/pkg/std"
 	"github.com/stretchr/testify/require"
 )
@@ -264,22 +265,28 @@ func TestStateErrorSentinelPact(t *testing.T) {
 // pathsCaller is a JSON-RPC caller that records the abci_query path it is
 // sent and answers every query with listing as its data.
 type pathsCaller struct {
-	gotPath string
-	listing string
+	queryErr error
+	gotData  []byte
+	gotPath  string
+	listing  string
 }
 
 func (p *pathsCaller) SendRequest(_ context.Context, req rpctypes.RPCRequest) (*rpctypes.RPCResponse, error) {
 	var params struct {
 		Path string `json:"path"`
+		Data []byte `json:"data"`
 	}
 	if err := json.Unmarshal(req.Params, &params); err != nil {
 		return nil, err
 	}
 	p.gotPath = params.Path
+	p.gotData = params.Data
 
-	result, err := amino.MarshalJSON(&ctypes.ResultABCIQuery{
-		Response: abci.ResponseQuery{ResponseBase: abci.ResponseBase{Data: []byte(p.listing)}},
-	})
+	response := abci.ResponseQuery{ResponseBase: abci.ResponseBase{Data: []byte(p.listing)}}
+	if p.queryErr != nil {
+		response = sdk.ABCIResponseQueryFromError(p.queryErr)
+	}
+	result, err := amino.MarshalJSON(&ctypes.ResultABCIQuery{Response: response})
 	if err != nil {
 		return nil, err
 	}
@@ -291,6 +298,23 @@ func (p *pathsCaller) SendBatch(context.Context, rpctypes.RPCRequests) (rpctypes
 }
 
 func (p *pathsCaller) Close() error { return nil }
+
+func TestCallQuery(t *testing.T) {
+	caller := &pathsCaller{listing: "(false bool)"}
+	c := NewRPCClientAdapter(newDiscardLogger(), client.NewRPCClient(caller), "gno.land", 0)
+	_, err := c.Call(context.Background(), UserRegistryPath, "ResolveAny", "alice")
+	require.NoError(t, err)
+	require.Equal(t, "vm/qcall", caller.gotPath)
+	require.JSONEq(t, `{"pkg_path":"gno.land/r/sys/users","func":"ResolveAny","args":["alice"]}`, string(caller.gotData))
+}
+
+func TestCallUnknownQuery(t *testing.T) {
+	caller := &pathsCaller{queryErr: std.ErrUnknownRequest("unknown vm query endpoint qcall")}
+	c := NewRPCClientAdapter(newDiscardLogger(), client.NewRPCClient(caller), "gno.land", 0)
+	_, err := c.Call(context.Background(), UserRegistryPath, "ResolveAny", "alice")
+	require.Equal(t, "vm/qcall", caller.gotPath)
+	require.ErrorIs(t, err, ErrClientUnknownQuery)
+}
 
 // The node reads qpaths' cap off the query string and silently applies its
 // own default (1000) without one, so `limit` must reach it there.
@@ -408,8 +432,8 @@ func TestEvalSlotsStayUnderTheRPCCap(t *testing.T) {
 	defer cancel()
 	_, err = c.ListPaths(ctx, "gno.land/r/", 0)
 	require.NoError(t, err, "pages query while evals hold their slots")
-	_, err = c.Eval(ctx, UserRegistryPath, `ResolveAny("alice")`)
-	require.NoError(t, err, "gnoweb's own evals query while readers' hold their slots")
+	_, err = c.Call(ctx, UserRegistryPath, "ResolveAny", "alice")
+	require.NoError(t, err, "user lookup works while readers hold the eval slots")
 }
 
 // A failed public eval is the reader's input: it logs at Debug only,
@@ -434,4 +458,10 @@ func TestFailedEvalLogsAtDebug(t *testing.T) {
 	if !strings.Contains(logs.String(), "level=ERROR") {
 		t.Fatalf("failed render not logged at Error: %q", logs.String())
 	}
+}
+
+func TestClassifyFuncNotDeclared(t *testing.T) {
+	_, level, err := classifyQueryError(vm.FuncNotDeclaredError{})
+	require.Equal(t, slog.LevelWarn, level)
+	require.ErrorIs(t, err, ErrClientObjectNotFound)
 }

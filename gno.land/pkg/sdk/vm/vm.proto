@@ -56,6 +56,9 @@ message PkgExistError {
 message InvalidStmtError {
 }
 
+message FuncNotDeclaredError {
+}
+
 message InvalidExprError {
 }
 

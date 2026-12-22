@@ -83,6 +83,7 @@ type RPCConfig struct {
 	// Whether abci_query serves the paths that run code on the node, such as
 	// ".app/simulate" and "vm/qeval". false refuses them; every other path stays open.
 	AllowCodeExecution bool `json:"allow_code_execution" toml:"allow_code_execution" comment:"Whether abci_query serves the paths that run code on the node, such as\n \".app/simulate\" and \"vm/qeval\". false refuses them; every other path stays open."`
+	AllowEvalQueries   bool `json:"allow_eval_queries" toml:"allow_eval_queries" comment:"Allow expression queries such as vm/qeval and vm/qeval_json."`
 
 	// The path to a file containing certificate that is used to create the HTTPS server.
 	// Might be either absolute path or path related to tendermint's config directory.
@@ -123,6 +124,7 @@ func DefaultRPCConfig() *RPCConfig {
 
 		MaxBatchRequests:   1000,
 		AllowCodeExecution: true,
+		AllowEvalQueries:   true,
 
 		TLSCertFile: "",
 		TLSKeyFile:  "",

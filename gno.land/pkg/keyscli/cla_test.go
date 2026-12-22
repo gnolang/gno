@@ -1,11 +1,18 @@
 package keyscli
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
+	ctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/core/types"
+	rpctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/types"
 	tmerrors "github.com/gnolang/gno/tm2/pkg/errors"
+	"github.com/gnolang/gno/tm2/pkg/sdk"
+	"github.com/gnolang/gno/tm2/pkg/std"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -83,4 +90,48 @@ func TestFormatCLAHelper_NoChainIDNoRemote(t *testing.T) {
 	helper := formatCLAHelper("abc123", "", "gno.land/r/sys/cla", "", "", "g1abc")
 	assert.NotContains(t, helper, "-chainid")
 	assert.NotContains(t, helper, "-remote")
+}
+
+func TestQueryCLAString(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failure  error
+		fallback bool
+	}{
+		{"old realm", vm.ErrFuncNotDeclared("RequiredHash", sysCLARealmDefault), true},
+		{"misleading log", vm.ErrInvalidExpr("function not declared"), false},
+		{"bad signature", vm.ErrInvalidExpr("wrong number of arguments"), false},
+		{"old node", std.UnknownRequestError{}, true},
+		{"timeout", std.QueryTimeoutError{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req rpctypes.RPCRequest
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+				var params struct {
+					Path string
+					Data []byte
+				}
+				assert.NoError(t, json.Unmarshal(req.Params, &params))
+				var result ctypes.ResultABCIQuery
+				if params.Path == "vm/qcall" {
+					result.Response = sdk.ABCIResponseQueryFromError(tc.failure)
+				} else {
+					assert.True(t, tc.fallback)
+					assert.Equal(t, "vm/qeval", params.Path)
+					assert.Equal(t, sysCLARealmDefault+".requiredHash", string(params.Data))
+					result.Response.Data = []byte(`("hash" string)`)
+				}
+				assert.NoError(t, json.NewEncoder(w).Encode(rpctypes.NewRPCSuccessResponse(req.ID, result)))
+			}))
+			defer srv.Close()
+			hash, err := queryCLAString(srv.URL, sysCLARealmDefault, "RequiredHash", "requiredHash")
+			if tc.fallback {
+				assert.NoError(t, err)
+				assert.Equal(t, "hash", hash)
+			} else {
+				assert.Error(t, err)
+			}
+		})
+	}
 }

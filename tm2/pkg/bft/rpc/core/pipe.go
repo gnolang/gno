@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync"
 
+	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/bft/appconn"
 	cnscfg "github.com/gnolang/gno/tm2/pkg/bft/consensus/config"
 	cstypes "github.com/gnolang/gno/tm2/pkg/bft/consensus/types"
@@ -80,6 +81,7 @@ type Environment struct {
 	// Nil refuses nothing. The node takes it from an application that
 	// implements abci.CodeExecutionQuerier.
 	QueryRunsCode func(path string) bool
+	EvalQuerier   abci.EvalQuerier
 
 	// Internal state. Populated by Start; nil before.
 	mtx          sync.Mutex

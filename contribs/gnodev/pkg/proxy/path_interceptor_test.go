@@ -96,6 +96,22 @@ func Incr(cur realm) {
 		}
 	})
 
+	for _, endpoint := range []string{"vm/qcall", "vm/qcall_json"} {
+		t.Run(endpoint, func(t *testing.T) {
+			cli, err := client.NewHTTPClient(interceptor.TargetAddress())
+			require.NoError(t, err)
+			res, err := cli.ABCIQuery(context.Background(), endpoint, []byte(`{"pkg_path":"`+targetPath+`","func":"Render","args":[""]}`))
+			require.NoError(t, err)
+			require.NoError(t, res.Response.Error, res.Response.Log)
+			select {
+			case paths := <-pathChan:
+				require.Equal(t, []string{targetPath}, paths)
+			default:
+				t.Fatal("paths not captured")
+			}
+		})
+	}
+
 	t.Run("valid_vm_query_file", func(t *testing.T) {
 		cli, err := client.NewHTTPClient(interceptor.TargetAddress())
 		require.NoError(t, err)

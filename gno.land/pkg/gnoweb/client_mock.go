@@ -248,3 +248,8 @@ func (m *MockClient) Eval(ctx context.Context, _, _ string) ([]byte, error) {
 func (m *MockClient) PublicEval(ctx context.Context, pkgPath, expr string) ([]byte, error) {
 	return m.Eval(ctx, pkgPath, expr)
 }
+
+// Call answers like Eval.
+func (m *MockClient) Call(ctx context.Context, pkgPath, _ string, _ ...string) ([]byte, error) {
+	return m.Eval(ctx, pkgPath, "")
+}

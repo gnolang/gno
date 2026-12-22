@@ -128,6 +128,9 @@ type ClientAdapter interface {
 	// "nothing here" from "the node did not answer".
 	PackageMeta(ctx context.Context, path string) (*vm.PackageMeta, error)
 
+	// Call invokes a function in pkgPath via vm/qcall.
+	Call(ctx context.Context, pkgPath, fn string, args ...string) ([]byte, error)
+
 	// Eval evaluates a read-only Gno expression (`vm/qeval`) and returns the
 	// raw result, one line per return value. pkgPath carries no domain, since
 	// the client adds its own, and no dot: the node splits pkgPath from expr on
@@ -184,6 +187,15 @@ func (c *rpcClient) Realm(ctx context.Context, path, args string) ([]byte, error
 	data := fmt.Sprintf("%s/%s:%s", c.domain, path, args)
 
 	return c.query(ctx, qpath, []byte(data), 0)
+}
+
+// Call sends the function arguments via vm/qcall.
+func (c *rpcClient) Call(ctx context.Context, pkgPath, fn string, args ...string) ([]byte, error) {
+	data, err := json.Marshal(vm.QueryCallRequest{PkgPath: c.domain + "/" + strings.Trim(pkgPath, "/"), Func: fn, Args: args})
+	if err != nil {
+		return nil, err
+	}
+	return c.query(ctx, "vm/qcall", data, 0)
 }
 
 // Eval evaluates expr inside pkgPath through vm/qeval.
@@ -464,7 +476,7 @@ func classifyQueryError(qerr error) (string, slog.Level, error) {
 		return "package not found", slog.LevelWarn, ErrClientPackageNotFound
 	case errors.Is(qerr, vm.InvalidFileError{}):
 		return "file not found", slog.LevelWarn, ErrClientFileNotFound
-	case errors.Is(qerr, vm.ObjectNotFoundError{}):
+	case errors.Is(qerr, vm.ObjectNotFoundError{}), errors.Is(qerr, vm.FuncNotDeclaredError{}):
 		return "object not found", slog.LevelWarn, ErrClientObjectNotFound
 	case errors.Is(qerr, vm.InvalidExprError{}):
 		// vm/qtype_json returns InvalidExprError("type not found: …") when

@@ -271,16 +271,22 @@ key in `data`: `path=".store/main/key"&data="<base64 key>"`. The module paths â€
 at height 1 or below is an error, and a `height` of `0` is rewritten to the
 chain tip before that check.
 
-A node with `rpc.allow_code_execution = false` refuses the queries that run
-code: `.app/simulate`, `vm/qeval`, `vm/qeval_json` and `vm/qrender`. Anyone
-can send these queries and none pays a fee, so the node pays for the code they
-run in CPU time and memory. `false` lets an operator stop that work on a node
-with no use for it. A refused query returns an `error`, with HTTP 403 on the
-URI transport. The default is `true`.
+#### RPC execution policies
 
-Use `false` on a node that only takes transactions: `broadcast_tx_*` still
-works, and `gnokey maketx` needs `-simulate skip`. Keep `true` on a node behind
-gnoweb, which renders pages through `vm/qrender`.
+| RPC setting | Default | Effect |
+|---|---|---|
+| `allow_code_execution` | `true` | `false` blocks structured calls, rendering, expression evaluation and simulation. |
+| `allow_eval_queries` | `true` | `false` blocks `vm/qeval` and `vm/qeval_json`. Rendering and [structured calls](../builders/query-state-api.md#vmqcall_json-and-vmqcall) remain available when the master switch is on. |
+
+The master switch takes priority. URI refusals return HTTP 403. JSON-RPC
+requests, batch entries and WebSocket requests receive an RPC error.
+
+Set `allow_code_execution = false` on a node that only takes transactions:
+`broadcast_tx_*` still works, and `gnokey maketx` needs `-simulate skip`. Keep
+it `true` on a node behind gnoweb, which renders pages through `vm/qrender`.
+Setting `allow_eval_queries = false` there keeps pages and user lookups
+working but disables gnoweb's playground and live action results, which
+evaluate expressions.
 
 ### `abci_info`
 

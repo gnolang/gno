@@ -315,6 +315,12 @@ func handleQuery(path string, data []byte, upaths uniqPaths) error {
 	switch path {
 	case ".app/simulate":
 		return handleTx(data, upaths)
+	case "vm/qcall", "vm/qcall_json":
+		var req vm.QueryCallRequest
+		if err := json.Unmarshal(data, &req); err != nil {
+			return err
+		}
+		upaths.addPath(req.PkgPath)
 	case "vm/qrender", "vm/qfile", "vm/qfuncs", "vm/qeval", "vm/qeval_json":
 		path, _, _ := strings.Cut(string(data), ":") // Cut arguments out
 		upaths.addPath(path)

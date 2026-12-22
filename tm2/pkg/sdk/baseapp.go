@@ -490,6 +490,16 @@ func (app *BaseApp) QueryRunsCode(reqPath string) bool {
 	return ok && h.QueryRunsCode(reqPath)
 }
 
+// QueryIsEval reports whether the route accepts an expression.
+func (app *BaseApp) QueryIsEval(reqPath string) bool {
+	path := splitPath(reqPath)
+	if len(path) == 0 {
+		return false
+	}
+	h, ok := app.router.Route(path[0]).(abci.EvalQuerier)
+	return ok && h.QueryIsEval(reqPath)
+}
+
 // appQuerySimulate is the .app query that runs a whole transaction.
 const appQuerySimulate = "simulate"
 

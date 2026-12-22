@@ -17,6 +17,7 @@ func TestDefaultRPCConfig(t *testing.T) {
 	// the read timeout as the keep-alive idle deadline.
 	assert.Equal(t, time.Duration(0), cfg.IdleTimeout)
 	assert.True(t, cfg.AllowCodeExecution)
+	assert.True(t, cfg.AllowEvalQueries)
 	require.NoError(t, cfg.ValidateBasic())
 }
 

@@ -1988,50 +1988,54 @@ func (vm *VMKeeper) newQueryGasMeter(ctx sdk.Context) store.GasMeter {
 	return store.NewDeadlineGasMeter(vm.QueryMaxGas, sdk.QueryDeadline(ctx))
 }
 
-// QueryEval evaluates a gno expression (readonly, for ABCI queries).
-func (vm *VMKeeper) QueryEval(ctx sdk.Context, pkgPath string, expr string) (res string, err error) {
-	err = vm.withQueryEvalMachine(ctx, pkgPath, expr, func(m *gno.Machine, rtvs []gno.TypedValue) error {
-		// String() renders a shared subtree again at every reference, so a
-		// value of a few KB can render to gigabytes. The cap is on the bytes
-		// rendered, not on the value.
-		out := cappedBuffer{max: maxQueryOutputBytes}
-		if err := writeResults(&out, rtvs, m.Store); err != nil {
-			return abciExportErr(err)
-		}
-		res = out.buf.String()
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return res, nil
+// QueryEval evaluates a Gno expression in a disposable query machine.
+func (vm *VMKeeper) QueryEval(ctx sdk.Context, pkgPath, expr string) (string, error) {
+	return vm.withQueryEvalMachine(ctx, pkgPath, expr, queryText)
 }
 
-// QueryEvalString evaluates a gno expression (readonly, for ABCI queries).
-// The result is expected to be a single string (not a tuple).
-func (vm *VMKeeper) QueryEvalString(ctx sdk.Context, pkgPath string, expr string) (res string, err error) {
-	err = vm.withQueryEvalMachine(ctx, pkgPath, expr, func(m *gno.Machine, rtvs []gno.TypedValue) error {
-		if len(rtvs) != 1 {
-			return errors.New("expected 1 string result, got %d", len(rtvs))
-		}
-		if rtvs[0].T.Kind() != gno.StringKind {
-			return errors.New("expected 1 string result, got %v", rtvs[0].T.Kind())
-		}
-		res = rtvs[0].GetString()
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return res, nil
+// QueryEvalJSON evaluates an expression and returns Amino JSON.
+func (vm *VMKeeper) QueryEvalJSON(ctx sdk.Context, pkgPath, expr string) (string, error) {
+	return vm.withQueryEvalMachine(ctx, pkgPath, expr, queryJSON)
 }
 
-// withQueryEvalMachine parses and evaluates expr under pkgPath, then calls fn
-// with the live machine and its result values before releasing the machine.
-// Callers that need to invoke methods on result values (e.g. call .Error() on
-// an error-implementing return) must use this helper so the machine is still
-// alive when fn runs.
-func (vm *VMKeeper) withQueryEvalMachine(ctx sdk.Context, pkgPath string, expr string, fn func(m *gno.Machine, rtvs []gno.TypedValue) error) (err error) {
+// Format results before releasing the machine since @error can invoke Error().
+type queryFormatter func(*gno.Machine, []gno.TypedValue, *gno.FuncType) (string, error)
+
+func queryText(m *gno.Machine, rtvs []gno.TypedValue, _ *gno.FuncType) (string, error) {
+	out := cappedBuffer{max: maxQueryOutputBytes}
+	if err := writeResults(&out, rtvs, m.Store); err != nil {
+		return "", abciExportErr(err)
+	}
+	return out.buf.String(), nil
+}
+
+func queryString(_ *gno.Machine, rtvs []gno.TypedValue, _ *gno.FuncType) (string, error) {
+	if len(rtvs) != 1 {
+		return "", errors.New("expected 1 string result, got %d", len(rtvs))
+	}
+	if rtvs[0].T == nil || rtvs[0].T.Kind() != gno.StringKind {
+		return "", errors.New("expected 1 string result, got %v", rtvs[0].T)
+	}
+	return rtvs[0].GetString(), nil
+}
+
+func queryJSON(m *gno.Machine, rtvs []gno.TypedValue, ft *gno.FuncType) (string, error) {
+	res, err := stringifyJSONResults(m, rtvs, ft, maxQueryExportBytes, maxQueryOutputBytes)
+	return res, abciExportErr(err)
+}
+
+func (vm *VMKeeper) withQueryEvalMachine(ctx sdk.Context, pkgPath, expr string, format queryFormatter) (string, error) {
+	return vm.withQueryMachine(ctx, pkgPath, "", func(m *gno.Machine) (string, error) {
+		xx, err := m.ParseExpr(expr)
+		if err != nil {
+			return "", err
+		}
+		m.MaybeInjectCurForEval(xx)
+		return format(m, m.Eval(xx), nil)
+	})
+}
+
+func (vm *VMKeeper) withQueryMachine(ctx sdk.Context, pkgPath string, caller crypto.Bech32Address, fn func(*gno.Machine) (string, error)) (res string, err error) {
 	// Covers the package load below, which runs on the query meter before the
 	// machine exists: running out of gas there is an error, not a panic.
 	defer doRecoverQueryNoMachine(&err)
@@ -2045,21 +2049,20 @@ func (vm *VMKeeper) withQueryEvalMachine(ctx sdk.Context, pkgPath string, expr s
 	// Get Package.
 	pv := gnostore.GetPackage(pkgPath, false)
 	if pv == nil {
-		return ErrInvalidPkgPath(fmt.Sprintf(
+		return "", ErrInvalidPkgPath(fmt.Sprintf(
 			"package not found: %s", pkgPath))
 	}
 	// Construct new machine.
 	chainDomain := vm.GetParams(ctx).ChainDomain
 	msgCtx := stdlibs.ExecContext{
-		ChainID:     ctx.ChainID(),
-		ChainDomain: chainDomain,
-		Height:      ctx.BlockHeight(),
-		Timestamp:   ctx.BlockTime().Unix(),
-		// OrigCaller:    caller,
-		// OrigSend:      send,
-		// OrigSendSpent: nil,
-		Banker: NewSDKBanker(vm, ctx), // safe as long as ctx is a fork to be discarded.
-		Params: NewSDKParams(vm.prmk, ctx),
+		ChainID:         ctx.ChainID(),
+		ChainDomain:     chainDomain,
+		Height:          ctx.BlockHeight(),
+		Timestamp:       ctx.BlockTime().Unix(),
+		OriginCaller:    caller,
+		OriginSendSpent: new(std.Coins),
+		Banker:          NewSDKBanker(vm, ctx), // safe as long as ctx is a fork to be discarded.
+		Params:          NewSDKParams(vm.prmk, ctx),
 		// Safe for the same reason: baseapp.go's handleQueryCustom calls
 		// NewContext() per query, and tm2/pkg/sdk/context.go's NewContext
 		// unconditionally allocates a fresh NewEventLogger. Any events
@@ -2070,7 +2073,6 @@ func (vm *VMKeeper) withQueryEvalMachine(ctx sdk.Context, pkgPath string, expr s
 	}
 	m := gno.NewMachineWithOptions(
 		gno.MachineOptions{
-			PkgPath:            pkgPath,
 			Output:             vm.Output,
 			Store:              gnostore,
 			Context:            msgCtx,
@@ -2080,17 +2082,8 @@ func (vm *VMKeeper) withQueryEvalMachine(ctx sdk.Context, pkgPath string, expr s
 		})
 	defer m.Release()
 	defer doRecoverQuery(m, &err)
-	xx, err := m.ParseExpr(expr)
-	if err != nil {
-		return err
-	}
-	// If the parsed expression is a call to a crossing function in this
-	// package (e.g., `Render(cur realm, ...)` or any `Get*(cur realm, ...)`
-	// getter), prepend `.cur` as the first argument. Same opt-in pattern
-	// as init(cur realm) / main(cur realm): realms that don't declare a
-	// crossing form are unaffected.
-	m.MaybeInjectCurForEval(xx)
-	return fn(m, m.Eval(xx))
+	m.SetActivePackage(pv)
+	return fn(m)
 }
 
 func (vm *VMKeeper) QueryFile(ctx sdk.Context, filepath string) (res string, err error) {
@@ -2145,19 +2138,6 @@ func (vm *VMKeeper) QueryStorage(ctx sdk.Context, pkgPath string) (_ string, err
 	}
 	res := fmt.Sprintf("storage: %d, deposit: %d", rlm.Storage, rlm.Deposit)
 
-	return res, nil
-}
-
-// QueryEvalJSON evaluates a gno expression and returns JSON (Amino-encoded) results.
-func (vm *VMKeeper) QueryEvalJSON(ctx sdk.Context, pkgPath string, expr string) (res string, err error) {
-	err = vm.withQueryEvalMachine(ctx, pkgPath, expr, func(m *gno.Machine, rtvs []gno.TypedValue) error {
-		var jsonErr error
-		res, jsonErr = stringifyJSONResults(m, rtvs, nil, maxQueryExportBytes, maxQueryOutputBytes)
-		return abciExportErr(jsonErr)
-	})
-	if err != nil {
-		return "", err
-	}
 	return res, nil
 }
 

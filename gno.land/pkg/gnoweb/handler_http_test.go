@@ -47,6 +47,7 @@ type stubClient struct {
 	docFunc       func(ctx context.Context, path string) (*doc.JSONDocumentation, error)
 	listFilesFunc func(ctx context.Context, path string) ([]string, error)
 	listPathsFunc func(ctx context.Context, prefix string, limit int) ([]string, error)
+	callFunc      func(context.Context, string, string, ...string) ([]byte, error)
 	evalFunc      func(ctx context.Context, pkgPath, expr string) ([]byte, error)
 }
 
@@ -54,8 +55,13 @@ func (s *stubClient) Eval(ctx context.Context, pkgPath, expr string) ([]byte, er
 	if s.evalFunc != nil {
 		return s.evalFunc(ctx, pkgPath, expr)
 	}
-	// A chain that does not deploy the registry, which is the gnodev case and
-	// the right default: the page still renders off the raw path segment.
+	return nil, gnoweb.ErrClientPackageNotFound
+}
+
+func (s *stubClient) Call(ctx context.Context, pkgPath, fn string, args ...string) ([]byte, error) {
+	if s.callFunc != nil {
+		return s.callFunc(ctx, pkgPath, fn, args...)
+	}
 	return nil, gnoweb.ErrClientPackageNotFound
 }
 
@@ -3430,13 +3436,13 @@ type documentClient struct {
 	users []string
 }
 
-func (c documentClient) Eval(ctx context.Context, pkgPath, expr string) ([]byte, error) {
+func (c documentClient) Call(ctx context.Context, pkgPath, fn string, args ...string) ([]byte, error) {
 	for _, name := range c.users {
-		if expr == fmt.Sprintf("ResolveAny(%q)", name) {
+		if pkgPath == gnoweb.UserRegistryPath && fn == "ResolveAny" && len(args) == 1 && args[0] == name {
 			return resolveAnyPayload(name), nil
 		}
 	}
-	return c.MockClient.Eval(ctx, pkgPath, expr)
+	return c.MockClient.Call(ctx, pkgPath, fn, args...)
 }
 
 func (c documentClient) Realm(ctx context.Context, path, args string) ([]byte, error) {
@@ -3981,7 +3987,7 @@ func TestHTTPHandler_LinkRel(t *testing.T) {
 // testUserAddr is the address every resolveAnyPayload below hands back.
 const testUserAddr = "g1vahx7am9vgkhgetnwskh2um9wgknqvfprr0wez"
 
-// resolveAnyPayload mirrors the raw vm/qeval output of ResolveAny for a user
+// resolveAnyPayload mirrors the raw vm/qcall output of ResolveAny for a user
 // that resolves. The UserData line carries a "(false bool)" of its own and the
 // second line is a bool too, so a parser that searches the whole payload for a
 // verdict is fooled; only the pair on the first line answers.
@@ -4045,17 +4051,17 @@ func (h userPageHandler) get(path string) *httptest.ResponseRecorder {
 func TestHTTPHandler_GetUserView_NotAUser(t *testing.T) {
 	t.Parallel()
 
-	for name, eval := range map[string]func(context.Context, string, string) ([]byte, error){
-		"unknown name": func(context.Context, string, string) ([]byte, error) {
+	for name, resolve := range map[string]func(context.Context, string, string, ...string) ([]byte, error){
+		"unknown name": func(context.Context, string, string, ...string) ([]byte, error) {
 			return resolveAnyMissing(), nil
 		},
 		// A renamed-away name still resolves, but to the current name, not to
 		// itself, so it is not the name of a live user.
-		"renamed alias": func(context.Context, string, string) ([]byte, error) {
+		"renamed alias": func(context.Context, string, string, ...string) ([]byte, error) {
 			return resolveAnyPayload("alice-renamed"), nil
 		},
 		// A chain that does not deploy the registry.
-		"no registry": func(context.Context, string, string) ([]byte, error) {
+		"no registry": func(context.Context, string, string, ...string) ([]byte, error) {
 			return nil, gnoweb.ErrClientPackageNotFound
 		},
 	} {
@@ -4069,7 +4075,7 @@ func TestHTTPHandler_GetUserView_NotAUser(t *testing.T) {
 				listPathsFunc: func(context.Context, string, int) ([]string, error) {
 					return []string{""}, nil
 				},
-				evalFunc: eval,
+				callFunc: resolve,
 				realmFunc: func(context.Context, string, string) ([]byte, error) {
 					realmCalled = true
 					return nil, errors.New("unexpected")
@@ -4090,9 +4096,8 @@ func TestHTTPHandler_GetUserView_RegisteredWithoutPackages(t *testing.T) {
 
 	client := &stubClient{
 		listPathsFunc: func(context.Context, string, int) ([]string, error) { return nil, nil },
-		evalFunc: func(_ context.Context, pkgPath, expr string) ([]byte, error) {
-			assert.Equal(t, "/r/sys/users", pkgPath)
-			assert.Equal(t, `ResolveAny("alice")`, expr)
+		callFunc: func(_ context.Context, _, _ string, args ...string) ([]byte, error) {
+			assert.Equal(t, []string{"alice"}, args)
 			return resolveAnyPayload("alice"), nil
 		},
 		realmFunc: func(context.Context, string, string) ([]byte, error) {
@@ -4148,9 +4153,8 @@ func TestHTTPHandler_GetUserView_Address(t *testing.T) {
 					gotPrefixes = append(gotPrefixes, prefix)
 					return nil, nil
 				},
-				evalFunc: func(_ context.Context, pkgPath, expr string) ([]byte, error) {
-					assert.Equal(t, "/r/sys/users", pkgPath)
-					assert.Equal(t, fmt.Sprintf("ResolveAny(%q)", testUserAddr), expr)
+				callFunc: func(_ context.Context, _, _ string, args ...string) ([]byte, error) {
+					assert.Equal(t, []string{testUserAddr}, args)
 					return tc.payload, nil
 				},
 				realmFunc: func(context.Context, string, string) ([]byte, error) {
@@ -4181,8 +4185,8 @@ func TestHTTPHandler_GetUserView_NamePrintsItsAddress(t *testing.T) {
 			gotPrefixes = append(gotPrefixes, prefix)
 			return []string{"/r/alice/pkg1"}, nil
 		},
-		evalFunc: func(_ context.Context, _, expr string) ([]byte, error) {
-			assert.Equal(t, `ResolveAny("alice")`, expr)
+		callFunc: func(_ context.Context, _, _ string, args ...string) ([]byte, error) {
+			assert.Equal(t, []string{"alice"}, args)
 			return resolveAnyPayload("alice"), nil
 		},
 		realmFunc: func(_ context.Context, path, _ string) ([]byte, error) {
@@ -4208,7 +4212,7 @@ func TestHTTPHandler_GetUserView_AliasTargetIsServed(t *testing.T) {
 
 	client := &stubClient{
 		listPathsFunc: func(context.Context, string, int) ([]string, error) { return []string{""}, nil },
-		evalFunc: func(context.Context, string, string) ([]byte, error) {
+		callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
 			return resolveAnyMissing(), nil
 		},
 		realmFunc: func(context.Context, string, string) ([]byte, error) {
@@ -4245,7 +4249,7 @@ func TestHTTPHandler_GetUserView_RejectsInvalidNames(t *testing.T) {
 					queried = true
 					return nil, nil
 				},
-				evalFunc: func(context.Context, string, string) ([]byte, error) {
+				callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
 					queried = true
 					return nil, errors.New("unexpected")
 				},
@@ -4268,7 +4272,7 @@ func TestHTTPHandler_GetUserView_LookupFailureIsNotA404(t *testing.T) {
 		listPathsFunc: func(context.Context, string, int) ([]string, error) {
 			return []string{""}, nil
 		},
-		evalFunc: func(context.Context, string, string) ([]byte, error) {
+		callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
 			return nil, gnoweb.ErrClientTimeout
 		},
 	}, "/u/alice")
@@ -4290,7 +4294,7 @@ func TestHTTPHandler_GetUserView_LookupFailureServesWhatNeedsNoRegistry(t *testi
 
 			rr := getUserPage(t, &stubClient{
 				listPathsFunc: func(context.Context, string, int) ([]string, error) { return paths, nil },
-				evalFunc: func(context.Context, string, string) ([]byte, error) {
+				callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
 					return nil, gnoweb.ErrClientTimeout
 				},
 				realmFunc: func(context.Context, string, string) ([]byte, error) {
@@ -4310,33 +4314,33 @@ func TestHTTPHandler_GetUserView_AddressLabelNeedsAnAnswer(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range map[string]struct {
-		eval      func(context.Context, string, string) ([]byte, error)
+		resolve   func(context.Context, string, string, ...string) ([]byte, error)
 		wantLabel string
 		wantTitle string
 	}{
 		"lookup fails": {
-			eval: func(context.Context, string, string) ([]byte, error) {
+			resolve: func(context.Context, string, string, ...string) ([]byte, error) {
 				return nil, gnoweb.ErrClientTimeout
 			},
 			wantLabel: `<p class="label">Address</p>`,
 			wantTitle: addressTitle(testUserAddr),
 		},
 		"no registry": {
-			eval: func(context.Context, string, string) ([]byte, error) {
+			resolve: func(context.Context, string, string, ...string) ([]byte, error) {
 				return nil, gnoweb.ErrClientPackageNotFound
 			},
 			wantLabel: `<p class="label">Address</p>`,
 			wantTitle: addressTitle(testUserAddr),
 		},
 		"registry says no": {
-			eval: func(context.Context, string, string) ([]byte, error) {
+			resolve: func(context.Context, string, string, ...string) ([]byte, error) {
 				return resolveAnyMissing(), nil
 			},
 			wantLabel: `<p class="label">Unregistered address</p>`,
 			wantTitle: addressTitle(testUserAddr),
 		},
 		"registered": {
-			eval: func(context.Context, string, string) ([]byte, error) {
+			resolve: func(context.Context, string, string, ...string) ([]byte, error) {
 				return resolveAnyPayload("alice"), nil
 			},
 			wantLabel: `<p class="label">Gnome</p>`,
@@ -4348,7 +4352,7 @@ func TestHTTPHandler_GetUserView_AddressLabelNeedsAnAnswer(t *testing.T) {
 
 			rr := getUserPage(t, &stubClient{
 				listPathsFunc: func(context.Context, string, int) ([]string, error) { return nil, nil },
-				evalFunc:      tc.eval,
+				callFunc:      tc.resolve,
 				realmFunc: func(context.Context, string, string) ([]byte, error) {
 					return nil, gnoweb.ErrClientPackageNotFound
 				},
@@ -4386,7 +4390,7 @@ func TestHTTPHandler_GetUserView_ListsBothNamespaces(t *testing.T) {
 					}
 					return nil, nil
 				},
-				evalFunc: func(context.Context, string, string) ([]byte, error) {
+				callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
 					return resolveAnyPayload("alice"), nil
 				},
 				// Only the address has a home realm, so the page falls back to it.
@@ -4420,7 +4424,7 @@ func TestHTTPHandler_GetUserView_OldAliasKeepsItsNamespace(t *testing.T) {
 			gotPrefixes = append(gotPrefixes, prefix)
 			return []string{"/r/alice/pkg1"}, nil
 		},
-		evalFunc: func(context.Context, string, string) ([]byte, error) {
+		callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
 			return resolveAnyPayload("alice-renamed"), nil
 		},
 		realmFunc: func(context.Context, string, string) ([]byte, error) {
@@ -4438,25 +4442,33 @@ func TestHTTPHandler_GetUserView_OldAliasKeepsItsNamespace(t *testing.T) {
 func TestHTTPHandler_GetUserView_UnrecognizedLookupIsNotA404(t *testing.T) {
 	t.Parallel()
 
-	for segment, want := range map[string]int{
-		"alice":      http.StatusInternalServerError,
-		testUserAddr: http.StatusOK,
+	for _, tc := range []struct {
+		name, result string
+		err          error
+	}{
+		{"unexpected result", "(\"alice\" string)\n(true bool)", nil},
+		{"missing registry function", "", fmt.Errorf("%w: ResolveAny", gnoweb.ErrClientObjectNotFound)},
 	} {
-		t.Run(segment, func(t *testing.T) {
-			t.Parallel()
+		for segment, want := range map[string]int{
+			"alice":      http.StatusInternalServerError,
+			testUserAddr: http.StatusOK,
+		} {
+			t.Run(tc.name+"/"+segment, func(t *testing.T) {
+				t.Parallel()
 
-			rr := getUserPage(t, &stubClient{
-				listPathsFunc: func(context.Context, string, int) ([]string, error) { return nil, nil },
-				evalFunc: func(context.Context, string, string) ([]byte, error) {
-					return []byte("(\"alice\" string)\n(true bool)"), nil
-				},
-				realmFunc: func(context.Context, string, string) ([]byte, error) {
-					return nil, gnoweb.ErrClientPackageNotFound
-				},
-			}, "/u/"+segment)
+				rr := getUserPage(t, &stubClient{
+					listPathsFunc: func(context.Context, string, int) ([]string, error) { return nil, nil },
+					callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
+						return []byte(tc.result), tc.err
+					},
+					realmFunc: func(context.Context, string, string) ([]byte, error) {
+						return nil, gnoweb.ErrClientPackageNotFound
+					},
+				}, "/u/"+segment)
 
-			assert.Equal(t, want, rr.Code)
-		})
+				assert.Equal(t, want, rr.Code)
+			})
+		}
 	}
 }
 
@@ -4482,7 +4494,7 @@ func TestHTTPHandler_GetUserView_SlowLookupDoesNotStarveThePage(t *testing.T) {
 				return nil
 			}
 			client := &stubClient{
-				evalFunc: func(ctx context.Context, _, _ string) ([]byte, error) {
+				callFunc: func(ctx context.Context, _, _ string, _ ...string) ([]byte, error) {
 					<-ctx.Done()
 					return nil, gnoweb.ErrClientTimeout
 				},
@@ -4525,7 +4537,7 @@ func TestHTTPHandler_GetUserView_LookupDeadlineIsCapped(t *testing.T) {
 	var remaining time.Duration
 	var hasDeadline bool
 	client := &stubClient{
-		evalFunc: func(ctx context.Context, _, _ string) ([]byte, error) {
+		callFunc: func(ctx context.Context, _, _ string, _ ...string) ([]byte, error) {
 			var deadline time.Time
 			deadline, hasDeadline = ctx.Deadline()
 			remaining = time.Until(deadline)
@@ -4552,7 +4564,7 @@ func TestHTTPHandler_GetUserView_ForeignBech32IsNotAnAddress(t *testing.T) {
 	const cosmosAddr = "cosmos1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5lzv7xu"
 	rr := getUserPage(t, &stubClient{
 		listPathsFunc: func(context.Context, string, int) ([]string, error) { return nil, nil },
-		evalFunc: func(context.Context, string, string) ([]byte, error) {
+		callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
 			return resolveAnyMissing(), nil
 		},
 	}, "/u/"+cosmosAddr)
@@ -4662,7 +4674,7 @@ func TestHTTPHandler_GetUserView_Identity(t *testing.T) {
 					}
 					return nil, nil
 				},
-				evalFunc: func(context.Context, string, string) ([]byte, error) {
+				callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
 					return tc.payload, nil
 				},
 				realmFunc: func(context.Context, string, string) ([]byte, error) {
@@ -4693,7 +4705,7 @@ func TestHTTPHandler_GetUserView_NotFoundMessage(t *testing.T) {
 
 	client := &stubClient{
 		listPathsFunc: func(context.Context, string, int) ([]string, error) { return nil, nil },
-		evalFunc: func(context.Context, string, string) ([]byte, error) {
+		callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
 			return resolveAnyMissing(), nil
 		},
 	}
@@ -4734,7 +4746,7 @@ func TestHTTPHandler_GetUserView_HostileIdentity(t *testing.T) {
 
 			rr := getUserPage(t, &stubClient{
 				listPathsFunc: func(context.Context, string, int) ([]string, error) { return nil, nil },
-				evalFunc: func(context.Context, string, string) ([]byte, error) {
+				callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
 					return resolveAnyMissing(), nil
 				},
 			}, "/u/"+url.PathEscape(segment))
@@ -4758,7 +4770,7 @@ func TestHTTPHandler_GetUserView_HostileIdentity(t *testing.T) {
 
 			rr := getUserPage(t, &stubClient{
 				listPathsFunc: func(context.Context, string, int) ([]string, error) { return nil, nil },
-				evalFunc: func(context.Context, string, string) ([]byte, error) {
+				callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
 					return resolveAnyPayload(regName), nil
 				},
 				realmFunc: func(context.Context, string, string) ([]byte, error) {
@@ -4784,7 +4796,7 @@ func TestHTTPHandler_GetUserView_HostileIdentity(t *testing.T) {
 		const other = "g1manfred47kzduec920z88wfr64ylksmdcedlf5"
 		rr := getUserPage(t, &stubClient{
 			listPathsFunc: func(context.Context, string, int) ([]string, error) { return nil, nil },
-			evalFunc: func(context.Context, string, string) ([]byte, error) {
+			callFunc: func(context.Context, string, string, ...string) ([]byte, error) {
 				return bytes.ReplaceAll(resolveAnyPayload("alice"), []byte(testUserAddr), []byte(other)), nil
 			},
 			realmFunc: func(context.Context, string, string) ([]byte, error) {
@@ -5230,4 +5242,47 @@ func TestHTTPHandler_DirectoryView_Queries(t *testing.T) {
 	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/p/demo/", nil))
 	require.Equal(t, http.StatusOK, rr.Code)
 	assert.Zero(t, listingDocReads.Load(), "a listing reads no doc")
+}
+
+func TestHTTPHandler_GetUserView_NodeWithoutQcall(t *testing.T) {
+	unknown := fmt.Errorf("%w: unknown vm query endpoint qcall", gnoweb.ErrClientUnknownQuery)
+	for _, tc := range []struct {
+		name, input string
+		callErr     error
+		payload     []byte
+		status      int
+		body        string
+	}{
+		{"registered", "alice", unknown, resolveAnyPayload("alice"), http.StatusOK, testUserAddr},
+		{"missing", "alice", unknown, resolveAnyMissing(), http.StatusNotFound, ""},
+		{"address", testUserAddr, unknown, resolveAnyPayload("alice"), http.StatusOK, `<p class="label">Gnome</p>`},
+		{"timeout", "alice", gnoweb.ErrClientTimeout, nil, http.StatusRequestTimeout, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lookupCtx context.Context
+			client := &stubClient{
+				listPathsFunc: func(context.Context, string, int) ([]string, error) { return nil, nil },
+				realmFunc:     func(context.Context, string, string) ([]byte, error) { return nil, gnoweb.ErrClientPackageNotFound },
+				callFunc: func(ctx context.Context, pkg, fn string, args ...string) ([]byte, error) {
+					lookupCtx = ctx
+					assert.Equal(t, gnoweb.UserRegistryPath, pkg)
+					assert.Equal(t, "ResolveAny", fn)
+					assert.Equal(t, []string{tc.input}, args)
+					return nil, tc.callErr
+				},
+				evalFunc: func(ctx context.Context, pkg, expr string) ([]byte, error) {
+					if !errors.Is(tc.callErr, unknown) {
+						t.Fatal("unexpected eval after timeout")
+					}
+					assert.Same(t, lookupCtx, ctx)
+					assert.Equal(t, gnoweb.UserRegistryPath, pkg)
+					assert.Equal(t, fmt.Sprintf("ResolveAny(%q)", tc.input), expr)
+					return tc.payload, nil
+				},
+			}
+			rr := getUserPage(t, client, "/u/"+tc.input)
+			require.Equal(t, tc.status, rr.Code)
+			assert.Contains(t, rr.Body.String(), tc.body)
+		})
+	}
 }

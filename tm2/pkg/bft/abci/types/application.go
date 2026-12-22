@@ -109,3 +109,8 @@ func (BaseApplication) EndBlock(req RequestEndBlock) ResponseEndBlock {
 func (BaseApplication) Close() error {
 	return nil
 }
+
+// EvalQuerier identifies queries that evaluate caller-supplied expressions.
+type EvalQuerier interface {
+	QueryIsEval(path string) bool
+}

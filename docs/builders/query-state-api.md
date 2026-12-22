@@ -13,10 +13,50 @@ type system.
 
 | Endpoint | Data | Returns |
 |---|---|---|
+| `vm/qcall_json` | JSON object with `pkg_path`, `func`, optional `args` and `caller` | Amino JSON of the function results |
 | `vm/qeval_json` | `<pkgpath>.<Expr>` | Amino JSON of the evaluated expression |
 | `vm/qpkg_json` | `<pkgpath>` | Named top-level variables of a package |
 | `vm/qobject_json` | `<objectid>` | Children of a persisted object |
 | `vm/qtype_json` | `<typeid>` | Type definition (struct fields, etc.) |
+
+### `vm/qcall_json` and `vm/qcall`
+
+Call an exported function in a public `/r/` or `/p/` package. The node
+discards changes after each call. For example, preview the next counter
+value without incrementing the stored counter.
+
+```bash
+gnokey query vm/qcall_json --data '{"pkg_path":"gno.land/r/demo/counter","func":"Increment"}'
+gnokey query vm/qcall --data '{"pkg_path":"gno.land/r/demo/counter","func":"Render","args":[""]}'
+```
+
+Pass arguments as strings in declaration order. Use canonical decimal
+integers, `true` or `false` for booleans and standard base64 for byte slices
+and byte arrays. Supply variadic arguments individually. Omit the initial
+`cur realm` parameter. Internal packages and private symbols are unavailable.
+
+The optional `caller` is a canonical lowercase Bech32 address. It defaults
+to the empty address. Anyone can supply it. Never use a query result as
+proof of ownership. Calls carry no coins and cannot estimate transaction fees.
+
+The request accepts one JSON object of at most 256 KiB. Keys are
+case-sensitive and may appear once. Unknown fields and trailing data are
+rejected. Responses are limited to 1 MiB. The text endpoint prints one typed
+value per line. The JSON endpoint returns an object with a `results` array
+and may include `@error` when the last declared return type implements
+`error` and the value is non-nil.
+
+In Go, pass a `vm.QueryCallRequest` to `Client.QCall` or `Client.QCallJSON`.
+
+| Error | Meaning |
+|---|---|
+| `InvalidExprError` | Invalid request, function name, argument count or argument value. Conversion errors identify the zero-based index in `args`, excluding the implicit realm. |
+| `FuncNotDeclaredError` | The package has no function declaration with that name. Function-valued variables do not qualify. |
+| `InvalidPkgPathError` | Invalid or unavailable package path. |
+| `std.InvalidAddressError` | Invalid caller address. |
+| `StringError` | Called code panicked, the VM exceeded its allocation limit, or the query ran out of gas. |
+| `QueryTimeoutError` | Query exceeded its deadline. |
+| `ExportSizeExceededError` / `ExportDepthExceededError` | Result exceeds the size or nesting limit. |
 
 ### `vm/qeval_json`
 
