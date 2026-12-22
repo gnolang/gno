@@ -1031,7 +1031,8 @@ func (h *HTTPHandler) resolveUser(ctx context.Context, input string) (userIdenti
 		h.Logger.Debug("no user registry on this chain", "error", err)
 		return identity, nil
 	case errors.Is(err, ErrClientObjectNotFound):
-		return identity, fmt.Errorf("%w: ResolveAny: %v", ErrClientResponse, err)
+		// Keep only the text: a wrapped ErrClientObjectNotFound would become a 404.
+		return identity, fmt.Errorf("%w: ResolveAny: %s", ErrClientResponse, err.Error())
 	case err != nil:
 		return identity, err
 	}

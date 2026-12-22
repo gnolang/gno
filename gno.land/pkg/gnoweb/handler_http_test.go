@@ -5271,7 +5271,7 @@ func TestHTTPHandler_GetUserView_NodeWithoutQcall(t *testing.T) {
 					return nil, tc.callErr
 				},
 				evalFunc: func(ctx context.Context, pkg, expr string) ([]byte, error) {
-					if tc.callErr != unknown {
+					if !errors.Is(tc.callErr, unknown) {
 						t.Fatal("unexpected eval after timeout")
 					}
 					assert.Same(t, lookupCtx, ctx)
