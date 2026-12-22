@@ -1009,30 +1009,32 @@ func (x *AssignStmt) AssertCompatible(store Store, last BlockNode) {
 
 // misc
 func assertValidAssignLhs(store Store, last BlockNode, lx Expr) {
-	shouldPanic := true
+	if lx.GetAttribute(ATTR_ELIDED_CONVERSION) != nil {
+		panic(fmt.Sprintf("cannot assign to %v", lx))
+	}
 	switch clx := lx.(type) {
 	case *NameExpr:
 		if clx.Name == blankIdentifier {
-			shouldPanic = false
-		} else if clx.Path.Type == VPUverse {
-			panic(fmt.Sprintf("cannot assign to uverse %v", clx.Name))
-		} else if last.GetIsConstAt(store, clx.Path) {
-			panic(fmt.Sprintf("cannot assign to const %v", clx.Name))
-		} else if nsrc := last.GetBlockNodeForPath(store, clx.Path).GetNameSources()[clx.Path.Index]; nsrc.Type == NSFuncDecl {
-			// Path-keyed, not name-keyed: an assignment before a shadowing
-			// declaration in the same block targets the outer binding.
-			panic(fmt.Sprintf("cannot assign to func %v", clx.Name))
-		} else {
-			shouldPanic = false
+			return
 		}
-	case *StarExpr, *SelectorExpr:
-		shouldPanic = false
+		if clx.Path.Type == VPUverse {
+			panic(fmt.Sprintf("cannot assign to uverse %v", clx.Name))
+		}
+		if last.GetIsConstAt(store, clx.Path) {
+			panic(fmt.Sprintf("cannot assign to const %v", clx.Name))
+		}
+		// Path-keyed, not name-keyed: an assignment before a shadowing
+		// declaration in the same block targets the outer binding.
+		if isFuncDeclAt(last.GetBlockNodeForPath(store, clx.Path), clx.Path.Index) {
+			panic(fmt.Sprintf("cannot assign to func %v", clx.Name))
+		}
+		return
 	case *IndexExpr:
-		xt := evalStaticTypeOf(store, last, clx.X)
-		shouldPanic = xt != nil && xt.Kind() == StringKind
-	default:
+		if xt := evalStaticTypeOf(store, last, clx.X); xt != nil && xt.Kind() == MapKind {
+			return
+		}
 	}
-	if shouldPanic {
+	if !isAddressable(store, last, lx) {
 		panic(fmt.Sprintf("cannot assign to %v", lx))
 	}
 }
