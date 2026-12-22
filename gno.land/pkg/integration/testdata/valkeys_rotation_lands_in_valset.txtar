@@ -1,0 +1,157 @@
+# r/gnops/valkeys: a key rotation announced through valkeys lands in the
+# consensus validator set.
+#
+# Flow, all on chain, no shortcut:
+#   1. a valoper is registered with signing key OLD and put in the valset
+#      through a GovDAO proposal (the genesis validator stays in the set)
+#   2. the operator puts r/gnops/valkeys on its valopers auth list
+#   3. the operator announces NEW with an ed25519 proof of possession,
+#      signed by NEW over ProofMessage for chain tendermint_test; the realm
+#      verifies it on chain
+#   4. after the rotation throttle, the operator calls Activate, which
+#      calls valopers.UpdateSigningKey, which pushes the rotation to
+#      r/sys/validators/v0
+#   5. valset:current carries NEW and no longer carries OLD
+#
+# Scope, on purpose: this asserts the valset change only. The harness node
+# signs with its genesis key, which is not the rotated key, so no node swaps
+# its priv_validator_key here. A real node whose own key rotates must also
+# replace the key file and reset its sign state for the height the change
+# lands at (H+2), or it refuses to start (measured on #6574). That is a
+# node-side step no txtar can exercise. The genesis validator holds 10 of
+# 11 voting power, so the chain keeps committing blocks across H+2, which
+# the final self-transfer proves.
+#
+# OLD = seed "valkeys-test-txold", NEW = seed "valkeys-test-txnext"
+# (ed25519 GenPrivKeyFromSecret). PROOF = hex ed25519 signature by NEW over
+#   gno.land/r/gnops/valkeys/v1
+#   chain_id=tendermint_test
+#   old_signing_address=g1tc72746jjp9pnn37ta3fj3cuaq9lpn5v2tt90f
+#   new_pubkey=NEW
+
+adduserfrom member 'success myself purchase tray reject demise scene little legend someone lunar hope media goat regular test area smart save flee surround attack rapid smoke'
+stdout 'g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0'
+
+loadpkg gno.land/r/sys/params
+loadpkg gno.land/r/sys/validators/v0
+loadpkg gno.land/r/gnops/valopers
+loadpkg gno.land/r/gnops/valkeys
+loadpkg gno.land/r/gov/dao
+loadpkg gno.land/r/gov/dao/impl/v0
+
+loadpkg gno.land/r/gov/dao/loader/v0 $WORK/loader
+
+gnoland start
+
+# Proposal 0: no rotation throttle, so Activate can follow Register at once.
+gnokey maketx run -gas-fee 4000001ugnot -gas-wanted 40_000_000 -broadcast -chainid=tendermint_test member $WORK/run/disable_throttle.gno
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 1900001ugnot -gas-wanted 22_000_000 -args 0 -args YES -broadcast -chainid=tendermint_test member
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 5000001ugnot -gas-wanted 22_000_000 -args 0 -broadcast -chainid=tendermint_test member
+stdout OK!
+
+# (1) Register the valoper with OLD, then put it in the valset (proposal 1).
+gnokey maketx call -pkgpath gno.land/r/gnops/valopers -func Register -gas-fee 6000001ugnot -gas-wanted 60_000_000 -args opA -args 'operator A profile' -args cloud -args g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0 -args gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zq6nd26ut805yex8mjulw3cvgmn3l0nrzad7r9gentyzwj87qsgp7760qgh -broadcast -chainid=tendermint_test member
+stdout OK!
+gnokey maketx run -gas-fee 6000001ugnot -gas-wanted 85_000_000 -chainid=tendermint_test member $WORK/run/add_validator.gno
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 1900001ugnot -gas-wanted 25_000_000 -args 1 -args YES -chainid=tendermint_test member
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 5000001ugnot -gas-wanted 24_000_000 -args 1 -chainid=tendermint_test member
+stdout OK!
+
+# Before: OLD is in the valset, NEW is not, the genesis validator is there.
+gnokey query params/node:valset:current
+stdout 'gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zq6nd26ut805yex8mjulw3cvgmn3l0nrzad7r9gentyzwj87qsgp7760qgh'
+! stdout 'gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zp7489nxzf9zz9deu497pwdfvlnmre2gg0v9w93hxh88qkx7m2nd6cwhazt'
+stdout '","gpub1'
+
+# (2) The operator grants r/gnops/valkeys the right to rotate its key.
+gnokey maketx call -pkgpath gno.land/r/gnops/valopers -func AddToAuthList -gas-fee 4000001ugnot -gas-wanted 11_000_000 -args g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0 -args g1m85l56ndse032u6gspmpvwaj7j53z94glmljxd -broadcast -chainid=tendermint_test member
+stdout OK!
+
+# The message the proof signs: this chain's id and OLD's signing address.
+gnokey query vm/qeval --data "gno.land/r/gnops/valkeys.ProofMessageFor(\"g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0\", \"gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zp7489nxzf9zz9deu497pwdfvlnmre2gg0v9w93hxh88qkx7m2nd6cwhazt\")"
+stdout 'chain_id=tendermint_test'
+stdout 'old_signing_address=g1tc72746jjp9pnn37ta3fj3cuaq9lpn5v2tt90f'
+
+# A proof that does not verify is refused (one flipped nibble).
+! gnokey maketx call -pkgpath gno.land/r/gnops/valkeys -func Announce -gas-fee 6000001ugnot -gas-wanted 60_000_000 -args g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0 -args gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zp7489nxzf9zz9deu497pwdfvlnmre2gg0v9w93hxh88qkx7m2nd6cwhazt -args bd6ad8c956248fb7c2275f35277fc97e9cadbe0a47dba12b8e587597aa96c5165eac655a4fbbf93e197b8971e82ef57dd8821cde77809be961e86d154fd25a01 -broadcast -chainid=tendermint_test member
+stderr 'proof of possession does not verify'
+
+# (3) Announce NEW with the valid proof: verified on chain.
+gnokey maketx call -pkgpath gno.land/r/gnops/valkeys -func Announce -gas-fee 6000001ugnot -gas-wanted 60_000_000 -args g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0 -args gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zp7489nxzf9zz9deu497pwdfvlnmre2gg0v9w93hxh88qkx7m2nd6cwhazt -args bd6ad8c956248fb7c2275f35277fc97e9cadbe0a47dba12b8e587597aa96c5165eac655a4fbbf93e197b8971e82ef57dd8821cde77809be961e86d154fd25a00 -broadcast -chainid=tendermint_test member
+stdout OK!
+gnokey query vm/qrender --data 'gno.land/r/gnops/valkeys:'
+stdout '1 of 2 active validators have a pending announcement'
+stdout 'verified'
+
+# (4) Activate: the rotation reaches the valset.
+gnokey maketx call -pkgpath gno.land/r/gnops/valkeys -func Activate -gas-fee 6000001ugnot -gas-wanted 60_000_000 -args g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0 -args gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zp7489nxzf9zz9deu497pwdfvlnmre2gg0v9w93hxh88qkx7m2nd6cwhazt -broadcast -chainid=tendermint_test member
+stdout OK!
+
+# (5) valset:current carries NEW, not OLD, and still the genesis validator.
+gnokey query params/node:valset:current
+stdout 'gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zp7489nxzf9zz9deu497pwdfvlnmre2gg0v9w93hxh88qkx7m2nd6cwhazt'
+! stdout 'gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zq6nd26ut805yex8mjulw3cvgmn3l0nrzad7r9gentyzwj87qsgp7760qgh'
+stdout '","gpub1'
+gnokey query vm/qrender --data 'gno.land/r/gnops/valkeys:'
+stdout 'activated'
+stdout '0 of 2 active validators have a pending announcement'
+
+# Consensus keeps committing past the height the change lands at (H+2).
+gnokey maketx send -gas-fee 1000000ugnot -gas-wanted 890_000 -send 1ugnot -to g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0 -chainid=tendermint_test member
+stdout OK!
+gnokey maketx send -gas-fee 1000000ugnot -gas-wanted 890_000 -send 1ugnot -to g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0 -chainid=tendermint_test member
+stdout OK!
+
+-- run/disable_throttle.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	sysparams "gno.land/r/sys/params"
+)
+
+func main(cur realm) {
+	pr := sysparams.NewSysParamInt64PropRequest(cross(cur), "node", "valoper", "rotation_period_blocks", 0)
+	dao.MustCreateProposal(cross(cur), pr)
+}
+
+-- run/add_validator.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	v0 "gno.land/r/sys/validators/v0"
+)
+
+func main(cur realm) {
+	pr := v0.NewValidatorProposalRequest(
+		cross(cur),
+		[]v0.ValoperChange{v0.NewValoperChange(address("g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0"), 1)},
+		"Add operator A",
+		"valkeys rotation test",
+	)
+	dao.MustCreateProposal(cross(cur), pr)
+}
+
+-- loader/load_govdao.gno --
+package loader
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/gov/dao/impl/v0"
+	"gno.land/r/gov/dao/memberstore/v0"
+)
+
+func init(cur realm) {
+	memberstore.Get(0, cur).SetTier(memberstore.T1)
+	memberstore.Get(0, cur).SetTier(memberstore.T2)
+	memberstore.Get(0, cur).SetTier(memberstore.T3)
+
+	memberstore.Get(0, cur).SetMember(memberstore.T1, address("g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0"), memberstore.NewMember(3))
+
+	dao.UpdateImpl(cross(cur), dao.NewUpdateRequest(impl.GetInstance(0, cur), []string{"gno.land/r/gov/dao/impl/v0"}))
+}
