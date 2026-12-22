@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/gnolang/gno/tm2/pkg/errors"
@@ -15,6 +16,7 @@ func (abciError) AssertABCIError() {}
 // declare all script errors.
 // NOTE: these are meant to be used in conjunction with pkgs/errors.
 type (
+	FuncNotDeclaredError  struct{ abciError }
 	InvalidPkgPathError   struct{ abciError }
 	NoRenderDeclError     struct{ abciError }
 	PkgExistError         struct{ abciError }
@@ -76,6 +78,12 @@ func (e UnspendableSendError) Error() string {
 
 func (e ExportSizeExceededError) Error() string  { return "export size limit exceeded" }
 func (e ExportDepthExceededError) Error() string { return "export depth limit exceeded" }
+
+func (FuncNotDeclaredError) Error() string { return "function not declared" }
+
+func ErrFuncNotDeclared(fn, pkgPath string) error {
+	return errors.Wrap(FuncNotDeclaredError{}, fmt.Sprintf("%s not declared in %s", fn, pkgPath))
+}
 
 func ErrPkgAlreadyExists(msg string) error {
 	return errors.Wrap(PkgExistError{}, msg)

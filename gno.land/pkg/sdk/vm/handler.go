@@ -221,7 +221,7 @@ func (vh vmHandler) queryRender(ctx sdk.Context, req abci.RequestQuery) (res abc
 	pkgPath, path := reqData[:dot], reqData[dot+1:]
 	result, err := vh.vm.QueryCallString(ctx, pkgPath, "Render", []string{path})
 	if err != nil {
-		if errors.Is(err, errFuncNotDeclared) {
+		if errors.Is(err, FuncNotDeclaredError{}) {
 			err = NoRenderDeclError{}
 		}
 		res = sdk.ABCIResponseQueryFromError(err)

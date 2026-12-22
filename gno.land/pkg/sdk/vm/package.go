@@ -25,6 +25,7 @@ var Package = amino.RegisterPackage(amino.NewPackage(
 	NoRenderDeclError{}, "NoRenderDeclError",
 	PkgExistError{}, "PkgExistError",
 	InvalidStmtError{}, "InvalidStmtError",
+	FuncNotDeclaredError{}, "FuncNotDeclaredError",
 	InvalidExprError{}, "InvalidExprError",
 	TypeCheckError{}, "TypeCheckError",
 	UnauthorizedUserError{}, "UnauthorizedUserError",

@@ -1524,3 +1524,8 @@ func init() {
 			"back-reference must target the first-visited ephemeral Object (:1); got:\n%s", rep)
 	})
 }
+
+func TestConvertArgError(t *testing.T) {
+	_, err := convertArg(nil, "x", gnolang.BoolType)
+	require.Equal(t, argError(`unexpected bool value "x"`), err)
+}

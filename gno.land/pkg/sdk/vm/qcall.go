@@ -3,6 +3,7 @@ package vm
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"go/token"
 	"io"
 
@@ -14,8 +15,6 @@ import (
 )
 
 const maxQueryCallDataBytes = 256 << 10
-
-var errFuncNotDeclared = ErrInvalidExpr("function not declared")
 
 // QueryCallRequest describes a read-only call. Caller is unauthenticated.
 type QueryCallRequest struct {
@@ -96,7 +95,7 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 	return vm.withQueryMachine(ctx, req.PkgPath, caller, func(m *gno.Machine) (string, error) {
 		fv := m.LookupPackageFunc(gno.Name(req.Func))
 		if fv == nil {
-			return "", errFuncNotDeclared
+			return "", ErrFuncNotDeclared(req.Func, req.PkgPath)
 		}
 		ft := fv.GetType(m.Store)
 		crossing := fv.IsCrossing()
@@ -128,7 +127,12 @@ func (vm *VMKeeper) withQueryCallMachine(ctx sdk.Context, req QueryCallRequest, 
 			if j < fixed {
 				typ = ft.Params[j].Type
 			}
-			args[j] = convertArgToGnoWithAlloc(m.Alloc, s, typ)
+			tv, err := convertArg(m.Alloc, s, typ)
+			if err != nil {
+				m.Alloc.PopAnchor()
+				return "", ErrInvalidExpr(fmt.Sprintf("argument %d: %s", i, err))
+			}
+			args[j] = tv
 		}
 		m.Alloc.PopAnchor()
 		results := m.EvalCall(fv, args)

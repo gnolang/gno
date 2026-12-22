@@ -476,7 +476,7 @@ func classifyQueryError(qerr error) (string, slog.Level, error) {
 		return "package not found", slog.LevelWarn, ErrClientPackageNotFound
 	case errors.Is(qerr, vm.InvalidFileError{}):
 		return "file not found", slog.LevelWarn, ErrClientFileNotFound
-	case errors.Is(qerr, vm.ObjectNotFoundError{}):
+	case errors.Is(qerr, vm.ObjectNotFoundError{}), errors.Is(qerr, vm.FuncNotDeclaredError{}):
 		return "object not found", slog.LevelWarn, ErrClientObjectNotFound
 	case errors.Is(qerr, vm.InvalidExprError{}):
 		// vm/qtype_json returns InvalidExprError("type not found: …") when

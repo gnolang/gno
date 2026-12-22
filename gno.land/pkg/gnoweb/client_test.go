@@ -459,3 +459,9 @@ func TestFailedEvalLogsAtDebug(t *testing.T) {
 		t.Fatalf("failed render not logged at Error: %q", logs.String())
 	}
 }
+
+func TestClassifyFuncNotDeclared(t *testing.T) {
+	_, level, err := classifyQueryError(vm.FuncNotDeclaredError{})
+	require.Equal(t, slog.LevelWarn, level)
+	require.ErrorIs(t, err, ErrClientObjectNotFound)
+}

@@ -16,7 +16,7 @@ import (
 
 func assertNoPlusPrefix(s string) {
 	if strings.HasPrefix(s, "+") {
-		panic("numbers cannot start with +")
+		panic(argError("numbers cannot start with +"))
 	}
 }
 
@@ -24,9 +24,9 @@ func assertNoPlusPrefix(s string) {
 // its value formats to, such as "-0" or "007", so one value has one argument.
 func assertIntegerArgFormat(kind, arg, want string) {
 	if arg != want {
-		panic(fmt.Sprintf(
+		panic(argError(fmt.Sprintf(
 			"error parsing %s %q: not in canonical form, want %q",
-			kind, arg, want))
+			kind, arg, want)))
 	}
 }
 
@@ -41,7 +41,28 @@ const maxFloatArgLen = 1024
 // String representation of arg must be deterministic.
 // NOTE: very important that there is no malleability.
 func convertArgToGno(arg string, argT gno.Type) gno.TypedValue {
-	return convertArgToGnoWithAlloc(nil, arg, argT)
+	tv, err := convertArg(nil, arg, argT)
+	if err != nil {
+		panic(err.Error())
+	}
+	return tv
+}
+
+type argError string
+
+func (e argError) Error() string { return string(e) }
+
+func convertArg(alloc *gno.Allocator, arg string, argT gno.Type) (tv gno.TypedValue, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			ae, ok := r.(argError)
+			if !ok {
+				panic(r)
+			}
+			err = ae
+		}
+	}()
+	return convertArgToGnoWithAlloc(alloc, arg, argT), nil
 }
 
 func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (tv gno.TypedValue) {
@@ -58,9 +79,9 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 				tv.SetBool(false)
 				return
 			default:
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"unexpected bool value %q",
-					arg))
+					arg)))
 			}
 		case gno.StringType:
 			tv.SetString(alloc.NewString(arg))
@@ -68,9 +89,9 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 		case gno.IntType:
 			i64, err := strconv.ParseInt(arg, 10, 64)
 			if err != nil {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"error parsing int %q: %v",
-					arg, err))
+					arg, err)))
 			}
 			assertIntegerArgFormat("int", arg, strconv.FormatInt(i64, 10))
 			tv.SetInt(i64)
@@ -78,9 +99,9 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 		case gno.Int8Type:
 			i8, err := strconv.ParseInt(arg, 10, 8)
 			if err != nil {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"error parsing int8 %q: %v",
-					arg, err))
+					arg, err)))
 			}
 			assertIntegerArgFormat("int8", arg, strconv.FormatInt(i8, 10))
 			tv.SetInt8(int8(i8))
@@ -88,9 +109,9 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 		case gno.Int16Type:
 			i16, err := strconv.ParseInt(arg, 10, 16)
 			if err != nil {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"error parsing int16 %q: %v",
-					arg, err))
+					arg, err)))
 			}
 			assertIntegerArgFormat("int16", arg, strconv.FormatInt(i16, 10))
 			tv.SetInt16(int16(i16))
@@ -98,9 +119,9 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 		case gno.Int32Type:
 			i32, err := strconv.ParseInt(arg, 10, 32)
 			if err != nil {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"error parsing int32 %q: %v",
-					arg, err))
+					arg, err)))
 			}
 			assertIntegerArgFormat("int32", arg, strconv.FormatInt(i32, 10))
 			tv.SetInt32(int32(i32))
@@ -108,9 +129,9 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 		case gno.Int64Type:
 			i64, err := strconv.ParseInt(arg, 10, 64)
 			if err != nil {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"error parsing int64 %q: %v",
-					arg, err))
+					arg, err)))
 			}
 			assertIntegerArgFormat("int64", arg, strconv.FormatInt(i64, 10))
 			tv.SetInt64(i64)
@@ -118,9 +139,9 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 		case gno.UintType:
 			u64, err := strconv.ParseUint(arg, 10, 64)
 			if err != nil {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"error parsing uint %q: %v",
-					arg, err))
+					arg, err)))
 			}
 			assertIntegerArgFormat("uint", arg, strconv.FormatUint(u64, 10))
 			tv.SetUint(u64)
@@ -128,9 +149,9 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 		case gno.Uint8Type:
 			u8, err := strconv.ParseUint(arg, 10, 8)
 			if err != nil {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"error parsing uint8 %q: %v",
-					arg, err))
+					arg, err)))
 			}
 			assertIntegerArgFormat("uint8", arg, strconv.FormatUint(u8, 10))
 			tv.SetUint8(uint8(u8))
@@ -138,9 +159,9 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 		case gno.Uint16Type:
 			u16, err := strconv.ParseUint(arg, 10, 16)
 			if err != nil {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"error parsing uint16 %q: %v",
-					arg, err))
+					arg, err)))
 			}
 			assertIntegerArgFormat("uint16", arg, strconv.FormatUint(u16, 10))
 			tv.SetUint16(uint16(u16))
@@ -148,9 +169,9 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 		case gno.Uint32Type:
 			u32, err := strconv.ParseUint(arg, 10, 32)
 			if err != nil {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"error parsing uint32 %q: %v",
-					arg, err))
+					arg, err)))
 			}
 			assertIntegerArgFormat("uint32", arg, strconv.FormatUint(u32, 10))
 			tv.SetUint32(uint32(u32))
@@ -158,9 +179,9 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 		case gno.Uint64Type:
 			u64, err := strconv.ParseUint(arg, 10, 64)
 			if err != nil {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"error parsing uint64 %q: %v",
-					arg, err))
+					arg, err)))
 			}
 			assertIntegerArgFormat("uint64", arg, strconv.FormatUint(u64, 10))
 			tv.SetUint64(u64)
@@ -174,7 +195,7 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 			tv.SetFloat64(math.Float64bits(value))
 			return
 		default:
-			panic(fmt.Sprintf("unexpected primitive type %s", bt.String()))
+			panic(argError(fmt.Sprintf("unexpected primitive type %s", bt.String())))
 		}
 	case *gno.ArrayType:
 		if bt.Elt == gno.Uint8Type {
@@ -195,66 +216,66 @@ func convertArgToGnoWithAlloc(alloc *gno.Allocator, arg string, argT gno.Type) (
 			// bytes all encode to 4 chars), so an argument of the right
 			// encoded length can still decode to bt.Len±2 bytes.
 			if want := base64.StdEncoding.EncodedLen(bt.Len); len(arg) != want {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"array length mismatch: declared [%d]byte, got a %d byte argument, want %d",
-					bt.Len, len(arg), want))
+					bt.Len, len(arg), want)))
 			}
 			bz, err := base64.StdEncoding.DecodeString(arg)
 			if err != nil {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"error parsing byte array %q: %v",
-					arg, err))
+					arg, err)))
 			}
 			if len(bz) != bt.Len {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"array length mismatch: declared [%d]byte, got %d bytes",
-					bt.Len, len(bz)))
+					bt.Len, len(bz))))
 			}
 			alloc.AllocateDataArray(int64(len(bz)))
 			tv.V = &gno.ArrayValue{Data: bz}
 			return
 		} else {
-			panic("unexpected array type in contract arg")
+			panic(argError("unexpected array type in contract arg"))
 		}
 	case *gno.SliceType:
 		if bt.Elt == gno.Uint8Type {
 			bz, err := base64.StdEncoding.DecodeString(arg)
 			if err != nil {
-				panic(fmt.Sprintf(
+				panic(argError(fmt.Sprintf(
 					"error parsing byte array %q: %v",
-					arg, err))
+					arg, err)))
 			}
 			// DecodeString may leave spare capacity for padding. A nil alloc is fine.
 			tv.V = alloc.NewSliceFromData(bz[:len(bz):len(bz)])
 			return
 		} else {
-			panic("unexpected slice type in contract arg")
+			panic(argError("unexpected slice type in contract arg"))
 		}
 	default:
-		panic(fmt.Sprintf("unexpected type in contract arg: %v", argT))
+		panic(argError(fmt.Sprintf("unexpected type in contract arg: %v", argT)))
 	}
 }
 
 func convertFloat(value string, precision int) float64 {
 	assertNoPlusPrefix(value)
 	if len(value) > maxFloatArgLen {
-		panic(fmt.Sprintf(
+		panic(argError(fmt.Sprintf(
 			"error parsing float%d: argument is %d bytes, over the %d byte limit",
-			precision, len(value), maxFloatArgLen))
+			precision, len(value), maxFloatArgLen)))
 	}
 	dec, _, err := apd.NewFromString(value)
 	if err != nil {
-		panic(fmt.Sprintf("error parsing float%d %q: %v", precision, value, err))
+		panic(argError(fmt.Sprintf("error parsing float%d %q: %v", precision, value, err)))
 	}
 	// apd reads NaN and Infinity in any letter case. A NaN or ±Inf argument
 	// passes range checks like `x < 0` in the callee, so refuse them here.
 	if dec.Form != apd.Finite {
-		panic(fmt.Sprintf("error parsing float%d %q: NaN and Inf are not accepted", precision, value))
+		panic(argError(fmt.Sprintf("error parsing float%d %q: NaN and Inf are not accepted", precision, value)))
 	}
 
 	f64, err := strconv.ParseFloat(dec.String(), precision)
 	if err != nil {
-		panic(fmt.Sprintf("error value exceeds float%d precision %q: %v", precision, value, err))
+		panic(argError(fmt.Sprintf("error value exceeds float%d precision %q: %v", precision, value, err)))
 	}
 	// -0 (or a negative value that underflows to it) arrives as +0, so the
 	// callee never sees a second zero that only Signbit can tell apart.

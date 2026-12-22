@@ -102,7 +102,7 @@ func queryCLAString(remote, pkgPath, fn, legacyField string) (string, error) {
 	res, err := queryCall(root, vm.QueryCallRequest{PkgPath: pkgPath, Func: fn}, false)
 	// Older nodes lack qcall and older CLA realms lack the public getters.
 	if err == nil && (errors.Is(res.Response.Error, std.UnknownRequestError{}) ||
-		(errors.Is(res.Response.Error, vm.InvalidExprError{}) && strings.Contains(res.Response.Log, "function not declared"))) {
+		errors.Is(res.Response.Error, vm.FuncNotDeclaredError{})) {
 		res, err = client.QueryHandler(&client.QueryCfg{RootCfg: root, Path: "vm/qeval", Data: pkgPath + "." + legacyField})
 	}
 	if err != nil {

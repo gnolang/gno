@@ -98,7 +98,8 @@ func TestQueryCLAString(t *testing.T) {
 		failure  error
 		fallback bool
 	}{
-		{"old realm", vm.ErrInvalidExpr("function not declared"), true},
+		{"old realm", vm.ErrFuncNotDeclared("RequiredHash", sysCLARealmDefault), true},
+		{"misleading log", vm.ErrInvalidExpr("function not declared"), false},
 		{"bad signature", vm.ErrInvalidExpr("wrong number of arguments"), false},
 		{"old node", std.UnknownRequestError{}, true},
 		{"timeout", std.QueryTimeoutError{}, false},

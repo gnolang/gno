@@ -5,8 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
+	stypes "github.com/gnolang/gno/tm2/pkg/store/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,6 +21,10 @@ var Closure = func() {}
 func Who(cur realm) string { Count++; return string(cur.Previous().Address()) }
 func Echo(s string, n ...int) string { return s }
 func Size(b []byte) int { return cap(b) }
+func Number(cur realm, n int) {}
+func Float(f float64) {}
+func Unsupported(s []int) {}
+func Fail() { panic("unexpected slice type in contract arg") }
 func private() {}
 type failed struct{}
 func (failed) Error() string { return "failed" }
@@ -28,6 +34,49 @@ func Other() interface{} { return failed{} }
 	query := func(data string) abci.ResponseQuery {
 		return env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: "vm/qcall", Data: []byte(data)})
 	}
+	call := func(fn string, args ...string) abci.ResponseQuery {
+		data, err := json.Marshal(QueryCallRequest{PkgPath: path, Func: fn, Args: args})
+		require.NoError(t, err)
+		return query(string(data))
+	}
+	for _, tc := range []struct{ fn, arg string }{
+		{"Number", "x"}, {"Size", "!"}, {"Float", "NaN"}, {"Unsupported", ""},
+	} {
+		res := call(tc.fn, tc.arg)
+		require.IsType(t, InvalidExprError{}, res.Error, res.Log)
+		require.Contains(t, res.Log, "argument 0: ")
+	}
+	res := call("Echo", "", "x")
+	require.IsType(t, InvalidExprError{}, res.Error)
+	require.Contains(t, res.Log, "argument 1: ")
+	res = call("Fail")
+	require.IsType(t, abci.StringError(""), res.Error)
+	require.Contains(t, res.Log, "unexpected slice type in contract arg")
+	t.Run("allocation limit", func(t *testing.T) {
+		old := env.vmk.QueryMaxAlloc
+		defer func() { env.vmk.QueryMaxAlloc = old }()
+		env.vmk.QueryMaxAlloc = 65536
+		require.NoError(t, call("Size", "YQ==").Error)
+		res := call("Size", strings.Repeat("AAAA", 32768))
+		require.IsType(t, abci.StringError(""), res.Error)
+		require.Contains(t, res.Log, "allocation limit exceeded")
+	})
+	t.Run("conversion gas", func(t *testing.T) {
+		old := env.vmk.QueryMaxGas
+		defer func() { env.vmk.QueryMaxGas = old }()
+		// Allow package and signature lookup, then a small allocation.
+		_, err := env.vmk.withQueryMachine(queryCtx(env), path, "", func(m *gno.Machine) (string, error) {
+			m.LookupPackageFunc("Size").GetType(m.Store)
+			env.vmk.QueryMaxGas = m.GasMeter.GasConsumed() + 1000
+			return "", nil
+		})
+		require.NoError(t, err)
+		_, err = env.vmk.QueryCall(queryCtx(env), QueryCallRequest{
+			PkgPath: path, Func: "Size", Args: []string{strings.Repeat("AAAA", 32768)},
+		})
+		require.ErrorAs(t, err, new(stypes.OutOfGasError))
+		require.Contains(t, err.Error(), "memory allocation")
+	})
 	caller := crypto.AddressFromPreimage([]byte("new")).String()
 	for _, addr := range []string{"", caller} {
 		data, err := json.Marshal(QueryCallRequest{PkgPath: path, Func: "Who", Caller: addr})
@@ -55,7 +104,7 @@ func Other() interface{} { return failed{} }
 			for _, fn := range []string{"Missing", "Alias", "Closure"} {
 				data := `{"pkg_path":"gno.land/r/test/direct","func":"` + fn + `"}`
 				res := env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: endpoint, Data: []byte(data)})
-				require.IsType(t, InvalidExprError{}, res.Error, fn)
+				require.IsType(t, FuncNotDeclaredError{}, res.Error, fn)
 			}
 			const prefix = `{"pkg_path":"gno.land/r/test/direct","func":"Echo","args":`
 			res := env.vmh.Query(queryCtx(env), abci.RequestQuery{Path: endpoint, Data: []byte(prefix + `[""]}`)})
