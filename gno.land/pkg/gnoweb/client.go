@@ -128,8 +128,8 @@ type ClientAdapter interface {
 	// "nothing here" from "the node did not answer".
 	PackageMeta(ctx context.Context, path string) (*vm.PackageMeta, error)
 
-	// ResolveUser looks up a name or address in the user registry via vm/qcall.
-	ResolveUser(ctx context.Context, input string) ([]byte, error)
+	// Call invokes a function in pkgPath via vm/qcall.
+	Call(ctx context.Context, pkgPath, fn string, args ...string) ([]byte, error)
 
 	// Eval evaluates a read-only Gno expression (`vm/qeval`) and returns the
 	// raw result, one line per return value. pkgPath carries no domain, since
@@ -189,9 +189,9 @@ func (c *rpcClient) Realm(ctx context.Context, path, args string) ([]byte, error
 	return c.query(ctx, qpath, []byte(data), 0)
 }
 
-// ResolveUser sends the lookup input as a single string argument.
-func (c *rpcClient) ResolveUser(ctx context.Context, input string) ([]byte, error) {
-	data, err := json.Marshal(vm.QueryCallRequest{PkgPath: gopath.Join(c.domain, UserRegistryPath), Func: "ResolveAny", Args: []string{input}})
+// Call sends the function arguments via vm/qcall.
+func (c *rpcClient) Call(ctx context.Context, pkgPath, fn string, args ...string) ([]byte, error) {
+	data, err := json.Marshal(vm.QueryCallRequest{PkgPath: c.domain + "/" + strings.Trim(pkgPath, "/"), Func: fn, Args: args})
 	if err != nil {
 		return nil, err
 	}

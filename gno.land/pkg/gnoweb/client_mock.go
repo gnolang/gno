@@ -249,10 +249,7 @@ func (m *MockClient) PublicEval(ctx context.Context, pkgPath, expr string) ([]by
 	return m.Eval(ctx, pkgPath, expr)
 }
 
-// ResolveUser models a chain without a user registry.
-func (m *MockClient) ResolveUser(ctx context.Context, _ string) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("context error: %w", err)
-	}
-	return nil, ErrClientPackageNotFound
+// Call answers like Eval.
+func (m *MockClient) Call(ctx context.Context, pkgPath, _ string, _ ...string) ([]byte, error) {
+	return m.Eval(ctx, pkgPath, "")
 }

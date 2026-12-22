@@ -1021,11 +1021,17 @@ func (h *HTTPHandler) resolveUser(ctx context.Context, input string) (userIdenti
 	// lookup error.
 	lookupCtx, cancel := context.WithTimeout(ctx, min(h.requestTimeout()/4, maxUserLookupTimeout))
 	defer cancel()
-	res, err := h.Client.ResolveUser(lookupCtx, input)
+	res, err := h.Client.Call(lookupCtx, UserRegistryPath, "ResolveAny", input)
+	if errors.Is(err, ErrClientUnknownQuery) {
+		// Nodes older than vm/qcall print the same result through vm/qeval.
+		res, err = h.Client.Eval(lookupCtx, UserRegistryPath, fmt.Sprintf("ResolveAny(%q)", input))
+	}
 	switch {
 	case errors.Is(err, ErrClientPackageNotFound):
 		h.Logger.Debug("no user registry on this chain", "error", err)
 		return identity, nil
+	case errors.Is(err, ErrClientObjectNotFound):
+		return identity, fmt.Errorf("%w: ResolveAny: %v", ErrClientResponse, err)
 	case err != nil:
 		return identity, err
 	}
