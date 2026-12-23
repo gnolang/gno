@@ -7,6 +7,7 @@ import (
 
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/gnovm/pkg/gnomod"
+	"github.com/gnolang/gno/gnovm/pkg/packages"
 	"github.com/gnolang/gno/gnovm/stdlibs"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/errors"
@@ -544,6 +545,12 @@ const (
 	// owner is the only way out.
 	ReasonOwnerMismatch = "a live private package at this path was deployed by a " +
 		"different address, so this submission can never be enabled"
+	// ReasonImportsPrivate means the parked package imports a live PRIVATE
+	// package. EnablePackage's type check refuses any import of a private
+	// package, and a private package cannot be redeployed as public, so this is
+	// terminal like ReasonOwnerMismatch.
+	ReasonImportsPrivate = "imports a private package, which no other " +
+		"package may import, so this submission can never be enabled"
 )
 
 // Package statuses reported by QueryPackageMeta.
@@ -614,11 +621,19 @@ func (vm *VMKeeper) QueryPackageMeta(ctx sdk.Context, pkgPath string) (res strin
 			// oracle polling this would otherwise pay a flat fee per attempt on
 			// a refusal the chain could predict.
 			info.Reason = redeployBlockedReason(mpkg, parked)
+			if info.Reason == "" {
+				info.Reason = privateImportReason(gnostore, parked)
+			}
 		}
 	} else if mpkg = gnostore.GetInertPackage(pkgPath); mpkg != nil {
 		info.Status = PackageStatusInert
 		info.Pending = true
 		info.Reason = enableBlockedReason(vm.GetParams(ctx))
+		if info.Reason == ReasonAwaitingApprover {
+			if reason := privateImportReason(gnostore, mpkg); reason != "" {
+				info.Reason = reason
+			}
+		}
 	}
 
 	// A stored package always carries a gnomod.toml the keeper stamped, so a
@@ -691,6 +706,27 @@ func redeployBlockedReason(live, parked *std.MemPackage) string {
 	}
 	if liveGm.AddPkg.Creator != parkedGm.AddPkg.Creator {
 		return ReasonOwnerMismatch
+	}
+	return ""
+}
+
+// privateImportReason reports ReasonImportsPrivate if the parked blob imports a
+// live private package, or "" if it does not.
+//
+// Only production imports count: EnablePackage type-checks with ProdOnly.
+func privateImportReason(gnostore gno.TransactionStore, parked *std.MemPackage) string {
+	imports, err := packages.Imports(parked, nil)
+	if err != nil {
+		return ""
+	}
+	for _, imp := range imports[packages.FileKindPackageSource] {
+		live := gnostore.GetMemPackage(imp.PkgPath)
+		if live == nil {
+			continue
+		}
+		if gm, err := gnomod.ParseMemPackage(live); err == nil && gm.Private {
+			return ReasonImportsPrivate
+		}
 	}
 	return ""
 }

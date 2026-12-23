@@ -14,6 +14,7 @@ import (
 	"github.com/gnolang/gno/gnovm/pkg/gnolang"
 	bft "github.com/gnolang/gno/tm2/pkg/bft/types"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
+	tmerrors "github.com/gnolang/gno/tm2/pkg/errors"
 	"github.com/gnolang/gno/tm2/pkg/sdk"
 	"github.com/gnolang/gno/tm2/pkg/sdk/auth"
 	"github.com/gnolang/gno/tm2/pkg/std"
@@ -1485,6 +1486,80 @@ func TestQueryPackageMetaReportsWhyItIsNotLive(t *testing.T) {
 		require.Equal(t, PackageStatusLive, got.Status)
 		assert.Empty(t, got.Reason, "there is nothing to explain once it is live")
 	})
+}
+
+// TestQueryPackageMetaFlagsAPrivateImport pins that a parked package importing
+// a live private package is reported as never enablable, not as queued (#6594).
+func TestQueryPackageMetaFlagsAPrivateImport(t *testing.T) {
+	const (
+		privPath  = "gno.land/r/test/privlib"
+		priv2Path = "gno.land/r/test/privlib2"
+		pubPath   = "gno.land/p/test/publib"
+		userPath  = "gno.land/r/test/privuser"
+	)
+
+	approver := crypto.AddressFromPreimage([]byte("oracle"))
+	creator := crypto.AddressFromPreimage([]byte("submitter"))
+	env, ctx := inertEnv(t, approver, creator)
+
+	// The private and public packages go live before the chain moves to "inert".
+	params := env.vmk.GetParams(ctx)
+	params.CodeSubmissionPolicy = CodeSubmissionPolicyPermissionless
+	require.NoError(t, env.vmk.SetParams(ctx, params))
+	require.NoError(t, env.vmk.AddPackage(ctx,
+		NewMsgAddPackage(creator, privPath, privateFilesFor(privPath, "privlib", "v1"))))
+	require.NoError(t, env.vmk.AddPackage(ctx,
+		NewMsgAddPackage(creator, priv2Path, privateFilesFor(priv2Path, "privlib2", "v1"))))
+	require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(creator, pubPath, []*std.MemFile{
+		{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(pubPath)},
+		{Name: "publib.gno", Body: "package publib\n\nfunc Ledger() string { return \"v1\" }"},
+	})))
+	params.CodeSubmissionPolicy = CodeSubmissionPolicyInert
+	require.NoError(t, env.vmk.SetParams(ctx, params))
+
+	require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(creator, userPath, []*std.MemFile{
+		{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(userPath)},
+		{Name: "privuser.gno", Body: `package privuser
+
+import "` + privPath + `"
+
+func Ledger(cur realm) string { return privlib.Ledger(cross) }`},
+	})))
+
+	reasonFor := func(t *testing.T, path string) string {
+		t.Helper()
+		raw, err := env.vmk.QueryPackageMeta(ctx, path)
+		require.NoError(t, err)
+		var got PackageMeta
+		require.NoError(t, json.Unmarshal([]byte(raw), &got))
+		require.Equal(t, PackageStatusInert, got.Status)
+		return got.Reason
+	}
+	assert.Equal(t, ReasonImportsPrivate, reasonFor(t, userPath))
+
+	// Importing a public live package is not a reason.
+	const pubUserPath = "gno.land/r/test/pubuser"
+	require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(creator, pubUserPath, []*std.MemFile{
+		{Name: "gnomod.toml", Body: gnolang.GenGnoModLatest(pubUserPath)},
+		{Name: "pubuser.gno", Body: "package pubuser\n\nimport \"" + pubPath + "\"\n\nfunc Ledger(cur realm) string { return publib.Ledger() }"},
+	})))
+	assert.Equal(t, ReasonAwaitingApprover, reasonFor(t, pubUserPath))
+
+	// A redeploy parked over a live private package is flagged too.
+	redeploy := append(privateFilesFor(privPath, "privlib", "v2"), &std.MemFile{
+		Name: "z.gno",
+		Body: "package privlib\n\nimport other \"" + priv2Path + "\"\n\nfunc Other(cur realm) string { return other.Ledger(cross) }",
+	})
+	require.NoError(t, env.vmk.AddPackage(ctx, NewMsgAddPackage(creator, privPath, redeploy)))
+	raw, err := env.vmk.QueryPackageMeta(ctx, privPath)
+	require.NoError(t, err)
+	assert.Contains(t, raw, `"status":"live"`)
+	assert.Contains(t, raw, ReasonImportsPrivate)
+
+	// The reason matches what EnablePackage does.
+	err = env.vmk.EnablePackage(ctx, approvalFor(t, env, ctx, approver, userPath))
+	require.Equal(t, TypeCheckError{}, tmerrors.Cause(err))
+	assert.Contains(t, fmt.Sprintf("%#v", err), "is private and cannot be imported")
 }
 
 // TestQueryInertPathsListsWhatIsAwaitingApproval covers vm/qinertpaths.
