@@ -49,6 +49,8 @@ func TestCreateLedger(t *testing.T) {
 // Ledger device exposes a different pubkey than the one stored in the keybase.
 func TestSignLedgerMismatchedDevice(t *testing.T) {
 	var device ledger.SECP256K1
+	// The closure captures device, so reassigning it below simulates plugging
+	// in another Ledger: later Discover() calls return the new device.
 	ledger.Discover = func() (ledger.SECP256K1, error) { return device, nil }
 	t.Cleanup(func() { ledger.Discover = ledger.DiscoverDefault })
 

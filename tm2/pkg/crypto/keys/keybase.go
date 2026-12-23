@@ -253,6 +253,9 @@ func (kb dbKeybase) Sign(nameOrBech32, passphrase string, msg []byte) (sig []byt
 			return
 		}
 		// Bind signing to the stored Ledger identity, not whichever device is plugged in.
+		// Not redundant with validateKey in ledger.sign (which only detects a device swap
+		// after priv was built) nor with the VerifyBytes check below (which checks the
+		// signature the device returned).
 		if !priv.PubKey().Equals(info.PubKey) {
 			err = fmt.Errorf("the public key on the connected ledger device does not match the stored public key for key %q: %s does not match %s",
 				nameOrBech32, priv.PubKey().String(), info.PubKey.String())
