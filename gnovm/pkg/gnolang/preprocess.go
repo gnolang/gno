@@ -470,14 +470,13 @@ func initStaticBlocks2(store Store, ctx BlockNode, nn Node) {
 						if ln == blankIdentifier {
 							continue
 						}
-						if !isLocallyReserved(last, ln) {
-							// if loopvar, will promote to
-							// NameExprTypeHeapDefine later.
-							nx.Type = NameExprTypeDefine
-							last.Reserve(false, nx, n, NSDefine, i)
-						} else {
-							nx.Type = NameExprTypeDefine
-						}
+						// if loopvar, will promote to
+						// NameExprTypeHeapDefine later.
+						nx.Type = NameExprTypeDefine
+						// Reserve() no-ops if ln is already reserved here,
+						// except when the existing slot is a faux copy that
+						// this declaration shadows.
+						last.Reserve(false, nx, n, NSDefine, i)
 					}
 				}
 			case *ImportDecl:
@@ -909,14 +908,8 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 
 			// TRANS_BLOCK -----------------------
 			case *IfCaseStmt:
+				// copies anything declared in the parent if statement.
 				pushInitBlockAndCopy(n, &last, &stack)
-				// parent if statement.
-				ifs := ns[len(ns)-1].(*IfStmt)
-				// anything declared in ifs are copied.
-				for _, n := range ifs.GetBlockNames() {
-					tv := ifs.GetSlot(nil, n, false)
-					last.Define(n, *tv)
-				}
 
 			// TRANS_BLOCK -----------------------
 			case *RangeStmt:
@@ -1051,13 +1044,17 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 
 			// TRANS_BLOCK -----------------------
 			case *SwitchClauseStmt:
+				// copies anything declared in ss.Init.
 				pushInitBlockAndCopy(n, &last, &stack)
 				// parent switch statement.
 				ss := ns[len(ns)-1].(*SwitchStmt)
-				// anything declared in ss.Init are copied.
-				for _, n := range ss.GetBlockNames() {
-					tv := ss.GetSlot(nil, n, false)
-					last.Define(n, *tv)
+				// the type switch variable sits in the slot right after
+				// the copies, and is defined once per clause with the
+				// type that clause narrows the tag to.
+				defineSwitchVar := func(t Type) {
+					csb := last.GetStaticBlock()
+					csb.defineFauxCopy(
+						csb.numFauxCopiedNames(), ss.VarName, anyValue(t))
 				}
 				if ss.IsTypeSwitch {
 					if len(n.Cases) == 0 {
@@ -1065,8 +1062,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 						if ss.VarName != "" {
 							// The type is the tag type.
 							tt := evalStaticTypeOf(store, last, ss.X)
-							last.Define(
-								ss.VarName, anyValue(tt))
+							defineSwitchVar(tt)
 						}
 					} else {
 						// evaluate case types.
@@ -1092,15 +1088,13 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 									// If there is only 1 case, the
 									// define applies with type.
 									// (re-definition).
-									last.Define(
-										ss.VarName, anyValue(ct))
+									defineSwitchVar(ct)
 								} else {
 									// If there are 2 or more
 									// cases, or the sole case is nil,
 									// the type is the tag type.
 									tt := evalStaticTypeOf(store, last, ss.X)
-									last.Define(
-										ss.VarName, anyValue(tt))
+									defineSwitchVar(tt)
 								}
 							}
 						}
@@ -1378,7 +1372,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 					// first arg of a crossing call; at TRANS_LEAVE the outer
 					// call substitutes the with-cross AST shape (Args[0]=nil,
 					// WithCross=true) so runtime routes through
-					// callingCurOrOrigin → buildOriginRealm to mint an
+					// installCrossingCur → buildOriginRealm to mint an
 					// EOA-origin cur. The dot prefix makes `.origin`
 					// unparseable from user source; only post-parse AST
 					// injection (gno.Nx(".origin")) can introduce it.
@@ -2125,7 +2119,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 								// compiler-internal sentinel for chain-root MsgCall
 								// synthesis. Lowers to with-cross AST shape so the
 								// runtime path (installCrossingCur →
-								// callingCurOrOrigin → buildOriginRealm) mints an
+								// buildOriginRealm) mints an
 								// EOA-origin cur.
 								n.SetWithCross()
 								n.Args[0] = constNil(nx)
@@ -2147,9 +2141,13 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 								// NOTE: We don't necessaryily know statically
 								// whether n.Func is a local realm function or external,
 								// so this check must also happen at runtime.
+								// tryEvalStatic refuses a callee whose evaluation
+								// could run code or read changeable state (see
+								// isStaticEvalSafe); the runtime check covers those.
 								ftv, err := tryEvalStatic(store, ctxpn, last, n.Func)
-								if err == nil {
-									// This is fine; e.g. somefunc()(cur,...)
+								if err != nil {
+									// Couldn't resolve statically.
+									// Defer to the runtime check.
 								} else if ftv.IsUndefined() {
 									// Interface... what can we do?
 								} else if fv := ftv.GetUnboundFunc(); fv != nil {
@@ -4307,12 +4305,9 @@ func pushInitBlock(bn BlockNode, last *BlockNode, stack *[]BlockNode) {
 
 // like pushInitBlock(), but when the last block is a faux block,
 // namely after SwitchStmt and IfStmt.
-// Not idempotent, as it calls bn.Define with reference to last's TV value slot.
 func pushInitBlockAndCopy(bn BlockNode, last *BlockNode, stack *[]BlockNode) {
-	if _, ok := bn.(*IfCaseStmt); !ok {
-		if _, ok := bn.(*SwitchClauseStmt); !ok {
-			panic("should not happen")
-		}
+	if !fauxChildBlockNode(bn) {
+		panic("should not happen")
 	}
 	orig := *last
 	pushInitBlock(bn, last, stack)
@@ -4320,10 +4315,13 @@ func pushInitBlockAndCopy(bn BlockNode, last *BlockNode, stack *[]BlockNode) {
 }
 
 // anything declared in orig are copied.
+// They occupy bn's leading slots, in orig's order, so that bn and orig can
+// share one runtime block; see StaticBlock.numFauxCopiedNames.
 func copyFromFauxBlock(bn BlockNode, orig BlockNode) {
-	for _, n := range orig.GetBlockNames() {
+	sb := bn.GetStaticBlock()
+	for i, n := range orig.GetBlockNames() {
 		tv := orig.GetSlot(nil, n, false)
-		bn.Define(n, *tv)
+		sb.defineFauxCopy(uint16(i), n, *tv)
 	}
 }
 
@@ -4615,10 +4613,101 @@ func evalStaticTypedValues(store Store, last BlockNode, xs ...Expr) []TypedValue
 	return res
 }
 
-// Evaluate (but do not memoize) x. May fail for a variety of reasons.
+// errStaticEvalUnsafe is the error tryEvalStatic returns for an expression it
+// refuses to evaluate; see isStaticEvalSafe.
+var errStaticEvalUnsafe = errors.New("evaluating the expression could run code or read changeable state")
+
+// isStaticEvalSafe reports whether tryEvalStatic may evaluate x: whether
+// evaluating it runs no code, and reads nothing that can change after the
+// package being preprocessed is deployed. Preprocessing runs at deploy and
+// again whenever a node boots (VMKeeper.Initialize), and both must give the
+// same result. It decides from the preprocessed expression and declarations
+// alone.
+//
+// That holds for a constant, a name, and a chain of selectors on a name that
+// is not an import, possibly through the &x the preprocessor inserts for a
+// pointer-receiver method: tryEvalStatic reads those from static blocks and a
+// throwaway package. A selector on an import reads the imported package's
+// current state, so of those only pkg.F qualifies, with F a function
+// declaration, which cannot be assigned to. Anything else may run code or read
+// state that can change, and is refused.
+func isStaticEvalSafe(store Store, x Expr) bool {
+	if sx, ok := x.(*SelectorExpr); ok && isPackageRef(sx.X) {
+		return isPackageFuncDecl(store, sx)
+	}
+	for {
+		switch cx := x.(type) {
+		case *ConstExpr, *NameExpr:
+			return true
+		case *SelectorExpr:
+			if isPackageRef(cx.X) {
+				return false
+			}
+			x = cx.X
+		case *RefExpr:
+			x = cx.X
+		default:
+			return false
+		}
+	}
+}
+
+// isPackageRef reports whether x, the X of a selector, refers to an imported
+// package. Preprocessing marks a package name twice, with the *PackageType it
+// caches and with ATTR_PACKAGE_PATH; either mark is enough, so that losing one
+// cannot make isStaticEvalSafe take a selector on a package for a selector on
+// a local name.
+func isPackageRef(x Expr) bool {
+	if _, ok := cachedStaticTypeOf(x).(*PackageType); ok {
+		return true
+	}
+	return importedPkgPath(x) != ""
+}
+
+// isPackageFuncDecl reports whether sx, a selector on an imported package,
+// names a function that package declares. It reads declarations only.
+//
+// Evaluating such a pkg.F can only reject the call, since F never belongs to
+// the package being preprocessed; tryEvalStatic still evaluates it so that a
+// deploy containing one uses the same gas as before.
+func isPackageFuncDecl(store Store, sx *SelectorExpr) bool {
+	pkgPath := importedPkgPath(sx.X)
+	if pkgPath == "" {
+		return false
+	}
+	nsrcs := store.GetPackageNode(pkgPath).GetBlockNodeForPath(store, sx.Path).GetNameSources()
+	i := int(sx.Path.Index)
+	return i < len(nsrcs) && nsrcs[i].Type == NSFuncDecl
+}
+
+// importedPkgPath returns the path of the package x refers to, or "" if x does
+// not refer to an imported package.
+func importedPkgPath(x Expr) string {
+	switch cx := x.(type) {
+	case *NameExpr:
+		pkgPath, _ := cx.GetAttribute(ATTR_PACKAGE_PATH).(string)
+		return pkgPath
+	case *ConstExpr:
+		// The test runner refers to the testing package with a *ConstExpr
+		// (testingcx in gnovm/pkg/test); see the *PackageType case of the
+		// *SelectorExpr leave.
+		if pv, ok := cx.V.(*PackageValue); ok {
+			return pv.PkgPath
+		}
+	}
+	return ""
+}
+
+// Evaluate (but do not memoize) x. May fail for a variety of reasons. It
+// refuses an x that is not isStaticEvalSafe, with errStaticEvalUnsafe:
+// evaluation runs any code x contains, and reads the current state of any
+// package x selects from.
 func tryEvalStatic(store Store, pn *PackageNode, last BlockNode, x Expr) (tv TypedValue, err error) {
 	if cx, ok := x.(*ConstExpr); ok {
 		return cx.TypedValue, nil
+	}
+	if !isStaticEvalSafe(store, x) {
+		return tv, errStaticEvalUnsafe
 	}
 	// store.GetAllocator() may be nil here — store.BeginTransaction
 	// below forks alloc which propagates nil — and that's fine: this
@@ -4637,6 +4726,9 @@ func tryEvalStatic(store Store, pn *PackageNode, last BlockNode, x Expr) (tv Typ
 		// cannot be resolved statically
 		defer func() {
 			r := recover()
+			if r == nil {
+				return // no panic: evaluation succeeded, leave err nil
+			}
 			if e, ok := r.(error); ok {
 				err = e
 			} else {
@@ -6827,12 +6919,6 @@ func isLocallyDefined(bn BlockNode, n Name) bool {
 	}
 	t := bn.GetStaticBlock().Types[idx]
 	return t != nil
-}
-
-// if name is is reserved.
-func isLocallyReserved(bn BlockNode, n Name) bool {
-	_, isLocal := bn.GetLocalIndex(n)
-	return isLocal
 }
 
 // ----------------------------------------
