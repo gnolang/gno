@@ -14,3 +14,9 @@ var Package = amino.RegisterPackage(amino.NewPackage(
 		&Response{},
 	),
 )
+
+// The type URLs decodeMsg accepts, read once Package has registered them
+var (
+	requestTypeURL  = amino.GetTypeURL(&Request{})
+	responseTypeURL = amino.GetTypeURL(&Response{})
+)

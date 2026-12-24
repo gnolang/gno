@@ -19,6 +19,10 @@ type MockPackage struct {
 	Functions []*doc.JSONFunc
 	// Imports are what vm/qdoc reports the package imports.
 	Imports []string
+	// PackageDoc is the doc comment vm/qdoc reports, as markdown.
+	PackageDoc string
+	// Height is the block the package was deployed in; 0 is genesis.
+	Height int
 	// Inert stages a package that was submitted but not yet approved. The
 	// other methods still refuse it the way the chain does -- Render and the
 	// file queries read the live key space -- so a test gets the real shape.
@@ -32,6 +36,7 @@ type MockPackage struct {
 // MockClient is a mock implementation of the ClientAdapter interface for testing.
 type MockClient struct {
 	Packages map[string]*MockPackage // path -> package
+	Height   int64                   // what LatestHeight reports
 }
 
 var _ ClientAdapter = (*MockClient)(nil)
@@ -43,6 +48,10 @@ func NewMockClient(pkgs ...*MockPackage) *MockClient {
 		mpkgs[pkg.Path] = pkg
 	}
 	return &MockClient{Packages: mpkgs}
+}
+
+func (m *MockClient) LatestHeight(ctx context.Context) (int64, error) {
+	return m.Height, ctx.Err()
 }
 
 // PackageMeta reports the mock's view of a path. A package present in the mock
@@ -60,7 +69,7 @@ func (m *MockClient) PackageMeta(ctx context.Context, path string) (*vm.PackageM
 	if !exists {
 		return &vm.PackageMeta{Path: path, Status: vm.PackageStatusAbsent}, nil
 	}
-	meta := &vm.PackageMeta{Path: path, Status: vm.PackageStatusLive, Pending: pkg.Pending}
+	meta := &vm.PackageMeta{Path: path, Status: vm.PackageStatusLive, Pending: pkg.Pending, Height: pkg.Height}
 	if pkg.Inert {
 		meta.Status = vm.PackageStatusInert
 		meta.Pending = true
@@ -181,7 +190,12 @@ func (m *MockClient) Doc(ctx context.Context, path string, _ int64) (*doc.JSONDo
 		// read, so the chain answers not-found for them too.
 		return nil, ErrClientPackageNotFound
 	}
-	return &doc.JSONDocumentation{Funcs: pkg.Functions, Imports: pkg.Imports}, nil
+	return &doc.JSONDocumentation{
+		PackageLine: "package " + path[strings.LastIndex(path, "/")+1:],
+		Funcs:       pkg.Functions,
+		Imports:     pkg.Imports,
+		PackageDoc:  pkg.PackageDoc,
+	}, nil
 }
 
 // StatePkg returns mock package state data for testing.

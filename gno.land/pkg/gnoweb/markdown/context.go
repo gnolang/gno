@@ -37,7 +37,58 @@ func NewGnoParserContext(mdctx GnoContext) parser.Context {
 	ctx.Set(gDomainContextKey, mdctx.Domain)
 	ctx.Set(gIPFSGatewayContextKey, mdctx.IPFSGateway)
 	ctx.Set(gLinkPolicyContextKey, mdctx.Links)
-	return ctx
+	return WithReferenceBudget(ctx)
+}
+
+// MaxReferenceBytesPerConvert caps the destination and title bytes that
+// resolved reference links carry in one Convert. Under gnoweb's 1 MiB input
+// cap, only a definition used more than once can reach it; past it,
+// `[text][label]` stays plain text.
+const MaxReferenceBytesPerConvert = 1 << 20
+
+type referenceBudget struct {
+	left int
+}
+
+// referenceBudgetKey holds the *referenceBudget shared by every parser
+// context of one Convert call.
+var referenceBudgetKey = parser.NewContextKey()
+
+// getReferenceBudget returns the reference budget of pc, creating it on
+// first use.
+func getReferenceBudget(pc parser.Context) *referenceBudget {
+	b, _ := pc.Get(referenceBudgetKey).(*referenceBudget)
+	if b == nil {
+		b = &referenceBudget{left: MaxReferenceBytesPerConvert}
+		pc.Set(referenceBudgetKey, b)
+	}
+	return b
+}
+
+// referenceBudgetContext resolves link references against the budget of
+// its context.
+type referenceBudgetContext struct {
+	parser.Context
+}
+
+// WithReferenceBudget returns pc with every reference lookup charged to
+// MaxReferenceBytesPerConvert.
+func WithReferenceBudget(pc parser.Context) parser.Context {
+	return referenceBudgetContext{pc}
+}
+
+func (c referenceBudgetContext) Reference(label string) (parser.Reference, bool) {
+	ref, ok := c.Context.Reference(label)
+	if !ok {
+		return nil, false
+	}
+	b := getReferenceBudget(c.Context)
+	n := len(ref.Destination()) + len(ref.Title())
+	if n > b.left {
+		return nil, false
+	}
+	b.left -= n
+	return ref, true
 }
 
 // getGnoContext reconstructs the GnoContext set by NewGnoParserContext.

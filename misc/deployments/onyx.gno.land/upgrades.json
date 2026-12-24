@@ -130,6 +130,48 @@
       },
       "ran_as": null,
       "release": "https://github.com/gnolang/gno/releases/tag/v1.8.0-rc.1"
+    },
+    {
+      "kind": "rolling",
+      "version": "v1.8.1-rc.1",
+      "commit": "296f29ac3a70e2110bdc84c0975aa43625b31132",
+      "halt_height": null,
+      "halt_time": null,
+      "halt_min_version": null,
+      "proposal": null,
+      "image": {
+        "ref": "ghcr.io/gnolang/gno/gnoland:v1.8.1-rc.1",
+        "digest": "sha256:cc008b47b7814e0009f52741c5e0f16c2f13be83ad01c5262a6d140fec29d37f"
+      },
+      "binaries": {
+        "darwin/amd64": "https://github.com/gnolang/gno/releases/download/v1.8.1-rc.1/gnoland_darwin_amd64?checksum=sha256:02c04ece8829cd004d8406b38f1f9599f880c160284ccd097a89143dba7539d3",
+        "darwin/arm64": "https://github.com/gnolang/gno/releases/download/v1.8.1-rc.1/gnoland_darwin_arm64?checksum=sha256:8f3dc75fea81cbb89c0db436acc4b846864a856377257995b1e1acebd17ac290",
+        "linux/amd64": "https://github.com/gnolang/gno/releases/download/v1.8.1-rc.1/gnoland_linux_amd64?checksum=sha256:4a278c044699d7d1568c5cf2b5fbfe7290ef0acbfc4bfdec2289421944f9f4f7",
+        "linux/arm64": "https://github.com/gnolang/gno/releases/download/v1.8.1-rc.1/gnoland_linux_arm64?checksum=sha256:162966e1b1735fb6a428165f7ae805d34f0fe3d0fd4d5598bd6ca73a8145603d"
+      },
+      "ran_as": null,
+      "release": "https://github.com/gnolang/gno/releases/tag/v1.8.1-rc.1"
+    },
+    {
+      "kind": "upgrade",
+      "version": "v1.9.0-rc.2",
+      "commit": "fc88fda087bf7cc548bf725bde006feff7643ce9",
+      "halt_height": 1861500,
+      "halt_time": "2026-12-14T19:12:57Z",
+      "halt_min_version": "v1.9.0-rc.2",
+      "proposal": 52,
+      "image": {
+        "ref": "ghcr.io/gnolang/gno/gnoland:v1.9.0-rc.2",
+        "digest": "sha256:8ff695e26fe0a79d9d5a2618178968048a93e8a8fd8a35895d4951ac631da6f7"
+      },
+      "binaries": {
+        "darwin/amd64": "https://github.com/gnolang/gno/releases/download/v1.9.0-rc.2/gnoland_darwin_amd64?checksum=sha256:2994ab423150fa1b6a5cf7f9e4ed7db29574592d662efbcb9c1112abac7b7e4e",
+        "darwin/arm64": "https://github.com/gnolang/gno/releases/download/v1.9.0-rc.2/gnoland_darwin_arm64?checksum=sha256:5146c3c448835cd6a26fa45230e5a3a7771b6e18d348d2582c2620ba39c2405b",
+        "linux/amd64": "https://github.com/gnolang/gno/releases/download/v1.9.0-rc.2/gnoland_linux_amd64?checksum=sha256:9c4ff8a68e9d1555d0ab6f0a482b63874082f21fd5c10c9f9845d3638ed2b22b",
+        "linux/arm64": "https://github.com/gnolang/gno/releases/download/v1.9.0-rc.2/gnoland_linux_arm64?checksum=sha256:7601237757b028d52b9b478620abfb3c9599d4c69c3e0aef282726b148596855"
+      },
+      "ran_as": null,
+      "release": "https://github.com/gnolang/gno/releases/tag/v1.9.0-rc.2"
     }
   ]
 }
