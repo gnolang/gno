@@ -259,6 +259,8 @@ import (
 //
 // Re-derived on the merge of master into the IBC branch, which carries both
 // sets of stdlib source changes.
+//
+// Re-derived on the merge of master into the explicit-entry branch (#6495).
 const expectedCrossrealm38Hash = "acf5c042f1f999bd27d06aac7e27af3045dfbe982e72a5d4c1c3f1a4550ff838"
 
 func TestAppHashCrossrealm38(t *testing.T) {

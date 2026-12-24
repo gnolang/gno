@@ -314,8 +314,8 @@ func TestGnoPrintAndPrintln(t *testing.T) {
 
 // Legacy AST-persisted origin placeholders carry the 3-field .grealm
 // shape (predating the sub-realm fields); the sub-token accessors must
-// treat the missing fields as zero, and the origin persistence
-// exemption must keep covering them while never covering sub-tokens.
+// treat the missing fields as zero, and no realm value, origin or
+// sub-token, may be persisted.
 func TestRealmLegacyThreeFieldShape(t *testing.T) {
 	sv := &StructValue{Fields: []TypedValue{
 		{T: gAddressType, V: StringValue("")},
@@ -329,16 +329,10 @@ func TestRealmLegacyThreeFieldShape(t *testing.T) {
 		t.Fatalf("realmParentOf(legacy) = %v, want nil", got)
 	}
 	hiv := &HeapItemValue{Value: TypedValue{T: gConcreteRealmType, V: sv}}
-	if !isOriginRealmHIV(nil, hiv) {
-		t.Fatal("legacy 3-field origin must remain persistence-exempt")
-	}
+	assert.PanicsWithValue(t, errPersistRealm, func() { refusePersistRealmHIV(hiv) })
 
-	// A sub-token with a truly-nil prev must NOT be origin-exempt:
-	// exempting it would make the sub-token persistable.
 	sub := newSubRealmHIVPointer(nil, "addr", "example.com/r/host#x", TypedValue{}, "x", TypedValue{})
-	if isOriginRealmHIV(nil, realmHIV(&sub)) {
-		t.Fatal("nil-prev sub-token must not be persistence-exempt")
-	}
+	assert.PanicsWithValue(t, errPersistRealm, func() { refusePersistRealmHIV(realmHIV(&sub)) })
 }
 
 // isValidSubpath enforces the frozen sub-realm subpath grammar:

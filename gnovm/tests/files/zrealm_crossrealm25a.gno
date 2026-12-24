@@ -33,4 +33,4 @@ func main(cur realm) {
 // crossrealm_b.IncrementObject(cross)
 
 // Error:
-// cannot directly modify readonly tainted object (use a method or crossing function): *(ptr<VPBlock(1,2)>)
+// cannot modify read-only object (write it inside a crossing function of the owning realm; /p/ and stdlib objects are immutable after init): *ptr

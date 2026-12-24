@@ -44,7 +44,7 @@ stderr 'allowancesender: closed'
 # the implicit borrow-realm switch fires for deferred method calls,
 # Close runs in callee's realm context, the field write is allowed,
 # and the kill switch engages. Pre-fix this panicked with
-# "cannot directly modify readonly tainted object".
+# "cannot modify read-only object".
 gnokey maketx call -pkgpath gno.land/r/test/recovergranter -func GrantAndStoreDirect -send 1000000ugnot -gas-fee 1000000ugnot -gas-wanted 5000000 -chainid=tendermint_test user1
 stdout OK!
 
