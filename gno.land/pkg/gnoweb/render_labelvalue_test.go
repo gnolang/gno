@@ -25,10 +25,11 @@ func TestRenderer_LinkParseIsNotQuadratic(t *testing.T) {
 		gm   goldmark.Markdown
 		line string
 	}{
-		"realm shortcut link":  {r.gm, "[a]\n"},
-		"realm footnote":       {r.gm, "[^a]\n"},
-		"documentation":        {r.documentationGM, "[a]\n"},
-		"realm <> destination": {r.gm, "[b](<y "},
+		"realm shortcut link":    {r.gm, "[a]\n"},
+		"realm footnote":         {r.gm, "[^a]\n"},
+		"documentation":          {r.documentationGM, "[a]\n"},
+		"realm <> destination":   {r.gm, "[b](<y "},
+		"realm bare destination": {r.gm, "[b](y"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			measure := func(n int) time.Duration {

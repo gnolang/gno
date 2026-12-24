@@ -169,14 +169,14 @@ var resultSep = []byte{'\n'}
 // value sharing a child renders it once per path to it, so the text can be
 // exponential in what the values hold: w must bound it. A write error from w
 // stops the render and is returned.
-func writeResults(w io.Writer, rtvs []gno.TypedValue) error {
+func writeResults(w io.Writer, rtvs []gno.TypedValue, store gno.Store) error {
 	for i, rtv := range rtvs {
 		if i > 0 {
 			if _, err := w.Write(resultSep); err != nil {
 				return err
 			}
 		}
-		if err := rtv.WriteStringTo(w); err != nil {
+		if err := rtv.WriteStringTo(w, store); err != nil {
 			return err
 		}
 	}
@@ -1565,7 +1565,7 @@ func (vm *VMKeeper) Call(ctx sdk.Context, msg MsgCall) (res string, err error) {
 		return "", err
 	}
 	out := chargedBuffer{gm: ctx.GasMeter()}
-	_ = writeResults(&out, rtvs) // chargedBuffer never fails a write; it panics out of gas
+	_ = writeResults(&out, rtvs, m.Store) // chargedBuffer never fails a write; it panics out of gas
 	// `\n\n` separates the results of a tx's msgs.
 	out.buf.WriteString("\n\n")
 	// Log the telemetry
@@ -2032,7 +2032,7 @@ func (vm *VMKeeper) QueryEval(ctx sdk.Context, pkgPath string, expr string) (res
 		// value of a few KB can render to gigabytes. The cap is on the bytes
 		// rendered, not on the value.
 		out := cappedBuffer{max: maxQueryOutputBytes}
-		if err := writeResults(&out, rtvs); err != nil {
+		if err := writeResults(&out, rtvs, m.Store); err != nil {
 			return abciExportErr(err)
 		}
 		res = out.buf.String()

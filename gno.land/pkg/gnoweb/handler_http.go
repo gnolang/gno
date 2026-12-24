@@ -101,6 +101,16 @@ type AliasTarget struct {
 	// empty for every other alias.
 	Title       string
 	Description string
+
+	file *staticFile // a static page read from disk; see NewStaticFileAlias
+}
+
+// resolve returns t, with a static page's file as it is on disk now.
+func (t AliasTarget) resolve() (AliasTarget, error) {
+	if t.file == nil {
+		return t, nil
+	}
+	return t.file.current()
 }
 
 // HTTPHandlerConfig configures an HTTPHandler.
@@ -188,6 +198,9 @@ type HTTPHandler struct {
 	// ChainMap is the feature/chainmap handler: the map of a listing, and the
 	// dependencies page with its importers.
 	ChainMap *chainmap.Handler
+	// TxResult answers /_/api/tx-result, the outcome of a transaction $help
+	// watches for. Nil without an indexer, and $help then watches nothing.
+	TxResult http.Handler
 	// trustedProxies are the networks whose X-Forwarded-Host is believed.
 	trustedProxies []*net.IPNet
 	// pkgFiles caches the package files $download and playground copies read.
@@ -279,6 +292,15 @@ func NewHTTPHandler(logger *slog.Logger, cfg *HTTPHandlerConfig) (*HTTPHandler, 
 		Logger: logger,
 	})
 	h.ChainMap = chainmap.New(chainmapDeps(cfg, logger, trustedProxies))
+	if idx, ok := cfg.Indexer.(txResultIndexer); ok {
+		// Its own bucket at the search rate: a watching page polls, and must
+		// not spend the reader's search or page budget. txResultSlots, not
+		// the rate, is what bounds the indexer's load.
+		h.TxResult = handlerTxResult(cfg.ClientAdapter, idx, state.NewIPLimiter(state.RateLimitConfig{
+			PerMinute:      rate,
+			TrustedProxies: trustedProxies,
+		}), logger)
+	}
 	return h, nil
 }
 
@@ -679,6 +701,10 @@ func (h *HTTPHandler) prepareIndexBodyView(r *http.Request, indexData *component
 
 	// Get already resolved GnowebPath aliases; only StaticMarkdown is left.
 	aliasTarget, aliasExists := h.Aliases[r.URL.Path]
+	aliasTarget, err := aliasTarget.resolve()
+	if err != nil {
+		h.Logger.Warn("static page unreadable, serving the last one read", "error", err)
+	}
 
 	gnourl, err := weburl.ParseFromURL(r.URL)
 	if err != nil {
@@ -1286,6 +1312,7 @@ func (h *HTTPHandler) GetHelpView(ctx context.Context, gnourl *weburl.GnoURL) (i
 		Domain:    h.Static.Domain,
 		Origin:    gnourl.Origin,
 		Community: h.showRealmNotice(gnourl),
+		TxResult:  h.TxResult != nil,
 	}
 
 	// Each function's card is charged to the page, its doc comment once and
@@ -1623,10 +1650,14 @@ func isFeatureJSONRequest(u *url.URL) bool {
 // state JSON API, mirroring feature/state.writeJSONError so a JSON client
 // always gets a JSON body even on the gnoweb-side parse-failure path.
 func writeJSONErrorResponse(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	body, _ := json.Marshal(map[string]string{"error": message})
+	body, _ := json.Marshal(v)
 	_, _ = w.Write(body)
 }
 
