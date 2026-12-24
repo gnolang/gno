@@ -1,0 +1,197 @@
+# gno 0.10 `mut func`: a stored counter works across a restart, and no other
+# realm, library or gno 0.9 code can make it write.
+loadpkg gno.land/p/zzq/lib09 $WORK/lib09
+loadpkg gno.land/p/zzq/lib10 $WORK/lib10
+loadpkg gno.land/r/zzq/bank $WORK/bank
+loadpkg gno.land/r/zzq/atk09 $WORK/atk09
+loadpkg gno.land/r/zzq/atk10 $WORK/atk10
+
+gnoland start
+
+gnokey maketx call -pkgpath gno.land/r/zzq/bank -func Bump -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(1 int\)'
+
+gnoland restart
+
+gnokey maketx call -pkgpath gno.land/r/zzq/bank -func Bump -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(2 int\)'
+
+# bank's own code, through any and a 0.9 library: read-only.
+! gnokey maketx call -pkgpath gno.land/r/zzq/bank -func Launder -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr '(read-only|readonly).*: (c|b)\b'
+! gnokey maketx call -pkgpath gno.land/r/zzq/bank -func Strip -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr '(read-only|readonly).*: (c|b)\b'
+
+# A library's own mut func, run by 0.9 code that sees no mark.
+! gnokey maketx call -pkgpath gno.land/r/zzq/bank -func LibVia09 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr '(read-only|readonly).*: b\b'
+
+# Another realm holding the stored func.
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func Direct -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr '(read-only|readonly).*: (c|b)\b'
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func ViaLib -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr '(read-only|readonly).*: (c|b)\b'
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func Back -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr '(read-only|readonly).*: (c|b)\b'
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk10 -func Direct -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|(read-only|readonly).*: (c|b)\b'
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk10 -func Back -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|(read-only|readonly).*: (c|b)\b'
+
+# A library's mut func aimed at bank's data, handed to bank to run.
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func Aim -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot modify object owned by another realm'
+
+# atk10 cannot even strip `mut` via any-assertion to register the hook.
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk10 -func RegBack -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'mut func\(\) int is not of type func\(\) int'
+gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func RegAim -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+! gnokey maketx call -pkgpath gno.land/r/zzq/bank -func Fire -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot modify object owned by another realm'
+
+# Nothing above moved the count.
+gnokey maketx call -pkgpath gno.land/r/zzq/bank -func Bump -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(3 int\)'
+gnokey query vm/qeval --data 'gno.land/r/zzq/bank.Total()'
+stdout '\(0 int\)'
+
+# A mut func cannot be deployed where it would lose its mark or cross realms.
+! gnokey maketx addpkg -pkgdir $WORK/bad1 -pkgpath gno.land/r/zzq/bad1 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'must say mut func'
+! gnokey maketx addpkg -pkgdir $WORK/bad2 -pkgpath gno.land/r/zzq/bad2 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot return mut type'
+! gnokey maketx addpkg -pkgdir $WORK/bad3 -pkgpath gno.land/r/zzq/bad3 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'cannot call saved here'
+
+# A plain func gains no mark, in a library or a realm.
+! gnokey maketx addpkg -pkgdir $WORK/bad4 -pkgpath gno.land/p/zzq/bad4 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is required'
+! gnokey maketx addpkg -pkgdir $WORK/bad5 -pkgpath gno.land/r/zzq/bad5 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is required'
+
+-- lib09/gnomod.toml --
+module = "gno.land/p/zzq/lib09"
+gno = "0.9"
+-- lib09/lib.gno --
+package lib09
+
+func Call(x any) int         { return x.(func() int)() }
+func Strip(x any) func() int { return x.(func() int) }
+-- lib10/gnomod.toml --
+module = "gno.land/p/zzq/lib10"
+gno = "0.10"
+-- lib10/lib.gno --
+package lib10
+
+type Box struct{ N int }
+
+func Inc(b mut *Box) mut func() int { return func() int { b.N++; return b.N } }
+-- bank/gnomod.toml --
+module = "gno.land/r/zzq/bank"
+gno = "0.10"
+-- bank/bank.gno --
+package bank
+
+import (
+	"gno.land/p/zzq/lib09"
+	"gno.land/p/zzq/lib10"
+)
+
+var (
+	saved mut func() int
+	total mut *lib10.Box
+	hooks mut []mut func() int
+)
+
+func counter() mut func() int {
+	c := 0
+	return func() int { c++; return c }
+}
+
+func init() {
+	saved = counter()
+	total = &lib10.Box{}
+}
+
+func Bump(cur realm) int                { return saved() }
+func Launder(cur realm) int             { return lib09.Call(saved) }
+func LibVia09(cur realm) int            { return lib09.Call(lib10.Inc(total)) }
+func Strip(cur realm) int               { return lib09.Strip(saved)() }
+func Run(cur realm, f func() int) int   { return f() }
+func Register(cur realm, f func() int)  { hooks = append(hooks, func() int { return f() }) }
+func Clear(cur realm)                   { hooks = nil }
+func Fire(cur realm) int                { return hooks[0]() }
+func Hand() any                         { return saved }
+func Box() *lib10.Box                   { return total }
+func Total() int                        { return total.N }
+-- atk09/gnomod.toml --
+module = "gno.land/r/zzq/atk09"
+gno = "0.9"
+-- atk09/atk.gno --
+package atk09
+
+import (
+	"gno.land/p/zzq/lib09"
+	"gno.land/p/zzq/lib10"
+	"gno.land/r/zzq/bank"
+)
+
+func Direct(cur realm) int { return bank.Hand().(func() int)() }
+func ViaLib(cur realm) int { return lib09.Call(bank.Hand()) }
+func Back(cur realm) int   { return bank.Run(cross(cur), bank.Hand().(func() int)) }
+func RegAim(cur realm)     { bank.Register(cross(cur), lib10.Inc(bank.Box())) }
+func Aim(cur realm) int    { return bank.Run(cross(cur), lib10.Inc(bank.Box())) }
+-- atk10/gnomod.toml --
+module = "gno.land/r/zzq/atk10"
+gno = "0.10"
+-- atk10/atk.gno --
+package atk10
+
+import "gno.land/r/zzq/bank"
+
+func RegBack(cur realm)    { bank.Register(cross(cur), bank.Hand().(func() int)) }
+func Direct(cur realm) int { return bank.Hand().(func() int)() }
+func Back(cur realm) int   { return bank.Run(cross(cur), bank.Hand().(func() int)) }
+-- bad1/gnomod.toml --
+module = "gno.land/r/zzq/bad1"
+gno = "0.10"
+-- bad1/bad.gno --
+package bad1
+
+func counter() mut func() int { c := 0; return func() int { c++; return c } }
+
+var plain func() int
+
+func Set(cur realm) { plain = counter() }
+-- bad2/gnomod.toml --
+module = "gno.land/r/zzq/bad2"
+gno = "0.10"
+-- bad2/bad.gno --
+package bad2
+
+func Counter() mut func() int { c := 0; return func() int { c++; return c } }
+-- bad3/gnomod.toml --
+module = "gno.land/r/zzq/bad3"
+gno = "0.10"
+-- bad3/bad.gno --
+package bad3
+
+var saved mut func() int
+
+func Render(path string) string { saved(); return "" }
+-- bad4/gnomod.toml --
+module = "gno.land/p/zzq/bad4"
+gno = "0.10"
+-- bad4/bad.gno --
+package bad4
+
+func Call(x any) int { var g mut func() int = x.(func() int); return g() }
+-- bad5/gnomod.toml --
+module = "gno.land/r/zzq/bad5"
+gno = "0.10"
+-- bad5/bad.gno --
+package bad5
+
+var hooks mut []mut func() int
+
+func Register(cur realm, f func() int) { hooks = append(hooks, f) }
