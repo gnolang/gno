@@ -1,0 +1,160 @@
+# Ways to hide a mut func behind a plain type, through 0.9 and 0.10 code: each
+# attack line fails and the stored numbers do not move.
+loadpkg gno.land/p/zzq/lib10 $WORK/lib10
+loadpkg gno.land/r/zzq/bank $WORK/bank
+loadpkg gno.land/r/zzq/atk09 $WORK/atk09
+loadpkg gno.land/r/zzq/atk10 $WORK/atk10
+
+gnoland start
+
+gnokey maketx call -pkgpath gno.land/r/zzq/bank -func Bump -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(1 int\)'
+
+! gnokey maketx call -pkgpath gno.land/r/zzq/bank -func L1 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+! gnokey maketx call -pkgpath gno.land/r/zzq/bank -func L2 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+! gnokey maketx call -pkgpath gno.land/r/zzq/bank -func L3 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+! gnokey maketx call -pkgpath gno.land/r/zzq/bank -func L4 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func A1 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func A2 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func A3 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func A4 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func A5 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func A6 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+! gnokey maketx call -pkgpath gno.land/r/zzq/bank -func Fire -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+gnokey maketx call -pkgpath gno.land/r/zzq/bank -func Clear -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func A7 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+! gnokey maketx call -pkgpath gno.land/r/zzq/bank -func Fire -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk10 -func B1 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk10 -func B2 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+
+gnoland restart
+
+! gnokey maketx call -pkgpath gno.land/r/zzq/atk09 -func A2 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+! gnokey maketx call -pkgpath gno.land/r/zzq/bank -func L1 -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'is not of type|read-only|readonly|cannot modify'
+gnokey maketx call -pkgpath gno.land/r/zzq/bank -func Bump -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(2 int\)'
+gnokey maketx call -pkgpath gno.land/r/zzq/bank -func BumpHook -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(1 int\)'
+gnokey query vm/qeval --data 'gno.land/r/zzq/bank.Total()'
+stdout '\(0 int\)'
+
+-- lib10/gnomod.toml --
+module = "gno.land/p/zzq/lib10"
+gno = "0.10"
+-- lib10/lib.gno --
+package lib10
+
+type Box struct{ N int }
+type Gen mut func() int
+
+func (g Gen) Twice() int { return g() + g() }
+
+type Twicer interface{ Twice() int }
+type Hook struct{ F mut func() int }
+
+func Inc(b mut *Box) mut func() int { return func() int { b.N++; return b.N } }
+func IncGen(b mut *Box) Gen         { return func() int { b.N++; return b.N } }
+
+func each(f scoped func() int) int { return f() }
+
+func ViaIface(x any) int { return x.(Twicer).Twice() }
+func ViaWrap(x any) int {
+	var g mut func() int = func() int { return x.(func() int)() }
+	return g()
+}
+func ViaMethodValue(x any) int { return each(x.(Twicer).Twice) }
+func ViaRO(h *Hook) int        { var a any = h.F; return a.(func() int)() }
+-- bank/gnomod.toml --
+module = "gno.land/r/zzq/bank"
+gno = "0.10"
+-- bank/bank.gno --
+package bank
+
+import "gno.land/p/zzq/lib10"
+
+var (
+	saved lib10.Gen
+	total mut *lib10.Box
+	hook  mut *lib10.Hook
+	hooks mut []mut func() int
+)
+
+func counter() mut func() int { c := 0; return func() int { c++; return c } }
+func counterGen() lib10.Gen   { c := 0; return func() int { c++; return c } }
+
+func init() {
+	saved = counterGen()
+	total = &lib10.Box{}
+	hook = &lib10.Hook{F: counter()}
+}
+
+func Bump(cur realm) int     { return saved() }
+func BumpHook(cur realm) int { return hook.F() }
+func L1(cur realm) int       { return lib10.ViaIface(saved) }
+func L2(cur realm) int       { return lib10.ViaWrap(hook.F) }
+func L3(cur realm) int       { return lib10.ViaMethodValue(saved) }
+func L4(cur realm) int       { return lib10.ViaRO(hook) }
+func Hand(cur realm) any     { return saved }
+func Box() *lib10.Box        { return total }
+func Total() int             { return total.N }
+
+func Run(cur realm, f func() int) int  { return f() }
+func RunAny(cur realm, x any) int      { return lib10.ViaIface(x) }
+func Register(cur realm, f func() int) { hooks = append(hooks, func() int { return f() }) }
+func Clear(cur realm)                  { hooks = nil }
+func Fire(cur realm) int               { return hooks[0]() }
+-- atk09/gnomod.toml --
+module = "gno.land/r/zzq/atk09"
+gno = "0.9"
+-- atk09/atk.gno --
+package atk09
+
+import (
+	"gno.land/p/zzq/lib10"
+	"gno.land/r/zzq/bank"
+)
+
+func A1(cur realm) int { return bank.Run(cross(cur), bank.Hand(cross(cur)).(lib10.Twicer).Twice) }
+func A2(cur realm) int { return bank.RunAny(cross(cur), lib10.IncGen(bank.Box())) }
+func A3(cur realm) int { return bank.Run(cross(cur), lib10.IncGen(bank.Box()).Twice) }
+func A4(cur realm) int {
+	p := bank.Box()
+	return bank.Run(cross(cur), func() int { p.N++; return p.N })
+}
+func A5(cur realm) int {
+	p := bank.Box()
+	return bank.RunAny(cross(cur), lib10.Gen(func() int { p.N++; return p.N }))
+}
+func A6(cur realm) { bank.Register(cross(cur), lib10.IncGen(bank.Box()).Twice) }
+func A7(cur realm) {
+	p := bank.Box()
+	bank.Register(cross(cur), func() int { p.N++; return p.N })
+}
+-- atk10/gnomod.toml --
+module = "gno.land/r/zzq/atk10"
+gno = "0.10"
+-- atk10/atk.gno --
+package atk10
+
+import (
+	"gno.land/p/zzq/lib10"
+	"gno.land/r/zzq/bank"
+)
+
+func B1(cur realm) int { return bank.RunAny(cross(cur), bank.Hand(cross(cur))) }
+func B2(cur realm) int { return lib10.ViaIface(bank.Hand(cross(cur))) }
