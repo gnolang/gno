@@ -121,10 +121,11 @@ func SetAdmin(_ realm, newAdmin address) {
 ## 5. Returning References to Internal State
 
 Returning a pointer, slice, map, or interface value gives the caller a live
-reference to your realm's data. The read-only taint stops an external realm from
-writing to a returned field directly, but it does not stop a mutating method on
-the value, and same-realm code is not tainted at all. Either path skips the
-checks your setters enforce.
+reference to your realm's data. Another realm cannot write through it: a field
+write and a mutating method are both refused, because your realm's code writes
+only during a crossing call. Your own crossing functions are not held back, so
+one that takes such a reference as an argument and calls a method on it writes
+stored state and skips the checks your setters enforce.
 
 ` + "```go" + `
 // RISKY
@@ -132,12 +133,12 @@ type Config struct {
     admin address
 }
 
-// SetAdmin has no checks; any caller holding a *Config can call it.
+// SetAdmin has no checks; a crossing function handed a *Config can run it.
 func (c *Config) SetAdmin(a address) { c.admin = a }
 
 var config Config
 
-// Returns a live pointer, so a caller can call SetAdmin directly
+// Returns a live pointer, which a caller can hand back to such a function
 func GetConfig() *Config {
     return &config
 }

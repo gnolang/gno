@@ -259,7 +259,7 @@ import (
 //
 // Re-derived on the merge of master into the IBC branch, which carries both
 // sets of stdlib source changes.
-const expectedCrossrealm38Hash = "8d9b82ae7890652909960db234a93e1b49bf05c650d0e6e459bc984dad1c83d8"
+const expectedCrossrealm38Hash = "acf5c042f1f999bd27d06aac7e27af3045dfbe982e72a5d4c1c3f1a4550ff838"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()
