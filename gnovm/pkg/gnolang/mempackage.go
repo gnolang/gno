@@ -766,11 +766,11 @@ func (mptype MemPackageType) ExcludeGno(fname string, pname Name) bool {
 // missing filetests/ entirely, once including plain .gno files there that are
 // never part of the package.
 func MemPackageFilePaths(dir string, pkgPath string, mptype MemPackageType) ([]string, error) {
-	return memPackageFilePaths(osFiles{}, dir, pkgPath, mptype)
+	return memPackageFilePaths(osFiles{}, dir, pkgPath, mptype.Decide(pkgPath))
 }
 
+// memPackageFilePaths takes a decided mptype.
 func memPackageFilePaths(files memPackageFiles, dir string, pkgPath string, mptype MemPackageType) ([]string, error) {
-	mptype = mptype.Decide(pkgPath)
 	entries, err := files.readDir(dir)
 	if err != nil {
 		return nil, err
@@ -961,8 +961,7 @@ func ReadMemPackageFromList(list []string, pkgPath string, mptype MemPackageType
 }
 
 func readMemPackageFromList(files memPackageFiles, list []string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
-	mptype.Validate(pkgPath)
-	mptype = mptype.Decide(pkgPath)
+	mptype.Validate(pkgPath) // also panics on MPAny*, so mptype is decided.
 	mpkg := &std.MemPackage{
 		Type: mptype,
 		Path: pkgPath,
