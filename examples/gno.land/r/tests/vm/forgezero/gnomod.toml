@@ -1,0 +1,2 @@
+module = "gno.land/r/tests/vm/forgezero"
+gno = "0.9"
