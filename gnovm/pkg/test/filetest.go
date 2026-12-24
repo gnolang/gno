@@ -485,8 +485,10 @@ func (opts *TestOptions) runTest(m *gno.Machine, pkgPath, fname string, content 
 				{Name: fname, Body: string(content)},
 			},
 		}
-		// Start transaction store.
-		orig, txs := m.Store, m.Store.BeginTransaction(nil, nil, nil, nil)
+		// Start transaction store. It does not inherit m.Store's gas meters,
+		// so give it its own to profile init and the package save.
+		gctx, aminoMeter := opts.gasProfileStoreMeters()
+		orig, txs := m.Store, m.Store.BeginTransaction(nil, nil, gctx, aminoMeter)
 		m.Store = txs
 		// Validate Gno syntax and type check.
 		if tcheck {

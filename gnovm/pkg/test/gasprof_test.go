@@ -100,6 +100,40 @@ func main() {
 	require.Positive(t, tot.Store, "filetest store gas now captured (the gap fix)")
 }
 
+// A realm filetest runs init and saves its package on a nested store
+// transaction, which must charge store gas like the one main runs on: saving
+// the same rows costs about the same from either place.
+func TestGasProfile_filetestInitChargesStoreGas(t *testing.T) {
+	rootDir, err := filepath.Abs("../../../")
+	require.NoError(t, err)
+
+	const fill = `
+	for i := 0; i < 50; i++ {
+		rows = append(rows, make([]int, 64))
+	}
+`
+	storeGas := func(name, initBody, mainBody string) int64 {
+		opts := NewTestOptions(rootDir, os.Stderr, os.Stderr, nil)
+		opts.GasProfiler = gasprof.New()
+		source := "// PKGPATH: gno.land/r/demo/" + name + "\npackage " + name + `
+
+var rows [][]int
+
+func init() {` + initBody + `}
+
+func main() {` + mainBody + `}
+`
+		report, _, _, err := opts.RunFiletest(name+"_filetest.gno", []byte(source), opts.TestStore)
+		require.NoError(t, err, report)
+		return opts.GasProfiler.Totals().Store
+	}
+
+	inInit := storeGas("rowsinit", fill, "")
+	inMain := storeGas("rowsmain", "", fill)
+	t.Logf("store gas: init %d, main %d", inInit, inMain)
+	require.InEpsilon(t, inMain, inInit, 0.5, "init and main must charge store gas in the same range")
+}
+
 // The next package's load gas is charged to the same profiler, so the cursor
 // must be back at the root once a failing test run returns. (A gno panic is
 // recovered by the testing harness, which unwinds the cursor itself; the
