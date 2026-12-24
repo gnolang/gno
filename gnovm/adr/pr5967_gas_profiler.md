@@ -80,8 +80,8 @@ Gas is the better profiling target for a smart-contract VM:
   results there. The Phase-2 dev surface is the deliberate exception: it
   *adds* store metering (and routes allocation gas through the test meter)
   that plain `gno test` omits entirely, so profiled local totals include
-  `store_gas`/`alloc_gas` dimensions unprofiled runs don't charge and a
-  correspondingly higher `--- GAS:` total.
+  `store_gas`/`alloc_gas` dimensions unprofiled runs don't charge, and the
+  `--- GAS:` total can be higher.
 - Dev-first surface: `gno test`, where profiles are exactly reproducible
   run-to-run. CPU and alloc gas match on-chain costs for the same
   execution path — except `"GC"` gas, which depends on the allocator

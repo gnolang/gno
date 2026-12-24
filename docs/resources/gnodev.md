@@ -128,7 +128,7 @@ save, replaying prior transactions to preserve state across reloads.
 
 ### Gas profiling
 
-The built-in node exposes the `.app/profiletx` gas-profiler query, so you can
+In `local` mode, the built-in node exposes the `.app/profiletx` gas-profiler query, so you can
 profile any transaction's gas usage against your dev node and view it with
 `go tool pprof`. See
 [Profiling a transaction](./gno-testing.md#profiling-a-transaction). (This query

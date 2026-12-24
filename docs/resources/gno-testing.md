@@ -108,8 +108,8 @@ A gas-profiler-enabled node exposes an `.app/profiletx` ABCI query that runs the
 transaction through simulation (no state is committed) and returns a pprof
 profile of its gas usage.
 
-[`gnodev`](./gnodev.md) enables this query automatically. The profiler is
-**off by default on all other nodes** (never on validators) and is enabled per
+[`gnodev local`](./gnodev.md) enables this query automatically; `gnodev staging`
+does not expose it. The profiler is **off by default on all other nodes** (never on validators) and is enabled per
 node via `AppOptions.EnableGasProfiler` — it is a local-development feature.
 
 The easiest way is the `-gasprofile` flag on `gnokey maketx` (same flag name as
