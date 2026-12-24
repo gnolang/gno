@@ -128,9 +128,9 @@ func TestReverseSortIntSlice(t *testing.T) {
 }
 */
 
-type nonDeterministicTestingData struct {
-	r *rand.Rand
-}
+var nonDetRand = rand.New(rand.NewPCG(0, 0))
+
+type nonDeterministicTestingData struct{}
 
 func (t *nonDeterministicTestingData) Len() int {
 	return 500
@@ -140,11 +140,11 @@ func (t *nonDeterministicTestingData) Less(i, j int) bool {
 	if i < 0 || j < 0 || i >= t.Len() || j >= t.Len() {
 		panic("nondeterministic comparison out of bounds")
 	}
-	return t.r.Int()%2 == 0
+	return nonDetRand.Int()%2 == 0
 	// return t.r.Float32() < 0.5
 }
 
-func (t *nonDeterministicTestingData) Swap(i, j int) {
+func (t mut *nonDeterministicTestingData) Swap(i, j int) {
 	if i < 0 || j < 0 || i >= t.Len() || j >= t.Len() {
 		panic("nondeterministic comparison out of bounds")
 	}
@@ -159,9 +159,8 @@ func TestNonDeterministicComparison(t *testing.T) {
 		}
 	}()
 
-	td := &nonDeterministicTestingData{
-		r: rand.New(rand.NewPCG(0, 0)),
-	}
+	nonDetRand = rand.New(rand.NewPCG(0, 0))
+	td := &nonDeterministicTestingData{}
 
 	for i := 0; i < 10; i++ {
 		sort.Sort(td)
@@ -321,21 +320,23 @@ const (
 	_NMode
 )
 
+var testingDataNCmp int
+
 type testingData struct {
-	desc        string
-	t           *testing.T
-	data        []int
-	maxswap     int // number of swaps allowed
-	ncmp, nswap int
+	desc    string
+	t       *testing.T
+	data    mut []int
+	maxswap int // number of swaps allowed
+	nswap   int
 }
 
 func (d *testingData) Len() int { return len(d.data) }
 func (d *testingData) Less(i, j int) bool {
-	d.ncmp++
+	testingDataNCmp++
 	return d.data[i] < d.data[j]
 }
 
-func (d *testingData) Swap(i, j int) {
+func (d mut *testingData) Swap(i, j int) {
 	if d.nswap >= d.maxswap {
 		d.t.Fatalf("%s: used %d swaps sorting slice of %d", d.desc, d.nswap, len(d.data))
 	}
@@ -358,7 +359,7 @@ func lg(n int) int {
 	return i
 }
 
-func testBentleyMcIlroy(t *testing.T, sortFn func(sort.Interface), maxswap func(int) int) {
+func testBentleyMcIlroy(t *testing.T, sortFn func(mut sort.Interface), maxswap func(int) int) {
 	sizes := []int{100, 1023, 1024, 1025}
 	if testing.Short() {
 		sizes = []int{100, 127, 128, 129}
@@ -468,58 +469,67 @@ func TestStableBM(t *testing.T) {
 	testBentleyMcIlroy(t, sort.Stable, func(n int) int { return n * lg(n) * lg(n) / 3 })
 }
 
+var (
+	advT         *testing.T
+	advData      mut []int
+	advMaxCmp    int
+	advNCmp      int
+	advNSolid    int
+	advCandidate int
+	advGas       int
+)
+
 // This is based on the "antiquicksort" implementation by M. Douglas McIlroy.
 // See https://www.cs.dartmouth.edu/~doug/mdmspe.pdf for more info.
-type adversaryTestingData struct {
-	t         *testing.T
-	data      []int // item values, initialized to special gas value and changed by Less
-	maxcmp    int   // number of comparisons allowed
-	ncmp      int   // number of comparisons (calls to Less)
-	nsolid    int   // number of elements that have been set to non-gas values
-	candidate int   // guess at current pivot
-	gas       int   // special value for unset elements, higher than everything else
-}
+type adversaryTestingData struct{}
 
-func (d *adversaryTestingData) Len() int { return len(d.data) }
+func (d *adversaryTestingData) Len() int { return len(advData) }
 
 func (d *adversaryTestingData) Less(i, j int) bool {
-	if d.ncmp >= d.maxcmp {
-		d.t.Fatalf("used %d comparisons sorting adversary data with size %d", d.ncmp, len(d.data))
+	if advNCmp >= advMaxCmp {
+		advT.Fatalf("used %d comparisons sorting adversary data with size %d", advNCmp, len(advData))
 	}
-	d.ncmp++
+	advNCmp++
 
-	if d.data[i] == d.gas && d.data[j] == d.gas {
-		if i == d.candidate {
+	if advData[i] == advGas && advData[j] == advGas {
+		if i == advCandidate {
 			// freeze i
-			d.data[i] = d.nsolid
-			d.nsolid++
+			advData[i] = advNSolid
+			advNSolid++
 		} else {
 			// freeze j
-			d.data[j] = d.nsolid
-			d.nsolid++
+			advData[j] = advNSolid
+			advNSolid++
 		}
 	}
 
-	if d.data[i] == d.gas {
-		d.candidate = i
-	} else if d.data[j] == d.gas {
-		d.candidate = j
+	if advData[i] == advGas {
+		advCandidate = i
+	} else if advData[j] == advGas {
+		advCandidate = j
 	}
 
-	return d.data[i] < d.data[j]
+	return advData[i] < advData[j]
 }
 
-func (d *adversaryTestingData) Swap(i, j int) {
-	d.data[i], d.data[j] = d.data[j], d.data[i]
+func (d mut *adversaryTestingData) Swap(i, j int) {
+	advData[i], advData[j] = advData[j], advData[i]
 }
 
-func newAdversaryTestingData(t *testing.T, size int, maxcmp int) *adversaryTestingData {
+func newAdversaryTestingData(t *testing.T, size int, maxcmp int) mut *adversaryTestingData {
 	gas := size - 1
 	data := make([]int, size)
 	for i := 0; i < size; i++ {
 		data[i] = gas
 	}
-	return &adversaryTestingData{t: t, data: data, maxcmp: maxcmp, gas: gas}
+	advT = t
+	advData = data
+	advMaxCmp = maxcmp
+	advNCmp = 0
+	advNSolid = 0
+	advCandidate = 0
+	advGas = gas
+	return &adversaryTestingData{}
 }
 
 func TestAdversary(t *testing.T) {
@@ -528,7 +538,7 @@ func TestAdversary(t *testing.T) {
 	d := newAdversaryTestingData(t, size, maxcmp)
 	sort.Sort(d) // This should degenerate to heapsort.
 	// Check data is fully populated and sorted.
-	for i, v := range d.data {
+	for i, v := range advData {
 		if v != i {
 			t.Fatalf("adversary data not fully sorted")
 		}
@@ -552,10 +562,10 @@ type intPairs []struct {
 // IntPairs compare on a only.
 func (d intPairs) Len() int           { return len(d) }
 func (d intPairs) Less(i, j int) bool { return d[i].a < d[j].a }
-func (d intPairs) Swap(i, j int)      { d[i], d[j] = d[j], d[i] }
+func (d mut intPairs) Swap(i, j int)  { d[i], d[j] = d[j], d[i] }
 
 // Record initial order in B.
-func (d intPairs) initB() {
+func (d mut intPairs) initB() {
 	for i := range d {
 		d[i].b = i
 	}
@@ -627,7 +637,7 @@ func TestStability(t *testing.T) {
 
 var countOpsSizes = []int{1e2, 3e2, 1e3, 3e3, 1e4, 3e4, 1e5, 3e5, 1e6}
 
-func countOps(t *testing.T, algo func(sort.Interface), name string) {
+func countOps(t *testing.T, algo func(mut sort.Interface), name string) {
 	sizes := countOpsSizes
 	if testing.Short() {
 		sizes = sizes[:5]
@@ -636,6 +646,7 @@ func countOps(t *testing.T, algo func(sort.Interface), name string) {
 		t.Skip("Counting skipped as non-verbose mode.")
 	}
 	for _, n := range sizes {
+		testingDataNCmp = 0
 		td := testingData{
 			desc:    name,
 			t:       t,
@@ -646,7 +657,7 @@ func countOps(t *testing.T, algo func(sort.Interface), name string) {
 			td.data[i] = rand.IntN(n / 5)
 		}
 		algo(&td)
-		t.Logf("%s %8d elements: %11d Swap, %10d Less", name, n, td.nswap, td.ncmp)
+		t.Logf("%s %8d elements: %11d Swap, %10d Less", name, n, td.nswap, testingDataNCmp)
 	}
 }
 

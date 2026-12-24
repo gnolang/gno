@@ -8,43 +8,43 @@ import (
 )
 
 func X_setSysParamString(m *gno.Machine, module, submodule, name, val string) {
-	assertSysParamsRealm(m)
+	assertSysParamsWritable(m)
 	pk := prmkey(module, submodule, name)
 	execctx.GetContext(m).Params.SetString(pk, val)
 }
 
 func X_setSysParamBool(m *gno.Machine, module, submodule, name string, val bool) {
-	assertSysParamsRealm(m)
+	assertSysParamsWritable(m)
 	pk := prmkey(module, submodule, name)
 	execctx.GetContext(m).Params.SetBool(pk, val)
 }
 
 func X_setSysParamInt64(m *gno.Machine, module, submodule, name string, val int64) {
-	assertSysParamsRealm(m)
+	assertSysParamsWritable(m)
 	pk := prmkey(module, submodule, name)
 	execctx.GetContext(m).Params.SetInt64(pk, val)
 }
 
 func X_setSysParamUint64(m *gno.Machine, module, submodule, name string, val uint64) {
-	assertSysParamsRealm(m)
+	assertSysParamsWritable(m)
 	pk := prmkey(module, submodule, name)
 	execctx.GetContext(m).Params.SetUint64(pk, val)
 }
 
 func X_setSysParamBytes(m *gno.Machine, module, submodule, name string, val []byte) {
-	assertSysParamsRealm(m)
+	assertSysParamsWritable(m)
 	pk := prmkey(module, submodule, name)
 	execctx.GetContext(m).Params.SetBytes(pk, val)
 }
 
 func X_setSysParamStrings(m *gno.Machine, module, submodule, name string, val []string) {
-	assertSysParamsRealm(m)
+	assertSysParamsWritable(m)
 	pk := prmkey(module, submodule, name)
 	execctx.GetContext(m).Params.SetStrings(pk, val)
 }
 
 func X_updateSysParamStrings(m *gno.Machine, module, submodule, name string, val []string, add bool) {
-	assertSysParamsRealm(m)
+	assertSysParamsWritable(m)
 	pk := prmkey(module, submodule, name)
 	execctx.GetContext(m).Params.UpdateStrings(pk, val, add)
 }
@@ -96,6 +96,13 @@ func X_getSysParamStrings(m *gno.Machine, module, submodule, name string) ([]str
 	var out []string
 	ok := execctx.GetContext(m).Params.GetStrings(prmkey(module, submodule, name), &out)
 	return out, ok
+}
+
+func assertSysParamsWritable(m *gno.Machine) {
+	assertSysParamsRealm(m)
+	if m.WritesNoState() {
+		m.PanicString("read-only code cannot set a sys param")
+	}
 }
 
 func assertSysParamsRealm(m *gno.Machine) {

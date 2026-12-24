@@ -103,7 +103,7 @@ func BenchmarkQuoteRune(b *testing.B) {
 	}
 }
 
-var benchQuoteBuf []byte
+var benchQuoteBuf mut []byte
 
 func BenchmarkAppendQuote(b *testing.B) {
 	for i := 0; i < b.N; i++ {
@@ -111,7 +111,7 @@ func BenchmarkAppendQuote(b *testing.B) {
 	}
 }
 
-var benchQuoteRuneBuf []byte
+var benchQuoteRuneBuf mut []byte
 
 func BenchmarkAppendQuoteRune(b *testing.B) {
 	for i := 0; i < b.N; i++ {

@@ -18,7 +18,7 @@ type Replacer struct {
 // replacer is the interface that a replacement algorithm needs to implement.
 type replacer interface {
 	Replace(s string) string
-	WriteString(w io.Writer, s string) (n int, err error)
+	WriteString(w mut io.Writer, s string) (n int, err error)
 }
 
 // NewReplacer returns a new [Replacer] from a list of old, new string
@@ -89,7 +89,7 @@ func (r *Replacer) Replace(s string) string {
 }
 
 // WriteString writes s to w with all replacements performed.
-func (r *Replacer) WriteString(w io.Writer, s string) (n int, err error) {
+func (r *Replacer) WriteString(w mut io.Writer, s string) (n int, err error) {
 	return r.r.WriteString(w, s)
 }
 
@@ -133,19 +133,11 @@ type trieNode struct {
 	// In the example above, node n4 has prefix "cbc" and n4's next node is n5.
 	// Node n5 has no children and so has zero prefix, next and table fields.
 	prefix string
-	next   *trieNode
-
-	// table is a lookup table indexed by the next byte in the key, after
-	// remapping that byte through genericReplacer.mapping to create a dense
-	// index. In the example above, the keys only use 'a', 'b', 'c', 'x' and
-	// 'y', which remap to 0, 1, 2, 3 and 4. All other bytes remap to 5, and
-	// genericReplacer.tableSize will be 5. Node n0's table will be
-	// []*trieNode{ 0:n1, 1:n4, 3:n6 }, where the 0, 1 and 3 are the remapped
-	// 'a', 'b' and 'x'.
-	table []*trieNode
+	next   mut *trieNode
+	table  mut []mut *trieNode
 }
 
-func (t *trieNode) add(key, val string, priority int, r *genericReplacer) {
+func (t mut *trieNode) add(key, val string, priority int, r *genericReplacer) {
 	if key == "" {
 		if t.priority == 0 {
 			t.value = val
@@ -168,7 +160,7 @@ func (t *trieNode) add(key, val string, priority int, r *genericReplacer) {
 			// First byte differs, start a new lookup table here. Looking up
 			// what is currently t.prefix[0] will lead to prefixNode, and
 			// looking up key[0] will lead to keyNode.
-			var prefixNode *trieNode
+			var prefixNode mut *trieNode
 			if len(t.prefix) == 1 {
 				prefixNode = t.next
 			} else {
@@ -178,7 +170,7 @@ func (t *trieNode) add(key, val string, priority int, r *genericReplacer) {
 				}
 			}
 			keyNode := new(trieNode)
-			t.table = make([]*trieNode, r.tableSize)
+			t.table = make([]mut *trieNode, r.tableSize)
 			t.table[r.mapping[t.prefix[0]]] = prefixNode
 			t.table[r.mapping[key[0]]] = keyNode
 			t.prefix = ""
@@ -279,7 +271,7 @@ func makeGenericReplacer(oldnew []string) *genericReplacer {
 		}
 	}
 	// Ensure root node uses a lookup table (for performance).
-	r.root.table = make([]*trieNode, r.tableSize)
+	r.root.table = make([]mut *trieNode, r.tableSize)
 
 	for i := 0; i < len(oldnew); i += 2 {
 		r.root.add(oldnew[i], oldnew[i+1], len(oldnew)-i, r)
@@ -287,30 +279,30 @@ func makeGenericReplacer(oldnew []string) *genericReplacer {
 	return r
 }
 
-type appendSliceWriter []byte
+type appendSliceWriter mut []byte
 
 // Write writes to the buffer to satisfy [io.Writer].
-func (w *appendSliceWriter) Write(p []byte) (int, error) {
+func (w mut *appendSliceWriter) Write(p []byte) (int, error) {
 	*w = append(*w, p...)
 	return len(p), nil
 }
 
 // WriteString writes to the buffer without string->[]byte->string allocations.
-func (w *appendSliceWriter) WriteString(s string) (int, error) {
+func (w mut *appendSliceWriter) WriteString(s string) (int, error) {
 	*w = append(*w, s...)
 	return len(s), nil
 }
 
 type stringWriter struct {
-	w io.Writer
+	w mut io.Writer
 }
 
 func (w stringWriter) WriteString(s string) (int, error) {
 	return w.w.Write([]byte(s))
 }
 
-func getStringWriter(w io.Writer) io.StringWriter {
-	sw, ok := w.(io.StringWriter)
+func getStringWriter(w mut io.Writer) mut io.StringWriter {
+	sw, ok := w.(mut io.StringWriter)
 	if !ok {
 		sw = stringWriter{w}
 	}
@@ -323,7 +315,7 @@ func (r *genericReplacer) Replace(s string) string {
 	return string(buf)
 }
 
-func (r *genericReplacer) WriteString(w io.Writer, s string) (n int, err error) {
+func (r *genericReplacer) WriteString(w mut io.Writer, s string) (n int, err error) {
 	sw := getStringWriter(w)
 	var last, wn int
 	var prevMatchEmpty bool
@@ -397,7 +389,7 @@ func (r *singleStringReplacer) Replace(s string) string {
 	return buf.String()
 }
 
-func (r *singleStringReplacer) WriteString(w io.Writer, s string) (n int, err error) {
+func (r *singleStringReplacer) WriteString(w mut io.Writer, s string) (n int, err error) {
 	sw := getStringWriter(w)
 	var i, wn int
 	for {
@@ -428,7 +420,7 @@ func (r *singleStringReplacer) WriteString(w io.Writer, s string) (n int, err er
 type byteReplacer [256]byte
 
 func (r *byteReplacer) Replace(s string) string {
-	var buf []byte // lazily allocated
+	var buf mut []byte // lazily allocated
 	for i := 0; i < len(s); i++ {
 		b := s[i]
 		if r[b] != b {
@@ -444,7 +436,7 @@ func (r *byteReplacer) Replace(s string) string {
 	return string(buf)
 }
 
-func (r *byteReplacer) WriteString(w io.Writer, s string) (n int, err error) {
+func (r *byteReplacer) WriteString(w mut io.Writer, s string) (n int, err error) {
 	sw := getStringWriter(w)
 	last := 0
 	for i := 0; i < len(s); i++ {
@@ -485,7 +477,7 @@ type byteStringReplacer struct {
 	// toReplace keeps a list of bytes to replace. Depending on length of toReplace
 	// and length of target string it may be faster to use Count, or a plain loop.
 	// We store single byte as a string, because Count takes a string.
-	toReplace []string
+	toReplace mut []string
 }
 
 // countCutOff controls the ratio of a string length to a number of replacements
@@ -536,7 +528,7 @@ func (r *byteStringReplacer) Replace(s string) string {
 	return string(buf)
 }
 
-func (r *byteStringReplacer) WriteString(w io.Writer, s string) (n int, err error) {
+func (r *byteStringReplacer) WriteString(w mut io.Writer, s string) (n int, err error) {
 	sw := getStringWriter(w)
 	last := 0
 	for i := 0; i < len(s); i++ {

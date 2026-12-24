@@ -53,7 +53,7 @@ func EncodeRune(r rune) (r1, r2 rune) {
 }
 
 // Encode returns the UTF-16 encoding of the Unicode code point sequence s.
-func Encode(s []rune) []uint16 {
+func Encode(s []rune) mut []uint16 {
 	n := len(s)
 	for _, v := range s {
 		if v >= surrSelf {
@@ -86,7 +86,7 @@ func Encode(s []rune) []uint16 {
 // AppendRune appends the UTF-16 encoding of the Unicode code point r
 // to the end of p and returns the extended buffer. If the rune is not
 // a valid Unicode code point, it appends the encoding of U+FFFD.
-func AppendRune(a []uint16, r rune) []uint16 {
+func AppendRune(a mut []uint16, r rune) mut []uint16 {
 	// This function is inlineable for fast handling of ASCII.
 	switch {
 	case 0 <= r && r < surr1, surr3 <= r && r < surrSelf:
@@ -102,7 +102,7 @@ func AppendRune(a []uint16, r rune) []uint16 {
 
 // Decode returns the Unicode code point sequence represented
 // by the UTF-16 encoding s.
-func Decode(s []uint16) []rune {
+func Decode(s []uint16) mut []rune {
 	a := make([]rune, len(s))
 	n := 0
 	for i := 0; i < len(s); i++ {

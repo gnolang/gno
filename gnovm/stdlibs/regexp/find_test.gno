@@ -138,8 +138,9 @@ func build(n int, x ...int) [][]int {
 	runLength := len(x) / n
 	j := 0
 	for i := range ret {
-		ret[i] = make([]int, runLength)
-		copy(ret[i], x[j:])
+		row := make([]int, runLength)
+		copy(row, x[j:])
+		ret[i] = row
 		j += runLength
 		if j > len(x) {
 			panic("invalid build entry")

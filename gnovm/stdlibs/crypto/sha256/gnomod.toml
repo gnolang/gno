@@ -1,2 +1,2 @@
 module = "crypto/sha256"
-gno = "0.9"
+gno = "0.10"

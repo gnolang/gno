@@ -38,7 +38,7 @@ var (
 	errInvalidNonce = errors.New("chacha20/chacha: bad nonce length")
 )
 
-func setup(state *[64]byte, nonce, key []byte) (err error) {
+func setup(state mut *[64]byte, nonce, key []byte) (err error) {
 	if len(key) != KeySize {
 		err = errKeySize
 		return
@@ -82,7 +82,7 @@ func setup(state *[64]byte, nonce, key []byte) (err error) {
 // generation - valid values are 8, 12 or 20. The src and dst may be the same slice
 // but otherwise should not overlap. If len(dst) < len(src) this function panics.
 // If the nonce is neither 64, 96 nor 192 bits long, this function panics.
-func XORKeyStream(dst, src, nonce, key []byte, rounds int) {
+func XORKeyStream(dst mut []byte, src, nonce, key []byte, rounds int) {
 	if rounds != 20 && rounds != 12 && rounds != 8 {
 		panic("chacha20/chacha: bad number of rounds")
 	}
@@ -115,7 +115,7 @@ type Cipher struct {
 // - INonceSize: ChaCha20/r as defined in RFC 7539 and a 2^32 * 64 byte period.
 // - XNonceSize: XChaCha20/r with a 192 bit nonce and a 2^64 * 64 byte period.
 // If the nonce is neither 64, 96 nor 192 bits long, a non-nil error is returned.
-func NewCipher(nonce, key []byte, rounds int) (*Cipher, error) {
+func NewCipher(nonce, key []byte, rounds int) (mut *Cipher, error) {
 	if rounds != 20 && rounds != 12 && rounds != 8 {
 		panic("chacha20/chacha: bad number of rounds")
 	}
@@ -137,7 +137,7 @@ func NewCipher(nonce, key []byte, rounds int) (*Cipher, error) {
 
 // XORKeyStream crypts bytes from src to dst. Src and dst may be the same slice
 // but otherwise should not overlap. If len(dst) < len(src) the function panics.
-func (c *Cipher) XORKeyStream(dst, src []byte) {
+func (c mut *Cipher) XORKeyStream(dst mut []byte, src []byte) {
 	if len(dst) < len(src) {
 		panic("chacha20/chacha: dst buffer is to small")
 	}
@@ -183,7 +183,7 @@ func (c *Cipher) XORKeyStream(dst, src []byte) {
 
 // SetCounter skips ctr * 64 byte blocks. SetCounter(0) resets the cipher.
 // This function always skips the unused keystream of the current 64 byte block.
-func (c *Cipher) SetCounter(ctr uint64) {
+func (c mut *Cipher) SetCounter(ctr uint64) {
 	if c.noncesize == INonceSize {
 		binary.LittleEndian.PutUint32(c.state[48:], uint32(ctr))
 	} else {
@@ -194,4 +194,4 @@ func (c *Cipher) SetCounter(ctr uint64) {
 
 // HChaCha20 generates 32 pseudo-random bytes from a 128 bit nonce and a 256 bit secret key.
 // It can be used as a key-derivation-function (KDF).
-func HChaCha20(out *[32]byte, nonce *[16]byte, key *[32]byte) { hChaCha20(out, nonce, key) }
+func HChaCha20(out mut *[32]byte, nonce *[16]byte, key *[32]byte) { hChaCha20(out, nonce, key) }

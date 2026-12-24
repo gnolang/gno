@@ -77,7 +77,7 @@ type C struct {
 
 type F int
 
-func (f F) Format(s fmt.State, c rune) {
+func (f F) Format(s mut fmt.State, c rune) {
 	fmt.Fprintf(s, "<%c=F(%d)>", c, int(f))
 }
 
@@ -120,7 +120,7 @@ var byteStringerSlice = []byteStringer{'h', 'e', 'l', 'l', 'o'}
 
 type byteFormatter byte
 
-func (byteFormatter) Format(f fmt.State, _ rune) {
+func (byteFormatter) Format(f mut fmt.State, _ rune) {
 	fmt.Fprint(f, "X")
 }
 
@@ -128,8 +128,8 @@ var byteFormatterSlice = []byteFormatter{'h', 'e', 'l', 'l', 'o'}
 
 type writeStringFormatter string
 
-func (sf writeStringFormatter) Format(f fmt.State, c rune) {
-	if sw, ok := f.(io.StringWriter); ok {
+func (sf writeStringFormatter) Format(f mut fmt.State, c rune) {
+	if sw, ok := f.(mut io.StringWriter); ok {
 		sw.WriteString("***" + string(sf) + "***")
 	}
 }
@@ -1251,14 +1251,14 @@ var mallocTest = []struct {
 	{1, `Sprintf("%s")`, func() { _ = fmt.Sprintf("%s", "hello") }},
 	{1, `Sprintf("%x %x")`, func() { _ = fmt.Sprintf("%x %x", 7, 112) }},
 	{1, `Sprintf("%g")`, func() { _ = fmt.Sprintf("%g", float32(3.14159)) }},
-	{0, `Fprintf(buf, "%s")`, func() { mallocBuf.Reset(); fmt.Fprintf(&mallocBuf, "%s", "hello") }},
-	{0, `Fprintf(buf, "%x")`, func() { mallocBuf.Reset(); fmt.Fprintf(&mallocBuf, "%x", 7) }},
-	{0, `Fprintf(buf, "%x")`, func() { mallocBuf.Reset(); fmt.Fprintf(&mallocBuf, "%x", 1<<16) }},
-	{2, `Fprintf(buf, "%80000s")`, func() { mallocBuf.Reset(); fmt.Fprintf(&mallocBuf, "%80000s", "hello") }}, // large buffer (>64KB)
+	{0, `Fprintf(buf, "%s")`, func() { var buf bytes.Buffer; fmt.Fprintf(&buf, "%s", "hello") }},
+	{0, `Fprintf(buf, "%x")`, func() { var buf bytes.Buffer; fmt.Fprintf(&buf, "%x", 7) }},
+	{0, `Fprintf(buf, "%x")`, func() { var buf bytes.Buffer; fmt.Fprintf(&buf, "%x", 1<<16) }},
+	{2, `Fprintf(buf, "%80000s")`, func() { var buf bytes.Buffer; fmt.Fprintf(&buf, "%80000s", "hello") }}, // large buffer (>64KB)
 	// If the interface value doesn't need to allocate, amortized allocation overhead should be zero.
 	{0, `Fprintf(buf, "%x %x %x")`, func() {
-		mallocBuf.Reset()
-		fmt.Fprintf(&mallocBuf, "%x %x %x", mallocPointer, mallocPointer, mallocPointer)
+		var buf bytes.Buffer
+		fmt.Fprintf(&buf, "%x %x %x", mallocPointer, mallocPointer, mallocPointer)
 	}},
 }
 
@@ -1266,7 +1266,7 @@ var _ bytes.Buffer
 
 type flagPrinter struct{}
 
-func (flagPrinter) Format(f fmt.State, c rune) {
+func (flagPrinter) Format(f mut fmt.State, c rune) {
 	s := "%"
 	for i := 0; i < 128; i++ {
 		if f.Flag(i) {
@@ -1515,7 +1515,7 @@ type PanicF struct {
 }
 
 // Value receiver.
-func (p PanicF) Format(f fmt.State, c rune) {
+func (p PanicF) Format(f mut fmt.State, c rune) {
 	panic(p.message)
 }
 
@@ -1554,10 +1554,10 @@ var recurCount = 0
 
 type Recur struct {
 	i      int
-	failed *bool
+	failed mut *bool
 }
 
-func (r *Recur) String() string {
+func (r mut *Recur) String() string {
 	if recurCount++; recurCount > 10 {
 		*r.failed = true
 		return "FAIL"

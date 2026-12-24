@@ -107,7 +107,7 @@ func TestOverflow(t *testing.T) {
 	}
 }
 
-func testOverflow(i int, plaintext []byte, stream cipher.Stream, t *testing.T) {
+func testOverflow(i int, plaintext mut []byte, stream mut cipher.Stream, t *testing.T) {
 	defer func() {
 		if err := recover(); err == nil {
 			t.Errorf("Test %d: expected test to panic but it succeeded", i)

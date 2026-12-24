@@ -137,10 +137,10 @@ func TestScanWords(t *testing.T) {
 // reads in Scanner.Scan.
 type slowReader struct {
 	max int
-	buf io.Reader
+	buf mut io.Reader
 }
 
-func (sr *slowReader) Read(p []byte) (n int, err error) {
+func (sr mut *slowReader) Read(p mut []byte) (n int, err error) {
 	if len(p) > sr.max {
 		p = p[0:sr.max]
 	}
@@ -150,7 +150,7 @@ func (sr *slowReader) Read(p []byte) (n int, err error) {
 // genLine writes to buf a predictable but non-trivial line of text of length
 // n, including the terminal newline and an occasional carriage return.
 // If addNewline is false, the \r and \n are not emitted.
-func genLine(buf *bytes.Buffer, lineNum, n int, addNewline bool) {
+func genLine(buf mut *bytes.Buffer, lineNum, n int, addNewline bool) {
 	buf.Reset()
 	doCR := lineNum%5 == 0
 	if doCR {
@@ -310,16 +310,14 @@ var testError = errors.New("testError")
 // Test the correct error is returned when the split function errors out.
 func TestSplitError(t *testing.T) {
 	// Create a split function that delivers a little data, then a predictable error.
-	numSplits := 0
 	const okCount = 7
 	errorSplit := func(data []byte, atEOF bool) (advance int, token []byte, err error) {
 		if atEOF {
 			panic("didn't get enough data")
 		}
-		if numSplits >= okCount {
+		if data[0] >= 'a'+byte(okCount) {
 			return 0, nil, testError
 		}
-		numSplits++
 		return 1, data[0:1], nil
 	}
 	// Read the data.
@@ -368,7 +366,7 @@ func TestErrAtEOF(t *testing.T) {
 // Test for issue 5268.
 type alwaysError struct{}
 
-func (alwaysError) Read(p []byte) (int, error) {
+func (alwaysError) Read(p mut []byte) (int, error) {
 	return 0, io.ErrUnexpectedEOF
 }
 
@@ -386,7 +384,7 @@ func TestNonEOFWithEmptyRead(t *testing.T) {
 // Test that Scan finishes if we have endless empty reads.
 type endlessZeros struct{}
 
-func (endlessZeros) Read(p []byte) (int, error) {
+func (endlessZeros) Read(p mut []byte) (int, error) {
 	return 0, nil
 }
 
@@ -497,22 +495,18 @@ func TestBlankLines(t *testing.T) {
 	}
 }
 
-type countdown int
-
-func (c *countdown) split(data []byte, atEOF bool) (advance int, token []byte, err error) {
-	if *c > 0 {
-		*c--
-		return 1, data[:1], nil
-	}
-	return 0, nil, nil
-}
-
 // Check that the looping-at-EOF check doesn't trigger for merely empty tokens.
 func TestEmptyLinesOK(t *testing.T) {
-	c := countdown(10000)
+	c := 10000
 	s := bufio.NewScanner(strings.NewReader(strings.Repeat("\n", 10000)))
-	s.Split(c.split)
+	s.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if len(data) > 0 {
+			return 1, data[:1], nil
+		}
+		return 0, nil, nil
+	})
 	for s.Scan() {
+		c--
 	}
 	if s.Err() != nil {
 		t.Fatal("after scan:", s.Err())
@@ -542,7 +536,7 @@ func TestHugeBuffer(t *testing.T) {
 // were wrapping the read system call.
 type negativeEOFReader int
 
-func (r *negativeEOFReader) Read(p []byte) (int, error) {
+func (r mut *negativeEOFReader) Read(p mut []byte) (int, error) {
 	if *r > 0 {
 		c := int(*r)
 		if c > len(p) {
@@ -580,7 +574,7 @@ func TestNegativeEOFReader(t *testing.T) {
 // of bytes requested.
 type largeReader struct{}
 
-func (largeReader) Read(p []byte) (int, error) {
+func (largeReader) Read(p mut []byte) (int, error) {
 	return len(p) + 1, nil
 }
 

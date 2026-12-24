@@ -1,6 +1,9 @@
 package os
 
-import "time"
+import (
+	"io"
+	"time"
+)
 
 type (
 	stdoutWriter struct{}
@@ -8,8 +11,8 @@ type (
 )
 
 var (
-	Stdout = &stdoutWriter{}
-	Stderr = &stderrWriter{}
+	Stdout mut io.Writer = &stdoutWriter{}
+	Stderr mut io.Writer = &stderrWriter{}
 )
 
 func (w *stdoutWriter) Write(p []byte) (n int, err error) {

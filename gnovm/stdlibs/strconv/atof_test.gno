@@ -436,7 +436,7 @@ type atofSimpleTest struct {
 
 var (
 	initAtofDone           bool
-	atofRandomTests        []atofSimpleTest
+	atofRandomTests        mut []atofSimpleTest
 	benchmarksRandomBits   [1024]string
 	benchmarksRandomNormal [1024]string
 )

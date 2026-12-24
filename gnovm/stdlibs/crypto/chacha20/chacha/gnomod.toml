@@ -1,2 +1,2 @@
 module = "crypto/chacha20/chacha"
-gno = "0.9"
+gno = "0.10"

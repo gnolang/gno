@@ -27,7 +27,9 @@ func ExampleBuffer() {
 func ExampleBuffer_reader() {
 	// A Buffer can turn a string or a []byte into an io.Reader.
 	buf := bytes.NewBufferString("R29waGVycyBydWxlIQ==")
-	dec := base64.NewDecoder(base64.StdEncoding, buf)
+	// Note: base64.StdEncoding is a 0.9 global; fresh NewEncoding keeps pure09Arg writable until encoding/base64 is 0.10.
+	enc := base64.NewEncoding("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+	dec := base64.NewDecoder(enc, buf)
 	io.Copy(os.Stdout, dec)
 	// Output: Gophers rule!
 }
@@ -95,16 +97,16 @@ func ExampleCompare_search() {
 }
 
 func ExampleTrimSuffix() {
-	b := []byte("Hello, goodbye, etc!")
+	var b []byte = []byte("Hello, goodbye, etc!")
 	b = bytes.TrimSuffix(b, []byte("goodbye, etc!"))
 	b = bytes.TrimSuffix(b, []byte("gopher"))
-	b = append(b, bytes.TrimSuffix([]byte("world!"), []byte("x!"))...)
-	os.Stdout.Write(b)
+	out := append(append([]byte(nil), b...), bytes.TrimSuffix([]byte("world!"), []byte("x!"))...)
+	os.Stdout.Write(out)
 	// Output: Hello, world!
 }
 
 func ExampleTrimPrefix() {
-	b := []byte("Goodbye,, world!")
+	var b []byte = []byte("Goodbye,, world!")
 	b = bytes.TrimPrefix(b, []byte("Goodbye,"))
 	b = bytes.TrimPrefix(b, []byte("See ya,"))
 	fmt.Printf("Hello%s", b)

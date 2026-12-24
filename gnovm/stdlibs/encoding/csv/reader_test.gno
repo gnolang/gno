@@ -405,7 +405,7 @@ field"`,
 }}
 
 func TestRead(t *testing.T) {
-	newReader := func(tt readTest) (*Reader, [][][2]int, map[int][2]int, string) {
+	newReader := func(tt readTest) (mut *Reader, [][][2]int, map[int][2]int, string) {
 		positions, errPositions, input := makePositions(tt.Input)
 		r := NewReader(strings.NewReader(input))
 
@@ -567,7 +567,7 @@ func errorWithPosition(err error, recNum int, positions [][][2]int, errPositions
 // Error positions are marked with ∑ symbols.
 func makePositions(text string) ([][][2]int, map[int][2]int, string) {
 	buf := make([]byte, 0, len(text))
-	var positions [][][2]int
+	var positions []mut [][2]int
 	errPositions := make(map[int][2]int)
 	line, col := 1, 1
 	recNum := 0
@@ -605,7 +605,7 @@ type nTimes struct {
 	off int
 }
 
-func (r *nTimes) Read(p []byte) (n int, err error) {
+func (r mut *nTimes) Read(p mut []byte) (n int, err error) {
 	for {
 		if r.n <= 0 || r.s == "" {
 			return n, io.EOF
@@ -626,7 +626,7 @@ func (r *nTimes) Read(p []byte) (n int, err error) {
 
 // benchmarkRead measures reading the provided CSV rows data.
 // initReader, if non-nil, modifies the Reader before it's used.
-func benchmarkRead(b *testing.B, initReader func(*Reader), rows string) {
+func benchmarkRead(b *testing.B, initReader scoped func(mut *Reader), rows string) {
 	b.ReportAllocs()
 	r := NewReader(&nTimes{s: rows, n: b.N})
 	if initReader != nil {
@@ -660,11 +660,11 @@ func BenchmarkRead(b *testing.B) {
 }
 
 func BenchmarkReadWithFieldsPerRecord(b *testing.B) {
-	benchmarkRead(b, func(r *Reader) { r.FieldsPerRecord = 4 }, benchmarkCSVData)
+	benchmarkRead(b, func(r mut *Reader) { r.FieldsPerRecord = 4 }, benchmarkCSVData)
 }
 
 func BenchmarkReadWithoutFieldsPerRecord(b *testing.B) {
-	benchmarkRead(b, func(r *Reader) { r.FieldsPerRecord = -1 }, benchmarkCSVData)
+	benchmarkRead(b, func(r mut *Reader) { r.FieldsPerRecord = -1 }, benchmarkCSVData)
 }
 
 func BenchmarkReadLargeFields(b *testing.B) {
@@ -676,19 +676,19 @@ xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,zzzzzzzzzzzzzz
 }
 
 func BenchmarkReadReuseRecord(b *testing.B) {
-	benchmarkRead(b, func(r *Reader) { r.ReuseRecord = true }, benchmarkCSVData)
+	benchmarkRead(b, func(r mut *Reader) { r.ReuseRecord = true }, benchmarkCSVData)
 }
 
 func BenchmarkReadReuseRecordWithFieldsPerRecord(b *testing.B) {
-	benchmarkRead(b, func(r *Reader) { r.ReuseRecord = true; r.FieldsPerRecord = 4 }, benchmarkCSVData)
+	benchmarkRead(b, func(r mut *Reader) { r.ReuseRecord = true; r.FieldsPerRecord = 4 }, benchmarkCSVData)
 }
 
 func BenchmarkReadReuseRecordWithoutFieldsPerRecord(b *testing.B) {
-	benchmarkRead(b, func(r *Reader) { r.ReuseRecord = true; r.FieldsPerRecord = -1 }, benchmarkCSVData)
+	benchmarkRead(b, func(r mut *Reader) { r.ReuseRecord = true; r.FieldsPerRecord = -1 }, benchmarkCSVData)
 }
 
 func BenchmarkReadReuseRecordLargeFields(b *testing.B) {
-	benchmarkRead(b, func(r *Reader) { r.ReuseRecord = true }, strings.Repeat(`xxxxxxxxxxxxxxxx,yyyyyyyyyyyyyyyy,zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz,wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww,vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+	benchmarkRead(b, func(r mut *Reader) { r.ReuseRecord = true }, strings.Repeat(`xxxxxxxxxxxxxxxx,yyyyyyyyyyyyyyyy,zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz,wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww,vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
 xxxxxxxxxxxxxxxxxxxxxxxx,yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz,wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww,vvvv
 ,,zzzz,wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww,vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz,wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww,vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv

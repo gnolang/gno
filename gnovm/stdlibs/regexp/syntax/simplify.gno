@@ -11,28 +11,33 @@ package syntax
 // may have been duplicated or removed. For example, the simplified form
 // for /(x){1,2}/ is /(x)(x)?/ but both parentheses capture as $1.
 // The returned regexp may share structure with or be the original.
-func (re *Regexp) Simplify() *Regexp {
+func (re mut *Regexp) Simplify() mut *Regexp {
 	if re == nil {
 		return nil
 	}
 	switch re.Op {
 	case OpCapture, OpConcat, OpAlternate:
 		// Simplify children, building new Regexp if children change.
-		nre := re
+		var nre mut *Regexp
+		var nsubList mut []mut *Regexp
 		for i, sub := range re.Sub {
 			nsub := sub.Simplify()
-			if nre == re && nsub != sub {
+			if nre == nil && nsub != sub {
 				// Start a copy.
 				nre = new(Regexp)
 				*nre = *re
 				nre.Rune = nil
-				nre.Sub = append(nre.Sub0[:0], re.Sub[:i]...)
+				nsubList = append(nre.Sub0[:0], re.Sub[:i]...)
 			}
-			if nre != re {
-				nre.Sub = append(nre.Sub, nsub)
+			if nre != nil {
+				nsubList = append(nsubList, nsub)
 			}
 		}
-		return nre
+		if nre != nil {
+			nre.Sub = nsubList
+			return nre
+		}
+		return re
 
 	case OpStar, OpPlus, OpQuest:
 		sub := re.Sub[0].Simplify()
@@ -62,11 +67,12 @@ func (re *Regexp) Simplify() *Regexp {
 
 			// General case: x{4,} is xxxx+.
 			nre := &Regexp{Op: OpConcat}
-			nre.Sub = nre.Sub0[:0]
+			subs := nre.Sub0[:0]
 			for i := 0; i < re.Min-1; i++ {
-				nre.Sub = append(nre.Sub, sub)
+				subs = append(subs, sub)
 			}
-			nre.Sub = append(nre.Sub, simplify1(OpPlus, re.Flags, sub, nil))
+			subs = append(subs, simplify1(OpPlus, re.Flags, sub, nil))
+			nre.Sub = subs
 			return nre
 		}
 
@@ -82,12 +88,13 @@ func (re *Regexp) Simplify() *Regexp {
 		// so that x{2,5} = xx(x(x(x)?)?)?
 
 		// Build leading prefix: xx.
-		var prefix *Regexp
+		var prefix mut *Regexp
+		var prefixSubs mut []mut *Regexp
 		if re.Min > 0 {
 			prefix = &Regexp{Op: OpConcat}
-			prefix.Sub = prefix.Sub0[:0]
+			prefixSubs = prefix.Sub0[:0]
 			for i := 0; i < re.Min; i++ {
-				prefix.Sub = append(prefix.Sub, sub)
+				prefixSubs = append(prefixSubs, sub)
 			}
 		}
 
@@ -102,9 +109,10 @@ func (re *Regexp) Simplify() *Regexp {
 			if prefix == nil {
 				return suffix
 			}
-			prefix.Sub = append(prefix.Sub, suffix)
+			prefixSubs = append(prefixSubs, suffix)
 		}
 		if prefix != nil {
+			prefix.Sub = prefixSubs
 			return prefix
 		}
 
@@ -131,7 +139,7 @@ func (re *Regexp) Simplify() *Regexp {
 // for other operators generates these unary expressions.
 // Letting them call simplify1 makes sure the expressions they
 // generate are simple.
-func simplify1(op Op, flags Flags, sub, re *Regexp) *Regexp {
+func simplify1(op Op, flags Flags, sub, re mut *Regexp) mut *Regexp {
 	// Special case: repeat the empty string as much as
 	// you want, but it's still the empty string.
 	if sub.Op == OpEmptyMatch {
@@ -145,7 +153,7 @@ func simplify1(op Op, flags Flags, sub, re *Regexp) *Regexp {
 		return re
 	}
 
-	re = &Regexp{Op: op, Flags: flags}
-	re.Sub = append(re.Sub0[:0], sub)
-	return re
+	nre := &Regexp{Op: op, Flags: flags}
+	nre.Sub = append(nre.Sub0[:0], sub)
+	return nre
 }

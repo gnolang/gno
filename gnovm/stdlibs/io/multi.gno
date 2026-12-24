@@ -6,19 +6,19 @@ package io
 
 type eofReader struct{}
 
-func (eofReader) Read([]byte) (int, error) {
+func (eofReader) Read(mut []byte) (int, error) {
 	return 0, EOF
 }
 
 type multiReader struct {
-	readers []Reader
+	readers mut []mut Reader
 }
 
-func (mr *multiReader) Read(p []byte) (n int, err error) {
+func (mr mut *multiReader) Read(p mut []byte) (n int, err error) {
 	for len(mr.readers) > 0 {
 		// Optimization to flatten nested multiReaders (Issue 13558).
 		if len(mr.readers) == 1 {
-			if r, ok := mr.readers[0].(*multiReader); ok {
+			if r, ok := mr.readers[0].(mut *multiReader); ok {
 				mr.readers = r.readers
 				continue
 			}
@@ -45,17 +45,17 @@ func (mr *multiReader) Read(p []byte) (n int, err error) {
 // the provided input readers. They're read sequentially. Once all
 // inputs have returned EOF, Read will return EOF.  If any of the readers
 // return a non-nil, non-EOF error, Read will return that error.
-func MultiReader(readers ...Reader) Reader {
-	r := make([]Reader, len(readers))
+func MultiReader(readers mut ...mut Reader) mut Reader {
+	r := make([]mut Reader, len(readers))
 	copy(r, readers)
 	return &multiReader{r}
 }
 
 type multiWriter struct {
-	writers []Writer
+	writers mut []mut Writer
 }
 
-func (t *multiWriter) Write(p []byte) (n int, err error) {
+func (t mut *multiWriter) Write(p []byte) (n int, err error) {
 	for _, w := range t.writers {
 		n, err = w.Write(p)
 		if err != nil {
@@ -71,10 +71,10 @@ func (t *multiWriter) Write(p []byte) (n int, err error) {
 
 var _ StringWriter = (*multiWriter)(nil)
 
-func (t *multiWriter) WriteString(s string) (n int, err error) {
+func (t mut *multiWriter) WriteString(s string) (n int, err error) {
 	var p []byte // lazily initialized if/when needed
 	for _, w := range t.writers {
-		if sw, ok := w.(StringWriter); ok {
+		if sw, ok := w.(mut StringWriter); ok {
 			n, err = sw.WriteString(s)
 		} else {
 			if p == nil {
@@ -99,10 +99,10 @@ func (t *multiWriter) WriteString(s string) (n int, err error) {
 // Each write is written to each listed writer, one at a time.
 // If a listed writer returns an error, that overall write operation
 // stops and returns the error; it does not continue down the list.
-func MultiWriter(writers ...Writer) Writer {
-	allWriters := make([]Writer, 0, len(writers))
+func MultiWriter(writers mut ...mut Writer) mut Writer {
+	allWriters := make([]mut Writer, 0, len(writers))
 	for _, w := range writers {
-		if mw, ok := w.(*multiWriter); ok {
+		if mw, ok := w.(mut *multiWriter); ok {
 			allWriters = append(allWriters, mw.writers...)
 		} else {
 			allWriters = append(allWriters, w)

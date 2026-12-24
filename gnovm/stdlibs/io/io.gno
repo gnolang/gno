@@ -82,7 +82,7 @@ var ErrNoProgress = errors.New("multiple Read calls return no data or error")
 //
 // Implementations must not retain p.
 type Reader interface {
-	Read(p []byte) (n int, err error)
+	mut Read(p mut []byte) (n int, err error)
 }
 
 // Writer is the interface that wraps the basic Write method.
@@ -95,7 +95,7 @@ type Reader interface {
 //
 // Implementations must not retain p.
 type Writer interface {
-	Write(p []byte) (n int, err error)
+	mut Write(p []byte) (n int, err error)
 }
 
 // Closer is the interface that wraps the basic Close method.
@@ -103,7 +103,7 @@ type Writer interface {
 // The behavior of Close after the first call is undefined.
 // Specific implementations may document their own behavior.
 type Closer interface {
-	Close() error
+	mut Close() error
 }
 
 // Seeker is the interface that wraps the basic Seek method.
@@ -120,7 +120,7 @@ type Closer interface {
 // Seeking to any positive offset is legal, but the behavior of subsequent
 // I/O operations on the underlying object is implementation-dependent.
 type Seeker interface {
-	Seek(offset int64, whence int) (int64, error)
+	mut Seek(offset int64, whence int) (int64, error)
 }
 
 // ReadWriter is the interface that groups the basic Read and Write methods.
@@ -183,7 +183,7 @@ type ReadWriteSeeker interface {
 //
 // The Copy function uses ReaderFrom if available.
 type ReaderFrom interface {
-	ReadFrom(r Reader) (n int64, err error)
+	mut ReadFrom(r mut Reader) (n int64, err error)
 }
 
 // WriterTo is the interface that wraps the WriteTo method.
@@ -194,7 +194,7 @@ type ReaderFrom interface {
 //
 // The Copy function uses WriterTo if available.
 type WriterTo interface {
-	WriteTo(w Writer) (n int64, err error)
+	mut WriteTo(w mut Writer) (n int64, err error)
 }
 
 // ReaderAt is the interface that wraps the basic ReadAt method.
@@ -224,7 +224,7 @@ type WriterTo interface {
 //
 // Implementations must not retain p.
 type ReaderAt interface {
-	ReadAt(p []byte, off int64) (n int, err error)
+	ReadAt(p mut []byte, off int64) (n int, err error)
 }
 
 // WriterAt is the interface that wraps the basic WriteAt method.
@@ -243,7 +243,7 @@ type ReaderAt interface {
 //
 // Implementations must not retain p.
 type WriterAt interface {
-	WriteAt(p []byte, off int64) (n int, err error)
+	mut WriteAt(p []byte, off int64) (n int, err error)
 }
 
 // ByteReader is the interface that wraps the ReadByte method.
@@ -256,7 +256,7 @@ type WriterAt interface {
 // processing. A Reader that does not implement  ByteReader
 // can be wrapped using bufio.NewReader to add this method.
 type ByteReader interface {
-	ReadByte() (byte, error)
+	mut ReadByte() (byte, error)
 }
 
 // ByteScanner is the interface that adds the UnreadByte method to the
@@ -268,12 +268,12 @@ type ByteReader interface {
 // call to ReadByte.
 type ByteScanner interface {
 	ByteReader
-	UnreadByte() error
+	mut UnreadByte() error
 }
 
 // ByteWriter is the interface that wraps the WriteByte method.
 type ByteWriter interface {
-	WriteByte(c byte) error
+	mut WriteByte(c byte) error
 }
 
 // RuneReader is the interface that wraps the ReadRune method.
@@ -282,7 +282,7 @@ type ByteWriter interface {
 // and returns the rune and its size in bytes. If no character is
 // available, err will be set.
 type RuneReader interface {
-	ReadRune() (r rune, size int, err error)
+	mut ReadRune() (r rune, size int, err error)
 }
 
 // RuneScanner is the interface that adds the UnreadRune method to the
@@ -294,19 +294,19 @@ type RuneReader interface {
 // call to ReadRune.
 type RuneScanner interface {
 	RuneReader
-	UnreadRune() error
+	mut UnreadRune() error
 }
 
 // StringWriter is the interface that wraps the WriteString method.
 type StringWriter interface {
-	WriteString(s string) (n int, err error)
+	mut WriteString(s string) (n int, err error)
 }
 
 // WriteString writes the contents of the string s to w, which accepts a slice of bytes.
 // If w implements StringWriter, its WriteString method is invoked directly.
 // Otherwise, w.Write is called exactly once.
-func WriteString(w Writer, s string) (n int, err error) {
-	if sw, ok := w.(StringWriter); ok {
+func WriteString(w mut Writer, s string) (n int, err error) {
+	if sw, ok := w.(mut StringWriter); ok {
 		return sw.WriteString(s)
 	}
 	return w.Write([]byte(s))
@@ -320,7 +320,7 @@ func WriteString(w Writer, s string) (n int, err error) {
 // If min is greater than the length of buf, ReadAtLeast returns ErrShortBuffer.
 // On return, n >= min if and only if err == nil.
 // If r returns an error having read at least min bytes, the error is dropped.
-func ReadAtLeast(r Reader, buf []byte, min int) (n int, err error) {
+func ReadAtLeast(r mut Reader, buf mut []byte, min int) (n int, err error) {
 	if len(buf) < min {
 		return 0, ErrShortBuffer
 	}
@@ -344,7 +344,7 @@ func ReadAtLeast(r Reader, buf []byte, min int) (n int, err error) {
 // ReadFull returns ErrUnexpectedEOF.
 // On return, n == len(buf) if and only if err == nil.
 // If r returns an error having read at least len(buf) bytes, the error is dropped.
-func ReadFull(r Reader, buf []byte) (n int, err error) {
+func ReadFull(r mut Reader, buf mut []byte) (n int, err error) {
 	return ReadAtLeast(r, buf, len(buf))
 }
 
@@ -355,7 +355,7 @@ func ReadFull(r Reader, buf []byte) (n int, err error) {
 //
 // If dst implements the ReaderFrom interface,
 // the copy is implemented using it.
-func CopyN(dst Writer, src Reader, n int64) (written int64, err error) {
+func CopyN(dst mut Writer, src mut Reader, n int64) (written int64, err error) {
 	written, err = Copy(dst, LimitReader(src, n))
 	if written == n {
 		return n, nil
@@ -379,7 +379,7 @@ func CopyN(dst Writer, src Reader, n int64) (written int64, err error) {
 // the copy is implemented by calling src.WriteTo(dst).
 // Otherwise, if dst implements the ReaderFrom interface,
 // the copy is implemented by calling dst.ReadFrom(src).
-func Copy(dst Writer, src Reader) (written int64, err error) {
+func Copy(dst mut Writer, src mut Reader) (written int64, err error) {
 	return copyBuffer(dst, src, nil)
 }
 
@@ -390,7 +390,7 @@ func Copy(dst Writer, src Reader) (written int64, err error) {
 //
 // If either src implements WriterTo or dst implements ReaderFrom,
 // buf will not be used to perform the copy.
-func CopyBuffer(dst Writer, src Reader, buf []byte) (written int64, err error) {
+func CopyBuffer(dst mut Writer, src mut Reader, buf mut []byte) (written int64, err error) {
 	if buf != nil && len(buf) == 0 {
 		panic("empty buffer in CopyBuffer")
 	}
@@ -399,14 +399,14 @@ func CopyBuffer(dst Writer, src Reader, buf []byte) (written int64, err error) {
 
 // copyBuffer is the actual implementation of Copy and CopyBuffer.
 // if buf is nil, one is allocated.
-func copyBuffer(dst Writer, src Reader, buf []byte) (written int64, err error) {
+func copyBuffer(dst mut Writer, src mut Reader, buf mut []byte) (written int64, err error) {
 	// If the reader has a WriteTo method, use it to do the copy.
 	// Avoids an allocation and a copy.
-	if wt, ok := src.(WriterTo); ok {
+	if wt, ok := src.(mut WriterTo); ok {
 		return wt.WriteTo(dst)
 	}
 	// Similarly, if the writer has a ReadFrom method, use it to do the copy.
-	if rt, ok := dst.(ReaderFrom); ok {
+	if rt, ok := dst.(mut ReaderFrom); ok {
 		return rt.ReadFrom(src)
 	}
 	if buf == nil {
@@ -453,18 +453,18 @@ func copyBuffer(dst Writer, src Reader, buf []byte) (written int64, err error) {
 // LimitReader returns a Reader that reads from r
 // but stops with EOF after n bytes.
 // The underlying implementation is a *LimitedReader.
-func LimitReader(r Reader, n int64) Reader { return &LimitedReader{r, n} }
+func LimitReader(r mut Reader, n int64) mut Reader { return &LimitedReader{r, n} }
 
 // A LimitedReader reads from R but limits the amount of
 // data returned to just N bytes. Each call to Read
 // updates N to reflect the new amount remaining.
 // Read returns EOF when N <= 0 or when the underlying R returns EOF.
 type LimitedReader struct {
-	R Reader // underlying reader
-	N int64  // max bytes remaining
+	R mut Reader // underlying reader
+	N int64      // max bytes remaining
 }
 
-func (l *LimitedReader) Read(p []byte) (n int, err error) {
+func (l mut *LimitedReader) Read(p mut []byte) (n int, err error) {
 	if l.N <= 0 {
 		return 0, EOF
 	}
@@ -478,7 +478,7 @@ func (l *LimitedReader) Read(p []byte) (n int, err error) {
 
 // NewSectionReader returns a [SectionReader] that reads from r
 // starting at offset off and stops with EOF after n bytes.
-func NewSectionReader(r ReaderAt, off int64, n int64) *SectionReader {
+func NewSectionReader(r ReaderAt, off int64, n int64) mut *SectionReader {
 	var remaining int64
 	const maxint64 = 1<<63 - 1
 	if off <= maxint64-n {
@@ -501,7 +501,7 @@ type SectionReader struct {
 	n     int64 // constant after creation
 }
 
-func (s *SectionReader) Read(p []byte) (n int, err error) {
+func (s mut *SectionReader) Read(p mut []byte) (n int, err error) {
 	if s.off >= s.limit {
 		return 0, EOF
 	}
@@ -518,7 +518,7 @@ var (
 	errOffset = errors.New("Seek: invalid offset")
 )
 
-func (s *SectionReader) Seek(offset int64, whence int) (int64, error) {
+func (s mut *SectionReader) Seek(offset int64, whence int) (int64, error) {
 	switch whence {
 	default:
 		return 0, errWhence
@@ -536,7 +536,7 @@ func (s *SectionReader) Seek(offset int64, whence int) (int64, error) {
 	return offset - s.base, nil
 }
 
-func (s *SectionReader) ReadAt(p []byte, off int64) (n int, err error) {
+func (s *SectionReader) ReadAt(p mut []byte, off int64) (n int, err error) {
 	if off < 0 || off >= s.Size() {
 		return 0, EOF
 	}
@@ -565,17 +565,17 @@ func (s *SectionReader) Outer() (r ReaderAt, off int64, n int64) {
 
 // An OffsetWriter maps writers at offset base to offset base + off in the underlying writer.
 type OffsetWriter struct {
-	w    WriterAt
+	w    mut WriterAt
 	base int64 // the original offset
 	off  int64 // the current offset
 }
 
 // NewOffsetWriter returns a new OffsetWriter that writes to w starting at offset off.
-func NewOffsetWriter(w WriterAt, off int64) *OffsetWriter {
+func NewOffsetWriter(w mut WriterAt, off int64) mut *OffsetWriter {
 	return &OffsetWriter{w: w, off: off}
 }
 
-func (o *OffsetWriter) Write(p []byte) (n int, err error) {
+func (o mut *OffsetWriter) Write(p []byte) (n int, err error) {
 	// n, err = o.w.WriterAt(p, o.off)
 	wa := o.w
 	n, err = wa.WriteAt(p, o.off)
@@ -583,7 +583,7 @@ func (o *OffsetWriter) Write(p []byte) (n int, err error) {
 	return
 }
 
-func (o *OffsetWriter) WriteAt(p []byte, off int64) (n int, err error) {
+func (o mut *OffsetWriter) WriteAt(p []byte, off int64) (n int, err error) {
 	if off < 0 {
 		return 0, errOffset
 	}
@@ -592,7 +592,7 @@ func (o *OffsetWriter) WriteAt(p []byte, off int64) (n int, err error) {
 	return o.w.WriteAt(p, off)
 }
 
-func (o *OffsetWriter) Seek(offset int64, whence int) (int64, error) {
+func (o mut *OffsetWriter) Seek(offset int64, whence int) (int64, error) {
 	switch whence {
 	default:
 		return 0, errWhence
@@ -615,16 +615,16 @@ func (o *OffsetWriter) Seek(offset int64, whence int) (int64, error) {
 // corresponding writes to w. There is no internal buffering -
 // the write must complete before the read completes.
 // Any error encountered while writing is reported as a read error.
-func TeeReader(r Reader, w Writer) Reader {
+func TeeReader(r mut Reader, w mut Writer) mut Reader {
 	return &teeReader{r, w}
 }
 
 type teeReader struct {
-	r Reader
-	w Writer
+	r mut Reader
+	w mut Writer
 }
 
-func (t *teeReader) Read(p []byte) (n int, err error) {
+func (t mut *teeReader) Read(p mut []byte) (n int, err error) {
 	n, err = t.r.Read(p)
 	if n > 0 {
 		if n, err := t.w.Write(p[:n]); err != nil {
@@ -636,7 +636,7 @@ func (t *teeReader) Read(p []byte) (n int, err error) {
 
 // Discard is a Writer on which all Write calls succeed
 // without doing anything.
-var Discard Writer = discard{}
+var Discard mut Writer = discard{}
 
 type discard struct{}
 
@@ -662,7 +662,7 @@ var blackHolePool = sync.Pool{
 */
 
 // XXX modified to remove reference to blackHolePool
-func (discard) ReadFrom(r Reader) (n int64, err error) {
+func (discard) ReadFrom(r mut Reader) (n int64, err error) {
 	// bufp := blackHolePool.Get().(*[]byte)
 	buf := make([]byte, 8192)
 	readSize := 0
@@ -683,34 +683,34 @@ func (discard) ReadFrom(r Reader) (n int64, err error) {
 // the provided Reader r.
 // If r implements WriterTo, the returned ReadCloser will implement WriterTo
 // by forwarding calls to r.
-func NopCloser(r Reader) ReadCloser {
-	if _, ok := r.(WriterTo); ok {
+func NopCloser(r mut Reader) mut ReadCloser {
+	if _, ok := r.(mut WriterTo); ok {
 		return nopCloserWriterTo{r}
 	}
 	return nopCloser{r}
 }
 
 type nopCloser struct {
-	Reader
+	mut Reader
 }
 
 func (nopCloser) Close() error { return nil }
 
 type nopCloserWriterTo struct {
-	Reader
+	mut Reader
 }
 
 func (nopCloserWriterTo) Close() error { return nil }
 
-func (c nopCloserWriterTo) WriteTo(w Writer) (n int64, err error) {
-	return c.Reader.(WriterTo).WriteTo(w)
+func (c nopCloserWriterTo) WriteTo(w mut Writer) (n int64, err error) {
+	return c.Reader.(mut WriterTo).WriteTo(w)
 }
 
 // ReadAll reads from r until an error or EOF and returns the data it read.
 // A successful call returns err == nil, not err == EOF. Because ReadAll is
 // defined to read from src until EOF, it does not treat an EOF from Read
 // as an error to be reported.
-func ReadAll(r Reader) ([]byte, error) {
+func ReadAll(r mut Reader) (mut []byte, error) {
 	b := make([]byte, 0, 512)
 	for {
 		if len(b) == cap(b) {

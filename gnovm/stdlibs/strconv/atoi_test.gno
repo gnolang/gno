@@ -595,10 +595,12 @@ func benchmarkParseInt(b *testing.B, neg int) {
 	for _, cs := range cases {
 		b.Run(cs.name, func(b *testing.B) {
 			s := fmt.Sprintf("%d", cs.num*int64(neg))
+			var sink int
 			for i := 0; i < b.N; i++ {
 				out, _ := strconv.ParseInt(s, 10, 64)
-				BenchSink += int(out)
+				sink += int(out)
 			}
+			_ = sink
 		})
 	}
 }
@@ -627,10 +629,12 @@ func benchmarkAtoi(b *testing.B, neg int) {
 	for _, cs := range cases {
 		b.Run(cs.name, func(b *testing.B) {
 			s := fmt.Sprintf("%d", cs.num*int64(neg))
+			var sink int
 			for i := 0; i < b.N; i++ {
 				out, _ := strconv.Atoi(s)
-				BenchSink += out
+				sink += out
 			}
+			_ = sink
 		})
 	}
 }

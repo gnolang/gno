@@ -13,7 +13,7 @@ import "math"
 
 // A Zipf generates Zipf distributed variates.
 type Zipf struct {
-	r            *Rand
+	r            mut *Rand
 	imax         float64
 	v            float64
 	q            float64
@@ -36,7 +36,7 @@ func (z *Zipf) hinv(x float64) float64 {
 // The generator generates values k ∈ [0, imax]
 // such that P(k) is proportional to (v + k) ** (-s).
 // Requirements: s > 1 and v >= 1.
-func NewZipf(r *Rand, s float64, v float64, imax uint64) *Zipf {
+func NewZipf(r mut *Rand, s float64, v float64, imax uint64) mut *Zipf {
 	z := new(Zipf)
 	if s <= 1.0 || v < 1 {
 		return nil
@@ -55,7 +55,7 @@ func NewZipf(r *Rand, s float64, v float64, imax uint64) *Zipf {
 
 // Uint64 returns a value drawn from the Zipf distribution described
 // by the Zipf object.
-func (z *Zipf) Uint64() uint64 {
+func (z mut *Zipf) Uint64() uint64 {
 	if z == nil {
 		panic("rand: nil Zipf")
 	}

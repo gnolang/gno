@@ -13,7 +13,7 @@ func init() {
 	useAVX2 = false
 }
 
-func initialize(state *[64]byte, key []byte, nonce *[16]byte) {
+func initialize(state mut *[64]byte, key []byte, nonce *[16]byte) {
 	binary.LittleEndian.PutUint32(state[0:], sigma[0])
 	binary.LittleEndian.PutUint32(state[4:], sigma[1])
 	binary.LittleEndian.PutUint32(state[8:], sigma[2])
@@ -22,10 +22,10 @@ func initialize(state *[64]byte, key []byte, nonce *[16]byte) {
 	copy(state[48:], nonce[:])
 }
 
-func xorKeyStream(dst, src []byte, block, state *[64]byte, rounds int) int {
+func xorKeyStream(dst mut []byte, src []byte, block, state mut *[64]byte, rounds int) int {
 	return xorKeyStreamGeneric(dst, src, block, state, rounds)
 }
 
-func hChaCha20(out *[32]byte, nonce *[16]byte, key *[32]byte) {
+func hChaCha20(out mut *[32]byte, nonce *[16]byte, key *[32]byte) {
 	hChaCha20Generic(out, nonce, key)
 }

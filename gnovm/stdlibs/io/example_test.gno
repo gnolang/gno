@@ -136,7 +136,7 @@ func ExampleMultiReader() {
 }
 
 func ExampleTeeReader() {
-	var r io.Reader = strings.NewReader("some io.Reader stream to be read\n")
+	var r mut io.Reader = strings.NewReader("some io.Reader stream to be read\n")
 
 	r = io.TeeReader(r, os.Stdout)
 

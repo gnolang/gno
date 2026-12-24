@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func mustDecodeHex(s string) []byte {
+func mustDecodeHex(s string) mut []byte {
 	b, err := hex.DecodeString(s)
 	if err != nil {
 		panic(err)
@@ -54,7 +54,7 @@ func TestG1Add(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var input []byte
+			input := ([]byte)(nil)
 			if tc.input != "" {
 				input = mustDecodeHex(tc.input)
 			}
@@ -156,7 +156,7 @@ func TestPairingCheck(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var input []byte
+			input := ([]byte)(nil)
 			if tc.input != "" {
 				input = mustDecodeHex(tc.input)
 			}

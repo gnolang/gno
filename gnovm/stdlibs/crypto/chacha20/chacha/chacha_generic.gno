@@ -8,7 +8,7 @@ import "encoding/binary"
 
 var sigma = [4]uint32{0x61707865, 0x3320646e, 0x79622d32, 0x6b206574}
 
-func xorKeyStreamGeneric(dst, src []byte, block, state *[64]byte, rounds int) int {
+func xorKeyStreamGeneric(dst mut []byte, src []byte, block, state mut *[64]byte, rounds int) int {
 	for len(src) >= 64 {
 		chachaGeneric(block, state, rounds)
 
@@ -29,7 +29,7 @@ func xorKeyStreamGeneric(dst, src []byte, block, state *[64]byte, rounds int) in
 	return n
 }
 
-func chachaGeneric(dst *[64]byte, state *[64]byte, rounds int) {
+func chachaGeneric(dst mut *[64]byte, state mut *[64]byte, rounds int) {
 	v00 := binary.LittleEndian.Uint32(state[0:])
 	v01 := binary.LittleEndian.Uint32(state[4:])
 	v02 := binary.LittleEndian.Uint32(state[8:])
@@ -191,7 +191,7 @@ func chachaGeneric(dst *[64]byte, state *[64]byte, rounds int) {
 	binary.LittleEndian.PutUint32(dst[60:], v15)
 }
 
-func hChaCha20Generic(out *[32]byte, nonce *[16]byte, key *[32]byte) {
+func hChaCha20Generic(out mut *[32]byte, nonce *[16]byte, key *[32]byte) {
 	v00 := sigma[0]
 	v01 := sigma[1]
 	v02 := sigma[2]
