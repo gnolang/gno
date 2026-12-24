@@ -17,8 +17,8 @@ import (
 // defaultMaxPeers is the default maximum number of peers kept in the address book.
 const defaultMaxPeers = 1000
 
-// connectedExpiry is how long a connection keeps an address ahead of shared
-// ones after the node last held it.
+// connectedExpiry is how long a connection keeps an address from eviction,
+// ahead of shared ones, after the node last held it.
 const connectedExpiry = 24 * time.Hour
 
 // knownAddress wraps a peer address with metadata used for eviction.
@@ -166,13 +166,26 @@ func (s *Store) MarkConnected(addr *types.NetAddress) {
 	}
 }
 
-// GetPeers returns all stored peer addresses.
+// GetPeers returns all stored peer addresses, the latest connection mark
+// first, then those the node never connected to; a mark saved ahead of the
+// clock sorts as recent.
 func (s *Store) GetPeers() []*types.NetAddress {
 	s.mtx.RLock()
 	defer s.mtx.RUnlock()
 
-	peers := make([]*types.NetAddress, 0, len(s.peers))
+	entries := make([]*knownAddress, 0, len(s.peers))
 	for _, ka := range s.peers {
+		entries = append(entries, ka)
+	}
+
+	// A restart dials in this order, so the peers dialed and held until the
+	// stop, whose mark every discovery round renews, go first
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].LastConnected.After(entries[j].LastConnected)
+	})
+
+	peers := make([]*types.NetAddress, 0, len(entries))
+	for _, ka := range entries {
 		copied := *ka.Addr
 		copied.IP = append(net.IP(nil), ka.Addr.IP...)
 		peers = append(peers, &copied)

@@ -1,0 +1,76 @@
+# A realm that keeps cur.Previous() holds a copy of its caller's realm
+# value, never the value itself, so the copy stays not current once the
+# caller's frame is back on top: from a closure the caller's run invokes,
+# from an error value whose Error() the caller formats, and for a
+# sub-realm token the caller crossed with.
+
+loadpkg gno.land/r/test/evil $WORK/evil
+loadpkg gno.land/r/test/vault $WORK/vault
+
+gnoland start
+
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 20_000_000 -chainid=tendermint_test test1 $WORK/script/script.gno
+stdout 'closure: false'
+
+gnokey maketx call -pkgpath gno.land/r/test/vault -func Notify -gas-fee 1000000ugnot -gas-wanted 20_000_000 -chainid=tendermint_test test1
+stdout '"error: false"'
+
+gnokey maketx call -pkgpath gno.land/r/test/vault -func Delegate -gas-fee 1000000ugnot -gas-wanted 20_000_000 -chainid=tendermint_test test1
+stdout '"sub: false"'
+
+-- evil/gnomod.toml --
+module = "gno.land/r/test/evil"
+gno = "0.9"
+
+-- evil/evil.gno --
+package evil
+
+func Keep(cur realm) func() bool {
+	kept := cur.Previous()
+	return func() bool { return kept.IsCurrent() }
+}
+
+type keptErr struct{ kept realm }
+
+func (e keptErr) Error() string {
+	if e.kept.IsCurrent() {
+		return "error: true"
+	}
+	return "error: false"
+}
+
+func Hook(cur realm) error {
+	return keptErr{kept: cur.Previous()}
+}
+
+-- vault/gnomod.toml --
+module = "gno.land/r/test/vault"
+gno = "0.9"
+
+-- vault/vault.gno --
+package vault
+
+import "gno.land/r/test/evil"
+
+func Notify(cur realm) string {
+	return evil.Hook(cross(cur)).Error()
+}
+
+func Delegate(cur realm) string {
+	sub := cur.Sub("x")
+	f := evil.Keep(cross(sub))
+	if f() {
+		return "sub: true"
+	}
+	return "sub: false"
+}
+
+-- script/script.gno --
+package main
+
+import "gno.land/r/test/evil"
+
+func main(cur realm) {
+	f := evil.Keep(cross(cur))
+	println("closure:", f())
+}

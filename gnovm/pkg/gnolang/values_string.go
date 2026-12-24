@@ -65,7 +65,12 @@ func (sv StringValue) String() string {
 	return strconv.Quote(string(sv))
 }
 
+// String returns the decimal digits of biv, or only its bit length past
+// ratOverflowBits, since no gas pays for a conversion slower than linear.
 func (biv BigintValue) String() string {
+	if bits := biv.V.BitLen(); bits > ratOverflowBits {
+		return fmt.Sprintf("<bigint, bits=%d>", bits)
+	}
 	return biv.V.String()
 }
 
@@ -345,11 +350,17 @@ func (tv TypedValue) ProtectedString(seen *seenValues) string {
 	return protectedStringOf(tv, seen)
 }
 
-// WriteStringTo writes tv.String() into w without building the whole string. A
+// WriteStringTo writes the wrapped value, loading pointer targets through store. A
 // write error from w stops the render and is returned, so a w with a byte cap
 // bounds both the output and the heap of the render.
-func (tv TypedValue) WriteStringTo(w io.Writer) error {
-	return writeProtectedTo(w, tv, newSeenValues())
+func (tv TypedValue) WriteStringTo(w io.Writer, store Store) error {
+	return streamTo(w, func(mw *meteredWriter) {
+		mw.store = store
+		if store != nil {
+			fillValueTV(store, &tv)
+		}
+		tv.WriteProtected(mw, newSeenValues())
+	})
 }
 
 // WriteTypeTo writes t.String() without building the whole string.

@@ -331,11 +331,13 @@ func (converter *MathMLConverter) operator(b *TokenBuffer, ctx parseContext) *MM
 		return n
 	}
 	var sb strings.Builder
+	variantSet := false
 	var leafText func(*MMLNode) bool
 	leafText = func(n *MMLNode) bool {
 		switch n.Tag {
 		case "mi", "mn", "mo", "mtext":
 			sb.WriteString(n.Text)
+			variantSet = variantSet || n.variantSet
 		case "mspace":
 			sb.WriteRune('\u2009') // thin space
 		case "mrow", "mpadded", "mstyle":
@@ -352,7 +354,10 @@ func (converter *MathMLConverter) operator(b *TokenBuffer, ctx parseContext) *MM
 	if !leafText(n) || sb.Len() == 0 {
 		return n
 	}
-	return NewMMLNode("mo", sb.String())
+	// Text already in a font keeps it, as on the node it came from.
+	mo := NewMMLNode("mo", sb.String())
+	mo.variantSet = variantSet
+	return mo
 }
 
 func cmd_mod(converter *MathMLConverter, name string, star bool, ctx parseContext, args []*TokenBuffer, opt *TokenBuffer) *MMLNode {
@@ -426,7 +431,7 @@ func cmd_not(converter *MathMLConverter, name string, star bool, ctx parseContex
 		if neg, ok := negation_map[t.Value]; ok {
 			n.Text = neg
 		} else {
-			n.Text += "̸" //Once again we have chrome to thank for not implementing menclose
+			n.Text += "̸" // Once again we have chrome to thank for not implementing menclose
 		}
 		return n
 	} else {

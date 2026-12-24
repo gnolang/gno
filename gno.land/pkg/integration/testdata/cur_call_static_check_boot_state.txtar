@@ -1,0 +1,109 @@
+# The preprocess check of a non-crossing call of a crossing function,
+# `f(cur)`, must give a stored package the same verdict when the node
+# re-preprocesses it at boot as it gave at deploy, whatever state changed
+# since. Each callee in owner is nil or zero when owner is deployed, and is
+# then set to a crossing function or method of holder: one is a variable of
+# holder, the others owner's own variables. The node must boot, and the runtime
+# check must still reject each call.
+
+gnoland start
+
+gnokey maketx addpkg -pkgdir $WORK/holder -pkgpath gno.land/r/test/holder -gas-fee 1000000ugnot -gas-wanted 200000000 -chainid=tendermint_test test1
+stdout OK!
+
+gnokey maketx addpkg -pkgdir $WORK/owner -pkgpath gno.land/r/test/owner -gas-fee 1000000ugnot -gas-wanted 200000000 -chainid=tendermint_test test1
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/test/holder -func Arm -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/test/owner -func Arm -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+
+gnoland restart
+
+! gnokey maketx call -pkgpath gno.land/r/test/owner -func UseImported -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'cannot cur-call to external realm function gno.land/r/test/holder.Own from gno.land/r/test/owner'
+
+! gnokey maketx call -pkgpath gno.land/r/test/owner -func UseF -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'cannot cur-call to external realm function gno.land/r/test/holder.Own from gno.land/r/test/owner'
+
+! gnokey maketx call -pkgpath gno.land/r/test/owner -func UseS -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'cannot cur-call to external realm function gno.land/r/test/holder.Own from gno.land/r/test/owner'
+
+! gnokey maketx call -pkgpath gno.land/r/test/owner -func UseP -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'cannot cur-call to external realm function gno.land/r/test/holder.Own from gno.land/r/test/owner'
+
+! gnokey maketx call -pkgpath gno.land/r/test/owner -func UseH -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'cannot cur-call to external realm function gno.land/r/test/holder.Hit from gno.land/r/test/owner'
+
+! gnokey maketx call -pkgpath gno.land/r/test/owner -func UseW -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'cannot cur-call to external realm function gno.land/r/test/holder.Hit from gno.land/r/test/owner'
+
+-- holder/gnomod.toml --
+module = "gno.land/r/test/holder"
+gno = "0.9"
+
+-- holder/holder.gno --
+package holder
+
+var F func(cur realm)
+
+func Own(cur realm) {}
+
+func Arm(cur realm) {
+	F = Own
+}
+
+type Obj struct{}
+
+func (Obj) Hit(cur realm) {}
+
+type Hitter interface {
+	Hit(cur realm)
+}
+
+func GetHitter() Hitter {
+	return Obj{}
+}
+
+-- owner/gnomod.toml --
+module = "gno.land/r/test/owner"
+gno = "0.9"
+
+-- owner/owner.gno --
+package owner
+
+import "gno.land/r/test/holder"
+
+type T struct {
+	F func(cur realm)
+}
+
+var (
+	f func(cur realm)
+	s T
+	p *T
+	h holder.Hitter
+	w struct{ holder.Hitter }
+)
+
+func Arm(cur realm) {
+	f = holder.Own
+	s.F = holder.Own
+	p = &T{F: holder.Own}
+	h = holder.GetHitter()
+	w.Hitter = holder.GetHitter()
+}
+
+func UseImported(cur realm) { holder.F(cur) }
+
+func UseF(cur realm) { f(cur) }
+
+func UseS(cur realm) { s.F(cur) }
+
+func UseP(cur realm) { p.F(cur) }
+
+func UseH(cur realm) { h.Hit(cur) }
+
+func UseW(cur realm) { w.Hit(cur) }

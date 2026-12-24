@@ -1,0 +1,2 @@
+module = "gno.land/r/tests/vm/staticeval"
+gno = "0.9"

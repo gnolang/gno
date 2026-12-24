@@ -1,4 +1,5 @@
-// Package upgrades is the ledger of every binary a gno.land network has run.
+// Package upgrades is the ledger of every binary a gno.land network runs or
+// has run.
 //
 // misc/deployments/<chain>/upgrades.json is the source of truth; UPGRADES.md
 // next to it carries a table rendered from the JSON between two markers. This
