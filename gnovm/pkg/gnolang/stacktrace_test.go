@@ -60,6 +60,14 @@ func TestStacktraceReadsOnlyListedCalls(t *testing.T) {
 	m, st := newTraceMachine(t)
 	const depth = 10_000
 	pushTraceFrames(m, depth)
+	// A call push may resolve its source; unresolve them so reads count
+	// only what Stacktrace visits.
+	for i := range m.Frames {
+		if fv := m.Frames[i].Func; fv != nil {
+			fv.Source = RefNode{}
+		}
+	}
+	st.reads = 0
 
 	s := m.Stacktrace()
 	require.Len(t, s.Calls, maxStacktraceSize)

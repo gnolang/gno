@@ -92,7 +92,7 @@ func (d *Documentable) WriteDocumentation(w io.Writer, o *WriteDocumentationOpti
 
 	for _, decl := range doc.Values {
 		for _, val := range decl.Values {
-			typeName := strings.TrimPrefix(val.Type, "*")
+			typeName := baseTypeName(val.Type)
 			if !types[typeName] {
 				// We only care about types defined in this package
 				typeName = ""
@@ -112,7 +112,7 @@ func (d *Documentable) WriteDocumentation(w io.Writer, o *WriteDocumentationOpti
 		}
 		returnType := ""
 		if len(fun.Results) == 1 {
-			returnType = strings.TrimPrefix(fun.Results[0].Type, "*")
+			returnType = baseTypeName(fun.Results[0].Type)
 			if !types[returnType] {
 				// We only care about types defined in this package
 				returnType = ""

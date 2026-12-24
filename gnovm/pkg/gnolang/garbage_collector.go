@@ -266,6 +266,14 @@ func (m *Machine) GarbageCollect() (left int64, ok bool) {
 		}
 	}
 
+	// Drop crossing stamps of objects this walk did not reach: the map would
+	// otherwise keep them in the Go heap after the allocator forgot them.
+	for obj := range m.crossOwners {
+		if obj.GetLastGCCycle() != m.GCCycle {
+			delete(m.crossOwners, obj)
+		}
+	}
+
 	// Return bytes remaining.
 	maxBytes, bytes := m.Alloc.Status()
 	return maxBytes - bytes, true

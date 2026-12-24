@@ -177,7 +177,7 @@ func (w *userExprWriter) writeExpr(x Expr, curPkgPath string, depth int) {
 			return
 		}
 		if tv, ok := ex.V.(TypeValue); ok && tv.Type != nil {
-			w.write(BoundedTypeText(tv.Type, maxUserExprBytes))
+			w.write(qualTypeString(tv.Type))
 			return
 		}
 		if ex.Source != nil {
@@ -199,7 +199,7 @@ func (w *userExprWriter) writeExpr(x Expr, curPkgPath string, depth int) {
 			w.write("nil")
 			return
 		}
-		w.write(BoundedTypeText(ex.Type, maxUserExprBytes))
+		w.write(qualTypeString(ex.Type))
 	case *FuncHandleExpr:
 		w.writeExpr(ex.X, curPkgPath, depth+1)
 	case *FuncLitExpr:
@@ -287,7 +287,20 @@ func (w *userExprWriter) writeExpr(x Expr, curPkgPath string, depth int) {
 			return
 		}
 		w.write(".(")
-		w.writeExpr(ex.Type, curPkgPath, depth+1)
+		if ex.IsMut() {
+			var tw userExprWriter
+			tw.writeExpr(ex.Type, curPkgPath, depth+1)
+			ts := tw.sb.String()
+			if !strings.HasPrefix(ts, "mut ") {
+				w.write("mut ")
+			}
+			w.write(ts)
+			if tw.clipped {
+				w.clipped = true
+			}
+		} else {
+			w.writeExpr(ex.Type, curPkgPath, depth+1)
+		}
 		w.write(")")
 	case *CompositeLitExpr:
 		if ex.Type != nil {
