@@ -1,7 +1,10 @@
 package gnoweb
 
 import (
+	"fmt"
+	"os"
 	"strings"
+	"sync"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb/markdown"
 )
@@ -148,4 +151,57 @@ func isBlockIndicator(v string) bool {
 	}
 	v, _, _ = strings.Cut(v[1:], "#")
 	return strings.Trim(v, "+-0123456789 \t") == ""
+}
+
+// NewStaticFileAlias reads a static-markdown alias from path. The file is read
+// again on every request, so it can be replaced (ideally by renaming a new one
+// over it) without restarting gnoweb. If a later read fails, the last content
+// read is kept.
+func NewStaticFileAlias(path string) (AliasTarget, error) {
+	t, err := (&staticFile{path: path}).current()
+	if err != nil {
+		return AliasTarget{}, err
+	}
+	return t, nil
+}
+
+type staticFile struct {
+	path string
+
+	mu      sync.Mutex
+	target  AliasTarget
+	failing bool // the last read failed, and its error was returned then
+}
+
+// current returns the page as the file is now. A failed read keeps the last
+// page read, and its error is returned only when reads start failing.
+func (f *staticFile) current() (AliasTarget, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	err := f.reload()
+	reported := f.failing
+	f.failing = err != nil
+	if reported {
+		err = nil
+	}
+	t := f.target
+	t.file = f
+	return t, err
+}
+
+func (f *staticFile) reload() error {
+	info, err := os.Stat(f.path)
+	if err != nil {
+		return err
+	}
+	// A FIFO or device could block the read while f.mu is held.
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s: not a regular file", f.path)
+	}
+	content, err := os.ReadFile(f.path)
+	if err != nil {
+		return err
+	}
+	f.target = NewStaticAlias(string(content))
+	return nil
 }

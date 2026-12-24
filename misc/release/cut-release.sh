@@ -33,8 +33,8 @@
 #   misc/release/cut-release.sh v1.2.0 --commit 9c8eb132e
 #
 #   # a coordinated upgrade's final, cut once its candidate has passed on the
-#   # testnet, before the halt height is chosen; the commit is the code commit,
-#   # not the branch tip, which may carry deployment docs on top of it
+#   # testnet, without --halt-height; the commit is the code commit, not the
+#   # branch tip, which may carry deployment docs on top of it
 #   misc/release/cut-release.sh v1.3.0 --commit <code-commit> --push
 
 set -euo pipefail
@@ -246,11 +246,11 @@ check_on_master() {
 # replaying node follows, so a final release is refused when its ledger fails
 # `upgrades check`, the check CI runs: a supervisor or the daily ledger job reads
 # the whole file, not one row, and operators read the UPGRADES.md rendered from
-# it. The entry itself is written once the chain runs the release, when
-# everything it records is known, its halt time included, so a release without
-# one only warns; one whose entry names other code than the commit being tagged
-# is refused. A release candidate only warns: the final release cut after it,
-# on its commit, is checked the same way.
+# it. The entry itself is written after the cut (RELEASING.md, "Release pages
+# and the upgrade ledger"), so a release without one only warns; one whose
+# entry names other code than the commit being tagged is refused. A release
+# candidate only warns: the final release cut after it, on its commit, is
+# checked the same way.
 check_ledger_entry() {
 	local dir="${REPO_ROOT}/misc/deployments/${CHAIN}.gno.land"
 	[[ -f ${dir}/upgrades.json ]] || return 0
@@ -290,7 +290,7 @@ ${out}"
 		fi
 		return
 	fi
-	warn "upgrades.json has no entry for ${VERSION%%-*} yet: it is written once the chain runs it"
+	warn "upgrades.json has no entry for ${VERSION%%-*} yet: it is written after the cut (RELEASING.md, \"Release pages and the upgrade ledger\")"
 }
 
 # Everything below inspects the commit being tagged, which is usually not the

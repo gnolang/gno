@@ -181,13 +181,13 @@ func TestOverviewView_FailedRenderWritesEscapedSource(t *testing.T) {
 		DocRenderer: failingRenderer{},
 		Domain:      "gno.land",
 		Doc: &doc.JSONDocumentation{
-			Funcs: []*doc.JSONFunc{{Name: "Hello", Signature: "func Hello() <b>", Doc: "<i>greets</i>"}},
+			Funcs: []*doc.JSONFunc{{Name: "Hello", Signature: "func Hello(\n\tn int,\n) <b>", Doc: "<i>greets</i>\n\n\tHello(1)"}},
 		},
 	})
 
 	var buf bytes.Buffer
 	require.NoError(t, OverviewView(data).Render(&buf))
 	out := buf.String()
-	require.Contains(t, out, "func Hello() &lt;b&gt;")
-	require.Contains(t, out, "&lt;i&gt;greets&lt;/i&gt;")
+	require.Contains(t, out, "<pre class=\"gno-render-plaintext\">func Hello(\n\tn int,\n) &lt;b&gt;</pre>")
+	require.Contains(t, out, "<pre class=\"gno-render-plaintext\">&lt;i&gt;greets&lt;/i&gt;\n\n\tHello(1)</pre>")
 }

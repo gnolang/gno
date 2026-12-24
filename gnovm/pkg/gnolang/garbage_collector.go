@@ -425,6 +425,9 @@ func (bmv *BoundMethodValue) VisitAssociated(vis Visitor) (stop bool) {
 	v := bmv.Receiver.V
 	if v != nil {
 		stop = vis(v)
+		if stop {
+			return
+		}
 	}
 
 	// Visit func

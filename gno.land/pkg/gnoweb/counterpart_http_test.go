@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -241,6 +243,106 @@ func TestCounterpart_SlowLookupFillsCache(t *testing.T) {
 	assert.Equal(t, int32(1), calls.Load())
 }
 
+// Views of one project arriving while its lookup is slow must share that
+// lookup and leave nothing behind once served: a goroutine per view left
+// waiting on it lets a burst of requests grow the process for as long as the
+// node takes to answer.
+func TestCounterpart_ServedViewsLeaveOnlyTheLookup(t *testing.T) {
+	// Not parallel: it counts every goroutine in the process.
+	release := make(chan struct{})
+	var calls atomic.Int32
+	var deadlines atomic.Int32
+	client := &stubClient{
+		realmFunc: func(context.Context, string, string) ([]byte, error) {
+			return []byte("hello"), nil
+		},
+		listPathsFunc: func(ctx context.Context, _ string, _ int) ([]string, error) {
+			calls.Add(1)
+			// counterpartTimeout, 5 s, bounds the lookup.
+			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= 5*time.Second {
+				deadlines.Add(1)
+			}
+			select {
+			case <-release:
+				return []string{"/p/alice/golf/game"}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+	}
+	handler := newCounterpartHandler(t, client)
+	get := func() *httptest.ResponseRecorder {
+		return serve(handler, httptest.NewRequest(http.MethodGet, "/r/alice/golf/game", nil))
+	}
+	before := runtime.NumGoroutine()
+
+	const views = 50
+	var wg sync.WaitGroup
+	for range views {
+		wg.Go(func() { get() })
+	}
+	wg.Wait()
+
+	// A goroutine that has signalled the wait group may not have exited yet.
+	left := runtime.NumGoroutine() - before
+	for deadline := time.Now().Add(time.Second); left > 1 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		left = runtime.NumGoroutine() - before
+	}
+	assert.LessOrEqual(t, left, 1, "goroutines left after %d views were served: only their one lookup may remain", views)
+
+	close(release)
+	assert.Eventually(t, func() bool {
+		return strings.Contains(get().Body.String(), `<a href="/p/alice/golf/game" class="item item--primary">`)
+	}, 3*time.Second, 10*time.Millisecond, "the shared lookup's answer serves the next view")
+	assert.Equal(t, int32(1), calls.Load())
+	assert.Equal(t, int32(1), deadlines.Load(), "the shared lookup ends within counterpartTimeout")
+}
+
+// A lookup still running when the page has its own content is waited for,
+// within counterpartGrace, and its answer gives the page its link.
+func TestCounterpart_PageWaitsForLookupWithinGrace(t *testing.T) {
+	t.Parallel()
+
+	rendered := make(chan struct{})
+	client := &stubClient{
+		realmFunc: func(context.Context, string, string) ([]byte, error) {
+			close(rendered)
+			return []byte("hello"), nil
+		},
+		listPathsFunc: func(context.Context, string, int) ([]string, error) {
+			<-rendered
+			time.Sleep(50 * time.Millisecond) // past the page's own work, inside the grace
+			return []string{"/p/alice/golf/game"}, nil
+		},
+	}
+
+	body := serveCounterpart(t, client, "/r/alice/golf/game").Body.String()
+	assert.Contains(t, body, `<a href="/p/alice/golf/game" class="item item--primary">`)
+}
+
+// A node answering more paths than asked for is cut to maxCounterpartPaths,
+// so the link counts what the listing holds and marks it as a floor.
+func TestCounterpart_LongAnswerIsCut(t *testing.T) {
+	t.Parallel()
+
+	client := &stubClient{
+		realmFunc: func(context.Context, string, string) ([]byte, error) {
+			return []byte("hello"), nil
+		},
+		listPathsFunc: func(context.Context, string, int) ([]string, error) {
+			paths := make([]string, 150)
+			for i := range paths {
+				paths[i] = fmt.Sprintf("/p/alice/golf/pkg%03d", i)
+			}
+			return paths, nil
+		},
+	}
+
+	body := serveCounterpart(t, client, "/r/alice/golf/game").Body.String()
+	assert.Contains(t, body, `<span class="item-label">100&#43; matching packages</span>`)
+}
+
 // State fragments and JSON render no header, so they must not pay for a lookup.
 func TestCounterpart_StateAPISkipsLookup(t *testing.T) {
 	t.Parallel()
@@ -397,4 +499,51 @@ func TestCounterpart_LinkOpensWhatItCounts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Past maxCounterpartLookups in flight, a page goes without its link and never
+// reaches the node, and a freed slot serves the next view.
+func TestCounterpart_PastTheCapPageGoesWithoutLink(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	var golfCalls atomic.Int32
+	client := &stubClient{
+		realmFunc: func(context.Context, string, string) ([]byte, error) {
+			return []byte("hello"), nil
+		},
+		listPathsFunc: func(ctx context.Context, path string, _ int) ([]string, error) {
+			if strings.Contains(path, "/slow") {
+				select {
+				case <-release:
+					return nil, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			golfCalls.Add(1)
+			return []string{"/p/alice/golf/game"}, nil
+		},
+	}
+	handler := newCounterpartHandler(t, client)
+	get := func(target string) *httptest.ResponseRecorder {
+		return serve(handler, httptest.NewRequest(http.MethodGet, target, nil))
+	}
+
+	// More slow projects than maxCounterpartLookups, so every slot is taken.
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() { get(fmt.Sprintf("/r/slow%d/proj/game", i)) })
+	}
+	wg.Wait()
+
+	rr := get("/r/alice/golf/game")
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.NotContains(t, rr.Body.String(), "item--primary")
+	assert.Zero(t, golfCalls.Load(), "a view past the cap must not reach the node")
+
+	close(release)
+	assert.Eventually(t, func() bool {
+		return strings.Contains(get("/r/alice/golf/game").Body.String(), `<a href="/p/alice/golf/game" class="item item--primary">`)
+	}, 3*time.Second, 10*time.Millisecond, "a freed slot serves the next view")
 }
