@@ -13,9 +13,11 @@ package upstream
 // the signer host needs no inbound network surface.
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -268,6 +270,11 @@ func (sl *SignerListenerEndpoint) triggerReconnect() {
 }
 
 func (sl *SignerListenerEndpoint) serviceLoop() {
+	// A failed Accept waits before retrying, so a process out of descriptors
+	// does not spin. A rejected connection or an expired deadline shows the
+	// listener works, so it skips the wait and resets it.
+	var acceptDelay time.Duration
+
 	for {
 		select {
 		case <-sl.connectRequestCh:
@@ -283,9 +290,20 @@ func (sl *SignerListenerEndpoint) serviceLoop() {
 			if err != nil {
 				sl.Logger.Error("SignerListener: accept failed",
 					"err", err, "failures", sl.acceptFailCount.Load())
+				if errors.Is(err, errConnRejected) || errors.Is(err, os.ErrDeadlineExceeded) {
+					acceptDelay = 0
+				} else {
+					acceptDelay = min(max(2*acceptDelay, 5*time.Millisecond), time.Second)
+					select {
+					case <-time.After(acceptDelay):
+					case <-sl.Quit():
+						return
+					}
+				}
 				sl.triggerConnect()
 				continue
 			}
+			acceptDelay = 0
 
 			// Hand off the conn to whoever's waiting in ensureConnection.
 			sl.Logger.Info("SignerListener: connected")

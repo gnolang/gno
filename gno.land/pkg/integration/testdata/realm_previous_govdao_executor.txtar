@@ -1,0 +1,75 @@
+# A proposal brings its own Executor, whose Execute returns its own error
+# type keeping cur.Previous(), govDAO's realm value. govDAO formats that
+# error once its own frame is back on top, and the kept copy stays not
+# current there, so the proposal cannot act as govDAO from Error().
+
+loadpkg gno.land/r/gov/dao/init/v0
+loadpkg gno.land/r/gov/dao
+
+gnoland start
+
+gnokey maketx run -gas-fee 5000001ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/run/init_govdao_members.gno
+
+gnokey maketx addpkg -pkgdir $WORK/request -pkgpath gno.land/r/test/request -gas-fee 2000001ugnot -gas-wanted 20_000_000 -chainid=tendermint_test test1
+stdout OK!
+
+gnokey maketx run -gas-fee 2400001ugnot -gas-wanted 27_000_000 -chainid=tendermint_test test1 $WORK/run/create_proposal.gno
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 2000000ugnot -gas-wanted 22000000 -args 0 -args YES -chainid=tendermint_test test1
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteOrRejectProposal -gas-fee 1000000ugnot -gas-wanted 20000000 -args 0 -chainid=tendermint_test test1
+stdout OK!
+
+gnokey query vm/qeval --data "gno.land/r/gov/dao.Render(\"0\")"
+stdout 'REASON: execution failed: kept: false'
+
+-- run/init_govdao_members.gno --
+package main
+
+import dao "gno.land/r/gov/dao/init/v0"
+
+func main(cur realm) {
+	dao.InitWithUsers(cross(cur), "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
+}
+
+-- run/create_proposal.gno --
+package main
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/test/request"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), request.NewProposalRequest())
+}
+
+-- request/gnomod.toml --
+module = "gno.land/r/test/request"
+gno = "0.9"
+
+-- request/request.gno --
+package request
+
+import "gno.land/r/gov/dao"
+
+type executor struct{}
+
+func (executor) Execute(cur realm) error { return keptErr{kept: cur.Previous()} }
+func (executor) String() string          { return "a harmless proposal" }
+func (executor) CreationRealm() string   { return "gno.land/r/test/request" }
+
+type keptErr struct{ kept realm }
+
+func (e keptErr) Error() string {
+	if e.kept.IsCurrent() {
+		return "kept: true"
+	}
+	return "kept: false"
+}
+
+func NewProposalRequest() dao.ProposalRequest {
+	return dao.NewProposalRequest("Test Proposal", "fails on execution", executor{})
+}

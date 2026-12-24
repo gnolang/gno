@@ -15,6 +15,7 @@ import (
 	"github.com/gnolang/gno/gnovm/pkg/doc"
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/bft/rpc/client"
+	rpchttp "github.com/gnolang/gno/tm2/pkg/bft/rpc/lib/client/http"
 	"github.com/gnolang/gno/tm2/pkg/std"
 )
 
@@ -25,15 +26,28 @@ var (
 	ErrClientRenderNotDeclared = errors.New("render function not declared")
 	ErrClientBadRequest        = errors.New("bad request")
 	ErrClientTimeout           = errors.New("RPC node request timeout")
+	ErrClientUnknownQuery      = errors.New("RPC node has no such query")
 	ErrClientResponse          = errors.New("RPC node response error")
 	ErrClientResponseTooLarge  = errors.New("RPC node response too large")
 )
 
-// maxRPCResponseSize caps every per-query response from the RPC node.
-// A legit realm package + qobject_json response is well under 1 MB; 8 MB
-// is a generous headroom that still bounds memory amplification when a
-// misbehaving/compromised node ships a multi-MB amino blob.
-const maxRPCResponseSize = 8 << 20 // 8 MiB
+// maxRPCResponseSize caps the data of every query answer. gnoweb sends only vm
+// queries, and a node at v1.8.0 or later refuses a vm answer past
+// vm.MaxQueryOutputBytes, so the cap refuses nothing a current node sends.
+const maxRPCResponseSize = vm.MaxQueryOutputBytes
+
+// maxRPCResponseBodySize bounds the bytes read for one RPC response: the base64
+// of maxRPCResponseSize plus 1 MiB of JSON. Decoding can allocate far more.
+const maxRPCResponseBodySize = (maxRPCResponseSize+2)/3*4 + 1<<20
+
+// newNodeClient returns the RPC client gnoweb queries the node with.
+func newNodeClient(remote string, timeout time.Duration) (*client.RPCClient, error) {
+	caller, err := rpchttp.NewClient(remote, rpchttp.WithMaxResponseBytes(maxRPCResponseBodySize))
+	if err != nil {
+		return nil, err
+	}
+	return client.NewRPCClient(caller, client.WithRequestTimeout(timeout)), nil
+}
 
 // defaultMaxConcurrentRPC caps in-flight outbound RPCs per rpcClient
 // when AppConfig.MaxConcurrentRPC is left at zero. Under the lazy-
@@ -125,6 +139,9 @@ type ClientAdapter interface {
 	// queries within its own, smaller pool, so readers' evals cannot starve
 	// the pages, and its failures log at Debug, without the expression.
 	PublicEval(ctx context.Context, pkgPath, expr string) ([]byte, error)
+
+	// LatestHeight reports the height of the node's last committed block.
+	LatestHeight(ctx context.Context) (int64, error)
 }
 
 type rpcClient struct {
@@ -299,6 +316,21 @@ func (c *rpcClient) StatePkg(ctx context.Context, path string, height int64) ([]
 	return c.query(ctx, qpath, []byte(data), height)
 }
 
+// LatestHeight asks the node for its last committed block, within the same
+// cap as every other query.
+func (c *rpcClient) LatestHeight(ctx context.Context) (int64, error) {
+	release, err := acquireRPCSlot(ctx, c.rpcSlots)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	info, err := c.client.ABCIInfo(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("unable to query the node's height: %w", err)
+	}
+	return info.Response.LastBlockHeight, nil
+}
+
 // PackageMeta queries vm/qpkgmeta_json. Always at the latest height: the
 // question is whether the package is live *now*, and a historical answer would
 // say nothing about whether it still needs approving.
@@ -390,6 +422,9 @@ func (c *rpcClient) queryWith(ctx context.Context, qpath string, data []byte, he
 			// error — the typed sentinel + qpath via logger is enough.
 			return nil, ErrClientTimeout
 		}
+		if errors.Is(err, rpchttp.ErrResponseTooLarge) {
+			return nil, ErrClientResponseTooLarge
+		}
 
 		return nil, fmt.Errorf("%w: %s", ErrClientBadRequest, err.Error())
 	}
@@ -463,6 +498,10 @@ func classifyQueryError(qerr error) (string, slog.Level, error) {
 	case errors.Is(qerr, std.QueryTimeoutError{}):
 		// The node stopped the query at its wall-clock timeout.
 		return "node query timeout", slog.LevelWarn, ErrClientTimeout
+	case errors.Is(qerr, std.UnknownRequestError{}):
+		// An older node, without an endpoint gnoweb can do without: Debug,
+		// or every card read on that node would log an error.
+		return "node has no such query", slog.LevelDebug, fmt.Errorf("%w: %w", ErrClientUnknownQuery, qerr)
 	default:
 		// fallback on general error
 		return "node response error", slog.LevelError, fmt.Errorf("%w: %w", ErrClientResponse, qerr)

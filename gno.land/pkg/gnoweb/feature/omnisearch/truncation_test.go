@@ -35,6 +35,60 @@ func TestCappedSelectorResultsAreFlagged(t *testing.T) {
 	}
 }
 
+// However many rows a package or its transactions hold, a resolver builds
+// only the rows a group shows plus the one that says more matched, in an
+// array that does not grow with the input.
+func TestResolversBuildOnlyTheRowsAGroupShows(t *testing.T) {
+	t.Parallel()
+
+	handlerFor := func(items int) *Handler {
+		// Two transactions, so the limit has to count rows across them.
+		txs := []indexer.Tx{{Hash: "h1", Height: 7, Success: true}, {Hash: "h2", Height: 6, Success: true}}
+		jdoc := &doc.JSONDocumentation{}
+		var files []string
+		for i := range items {
+			// Every third item is one the search skips, so the limit has to
+			// count rows built rather than items read.
+			kind, name := "MsgAddPackage", "Match"
+			if i%3 == 0 {
+				kind, name = "MsgCall", "Other"
+			}
+			var m indexer.Message
+			m.Value.Type = kind
+			m.Value.Package = &struct {
+				Path string `json:"path"`
+			}{Path: fmt.Sprintf("gno.land/r/alice/p%d", i)}
+			tx := &txs[i*len(txs)/items]
+			tx.Messages = append(tx.Messages, m)
+			files = append(files, fmt.Sprintf("%s%d.gno", name, i))
+			jdoc.Funcs = append(jdoc.Funcs, &doc.JSONFunc{Name: fmt.Sprintf("%s%d", name, i), File: "a.gno", Line: i + 1})
+			jdoc.Types = append(jdoc.Types, &doc.JSONType{Name: fmt.Sprintf("%s%d", name, i), File: "a.gno", Line: i + 1})
+			jdoc.Imports = append(jdoc.Imports, fmt.Sprintf("gno.land/p/alice/%s%d", name, i))
+		}
+		return newHandler(t, &mockClient{doc: jdoc, files: files}, &mockIndexer{txs: txs})
+	}
+	small, large := handlerFor(5*MaxResults), handlerFor(50*MaxResults)
+
+	for _, raw := range []string{"importers", "content:avl.Tree", "file:match", "func:match", "type:match", "imports:match"} {
+		var caps []int
+		for _, h := range []*Handler{small, large} {
+			q := mustQuery(t, h, raw, "/r/demo/foo")
+			sel, term := h.selectorFor(q)
+			built, err := sel.resolve(context.Background(), h, q, term)
+			if err != nil {
+				t.Fatalf("%s: %v", raw, err)
+			}
+			if len(built) != MaxResults+1 {
+				t.Errorf("%s: built %d rows, want %d", raw, len(built), MaxResults+1)
+			}
+			caps = append(caps, cap(built))
+		}
+		if caps[0] != caps[1] {
+			t.Errorf("%s: row array of capacity %d for 100 items and %d for 1000, want it not to grow", raw, caps[0], caps[1])
+		}
+	}
+}
+
 func TestDiscoveryCapSaysHowManyMatched(t *testing.T) {
 	t.Parallel()
 
