@@ -69,6 +69,10 @@ out:
   [Network configuration](./gnoland-networks.md).
 - `-broadcast=false` prints the unsigned transaction instead of sending it, the
   first step of [airgapped signing](../../gno.land/cmd/gnokey/README.md#airgapped-signing).
+- `-gasprofile <file>` signs the transaction and writes a pprof gas profile of it
+  to the file instead of sending it, for a node with the gas profiler enabled,
+  such as [`gnodev`](./gnodev.md). See
+  [Profiling a transaction](./gno-testing.md#profiling-a-transaction).
 - `-master` names the master account when a
   [session](../../gno.land/cmd/gnokey/README.md#session) key signs.
 

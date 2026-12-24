@@ -792,7 +792,12 @@ func stacktraceFuncName(fr *Frame) string {
 	if !fr.Receiver.IsDefined() {
 		return name
 	}
-	rt := fr.Receiver.T
+	return receiverQualifiedName(fr.Receiver.T, name)
+}
+
+// receiverQualifiedName qualifies a method name with its receiver type rt, as
+// "(*pkg.T).M" or "pkg.T.M". A nil rt leaves name as is.
+func receiverQualifiedName(rt Type, name string) string {
 	if rt == nil {
 		return name
 	}

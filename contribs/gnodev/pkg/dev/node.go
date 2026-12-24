@@ -88,6 +88,11 @@ type NodeConfig struct {
 	// ValidatorKey is the key the node signs blocks with, registered as the sole
 	// genesis validator. If nil, a random key is generated on every node (re)build.
 	ValidatorKey crypto.PrivKey
+
+	// EnableGasProfiler exposes the dev-only .app/profiletx gas profiler query.
+	// DefaultNodeConfig turns it on for local development; gnodev staging turns
+	// it off, since a staging node's RPC is served to other users.
+	EnableGasProfiler bool
 }
 
 func DefaultNodeConfig(rootdir, domain string) *NodeConfig {
@@ -119,6 +124,7 @@ func DefaultNodeConfig(rootdir, domain string) *NodeConfig {
 		TMConfig:              tmc,
 		SkipFailingGenesisTxs: true,
 		MaxGasPerBlock:        10_000_000_000,
+		EnableGasProfiler:     true,
 	}
 }
 
@@ -706,5 +712,8 @@ func newNodeConfig(cfg *NodeConfig, appstate gnoland.GnoGenesisState) *gnoland.I
 		TMConfig:      cfg.TMConfig,
 		Genesis:       genesis,
 		VMOutput:      os.Stdout,
+		// The .app/profiletx gas profiler query has zero cost unless a
+		// client queries it.
+		EnableGasProfiler: cfg.EnableGasProfiler,
 	}
 }
