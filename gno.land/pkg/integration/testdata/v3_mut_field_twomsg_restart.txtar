@@ -1,0 +1,23 @@
+# r3 F1: one transaction carries two MsgAddPackage, a 0.10 /p/ package whose
+# declared type has a mut field and a 0.10 realm that writes through it.
+# Both deploy and run; the node must then restart and give the same answer.
+
+gnoland start
+
+gnokey sign -tx-path $WORK/two.tx -chainid=tendermint_test -account-number $test1_account_num -account-sequence $test1_account_seq test1
+stdout 'Tx successfully signed'
+gnokey broadcast $WORK/two.tx
+stdout OK!
+
+gnokey maketx call -pkgpath gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/dep -func Set -gas-fee 1000000ugnot -gas-wanted 30_000_000 -broadcast -chainid tendermint_test test1
+stdout OK!
+gnokey query vm/qeval --data "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/dep.Get()"
+stdout '\(4 int\)'
+
+gnoland restart
+
+gnokey query vm/qeval --data "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/dep.Get()"
+stdout '\(4 int\)'
+
+-- two.tx --
+{"msg": [{"@type": "/vm.m_addpkg", "creator": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5", "package": {"name": "ifc", "path": "gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/ifc", "files": [{"name": "gnomod.toml", "body": "module = \"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/ifc\"\ngno = \"0.10\"\n"}, {"name": "ifc.gno", "body": "package ifc\n\ntype Box struct{ V int }\n\ntype Holder struct{ B mut *Box }\n"}]}}, {"@type": "/vm.m_addpkg", "creator": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5", "package": {"name": "dep", "path": "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/dep", "files": [{"name": "dep.gno", "body": "package dep\n\nimport \"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/ifc\"\n\nvar h = &ifc.Holder{B: &ifc.Box{}}\n\nfunc bump(x mut *ifc.Holder) { x.B.V = 4 }\n\nfunc Set(cur realm) { bump(h) }\n\nfunc Get() int { return h.B.V }\n"}, {"name": "gnomod.toml", "body": "module = \"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/dep\"\ngno = \"0.10\"\n"}]}}], "fee": {"gas_wanted": "30000000", "gas_fee": "1000000ugnot"}}
