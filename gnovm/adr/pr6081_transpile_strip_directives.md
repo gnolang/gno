@@ -28,15 +28,31 @@ what it finds there:
   EDIT.`, which the transpiler always writes, so by default nothing in a
   `.gen.go` is linted at all. It is neutralized anyway because that default is
   a setting, not a guarantee.
+- **`#nosec` suppresses findings too.** gosec honours it by default, and unlike
+  golangci-lint it scans generated files unless told otherwise
+  (`-exclude-generated`). It reads the tag at the start of any line of a line or
+  block comment, after optional whitespace, and `go/printer` strips control
+  characters there. Its other form, `//gosec:disable`, is a directive by Go's
+  rule.
 - **`//line` forges positions.** The transpiler writes a `//line` header for
   exactly this purpose; an inherited one competes with it.
 
 ## Decision
 
-Blank directive comments in the AST before printing, in
-`TranspileWithResolver`: the comment stays, its content goes. The header the
-transpiler writes is emitted as text around the printed AST, so it is
-unaffected.
+Blank directive comments before printing, in `TranspileWithResolver`: the
+comment stays, its content goes. The header the transpiler writes is emitted as
+text around the printed AST, so it is unaffected.
+
+The comments are blanked **in the source text, before it is parsed**, not in the
+AST. `go/printer` computes where a comment ends from its position and the length
+of its text, and uses that to tell a doc comment from a floating one. The first
+version replaced the text in the AST and kept the old position, so a marker one
+byte longer than a floating directive (`//go:generate echo abc`) seemed to touch
+the next declaration, was printed as its doc comment, and the blank line between
+them was lost. It also means that an inherited `//line` no longer moves the
+positions of parse errors. The carriage returns of a rewritten comment stay in
+the source text, because they count in where it ends. `go/scanner` finds the comments,
+so a `//` inside a string is not mistaken for one.
 
 **Blanking rather than deleting**, because the file also carries a
 `//line <file>:1:1` header so the compiler reports positions in the `.gno`
@@ -63,16 +79,22 @@ directive. `//nolint` without a colon, `// nolint:...` and legacy `// +build` ar
 ordinary comments to `go/ast` even though tools act on them; giving those the
 directive-shaped marker *changed* their class, and `formatDocComment` then
 extracted them from their doc group and inserted a separator, adding a line.
-They get a prose marker instead. Block comments are the exception in the other
-direction: dropping the class there is what restores parity, since the printer
-expands a directive block in doc position.
+They get a prose marker instead, behind the same indentation, which decides
+whether the line reads as text or as a code block. Block comments are the
+exception in the other direction: dropping the class there is what restores
+parity, since the printer expands a directive block in doc position.
 
 Keeping the classification is what makes the substitution invisible elsewhere.
 In a doc group mixed with prose, `go/printer` moves directives after the text
 and inserts a separator — and it did that to the original directive too, so the
 result is identical either way. That is asserted as an equivalence: transpiling
-a file with a directive must produce byte-identical output to transpiling the
-same file with the marker already in its place.
+a file with a directive must produce the bytes `go/format` prints for the
+original file, with the marker substituted in that output.
+
+For `#nosec` only the tag is replaced, by `_nosec`, a word of the same length. The
+comment stays in its class, and the rest of the line stays as it is, because
+`go/printer` lays out a line from its length, the whitespace it starts with and
+how it ends.
 
 The opening `/*` shelters nothing either: `formatDocComment` moves it onto a
 line of its own, so a directive written as `/*//go:generate ...` lands at column
@@ -86,12 +108,16 @@ byte** — `go/printer.stripCommonPrefix` derives the block's indentation from
 what its interior lines share, so substituting the whole line re-indents the
 block's other lines and moves more than it fixes.
 
-Both failures only appear when the file has a parenthesized import block, which
-is what makes `format.Node` re-parse and route the comment through
-`formatDocComment`; the first version of the line-count test had none and passed
-while the bug was live. It is now asserted over shapes — doc, floating and
-inline positions × eight indentations × four comment bodies × with and without
-an import block — rather than over examples.
+A `/*line ...*/` block is a directive as a whole, so all of its content goes. Its
+lines cannot be left blank, for the same reason again: in doc position
+`formatDocComment` drops blank lines and a block of any length prints as two.
+Every line starts with a star instead (`/*`, ` *`, ` **/`), a form
+`formatDocComment` returns untouched (`allStars`).
+
+Line counts are asserted over shapes rather than over examples: positions,
+indentations, comment bodies, block lengths, directive lengths, and the import
+forms, because `format.Node` re-parses a file that has a parenthesized import
+block and prints it another way.
 
 A `//go:generate` line **inside a block comment** is neutralized too. Go treats
 it as commentary, but `go generate` scans physical lines and never parses, so it
@@ -144,16 +170,15 @@ drift the `//line` header exists to avoid.
 The useful half of the idea survives as a test. `TestOutputCarriesNoLiveDirective`
 transpiles, re-reads the produced text the way the toolchain does — raw lines for
 `go generate`, `go/scanner` for everything read from comments — and fails if a
-directive survived. It is a check, not a repair, so it costs nothing at runtime,
-and it catches every defect review found here when the corresponding fix is
-reverted.
+directive survived. It is a check, not a repair, so it costs nothing at runtime.
 
 ### Scope inside block comments
 
-Only `//go:generate` is neutralized inside a block comment, because it is the
-only directive read by something that does not parse. A `//go:noinline` on a
-line inside a `/* */` is not a comment token to Go and no tool acts on it — one
-such line ships today in `gnovm/stdlibs/strings/builder.gno` and reaches the
+Of the directives, only `//go:generate` is neutralized inside a block comment,
+because it is the only one read by something that does not parse. (`#nosec` is
+not a directive to Go, and gosec does read it from block comments.) A
+`//go:noinline` on a line inside a `/* */` is not a comment token to Go and no
+tool acts on it — one such line ships today in `gnovm/stdlibs/strings/builder.gno` and reaches the
 generated file unchanged. That is deliberate rather than an oversight, and it is
 the narrowest rule that closes the executable case.
 
@@ -169,11 +194,12 @@ the narrowest rule that closes the executable case.
 - **Remove the comments outright.** This was the first implementation, and it
   was wrong: removing a line moves every position after it, which defeats the
   `//line` header the same file relies on (measured: an error on source line 7
-  reported as line 5). Blanking costs a bare `//` in the output and keeps the
-  mapping exact.
+  reported as line 5). Blanking costs a marker in the output and keeps the
+  mapping.
 - **Rewrite the text visibly** (e.g. `// go:build ignore`, space inserted).
   Inert and self-explaining, but it injects prose into doc comments and invites
-  a reader to wonder whether the source said that. A bare `//` states nothing.
+  a reader to wonder whether the source said that. The marker
+  says plainly that it did not.
 
 ## Consequences
 
@@ -190,8 +216,13 @@ the narrowest rule that closes the executable case.
   indented code block gains two lines today, before this change — so the
   `//line` mapping is approximate on master already. What this ADR claims is the
   narrower and checkable thing: neutralizing a directive does not make it worse.
-  Every measurement here compares against a build with the neutralization
-  disabled, not against the source.
+  The measurement above compares against a build with the neutralization
+  disabled, not against the source. Where that build adds a line, so does this
+  one: a directive that follows prose in a doc comment, with no `//` line between
+  them, gets one, as `gofmt` does. Two contrived shapes are known to be worse: a
+  `/*//go:generate ...*/` inside a one-line function that just fits, which the
+  longer marker makes the printer split, and a `//nolint` line that ends with
+  `{` or `\` right before an indented line, which gets a `//` line between them.
 - A neutralized directive leaves `//gno:removed-directive` where it stood. That
   is visible in generated output, and deliberate: it says what happened, and the
   alternatives either move every line after it or vanish in doc position.

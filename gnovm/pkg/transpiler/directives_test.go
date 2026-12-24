@@ -1,10 +1,15 @@
 package transpiler
 
 import (
+	"fmt"
 	"go/ast"
 	"go/build/constraint"
+	"go/format"
+	"go/parser"
 	"go/scanner"
 	"go/token"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -79,10 +84,8 @@ func TestIsNolintComment(t *testing.T) {
 func TestTranspilePreservesLineCount(t *testing.T) {
 	t.Parallel()
 
-	// The import block matters: format.Node re-parses when a file has one
-	// (hasUnsortedImports), which is the path where an emptied doc comment is
-	// dropped outright rather than left as a blank line. Without it this test
-	// passed while a directive in doc position still cost a line.
+	// With an import block, format.Node re-parses the file and sorts the
+	// imports (hasUnsortedImports), so it is printed another way than without.
 	const source = `package tr
 
 import (
@@ -106,8 +109,7 @@ func G() int {
 
 	// Drop the header the transpiler writes, then compare what is left with the
 	// source line for line.
-	_, body, ok := strings.Cut(res.Translated, "//line tr.gno:1:1\n")
-	require.True(t, ok, "expected the //line header")
+	body := transpiledBody(t, res)
 	assert.Equal(t, strings.Count(source, "\n"), strings.Count(body, "\n"),
 		"generated body must keep one line per source line")
 }
@@ -128,8 +130,7 @@ func F() int { return 1 }
 	require.NoError(t, err)
 	assert.NotContains(t, res.Translated, "//go:generate",
 		"a directive line inside a block comment must not survive")
-	_, body, ok := strings.Cut(res.Translated, "//line tr.gno:1:1\n")
-	require.True(t, ok)
+	body := transpiledBody(t, res)
 	assert.Equal(t, strings.Count(source, "\n"), strings.Count(body, "\n"),
 		"neutralizing inside a block must keep the block's line count")
 }
@@ -180,6 +181,8 @@ func TestTranspileNeutralizesIndentedGenerateInBlock(t *testing.T) {
 		// directive at column 1.
 		"on the opener line": "package tr\n\n/*//go:generate echo X\nprose\n*/\nfunc F() {}\n",
 		"opener, indented":   "package tr\n\n/*  //go:generate echo X\nprose\n*/\nfunc F() {}\n",
+		// `go generate` takes a tab after the prefix as well as a space.
+		"tab after generate": "package tr\n\nimport (\n\t\"errors\"\n)\n\n/*\n//go:generate\techo X\n*/\nfunc F() error { return errors.New(\"x\") }\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -256,16 +259,14 @@ func TestTranspileNeutralizesLegacyBuildConstraint(t *testing.T) {
 
 // The line-count invariant, asserted over shapes rather than examples. Two
 // separate bugs lived here: an emptied line comment vanished in doc position,
-// and an emptied block-comment interior collapsed the block. Both only appear
-// with a parenthesized import block, which is what makes format.Node re-parse
-// and route the comment through formatDocComment.
+// and an emptied block-comment interior collapsed the block.
 func TestLineParityAcrossShapes(t *testing.T) {
 	t.Parallel()
 
 	indents := []string{"", " ", "  ", "\t", " * ", "*", "\v", "\f"}
 	bodies := []string{"//go:generate echo X", "//go:build ignore", "//line f.gno:9:1", "ordinary text"}
 	positions := []string{"doc", "floating", "inline"}
-	// The import block is load-bearing: without one the bugs are invisible.
+	// With an import block, format.Node re-parses the file before printing.
 	imports := []string{"", "import (\n\t\"errors\"\n)\n\n"}
 
 	for _, imp := range imports {
@@ -286,10 +287,7 @@ func TestLineParityAcrossShapes(t *testing.T) {
 					if err != nil {
 						continue
 					}
-					_, out, ok := strings.Cut(res.Translated, "//line tr.gno:1:1\n")
-					if !ok {
-						continue
-					}
+					out := transpiledBody(t, res)
 					require.Equal(t, strings.Count(src, "\n"), strings.Count(out, "\n"),
 						"line drift: position=%s indent=%q body=%q", pos, ind, b)
 				}
@@ -298,15 +296,15 @@ func TestLineParityAcrossShapes(t *testing.T) {
 	}
 }
 
-// A directive sharing a doc group with prose must come out exactly as an
-// already-inert directive would. go/printer moves directives after the prose
-// and inserts a separator -- but it does that to the original too, which is why
-// the marker is directive-shaped: the line keeps its classification, so the
-// printer treats it exactly as it treated what it replaced.
+// A directive sharing a doc group with prose must be a plain substitution.
+// go/printer moves directives after the prose and inserts a separator, and it
+// does that to the original too, which is why the marker is directive-shaped:
+// the line keeps its classification, so the printer treats it exactly as it
+// treats what it replaced.
 //
-// Asserted as equivalence rather than against the source line count, because
-// transpiling legitimately changes that on its own (import rewriting).
-func TestMixedDocGroupMatchesInertEquivalent(t *testing.T) {
+// So the baseline is the same file printed without the neutralization, not the
+// source, whose line count the printer changes on its own here.
+func TestMixedDocGroupMatchesPlainPrint(t *testing.T) {
 	t.Parallel()
 
 	for name, doc := range map[string]string{
@@ -318,38 +316,254 @@ func TestMixedDocGroupMatchesInertEquivalent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			build := func(d string) string {
-				return "package tr\n\nimport (\n\t\"errors\"\n)\n\n" + d +
-					"\nfunc F() error { return errors.New(\"x\") }\n"
-			}
-			got, err := Transpile(build(doc), "gno", "tr.gno")
-			require.NoError(t, err)
+			src := "package tr\n\nimport (\n\t\"errors\"\n)\n\n" + doc +
+				"\nfunc F() error { return errors.New(\"x\") }\n"
 
-			// The same source with every directive already neutralized: the
-			// transpiler must produce byte-identical output.
-			inert := doc
-			for _, d := range []string{"//go:noinline", "//go:nosplit", "//nolint:gosec"} {
-				inert = strings.ReplaceAll(inert, d, directiveMarker)
-			}
-			want, err := Transpile(build(inert), "gno", "tr.gno")
+			plain, err := format.Source([]byte(src))
 			require.NoError(t, err)
+			want := strings.NewReplacer(
+				"//go:noinline", directiveMarker,
+				"//go:nosplit", directiveMarker,
+				"//nolint:gosec", directiveMarker,
+				`"errors"`, strconv.Quote(TranspileImportPath("errors")),
+			).Replace(string(plain))
 
-			assert.Equal(t, want.Translated, got.Translated,
+			res, err := Transpile(src, "gno", "tr.gno")
+			require.NoError(t, err)
+			assert.Equal(t, want, transpiledBody(t, res),
 				"neutralizing must be a plain substitution, changing nothing else")
 		})
 	}
 }
 
+// transpiledBody returns the output below the header the transpiler writes.
+func transpiledBody(t *testing.T, res *Result) string {
+	t.Helper()
+	_, body, ok := strings.Cut(res.Translated, "//line tr.gno:1:1\n")
+	require.True(t, ok, "expected the //line header")
+	return body
+}
+
+// A "/*line ...*/" block is a directive as a whole, so all of its content goes
+// and only its lines stay. In doc position formatDocComment drops blank lines,
+// which made any block of three lines or more print as two.
+func TestLineDirectiveBlockKeepsLineCount(t *testing.T) {
+	t.Parallel()
+
+	imports := map[string]string{
+		"grouped import": "import (\n\t\"errors\"\n)\n\n",
+		"single import":  "import \"errors\"\n\n",
+		"no import":      "",
+	}
+	shapes := map[string]string{
+		"func doc":    "%s\nfunc F() {}\n",
+		"type doc":    "%s\ntype T int\n",
+		"var doc":     "%s\nvar x = 1\n",
+		"const doc":   "%s\nconst x = 1\n",
+		"field doc":   "type T struct {\n\t%s\n\tA int\n}\n",
+		"grouped doc": "var (\n\t%s\n\tx = 1\n)\n",
+		"floating":    "%s\n\nfunc F() {}\n",
+		"statement":   "func F() {\n\t%s\n\tprintln()\n}\n",
+	}
+	inner := []string{"\nb", "\n"} // text, or blank lines only
+
+	for impName, imp := range imports {
+		for shapeName, shape := range shapes {
+			for _, line := range inner {
+				for n := range 8 {
+					block := "/*line f.gno:9:1*/"
+					if n > 0 {
+						block = "/*line a" + strings.Repeat(line, n-1) + "\nf.gno:9:1*/"
+					}
+					src := "package tr\n\n" + imp + fmt.Sprintf(shape, block)
+					res, err := Transpile(src, "gno", "tr.gno")
+					require.NoError(t, err)
+
+					require.Equal(t, strings.Count(src, "\n"), strings.Count(transpiledBody(t, res), "\n"),
+						"line drift: %s, %s\nsource:\n%s\noutput:\n%s", impName, shapeName, src, res.Translated)
+					assertNoLiveDirective(t, res.Translated, src)
+
+					again, err := format.Source([]byte(res.Translated))
+					require.NoError(t, err)
+					require.Equal(t, res.Translated, string(again), "output must be gofmt-stable")
+				}
+			}
+		}
+	}
+}
+
+// go/printer finds the end of a comment from the length of its text, to tell a
+// doc comment from a floating one. A marker one byte longer than the floating
+// directive it replaced reached the next declaration, which cost the blank line
+// between them -- so try every length around the markers'.
+func TestFloatingDirectiveKeepsLineCountAtAnyLength(t *testing.T) {
+	t.Parallel()
+
+	for _, head := range []string{
+		"//go:generate ", "//line ", "//nolint:", "// nolint:", "// #nosec ", "/*\n//go:generate ",
+	} {
+		for n := 1; n <= 2*len(directiveMarker); n++ {
+			comment := head + strings.Repeat("a", n)
+			if strings.HasPrefix(head, "/*") {
+				comment += "\n*/"
+			}
+			src := "package tr\n\n" + comment + "\n\nfunc F() {}\n"
+			// The scanner drops the "\r" from a comment, the source keeps it.
+			for _, src := range []string{src, strings.ReplaceAll(src, "\n", "\r\n")} {
+				res, err := Transpile(src, "gno", "tr.gno")
+				require.NoError(t, err)
+				require.Equal(t, strings.Count(src, "\n"), strings.Count(transpiledBody(t, res), "\n"),
+					"line drift:\nsource:\n%s\noutput:\n%s", src, res.Translated)
+			}
+		}
+	}
+}
+
+// With "\r\n" line ends, go/printer does not see that a comment touches the next
+// declaration, so it leaves the doc comment as it is. Losing the "\r" along with
+// the directive made it see that, and add a line.
+func TestDocGroupKeepsLineCountWithCRLF(t *testing.T) {
+	t.Parallel()
+
+	for _, doc := range []string{
+		"// F does it.\n//go:noinline",
+		"// F does it.\n//nolint:gosec",
+		"/*\nprose\n//go:generate echo X\n*/",
+		"/*\nprose\n#nosec*/",
+	} {
+		src := strings.ReplaceAll("package tr\n\n"+doc+"\nfunc F() {}\n", "\n", "\r\n")
+		res, err := Transpile(src, "gno", "tr.gno")
+		require.NoError(t, err)
+		assert.Equal(t, strings.Count(src, "\n"), strings.Count(transpiledBody(t, res), "\n"),
+			"line drift:\nsource:\n%s\noutput:\n%s", src, res.Translated)
+	}
+}
+
+// gosec reads "#nosec" from the text of a comment group, line and block
+// comments alike, at the start of any of its lines.
+func TestTranspileNeutralizesNosec(t *testing.T) {
+	t.Parallel()
+
+	for name, comment := range map[string]string{
+		"spaced":             "// #nosec G404",
+		"tight":              "//#nosec G404",
+		"bare":               "// #nosec",
+		"justified":          "// #nosec G404 -- fine",
+		"tab":                "//\t#nosec G404",
+		"any suffix":         "// #nosecure",
+		"after prose":        "// prose\n// #nosec G404",
+		"block":              "/* #nosec G404 */",
+		"tight block":        "/*#nosec*/",
+		"block inner line":   "/*\nprose\n  #nosec G404\nprose\n*/",
+		"control character":  "/*\n\x01#nosec G404*/",
+		"unicode space":      "/*\u00a0#nosec G404*/",
+		"next line char":     "/*\u0085#nosec G404*/",
+		"block closing line": "/*\nprose\n#nosec G404 */",
+		"directive form":     "//gosec:disable G404",
+		"with a colon":       "//#nosec:G404",
+		// formatDocComment reads the end of a line to tell what follows it.
+		"line continued": "// #nosec G404 \\\n//\tfoo",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for pos, shape := range map[string]string{
+				"doc":       "%s\nfunc F() int { return 1 }\n",
+				"floating":  "%s\n\nfunc F() int { return 1 }\n",
+				"statement": "func F() int {\n\t%s\n\treturn 1\n}\n",
+				"trailing":  "var x = 1 %s\n",
+			} {
+				src := "package tr\n\nimport (\n\t\"errors\"\n)\n\n" + fmt.Sprintf(shape, comment)
+				plain, err := format.Source([]byte(src))
+				require.NoError(t, err)
+				require.True(t, gosecSuppresses(t, string(plain)), "%s: not a suppression to begin with:\n%s", pos, src)
+
+				res, err := Transpile(src, "gno", "tr.gno")
+				require.NoError(t, err)
+				assertNoLiveDirective(t, res.Translated, src)
+
+				assert.Equal(t, strings.Count(string(plain), "\n"), strings.Count(transpiledBody(t, res), "\n"),
+					"%s: line drift:\n%s", pos, res.Translated)
+			}
+		})
+	}
+
+	// Not at the start of a line, gosec ignores it, so it stays.
+	const prose = "// see #nosec G404"
+	assert.Equal(t, prose, neutralizeDirective(prose))
+}
+
+// go/printer splits a one-line function that gets too long, so a longer word in
+// place of the tag would add lines.
+func TestNosecInOneLineFuncKeepsLineCount(t *testing.T) {
+	t.Parallel()
+
+	for n := 1; n <= 80; n++ {
+		src := "package tr\n\nfunc " + strings.Repeat("F", n) + "() int { return 1 /* #nosec */ }\n"
+		plain, err := format.Source([]byte(src))
+		require.NoError(t, err)
+		res, err := Transpile(src, "gno", "tr.gno")
+		require.NoError(t, err)
+		require.Equal(t, strings.Count(string(plain), "\n"), strings.Count(transpiledBody(t, res), "\n"),
+			"line drift:\n%s", res.Translated)
+	}
+}
+
+// A line comment can end with the file instead of a newline.
+func TestTranspileNeutralizesDirectiveAtEndOfFile(t *testing.T) {
+	t.Parallel()
+
+	res, err := Transpile("package tr\n\n//go:generate echo X", "gno", "tr.gno")
+	require.NoError(t, err)
+	assert.Equal(t, "package tr\n\n"+directiveMarker+"\n", transpiledBody(t, res))
+}
+
+// Errors point into the Gno source too, whatever an inherited "//line" claims.
+func TestParseErrorIgnoresInheritedLineDirective(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ source, want string }{
+		"line comment":       {"package tr\n\n//line forged.go:900:1\nfunc F() { x := }\n", "tr.gno:4:17"},
+		"unterminated block": {"package tr\n\n/*line forged.go:900:1\nfunc F() {}\n", "tr.gno:3:1: comment not terminated"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := Transpile(tc.source, "gno", "tr.gno")
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+var nosecLine = regexp.MustCompile(`(?m)^[ \t]*#nosec`)
+
+// gosecSuppresses reports whether gosec would honour a suppression in src, by
+// its own rule (analyzer.go, findNoSecDirective).
+func gosecSuppresses(t *testing.T, src string) bool {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "", src, parser.ParseComments)
+	require.NoError(t, err)
+	for _, cg := range f.Comments {
+		if nosecLine.MatchString(strings.TrimSpace(cg.Text())) {
+			return true
+		}
+		for _, c := range cg.List {
+			if rest, ok := strings.CutPrefix(c.Text, "//gosec:disable"); ok && (rest == "" || rest[0] == ' ') {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // The invariant stated where it actually holds: in the bytes that get written.
 //
-// Everything else in this file asserts the AST-side behaviour, which is only
-// correct insofar as it predicts go/printer -- and seven defects in review were
-// exactly that prediction going wrong. This test does not predict: it transpiles,
+// The neutralization works on the source text, which is only correct insofar as
+// it predicts go/printer -- and seven defects in review were exactly that
+// prediction going wrong. This test does not predict: it transpiles,
 // re-scans the produced text with go/scanner, and fails if a directive survived
 // in a comment or reached column 1.
 //
-// It is a check rather than a repair on purpose. The neutralization has to stay
-// on the AST side, because go/printer's line-creating behaviour is driven by
+// It is a check rather than a repair on purpose. The neutralization has to come
+// before the print, because go/printer's line-creating behaviour is driven by
 // directive classification, which is an input: a legacy "// +build" makes it
 // synthesize a "//go:build" line, and a multi-line "/*line ...*/" in doc
 // position makes formatDocComment expand two lines into four. Acting before the
@@ -434,7 +648,7 @@ func assertNoLiveDirective(t *testing.T, out, src string) {
 		if tok != token.COMMENT {
 			continue
 		}
-		if lit == directiveMarker || lit == proseMarker {
+		if lit == directiveMarker {
 			// Directive-shaped on purpose -- that is what makes
 			// formatDocComment keep the line -- and inert to every tool:
 			// "gno" is nobody's tool name. Checked against go build, go vet
@@ -445,6 +659,8 @@ func assertNoLiveDirective(t *testing.T, out, src string) {
 			constraint.IsPlusBuild(lit),
 			"a live directive %q survived in the output.\nsource:\n%s", lit, src)
 	}
+	require.False(t, gosecSuppresses(t, out),
+		"a #nosec survived in the output.\nsource:\n%s\noutput:\n%s", src, out)
 }
 
 // Neutralizing a LINE comment must not change how go/ast classifies it.
@@ -468,6 +684,7 @@ func TestNeutralizingPreservesClassification(t *testing.T) {
 		"//line f.gno:9:1", "//export F", "//go:x",
 		"//nolint", "//nolint:gosec", "// nolint:gosec", "//nolint // why",
 		"// +build ignore", "// +build",
+		"// #nosec G404", "//#nosec", "//#nosec:g404", "//gosec:disable G404",
 		"// ordinary comment", "// see: the docs",
 	} {
 		got := neutralizeDirective(text)
@@ -485,6 +702,7 @@ func TestDocGroupLineCountUnchanged(t *testing.T) {
 		"bare nolint":   "//nolint\n// prose doc",
 		"spaced nolint": "// nolint:gosec\n// prose doc",
 		"legacy build":  "// +build ignore\n// prose doc",
+		"in code block": "// F:\n//\n//\tx := 1\n//\tnolint:x\n//\ty := 1",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -492,8 +710,7 @@ func TestDocGroupLineCountUnchanged(t *testing.T) {
 				"\nfunc F() error { return errors.New(\"x\") }\n"
 			res, err := Transpile(src, "gno", "tr.gno")
 			require.NoError(t, err)
-			_, out, ok := strings.Cut(res.Translated, "//line tr.gno:1:1\n")
-			require.True(t, ok)
+			out := transpiledBody(t, res)
 			assert.Equal(t, strings.Count(src, "\n"), strings.Count(out, "\n"))
 		})
 	}

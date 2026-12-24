@@ -13,6 +13,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -101,9 +102,9 @@ func Transpile(source, tags, filename string) (*Result, error) {
 	return TranspileWithResolver(source, tags, filename, nil)
 }
 
-// stripInheritedDirectives neutralizes directive comments carried over from
-// the Gno source, so the generated file only carries the directives this
-// function writes itself.
+// stripInheritedDirectives returns source with its directive comments
+// neutralized, so the generated file only carries the directives
+// [TranspileWithResolver] writes itself.
 //
 // A directive means nothing to the VM, but the output is Go, where the
 // toolchain acts on it. Left in place:
@@ -114,6 +115,7 @@ func Transpile(source, tags, filename string) (*Result, error) {
 //   - "//nolint" suppresses golangci-lint findings for whoever lints the
 //     generated file, which is a poor thing to inherit from an audited
 //     contract;
+//   - "#nosec" does the same for gosec, which scans generated files by default;
 //   - "//line" rewrites the positions the compiler reports, competing with the
 //     "//line" written below for the same purpose.
 //
@@ -124,23 +126,68 @@ func Transpile(source, tags, filename string) (*Result, error) {
 // pointing at one cannot become the empty group that ast.CommentGroup.Pos()
 // panics on.
 //
-// The header this function writes is emitted as text around the printed AST,
-// so it is untouched.
+// The source text is rewritten before it is parsed, rather than the comments of
+// the AST before it is printed. go/printer computes where a comment ends from
+// the length of its text, to tell a doc comment from a floating one, and a
+// replacement of another length under the old position misleads it: a floating
+// directive one byte shorter than its marker was taken for a doc comment, and
+// the blank line after it was lost. It also keeps an inherited "//line" out of
+// the positions of parse errors.
 //
 // This cannot reach a directive that is not a comment: "//go:generate" at
 // column 1 inside a raw string is string data here, and `go generate` -- which
 // scans lines rather than parsing -- would still act on it. Rewriting string
 // literals is not something a transpiler may do, so that case belongs to
 // whoever validates the source.
-func stripInheritedDirectives(f *ast.File) {
-	for _, cg := range f.Comments {
-		for _, c := range cg.List {
-			c.Text = neutralizeDirective(c.Text)
+func stripInheritedDirectives(source string) string {
+	var (
+		out  strings.Builder
+		last int
+		sc   goscanner.Scanner
+	)
+	file := token.NewFileSet().AddFile("", -1, len(source))
+	sc.Init(file, []byte(source), nil, goscanner.ScanComments)
+	for {
+		pos, tok, lit := sc.Scan()
+		if tok == token.EOF {
+			break
 		}
+		if tok != token.COMMENT {
+			continue
+		}
+		text := neutralizeDirective(lit)
+		if text == lit {
+			continue
+		}
+		// Find the end in the source: the scanner drops carriage returns from
+		// lit, so its length can fall short.
+		start, terminator := file.Offset(pos), "\n"
+		if strings.HasPrefix(lit, "/*") {
+			terminator = "*/"
+		}
+		// The first two bytes open the comment: "/*/" does not close it.
+		n := strings.Index(source[start+2:], terminator)
+		end := start + 2 + n
+		if terminator == "*/" {
+			if n < 0 {
+				break // not terminated, which the parser reports
+			}
+			end += len(terminator)
+		} else if n < 0 {
+			end = len(source)
+		}
+		out.WriteString(source[last:start])
+		// Keep as many carriage returns, for the scanner to drop again: they
+		// too count when go/printer computes where the comment ends.
+		dropped := strings.Count(source[start:end], "\r") - strings.Count(lit, "\r")
+		out.WriteString(text[:2] + strings.Repeat("\r", dropped) + text[2:])
+		last = end
 	}
+	out.WriteString(source[last:])
+	return out.String()
 }
 
-// neutralizedMarker replaces a neutralized line comment. It is deliberately
+// directiveMarker replaces a neutralized line comment. It is deliberately
 // directive-shaped -- "[a-z0-9]+:[a-z0-9]", which go/ast counts as a directive
 // -- and deliberately not a directive any tool acts on: "gno" is nobody's tool
 // name, and it is neither //line, //extern, //export nor //nolint.
@@ -149,18 +196,18 @@ func stripInheritedDirectives(f *ast.File) {
 // go/printer.formatDocComment renders it to nothing and intersperseComments
 // then drops the line, which loses a line and moves every position after it --
 // exactly what blanking exists to prevent. formatDocComment passes a directive
-// through verbatim, so the line survives. Reproduced with an import block
-// present, which is what makes format.Node re-parse and take that path.
+// through verbatim, so the line survives.
 const (
 	directiveMarker = "//gno:removed-directive"
 	// Prose, deliberately: it replaces comments go/ast does not classify as
 	// directives, and the substitution has to leave that classification alone.
-	proseMarker = "// removed directive"
+	proseMarker = "removed directive"
 )
 
 // neutralizeDirective returns the comment with any directive in it rendered
 // inert, preserving its line count so positions do not move.
 func neutralizeDirective(text string) string {
+	text = nosecRe.ReplaceAllString(text, "${1}_nosec")
 	if strings.HasPrefix(text, "//") {
 		// constraint.IsPlusBuild covers the legacy "// +build" form, which Go's
 		// directive classifier excludes (it carries a space). Left alone,
@@ -177,7 +224,10 @@ func neutralizeDirective(text string) string {
 		// group and inserts a separator -- which adds a line and moves every
 		// position after it. Keep each one in the class it started in.
 		if isNolintComment(text) || constraint.IsPlusBuild(text) {
-			return proseMarker
+			// Its indentation decides whether formatDocComment reads the line
+			// as text or as a code block.
+			indent := text[2 : len(text)-len(strings.TrimLeft(text[2:], " \t"))]
+			return "//" + indent + proseMarker
 		}
 		return text
 	}
@@ -190,8 +240,11 @@ func neutralizeDirective(text string) string {
 	// "//go:generate", which runs even though it sits inside a comment.
 	lines := strings.Split(text, "\n")
 	if gno.IsDirectiveComment(text) {
-		// Keep the delimiters and the line count, drop the content.
-		return "/*" + strings.Repeat("\n", len(lines)-1) + "*/"
+		// Keep the delimiters and the line count, drop the content. A bare
+		// "\n" per line is not enough: in doc position formatDocComment drops
+		// blank lines, so a long block shrinks to two. It returns a block
+		// untouched when every line starts with a star (allStars).
+		return "/*" + strings.Repeat("\n *", len(lines)-1) + "*/"
 	}
 	changed := false
 	for i, line := range lines {
@@ -240,6 +293,17 @@ func neutralizeDirective(text string) string {
 	return strings.Join(lines, "\n")
 }
 
+// nosecRe matches a "#nosec" suppression, which gosec reads from line and block
+// comments alike: at the start of any line of the comment, after optional
+// whitespace, whatever follows the tag. Control characters count as whitespace
+// here, because go/printer strips them (see trimPrintedCommentPrefix). (The
+// "//gosec:disable" form is a directive by Go's rule.)
+//
+// Only the tag is to be replaced, by a word of the same length: go/printer lays
+// out a line from its length, the whitespace it starts with and how it ends. The
+// underscore of "_nosec" keeps "//_nosec:x" from being a directive.
+var nosecRe = regexp.MustCompile(`(?m)^((?://|/\*)?[\x00-\x20\x{85}\p{Z}]*)#nosec`)
+
 // trimPrintedCommentPrefix drops the leading bytes go/printer may strip from a
 // line inside a block comment, so a directive can be recognised as it will
 // appear in the output rather than as it was written.
@@ -273,7 +337,7 @@ func isNolintComment(text string) bool {
 // for import lookups. A nil resolver falls back to [DefaultResolver].
 func TranspileWithResolver(source, tags, filename string, resolver ImportResolver) (*Result, error) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, filename, source,
+	f, err := parser.ParseFile(fset, filename, stripInheritedDirectives(source),
 		// SkipObjectResolution -- unused here.
 		// ParseComments -- so that they show up when re-building the AST.
 		parser.SkipObjectResolution|parser.ParseComments)
@@ -317,7 +381,6 @@ func TranspileWithResolver(source, tags, filename string, resolver ImportResolve
 	if err != nil {
 		return nil, fmt.Errorf("transpileAST: %w", err)
 	}
-	stripInheritedDirectives(transformed)
 
 	var out bytes.Buffer
 	// Write file header
