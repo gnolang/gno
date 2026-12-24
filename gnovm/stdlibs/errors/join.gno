@@ -22,15 +22,13 @@ func Join(errs ...error) error {
 	if n == 0 {
 		return nil
 	}
-	e := &joinError{
-		errs: make([]error, 0, n),
-	}
+	list := make([]error, 0, n)
 	for _, err := range errs {
 		if err != nil {
-			e.errs = append(e.errs, err)
+			list = append(list, err)
 		}
 	}
-	return e
+	return &joinError{errs: list}
 }
 
 type joinError struct {

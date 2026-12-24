@@ -17,7 +17,7 @@ import (
 // sharing the same rounding guarantees.
 
 // ryuFtoaFixed32 formats mant*(2^exp) with prec decimal digits.
-func ryuFtoaFixed32(d *decimalSlice, mant uint32, exp int, prec int) {
+func ryuFtoaFixed32(d mut *decimalSlice, mant uint32, exp int, prec int) {
 	if prec < 0 {
 		panic("ryuFtoaFixed32 called with negative prec")
 	}
@@ -87,7 +87,7 @@ func ryuFtoaFixed32(d *decimalSlice, mant uint32, exp int, prec int) {
 }
 
 // ryuFtoaFixed64 formats mant*(2^exp) with prec decimal digits.
-func ryuFtoaFixed64(d *decimalSlice, mant uint64, exp int, prec int) {
+func ryuFtoaFixed64(d mut *decimalSlice, mant uint64, exp int, prec int) {
 	if prec > 18 {
 		panic("ryuFtoaFixed64 called with prec > 18")
 	}
@@ -164,7 +164,7 @@ var uint64pow10 = [...]uint64{
 // formatDecimal fills d with at most prec decimal digits
 // of mantissa m. The boolean trunc indicates whether m
 // is truncated compared to the original number being formatted.
-func formatDecimal(d *decimalSlice, m uint64, trunc bool, roundUp bool, prec int) {
+func formatDecimal(d mut *decimalSlice, m uint64, trunc bool, roundUp bool, prec int) {
 	max := uint64pow10[prec]
 	trimmed := 0
 	for m >= max {
@@ -224,7 +224,7 @@ func formatDecimal(d *decimalSlice, m uint64, trunc bool, roundUp bool, prec int
 }
 
 // ryuFtoaShortest formats mant*2^exp with prec decimal digits.
-func ryuFtoaShortest(d *decimalSlice, mant uint64, exp int, flt *floatInfo) {
+func ryuFtoaShortest(d mut *decimalSlice, mant uint64, exp int, flt *floatInfo) {
 	if mant == 0 {
 		d.nd, d.dp = 0, 0
 		return
@@ -363,7 +363,7 @@ func computeBounds(mant uint64, exp int, flt *floatInfo) (lower, central, upper 
 	}
 }
 
-func ryuDigits(d *decimalSlice, lower, central, upper uint64,
+func ryuDigits(d mut *decimalSlice, lower, central, upper uint64,
 	c0, cup bool) {
 	lhi, llo := divmod1e9(lower)
 	chi, clo := divmod1e9(central)
@@ -409,7 +409,7 @@ func ryuDigits(d *decimalSlice, lower, central, upper uint64,
 }
 
 // ryuDigits32 emits decimal digits for a number less than 1e9.
-func ryuDigits32(d *decimalSlice, lower, central, upper uint32,
+func ryuDigits32(d mut *decimalSlice, lower, central, upper uint32,
 	c0, cup bool, endindex int) {
 	if upper == 0 {
 		d.dp = endindex + 1

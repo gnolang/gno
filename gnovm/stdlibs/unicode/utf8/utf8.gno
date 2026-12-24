@@ -339,7 +339,7 @@ func RuneLen(r rune) int {
 // EncodeRune writes into p (which must be large enough) the UTF-8 encoding of the rune.
 // If the rune is out of range, it writes the encoding of [RuneError].
 // It returns the number of bytes written.
-func EncodeRune(p []byte, r rune) int {
+func EncodeRune(p mut []byte, r rune) int {
 	// Negative values are erroneous. Making it unsigned addresses the problem.
 	switch i := uint32(r); {
 	case i <= rune1Max:
@@ -372,7 +372,7 @@ func EncodeRune(p []byte, r rune) int {
 // AppendRune appends the UTF-8 encoding of r to the end of p and
 // returns the extended buffer. If the rune is out of range,
 // it appends the encoding of [RuneError].
-func AppendRune(p []byte, r rune) []byte {
+func AppendRune(p mut []byte, r rune) mut []byte {
 	// This function is inlineable for fast handling of ASCII.
 	if uint32(r) <= rune1Max {
 		return append(p, byte(r))
@@ -380,7 +380,7 @@ func AppendRune(p []byte, r rune) []byte {
 	return appendRuneNonASCII(p, r)
 }
 
-func appendRuneNonASCII(p []byte, r rune) []byte {
+func appendRuneNonASCII(p mut []byte, r rune) mut []byte {
 	// Negative values are erroneous. Making it unsigned addresses the problem.
 	switch i := uint32(r); {
 	case i <= rune2Max:

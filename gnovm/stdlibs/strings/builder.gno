@@ -13,7 +13,7 @@ import (
 // Do not copy a non-zero Builder.
 type Builder struct {
 	addr *Builder // of receiver, to detect copies by value
-	buf  []byte
+	buf  mut []byte
 }
 
 /* XXX Remove unsafe: actually not needed in Gno when not persisting builders across realm boundaries.
@@ -31,7 +31,7 @@ func noescape(p unsafe.Pointer) unsafe.Pointer {
 }
 */
 
-func (b *Builder) copyCheck() {
+func (b mut *Builder) copyCheck() {
 	if b.addr == nil {
 		// This hack works around a failing of Go's escape analysis
 		// that was causing b to escape and be heap allocated.
@@ -62,14 +62,14 @@ func (b *Builder) Len() int { return len(b.buf) }
 func (b *Builder) Cap() int { return cap(b.buf) }
 
 // Reset resets the Builder to be empty.
-func (b *Builder) Reset() {
+func (b mut *Builder) Reset() {
 	b.addr = nil
 	b.buf = nil
 }
 
 // grow copies the buffer to a new, larger buffer so that there are at least n
 // bytes of capacity beyond len(b.buf).
-func (b *Builder) grow(n int) {
+func (b mut *Builder) grow(n int) {
 	buf := make([]byte, len(b.buf), 2*cap(b.buf)+n)
 	copy(buf, b.buf)
 	b.buf = buf
@@ -78,7 +78,7 @@ func (b *Builder) grow(n int) {
 // Grow grows b's capacity, if necessary, to guarantee space for
 // another n bytes. After Grow(n), at least n bytes can be written to b
 // without another allocation. If n is negative, Grow panics.
-func (b *Builder) Grow(n int) {
+func (b mut *Builder) Grow(n int) {
 	b.copyCheck()
 	if n < 0 {
 		panic("strings.Builder.Grow: negative count")
@@ -90,7 +90,7 @@ func (b *Builder) Grow(n int) {
 
 // Write appends the contents of p to b's buffer.
 // Write always returns len(p), nil.
-func (b *Builder) Write(p []byte) (int, error) {
+func (b mut *Builder) Write(p []byte) (int, error) {
 	b.copyCheck()
 	b.buf = append(b.buf, p...)
 	return len(p), nil
@@ -98,7 +98,7 @@ func (b *Builder) Write(p []byte) (int, error) {
 
 // WriteByte appends the byte c to b's buffer.
 // The returned error is always nil.
-func (b *Builder) WriteByte(c byte) error {
+func (b mut *Builder) WriteByte(c byte) error {
 	b.copyCheck()
 	b.buf = append(b.buf, c)
 	return nil
@@ -106,7 +106,7 @@ func (b *Builder) WriteByte(c byte) error {
 
 // WriteRune appends the UTF-8 encoding of Unicode code point r to b's buffer.
 // It returns the length of r and a nil error.
-func (b *Builder) WriteRune(r rune) (int, error) {
+func (b mut *Builder) WriteRune(r rune) (int, error) {
 	b.copyCheck()
 	// Compare as uint32 to correctly handle negative runes.
 	if uint32(r) < utf8.RuneSelf {
@@ -124,7 +124,7 @@ func (b *Builder) WriteRune(r rune) (int, error) {
 
 // WriteString appends the contents of s to b's buffer.
 // It returns the length of s and a nil error.
-func (b *Builder) WriteString(s string) (int, error) {
+func (b mut *Builder) WriteString(s string) (int, error) {
 	b.copyCheck()
 	b.buf = append(b.buf, s...)
 	return len(s), nil

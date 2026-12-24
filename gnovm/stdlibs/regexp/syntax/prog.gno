@@ -284,13 +284,13 @@ func (i *Inst) String() string {
 	return b.String()
 }
 
-func bw(b *strings.Builder, args ...string) {
+func bw(b mut *strings.Builder, args ...string) {
 	for _, s := range args {
 		b.WriteString(s)
 	}
 }
 
-func dumpProg(b *strings.Builder, p *Prog) {
+func dumpProg(b mut *strings.Builder, p *Prog) {
 	for j := range p.Inst {
 		i := &p.Inst[j]
 		pc := strconv.Itoa(j)
@@ -310,7 +310,7 @@ func u32(i uint32) string {
 	return strconv.FormatUint(uint64(i), 10)
 }
 
-func dumpInst(b *strings.Builder, i *Inst) {
+func dumpInst(b mut *strings.Builder, i *Inst) {
 	switch i.Op {
 	case InstAlt:
 		bw(b, "alt -> ", u32(i.Out), ", ", u32(i.Arg))

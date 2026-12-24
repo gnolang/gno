@@ -17,7 +17,7 @@ import (
 // explode splits s into a slice of UTF-8 strings,
 // one string per Unicode character up to a maximum of n (n < 0 means no limit).
 // Invalid UTF-8 sequences become correct encodings of U+FFFD.
-func explode(s string, n int) []string {
+func explode(s string, n int) mut []string {
 	l := utf8.RuneCountInString(s)
 	if n < 0 || n > l {
 		n = l
@@ -234,7 +234,7 @@ func LastIndexByte(s string, c byte) int {
 
 // Generic split: splits after each instance of sep,
 // including sepSave bytes of sep in the subarrays.
-func genSplit(s, sep string, sepSave, n int) []string {
+func genSplit(s, sep string, sepSave, n int) mut []string {
 	if n == 0 {
 		return nil
 	}
@@ -272,7 +272,7 @@ func genSplit(s, sep string, sepSave, n int) []string {
 //
 // Edge cases for s and sep (for example, empty strings) are handled
 // as described in the documentation for Split.
-func SplitN(s, sep string, n int) []string { return genSplit(s, sep, 0, n) }
+func SplitN(s, sep string, n int) mut []string { return genSplit(s, sep, 0, n) }
 
 // SplitAfterN slices s into substrings after each instance of sep and
 // returns a slice of those substrings.
@@ -285,7 +285,7 @@ func SplitN(s, sep string, n int) []string { return genSplit(s, sep, 0, n) }
 //
 // Edge cases for s and sep (for example, empty strings) are handled
 // as described in the documentation for SplitAfter.
-func SplitAfterN(s, sep string, n int) []string {
+func SplitAfterN(s, sep string, n int) mut []string {
 	return genSplit(s, sep, len(sep), n)
 }
 
@@ -299,7 +299,7 @@ func SplitAfterN(s, sep string, n int) []string {
 // and sep are empty, Split returns an empty slice.
 //
 // It is equivalent to SplitN with a count of -1.
-func Split(s, sep string) []string { return genSplit(s, sep, 0, -1) }
+func Split(s, sep string) mut []string { return genSplit(s, sep, 0, -1) }
 
 // SplitAfter slices s into all substrings after each instance of sep and
 // returns a slice of those substrings.
@@ -311,7 +311,7 @@ func Split(s, sep string) []string { return genSplit(s, sep, 0, -1) }
 // both s and sep are empty, SplitAfter returns an empty slice.
 //
 // It is equivalent to SplitAfterN with a count of -1.
-func SplitAfter(s, sep string) []string {
+func SplitAfter(s, sep string) mut []string {
 	return genSplit(s, sep, len(sep), -1)
 }
 
@@ -320,7 +320,7 @@ var asciiSpace = [256]uint8{'\t': 1, '\n': 1, '\v': 1, '\f': 1, '\r': 1, ' ': 1}
 // Fields splits the string s around each instance of one or more consecutive white space
 // characters, as defined by unicode.IsSpace, returning a slice of substrings of s or an
 // empty slice if s contains only white space.
-func Fields(s string) []string {
+func Fields(s string) mut []string {
 	// First count the fields.
 	// This is an exact count if s is ASCII, otherwise it is an approximation.
 	n := 0
@@ -375,7 +375,7 @@ func Fields(s string) []string {
 //
 // FieldsFunc makes no guarantees about the order in which it calls f(c)
 // and assumes that f always returns the same value for a given c.
-func FieldsFunc(s string, f func(rune) bool) []string {
+func FieldsFunc(s string, f scoped func(rune) bool) mut []string {
 	// A span is used to record a slice of s of the form s[start:end].
 	// The start index is inclusive and the end index is exclusive.
 	type span struct {
@@ -456,7 +456,7 @@ func HasSuffix(s, suffix string) bool {
 // Map returns a copy of the string s with all its characters modified
 // according to the mapping function. If mapping returns a negative value, the character is
 // dropped from the string with no replacement.
-func Map(mapping func(rune) rune, s string) string {
+func Map(mapping scoped func(rune) rune, s string) string {
 	// In the worst case, the string can grow when mapped, making
 	// things unpleasant. But it's so rare we barge in assuming it's
 	// fine. It could also shrink but that falls out naturally.
@@ -729,7 +729,7 @@ func Title(s string) string {
 
 // TrimLeftFunc returns a slice of the string s with all leading
 // Unicode code points c satisfying f(c) removed.
-func TrimLeftFunc(s string, f func(rune) bool) string {
+func TrimLeftFunc(s string, f scoped func(rune) bool) string {
 	i := indexFunc(s, f, false)
 	if i == -1 {
 		return ""
@@ -739,7 +739,7 @@ func TrimLeftFunc(s string, f func(rune) bool) string {
 
 // TrimRightFunc returns a slice of the string s with all trailing
 // Unicode code points c satisfying f(c) removed.
-func TrimRightFunc(s string, f func(rune) bool) string {
+func TrimRightFunc(s string, f scoped func(rune) bool) string {
 	i := lastIndexFunc(s, f, false)
 	if i >= 0 && s[i] >= utf8.RuneSelf {
 		_, wid := utf8.DecodeRuneInString(s[i:])
@@ -752,26 +752,26 @@ func TrimRightFunc(s string, f func(rune) bool) string {
 
 // TrimFunc returns a slice of the string s with all leading
 // and trailing Unicode code points c satisfying f(c) removed.
-func TrimFunc(s string, f func(rune) bool) string {
+func TrimFunc(s string, f scoped func(rune) bool) string {
 	return TrimRightFunc(TrimLeftFunc(s, f), f)
 }
 
 // IndexFunc returns the index into s of the first Unicode
 // code point satisfying f(c), or -1 if none do.
-func IndexFunc(s string, f func(rune) bool) int {
+func IndexFunc(s string, f scoped func(rune) bool) int {
 	return indexFunc(s, f, true)
 }
 
 // LastIndexFunc returns the index into s of the last
 // Unicode code point satisfying f(c), or -1 if none do.
-func LastIndexFunc(s string, f func(rune) bool) int {
+func LastIndexFunc(s string, f scoped func(rune) bool) int {
 	return lastIndexFunc(s, f, true)
 }
 
 // indexFunc is the same as IndexFunc except that if
 // truth==false, the sense of the predicate function is
 // inverted.
-func indexFunc(s string, f func(rune) bool, truth bool) int {
+func indexFunc(s string, f scoped func(rune) bool, truth bool) int {
 	for i, r := range s {
 		if f(r) == truth {
 			return i
@@ -783,7 +783,7 @@ func indexFunc(s string, f func(rune) bool, truth bool) int {
 // lastIndexFunc is the same as LastIndexFunc except that if
 // truth==false, the sense of the predicate function is
 // inverted.
-func lastIndexFunc(s string, f func(rune) bool, truth bool) int {
+func lastIndexFunc(s string, f scoped func(rune) bool, truth bool) int {
 	for i := len(s); i > 0; {
 		r, size := utf8.DecodeLastRuneInString(s[0:i])
 		i -= size

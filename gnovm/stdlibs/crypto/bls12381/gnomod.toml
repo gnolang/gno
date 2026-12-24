@@ -1,2 +1,2 @@
 module = "crypto/bls12381"
-gno = "0.9"
+gno = "0.10"

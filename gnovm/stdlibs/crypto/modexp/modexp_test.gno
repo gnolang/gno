@@ -7,7 +7,7 @@ import (
 )
 
 // ones returns n bytes of 0xFF.
-func ones(n int) []byte { return bytes.Repeat([]byte{0xFF}, n) }
+func ones(n int) mut []byte { return bytes.Repeat([]byte{0xFF}, n) }
 
 // oddMod returns an n-byte modulus that is large and odd, so accepted calls take
 // the Montgomery path rather than a shortcut.

@@ -21,7 +21,7 @@ import (
 /* XXX removed due to syscall.
 // dangerousSlice returns a slice which is immediately
 // preceded and followed by a faulting page.
-func dangerousSlice(t *testing.T) []byte {
+func dangerousSlice(t *testing.T) mut []byte {
 	pagesize := syscall.Getpagesize()
 	b, err := syscall.Mmap(0, 0, 3*pagesize, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_ANONYMOUS|syscall.MAP_PRIVATE)
 	if err != nil {
@@ -39,7 +39,7 @@ func dangerousSlice(t *testing.T) []byte {
 }
 */
 // XXX not dangerous
-func dangerousSlice(t *testing.T) []byte {
+func dangerousSlice(t *testing.T) mut []byte {
 	return make([]byte, 4096)
 }
 

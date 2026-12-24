@@ -69,7 +69,7 @@ type Time struct {
 func (t *Time) unixSec() int64 { return t.sec + internalToUnix }
 
 // addSec adds d seconds to the time.
-func (t *Time) addSec(d int64) {
+func (t mut *Time) addSec(d int64) {
 	sum := t.sec + d
 	if (sum > t.sec) == (d > 0) {
 		t.sec = sum
@@ -81,7 +81,7 @@ func (t *Time) addSec(d int64) {
 }
 
 // setLoc sets the location associated with the time.
-func (t *Time) setLoc(loc *Location) {
+func (t mut *Time) setLoc(loc *Location) {
 	if loc == &utcLoc {
 		loc = nil
 	}
@@ -522,7 +522,7 @@ func (d Duration) String() string {
 // tail of buf, omitting trailing zeros. It omits the decimal
 // point too when the fraction is 0. It returns the index where the
 // output bytes begin and the value v/10**prec.
-func fmtFrac(buf []byte, v uint64, prec int) (nw int, nv uint64) {
+func fmtFrac(buf mut []byte, v uint64, prec int) (nw int, nv uint64) {
 	// Omit trailing zeros up to and including decimal point.
 	w := len(buf)
 	isprint := false
@@ -544,7 +544,7 @@ func fmtFrac(buf []byte, v uint64, prec int) (nw int, nv uint64) {
 
 // fmtInt formats v into the tail of buf.
 // It returns the index where the output begins.
-func fmtInt(buf []byte, v uint64) int {
+func fmtInt(buf mut []byte, v uint64) int {
 	w := len(buf)
 	if v == 0 {
 		w--
@@ -1023,7 +1023,7 @@ func (t Time) MarshalBinary() ([]byte, error) {
 }
 
 // UnmarshalBinary implements the encoding.BinaryUnmarshaler interface.
-func (t *Time) UnmarshalBinary(data []byte) error {
+func (t mut *Time) UnmarshalBinary(data []byte) error {
 	buf := data
 	if len(buf) == 0 {
 		return errors.New("Time.UnmarshalBinary: no data")
@@ -1080,7 +1080,7 @@ func (t Time) GobEncode() ([]byte, error) {
 }
 
 // GobDecode implements the gob.GobDecoder interface.
-func (t *Time) GobDecode(data []byte) error {
+func (t mut *Time) GobDecode(data []byte) error {
 	return t.UnmarshalBinary(data)
 }
 
@@ -1102,7 +1102,7 @@ func (t Time) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements the json.Unmarshaler interface.
 // The time is expected to be a quoted string in RFC 3339 format.
-func (t *Time) UnmarshalJSON(data []byte) error {
+func (t mut *Time) UnmarshalJSON(data []byte) error {
 	// Ignore null, like in the main JSON package.
 	if string(data) == "null" {
 		return nil
@@ -1126,7 +1126,7 @@ func (t Time) MarshalText() ([]byte, error) {
 
 // UnmarshalText implements the encoding.TextUnmarshaler interface.
 // The time is expected to be in RFC 3339 format.
-func (t *Time) UnmarshalText(data []byte) error {
+func (t mut *Time) UnmarshalText(data []byte) error {
 	// Fractional seconds are handled implicitly by Parse.
 	var err error
 	*t, err = Parse(RFC3339, string(data))

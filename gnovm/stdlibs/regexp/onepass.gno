@@ -20,7 +20,7 @@ import (
 // A onePassProg is a compiled one-pass regular expression program.
 // It is the same as syntax.Prog except for the use of onePassInst.
 type onePassProg struct {
-	Inst   []onePassInst
+	Inst   mut []onePassInst
 	Start  int // index of start instruction
 	NumCap int // number of InstCapture insts in re
 }
@@ -29,7 +29,7 @@ type onePassProg struct {
 // It is the same as syntax.Inst except for the new 'Next' field.
 type onePassInst struct {
 	syntax.Inst
-	Next []uint32
+	Next mut []uint32
 }
 
 // OnePassPrefix returns a literal string that all matches for the
@@ -93,8 +93,8 @@ func iop(i *syntax.Inst) syntax.InstOp {
 
 // Sparse Array implementation is used as a queueOnePass.
 type queueOnePass struct {
-	sparse          []uint32
-	dense           []uint32
+	sparse          mut []uint32
+	dense           mut []uint32
 	size, nextIndex uint32
 }
 
@@ -102,13 +102,13 @@ func (q *queueOnePass) empty() bool {
 	return q.nextIndex >= q.size
 }
 
-func (q *queueOnePass) next() (n uint32) {
+func (q mut *queueOnePass) next() (n uint32) {
 	n = q.dense[q.nextIndex]
 	q.nextIndex++
 	return
 }
 
-func (q *queueOnePass) clear() {
+func (q mut *queueOnePass) clear() {
 	q.size = 0
 	q.nextIndex = 0
 }
@@ -120,13 +120,13 @@ func (q *queueOnePass) contains(u uint32) bool {
 	return q.sparse[u] < q.size && q.dense[q.sparse[u]] == u
 }
 
-func (q *queueOnePass) insert(u uint32) {
+func (q mut *queueOnePass) insert(u uint32) {
 	if !q.contains(u) {
 		q.insertNew(u)
 	}
 }
 
-func (q *queueOnePass) insertNew(u uint32) {
+func (q mut *queueOnePass) insertNew(u uint32) {
 	if u >= uint32(len(q.sparse)) {
 		return
 	}
@@ -135,7 +135,7 @@ func (q *queueOnePass) insertNew(u uint32) {
 	q.size++
 }
 
-func newQueue(size int) (q *queueOnePass) {
+func newQueue(size int) (q mut *queueOnePass) {
 	return &queueOnePass{
 		sparse: make([]uint32, size),
 		dense:  make([]uint32, size),
@@ -154,7 +154,7 @@ var (
 	noNext = []uint32{mergeFailed}
 )
 
-func mergeRuneSets(leftRunes, rightRunes *[]rune, leftPC, rightPC uint32) ([]rune, []uint32) {
+func mergeRuneSets(leftRunes, rightRunes *[]rune, leftPC, rightPC uint32) (mut []rune, mut []uint32) {
 	leftLen := len(*leftRunes)
 	rightLen := len(*rightRunes)
 	if leftLen&0x1 != 0 || rightLen&0x1 != 0 {
@@ -172,7 +172,7 @@ func mergeRuneSets(leftRunes, rightRunes *[]rune, leftPC, rightPC uint32) ([]run
 	}()
 
 	ix := -1
-	extend := func(newLow *int, newArray *[]rune, pc uint32) bool {
+	extend := func(newLow mut *int, newArray *[]rune, pc uint32) bool {
 		if ix > 0 && (*newArray)[*newLow] <= merged[ix] {
 			return false
 		}
@@ -202,7 +202,7 @@ func mergeRuneSets(leftRunes, rightRunes *[]rune, leftPC, rightPC uint32) ([]run
 }
 
 // cleanupOnePass drops working memory, and restores certain shortcut instructions.
-func cleanupOnePass(prog *onePassProg, original *syntax.Prog) {
+func cleanupOnePass(prog mut *onePassProg, original *syntax.Prog) {
 	for ix, instOriginal := range original.Inst {
 		switch instOriginal.Op {
 		case syntax.InstAlt, syntax.InstAltMatch, syntax.InstRune:
@@ -216,7 +216,7 @@ func cleanupOnePass(prog *onePassProg, original *syntax.Prog) {
 }
 
 // onePassCopy creates a copy of the original Prog, as we'll be modifying it
-func onePassCopy(prog *syntax.Prog) *onePassProg {
+func onePassCopy(prog *syntax.Prog) mut *onePassProg {
 	p := &onePassProg{
 		Start:  prog.Start,
 		NumCap: prog.NumCap,
@@ -284,7 +284,7 @@ type runeSlice []rune
 
 func (p runeSlice) Len() int           { return len(p) }
 func (p runeSlice) Less(i, j int) bool { return p[i] < p[j] }
-func (p runeSlice) Swap(i, j int)      { p[i], p[j] = p[j], p[i] }
+func (p mut runeSlice) Swap(i, j int)  { p[i], p[j] = p[j], p[i] }
 
 var (
 	anyRuneNotNL = []rune{0, '\n' - 1, '\n' + 1, unicode.MaxRune}
@@ -296,7 +296,7 @@ var (
 // p if it is turned into a onepass Prog. If it isn't possible for this to be a
 // onepass Prog, the Prog nil is returned. makeOnePass is recursive
 // to the size of the Prog.
-func makeOnePass(p *onePassProg) *onePassProg {
+func makeOnePass(p mut *onePassProg) mut *onePassProg {
 	// If the machine is very long, it's not worth the time to check if we can use one pass.
 	if len(p.Inst) >= 1000 {
 		return nil
@@ -305,13 +305,13 @@ func makeOnePass(p *onePassProg) *onePassProg {
 	var (
 		instQueue    = newQueue(len(p.Inst))
 		visitQueue   = newQueue(len(p.Inst))
-		check        func(uint32, []bool) bool
+		check        func(uint32, mut []bool) bool
 		onePassRunes = make([][]rune, len(p.Inst))
 	)
 
 	// check that paths from Alt instructions are unambiguous, and rebuild the new
 	// program as a onepass program
-	check = func(pc uint32, m []bool) (ok bool) {
+	check = func(pc uint32, m mut []bool) (ok bool) {
 		ok = true
 		inst := &p.Inst[pc]
 		if visitQueue.contains(pc) {
@@ -462,7 +462,7 @@ func makeOnePass(p *onePassProg) *onePassProg {
 // can be recharacterized as a one-pass regexp program, or syntax.nil if the
 // Prog cannot be converted. For a one pass prog, the fundamental condition that must
 // be true is: at any InstAlt, there must be no ambiguity about what branch to  take.
-func compileOnePass(prog *syntax.Prog) (p *onePassProg) {
+func compileOnePass(prog *syntax.Prog) (p mut *onePassProg) {
 	if prog.Start == 0 {
 		return nil
 	}

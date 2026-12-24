@@ -65,65 +65,65 @@ func assertNotRunSubmittersKey(module, submodule, name string) {
 
 func NewSysParamStringPropRequest(cur realm, module, submodule, name, value string) *dao.ProposalRequest {
 	return newPropRequest(cur, module, submodule, name,
-		func() { prms.SetSysParamString(module, submodule, name, value) },
+		func(cur realm) { prms.SetSysParamString(module, submodule, name, value) },
 		"",
 	)
 }
 
 func NewSysParamInt64PropRequest(cur realm, module, submodule, name string, value int64) *dao.ProposalRequest {
 	return newPropRequest(cur, module, submodule, name,
-		func() { prms.SetSysParamInt64(module, submodule, name, value) },
+		func(cur realm) { prms.SetSysParamInt64(module, submodule, name, value) },
 		"",
 	)
 }
 
 func NewSysParamUint64PropRequest(cur realm, module, submodule, name string, value uint64) *dao.ProposalRequest {
 	return newPropRequest(cur, module, submodule, name,
-		func() { prms.SetSysParamUint64(module, submodule, name, value) },
+		func(cur realm) { prms.SetSysParamUint64(module, submodule, name, value) },
 		"",
 	)
 }
 
 func NewSysParamBoolPropRequest(cur realm, module, submodule, name string, value bool) *dao.ProposalRequest {
 	return newPropRequest(cur, module, submodule, name,
-		func() { prms.SetSysParamBool(module, submodule, name, value) },
+		func(cur realm) { prms.SetSysParamBool(module, submodule, name, value) },
 		"",
 	)
 }
 
 func NewSysParamBytesPropRequest(cur realm, module, submodule, name string, value []byte) *dao.ProposalRequest {
 	return newPropRequest(cur, module, submodule, name,
-		func() { prms.SetSysParamBytes(module, submodule, name, value) },
+		func(cur realm) { prms.SetSysParamBytes(module, submodule, name, value) },
 		"",
 	)
 }
 
 func NewSysParamStringsPropRequest(cur realm, module, submodule, name string, value []string) *dao.ProposalRequest {
 	return newPropRequest(cur, module, submodule, name,
-		func() { prms.SetSysParamStrings(module, submodule, name, value) },
+		func(cur realm) { prms.SetSysParamStrings(module, submodule, name, value) },
 		"",
 	)
 }
 
 func NewSysParamStringsPropRequestWithTitle(cur realm, module, submodule, name, title string, value []string) *dao.ProposalRequest {
 	return newPropRequest(cur, module, submodule, name,
-		func() { prms.SetSysParamStrings(module, submodule, name, value) },
+		func(cur realm) { prms.SetSysParamStrings(module, submodule, name, value) },
 		title,
 	)
 }
 func NewSysParamStringsPropRequestAddWithTitle(cur realm, module, submodule, name, title string, value []string) *dao.ProposalRequest {
 	return newPropRequest(cur, module, submodule, name,
-		func() { prms.UpdateSysParamStrings(module, submodule, name, value, true) },
+		func(cur realm) { prms.UpdateSysParamStrings(module, submodule, name, value, true) },
 		title,
 	)
 }
 func NewSysParamStringsPropRequestRemoveWithTitle(cur realm, module, submodule, name, title string, value []string) *dao.ProposalRequest {
 	return newPropRequest(cur, module, submodule, name,
-		func() { prms.UpdateSysParamStrings(module, submodule, name, value, false) },
+		func(cur realm) { prms.UpdateSysParamStrings(module, submodule, name, value, false) },
 		title,
 	)
 }
-func newPropRequest(cur realm, module, submodule, name string, fn func(), title string) *dao.ProposalRequest {
+func newPropRequest(cur realm, module, submodule, name string, fn func(cur realm), title string) *dao.ProposalRequest {
 	// The reserved-key checks live here rather than in each factory. Every
 	// generic factory returns through this one function, so a factory added
 	// later cannot forget them. The dedicated setters for those keys build their
@@ -133,7 +133,7 @@ func newPropRequest(cur realm, module, submodule, name string, fn func(), title 
 
 	key := syskey(module, submodule, name)
 	callback := func(cur realm) error {
-		fn()
+		fn(cur)
 		chain.Emit("set", "key", key) // TODO document, make const, make consistent. 'k'??
 		return nil
 	}

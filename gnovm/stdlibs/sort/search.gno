@@ -55,7 +55,7 @@ package sort
 //		})
 //		fmt.Printf("Your number is %d.\n", answer)
 //	}
-func Search(n int, f func(int) bool) int {
+func Search(n int, f scoped func(int) bool) int {
 	// Define f(-1) == false and f(n) == true.
 	// Invariant: f(i-1) == false, f(j) == true.
 	i, j := 0, n

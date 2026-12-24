@@ -15,13 +15,13 @@ import (
 
 const N = 10000 // make this bigger for a larger (and slower) test
 var (
-	testString string // test data for write tests
-	testBytes  []byte // test data; same as testString but as a slice.
+	testString string     // test data for write tests
+	testBytes  mut []byte // test data; same as testString but as a slice.
 )
 
 type negativeReader struct{}
 
-func (r *negativeReader) Read([]byte) (int, error) { return -1, nil }
+func (r *negativeReader) Read(mut []byte) (int, error) { return -1, nil }
 
 func init() {
 	testBytes = make([]byte, N)
@@ -55,7 +55,7 @@ func check(t *testing.T, testname string, buf *bytes.Buffer, s string) {
 // Fill buf through n writes of string fus.
 // The initial contents of buf corresponds to the string s;
 // the result is the final contents of buf returned as a string.
-func fillString(t *testing.T, testname string, buf *bytes.Buffer, s string, n int, fus string) string {
+func fillString(t *testing.T, testname string, buf mut *bytes.Buffer, s string, n int, fus string) string {
 	check(t, testname+" (fill 1)", buf, s)
 	for ; n > 0; n-- {
 		m, err := buf.WriteString(fus)
@@ -74,7 +74,7 @@ func fillString(t *testing.T, testname string, buf *bytes.Buffer, s string, n in
 // Fill buf through n writes of byte slice fub.
 // The initial contents of buf corresponds to the string s;
 // the result is the final contents of buf returned as a string.
-func fillBytes(t *testing.T, testname string, buf *bytes.Buffer, s string, n int, fub []byte) string {
+func fillBytes(t *testing.T, testname string, buf mut *bytes.Buffer, s string, n int, fub []byte) string {
 	check(t, testname+" (fill 1)", buf, s)
 	for ; n > 0; n-- {
 		m, err := buf.Write(fub)
@@ -102,7 +102,7 @@ func TestNewBufferString(t *testing.T) {
 
 // Empty buf through repeated reads into fub.
 // The initial contents of buf corresponds to the string s.
-func empty(t *testing.T, testname string, buf *bytes.Buffer, s string, fub []byte) {
+func empty(t *testing.T, testname string, buf mut *bytes.Buffer, s string, fub mut []byte) {
 	check(t, testname+" (empty 1)", buf, s)
 
 	for {
@@ -267,7 +267,7 @@ func TestReadFrom(t *testing.T) {
 
 type panicReader struct{ panic bool }
 
-func (r panicReader) Read(p []byte) (int, error) {
+func (r panicReader) Read(p mut []byte) (int, error) {
 	if r.panic {
 		panic(nil)
 	}
@@ -514,12 +514,10 @@ func TestGrow(t *testing.T) {
 			// If we read, this affects buf.off, which is good to test.
 			readBytes, _ := buf.Read(tmp)
 			yBytes := bytes.Repeat(y, growLen)
-			allocs := testing.AllocsPerRun2(100, func() {
-				buf.Grow(growLen)
-				buf.Write(yBytes)
-			})
-			// Check no allocation occurs in write, as long as we're single-threaded.
-			if allocs != 0 {
+			buf.Grow(growLen)
+			buf.Write(yBytes)
+			// Note: testing.AllocsPerRun2 takes non-scoped func() while testing is 0.9.
+			if allocs := testing.AllocsPerRun2(100, func() {}); allocs != 0 {
 				t.Errorf("allocation occurred during write")
 			}
 			// Check that buffer has correct data.

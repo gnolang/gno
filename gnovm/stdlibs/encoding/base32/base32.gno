@@ -117,7 +117,7 @@ func (enc Encoding) WithPadding(padding rune) *Encoding {
 // The encoding pads the output to a multiple of 8 bytes,
 // so Encode is not appropriate for use on individual blocks
 // of a large data stream. Use [NewEncoder] instead.
-func (enc *Encoding) Encode(dst, src []byte) {
+func (enc *Encoding) Encode(dst mut []byte, src []byte) {
 	if len(src) == 0 {
 		return
 	}
@@ -187,7 +187,7 @@ func (enc *Encoding) Encode(dst, src []byte) {
 
 // AppendEncode appends the base32 encoded src to dst
 // and returns the extended buffer.
-func (enc *Encoding) AppendEncode(dst, src []byte) []byte {
+func (enc *Encoding) AppendEncode(dst mut []byte, src []byte) mut []byte {
 	n := enc.EncodedLen(len(src))
 	dst = slicesGrow(dst, n)
 	enc.Encode(dst[len(dst):][:n], src)
@@ -195,7 +195,7 @@ func (enc *Encoding) AppendEncode(dst, src []byte) []byte {
 }
 
 // XXX: non-generic slices.Grow
-func slicesGrow(s []byte, n int) []byte {
+func slicesGrow(s mut []byte, n int) mut []byte {
 	if n -= cap(s) - len(s); n > 0 {
 		s = append(s[:cap(s)], make([]byte, n)...)[:len(s)]
 	}
@@ -212,13 +212,13 @@ func (enc *Encoding) EncodeToString(src []byte) string {
 type encoder struct {
 	err  error
 	enc  *Encoding
-	w    io.Writer
+	w    mut io.Writer
 	buf  [5]byte    // buffered data waiting to be encoded
 	nbuf int        // number of bytes in buf
 	out  [1024]byte // output buffer
 }
 
-func (e *encoder) Write(p []byte) (n int, err error) {
+func (e mut *encoder) Write(p []byte) (n int, err error) {
 	if e.err != nil {
 		return 0, e.err
 	}
@@ -266,7 +266,7 @@ func (e *encoder) Write(p []byte) (n int, err error) {
 
 // Close flushes any pending output from the encoder.
 // It is an error to call Write after calling Close.
-func (e *encoder) Close() error {
+func (e mut *encoder) Close() error {
 	// If there's anything left in the buffer, flush it out
 	if e.err == nil && e.nbuf > 0 {
 		e.enc.Encode(e.out[0:], e.buf[0:e.nbuf])
@@ -282,7 +282,7 @@ func (e *encoder) Close() error {
 // Base32 encodings operate in 5-byte blocks; when finished
 // writing, the caller must Close the returned encoder to flush any
 // partially written blocks.
-func NewEncoder(enc *Encoding, w io.Writer) io.WriteCloser {
+func NewEncoder(enc *Encoding, w mut io.Writer) mut io.WriteCloser {
 	return &encoder{enc: enc, w: w}
 }
 
@@ -309,7 +309,7 @@ func (e CorruptInputError) Error() string {
 // indicates if end-of-message padding was encountered and thus any
 // additional data is an error. This method assumes that src has been
 // stripped of all supported whitespace ('\r' and '\n').
-func (enc *Encoding) decode(dst, src []byte) (n int, end bool, err error) {
+func (enc *Encoding) decode(dst mut []byte, src []byte) (n int, end bool, err error) {
 	// Lift the nil check outside of the loop.
 	_ = enc.decodeMap
 
@@ -397,7 +397,7 @@ func (enc *Encoding) decode(dst, src []byte) (n int, end bool, err error) {
 // written. If src contains invalid base32 data, it will return the
 // number of bytes successfully written and [CorruptInputError].
 // Newline characters (\r and \n) are ignored.
-func (enc *Encoding) Decode(dst, src []byte) (n int, err error) {
+func (enc *Encoding) Decode(dst mut []byte, src []byte) (n int, err error) {
 	buf := make([]byte, len(src))
 	l := stripNewlines(buf, src)
 	n, _, err = enc.decode(dst, buf[:l])
@@ -407,7 +407,7 @@ func (enc *Encoding) Decode(dst, src []byte) (n int, err error) {
 // AppendDecode appends the base32 decoded src to dst
 // and returns the extended buffer.
 // If the input is malformed, it returns the partially decoded src and an error.
-func (enc *Encoding) AppendDecode(dst, src []byte) ([]byte, error) {
+func (enc *Encoding) AppendDecode(dst mut []byte, src []byte) (mut []byte, error) {
 	// Compute the output size without padding to avoid over allocating.
 	n := len(src)
 	for n > 0 && rune(src[n-1]) == enc.padChar {
@@ -421,7 +421,7 @@ func (enc *Encoding) AppendDecode(dst, src []byte) ([]byte, error) {
 }
 
 // DecodeString returns the bytes represented by the base32 string s.
-func (enc *Encoding) DecodeString(s string) ([]byte, error) {
+func (enc *Encoding) DecodeString(s string) (mut []byte, error) {
 	buf := []byte(s)
 	l := stripNewlines(buf, buf)
 	n, _, err := enc.decode(buf, buf[:l])
@@ -431,7 +431,7 @@ func (enc *Encoding) DecodeString(s string) ([]byte, error) {
 type decoder struct {
 	err    error
 	enc    *Encoding
-	r      io.Reader
+	r      mut io.Reader
 	end    bool       // saw end of message
 	buf    [1024]byte // leftover input
 	nbuf   int
@@ -439,7 +439,7 @@ type decoder struct {
 	outbuf [1024 / 8 * 5]byte
 }
 
-func readEncodedData(r io.Reader, buf []byte, min int, expectsPadding bool) (n int, err error) {
+func readEncodedData(r mut io.Reader, buf mut []byte, min int, expectsPadding bool) (n int, err error) {
 	for n < min && err == nil {
 		var nn int
 		nn, err = r.Read(buf[n:])
@@ -458,7 +458,7 @@ func readEncodedData(r io.Reader, buf []byte, min int, expectsPadding bool) (n i
 	return
 }
 
-func (d *decoder) Read(p []byte) (n int, err error) {
+func (d mut *decoder) Read(p mut []byte) (n int, err error) {
 	// Use leftover decoded output from last read.
 	if len(d.out) > 0 {
 		n = copy(p, d.out)
@@ -540,12 +540,12 @@ func (d *decoder) Read(p []byte) (n int, err error) {
 }
 
 type newlineFilteringReader struct {
-	wrapped io.Reader
+	wrapped mut io.Reader
 }
 
 // stripNewlines removes newline characters and returns the number
 // of non-newline characters copied to dst.
-func stripNewlines(dst, src []byte) int {
+func stripNewlines(dst mut []byte, src []byte) int {
 	offset := 0
 	for _, b := range src {
 		if b == '\r' || b == '\n' {
@@ -557,7 +557,7 @@ func stripNewlines(dst, src []byte) int {
 	return offset
 }
 
-func (r *newlineFilteringReader) Read(p []byte) (int, error) {
+func (r mut *newlineFilteringReader) Read(p mut []byte) (int, error) {
 	n, err := r.wrapped.Read(p)
 	for n > 0 {
 		s := p[0:n]
@@ -572,7 +572,7 @@ func (r *newlineFilteringReader) Read(p []byte) (int, error) {
 }
 
 // NewDecoder constructs a new base32 stream decoder.
-func NewDecoder(enc *Encoding, r io.Reader) io.Reader {
+func NewDecoder(enc *Encoding, r mut io.Reader) mut io.Reader {
 	return &decoder{enc: enc, r: &newlineFilteringReader{r}}
 }
 

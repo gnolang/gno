@@ -36,7 +36,7 @@ const (
 // the flags and options for the operand's format specifier.
 type State interface {
 	// Write is the function to call to emit formatted output to be printed.
-	Write(b []byte) (n int, err error)
+	mut Write(b []byte) (n int, err error)
 	// Width returns the value of the width option and whether it has been set.
 	Width() (wid int, ok bool)
 	// Precision returns the value of the precision option and whether it has been set.
@@ -50,7 +50,7 @@ type State interface {
 // The implementation controls how [State] and rune are interpreted,
 // and may call [Sprint] or [Fprint](f) etc. to generate its output.
 type Formatter interface {
-	Format(f State, verb rune)
+	Format(f mut State, verb rune)
 }
 
 // Stringer is implemented by any value that has a String method,
@@ -96,21 +96,21 @@ func FormatString(state State, verb rune) string {
 }
 
 // Use simple []byte instead of bytes.Buffer to avoid large dependency.
-type buffer []byte
+type buffer mut []byte
 
-func (b *buffer) write(p []byte) {
+func (b mut *buffer) write(p []byte) {
 	*b = append(*b, p...)
 }
 
-func (b *buffer) writeString(s string) {
+func (b mut *buffer) writeString(s string) {
 	*b = append(*b, s...)
 }
 
-func (b *buffer) writeByte(c byte) {
+func (b mut *buffer) writeByte(c byte) {
 	*b = append(*b, c)
 }
 
-func (b *buffer) writeRune(r rune) {
+func (b mut *buffer) writeRune(r rune) {
 	*b = utf8.AppendRune(*b, r)
 }
 
@@ -138,11 +138,11 @@ type pp struct {
 	// wrapErrs is set when the format string may contain a %w verb.
 	wrapErrs bool
 	// wrappedErrs records the targets of the %w verb.
-	wrappedErrs []int
+	wrappedErrs mut []int
 }
 
 // newPrinter allocates a new pp struct or grabs a cached one.
-func newPrinter() *pp {
+func newPrinter() mut *pp {
 	p := new(pp)
 	p.fmt.init(&p.buf)
 	return p
@@ -170,14 +170,14 @@ func (p *pp) Flag(b int) bool {
 
 // Implement Write so we can call [Fprintf] on a pp (through [State]), for
 // recursive use in custom verbs.
-func (p *pp) Write(b []byte) (ret int, err error) {
+func (p mut *pp) Write(b []byte) (ret int, err error) {
 	p.buf.write(b)
 	return len(b), nil
 }
 
 // Implement WriteString so that we can call [io.WriteString]
 // on a pp (through state), for efficiency.
-func (p *pp) WriteString(s string) (ret int, err error) {
+func (p mut *pp) WriteString(s string) (ret int, err error) {
 	p.buf.writeString(s)
 	return len(s), nil
 }
@@ -186,7 +186,7 @@ func (p *pp) WriteString(s string) (ret int, err error) {
 
 // Fprintf formats according to a format specifier and writes to w.
 // It returns the number of bytes written and any write error encountered.
-func Fprintf(w io.Writer, format string, a ...any) (n int, err error) {
+func Fprintf(w mut io.Writer, format string, a ...any) (n int, err error) {
 	p := newPrinter()
 	p.doPrintf(format, a)
 	n, err = w.Write(p.buf)
@@ -209,7 +209,7 @@ func Sprintf(format string, a ...any) string {
 
 // Appendf formats according to a format specifier, appends the result to the byte
 // slice, and returns the updated slice.
-func Appendf(b []byte, format string, a ...any) []byte {
+func Appendf(b mut []byte, format string, a ...any) mut []byte {
 	p := newPrinter()
 	p.doPrintf(format, a)
 	b = append(b, p.buf...)
@@ -221,7 +221,7 @@ func Appendf(b []byte, format string, a ...any) []byte {
 // Fprint formats using the default formats for its operands and writes to w.
 // Spaces are added between operands when neither is a string.
 // It returns the number of bytes written and any write error encountered.
-func Fprint(w io.Writer, a ...any) (n int, err error) {
+func Fprint(w mut io.Writer, a ...any) (n int, err error) {
 	p := newPrinter()
 	p.doPrint(a)
 	n, err = w.Write(p.buf)
@@ -246,7 +246,7 @@ func Sprint(a ...any) string {
 
 // Append formats using the default formats for its operands, appends the result to
 // the byte slice, and returns the updated slice.
-func Append(b []byte, a ...any) []byte {
+func Append(b mut []byte, a ...any) mut []byte {
 	p := newPrinter()
 	p.doPrint(a)
 	b = append(b, p.buf...)
@@ -260,7 +260,7 @@ func Append(b []byte, a ...any) []byte {
 // Fprintln formats using the default formats for its operands and writes to w.
 // Spaces are always added between operands and a newline is appended.
 // It returns the number of bytes written and any write error encountered.
-func Fprintln(w io.Writer, a ...any) (n int, err error) {
+func Fprintln(w mut io.Writer, a ...any) (n int, err error) {
 	p := newPrinter()
 	p.doPrintln(a)
 	n, err = w.Write(p.buf)
@@ -286,7 +286,7 @@ func Sprintln(a ...any) string {
 // Appendln formats using the default formats for its operands, appends the result
 // to the byte slice, and returns the updated slice. Spaces are always added
 // between operands and a newline is appended.
-func Appendln(b []byte, a ...any) []byte {
+func Appendln(b mut []byte, a ...any) mut []byte {
 	p := newPrinter()
 	p.doPrintln(a)
 	b = append(b, p.buf...)
@@ -315,7 +315,7 @@ func parsenum(s string, start, end int) (num int, isnum bool, newi int) {
 	return
 }
 
-func (p *pp) unknownType(v valueInfo) {
+func (p mut *pp) unknownType(v valueInfo) {
 	if v.Kind == "nil" {
 		p.buf.writeString(nilAngleString)
 		return
@@ -325,7 +325,7 @@ func (p *pp) unknownType(v valueInfo) {
 	p.buf.writeByte('?')
 }
 
-func (p *pp) badVerb(verb rune) {
+func (p mut *pp) badVerb(verb rune) {
 	p.erroring = true
 	p.buf.writeString(percentBangString)
 	p.buf.writeRune(verb)
@@ -346,7 +346,7 @@ func (p *pp) badVerb(verb rune) {
 	p.erroring = false
 }
 
-func (p *pp) fmtBool(v bool, verb rune) {
+func (p mut *pp) fmtBool(v bool, verb rune) {
 	switch verb {
 	case 't', 'v':
 		p.fmt.fmtBoolean(v)
@@ -357,7 +357,7 @@ func (p *pp) fmtBool(v bool, verb rune) {
 
 // fmt0x64 formats a uint64 in hexadecimal and prefixes it with 0x or
 // not, as requested, by temporarily setting the sharp flag.
-func (p *pp) fmt0x64(v uint64, leading0x bool) {
+func (p mut *pp) fmt0x64(v uint64, leading0x bool) {
 	sharp := p.fmt.sharp
 	p.fmt.sharp = leading0x
 	p.fmt.fmtInteger(v, 16, unsigned, 'v', ldigits)
@@ -365,7 +365,7 @@ func (p *pp) fmt0x64(v uint64, leading0x bool) {
 }
 
 // fmtInteger formats a signed or unsigned integer.
-func (p *pp) fmtInteger(v uint64, isSigned bool, verb rune) {
+func (p mut *pp) fmtInteger(v uint64, isSigned bool, verb rune) {
 	switch verb {
 	case 'v':
 		if p.fmt.sharpV && !isSigned {
@@ -396,7 +396,7 @@ func (p *pp) fmtInteger(v uint64, isSigned bool, verb rune) {
 
 // fmtFloat formats a float. The default precision for each verb
 // is specified as last argument in the call to fmt_float.
-func (p *pp) fmtFloat(v float64, size int, verb rune) {
+func (p mut *pp) fmtFloat(v float64, size int, verb rune) {
 	switch verb {
 	case 'v':
 		p.fmt.fmtFloat(v, size, 'g', -1)
@@ -411,7 +411,7 @@ func (p *pp) fmtFloat(v float64, size int, verb rune) {
 	}
 }
 
-func (p *pp) fmtString(v string, verb rune) {
+func (p mut *pp) fmtString(v string, verb rune) {
 	switch verb {
 	case 'v':
 		if p.fmt.sharpV {
@@ -432,7 +432,7 @@ func (p *pp) fmtString(v string, verb rune) {
 	}
 }
 
-func (p *pp) fmtBytes(v []byte, verb rune, typeString string) {
+func (p mut *pp) fmtBytes(v []byte, verb rune, typeString string) {
 	switch verb {
 	case 'v', 'd':
 		if p.fmt.sharpV {
@@ -472,7 +472,7 @@ func (p *pp) fmtBytes(v []byte, verb rune, typeString string) {
 	}
 }
 
-func (p *pp) fmtPointer(value valueInfo, verb rune) {
+func (p mut *pp) fmtPointer(value valueInfo, verb rune) {
 	var u uint64
 	switch value.Kind {
 	case "func", "map", "pointer", "slice":
@@ -510,7 +510,7 @@ func (p *pp) fmtPointer(value valueInfo, verb rune) {
 	}
 }
 
-func (p *pp) catchPanic(arg any, verb rune, method string) {
+func (p mut *pp) catchPanic(arg any, verb rune, method string) {
 	if err := recover(); err != nil {
 		// If it's a nil pointer, just say "<nil>". The likeliest causes are a
 		// Stringer that fails to guard against nil or a nil pointer for a
@@ -544,7 +544,7 @@ func (p *pp) catchPanic(arg any, verb rune, method string) {
 	}
 }
 
-func (p *pp) handleMethods(verb rune) (handled bool) {
+func (p mut *pp) handleMethods(verb rune) (handled bool) {
 	if p.erroring {
 		return
 	}
@@ -604,7 +604,7 @@ func (p *pp) handleMethods(verb rune) (handled bool) {
 	return false
 }
 
-func (p *pp) printArg(arg any, verb rune) {
+func (p mut *pp) printArg(arg any, verb rune) {
 	p.arg = arg
 	p.value = valueInfo{}
 
@@ -683,7 +683,7 @@ func (p *pp) printArg(arg any, verb rune) {
 
 // printValue is similar to printArg but starts with a reflect value, not an interface{} value.
 // It does not handle 'p' and 'T' verbs because these should have been already handled by printArg.
-func (p *pp) printValue(value valueInfo, verb rune, depth int) {
+func (p mut *pp) printValue(value valueInfo, verb rune, depth int) {
 	// Handle values with special methods if not already handled by printArg (depth == 0).
 	if depth > 0 && value.Origin != nil {
 		p.arg = value.Origin
@@ -881,7 +881,7 @@ func parseArgNumber(format string) (index int, wid int, ok bool) {
 // argNumber returns the next argument to evaluate, which is either the value of the passed-in
 // argNum or the value of the bracketed integer that begins format[i:]. It also returns
 // the new value of i, that is, the index of the next byte of the format to process.
-func (p *pp) argNumber(argNum int, format string, i int, numArgs int) (newArgNum, newi int, found bool) {
+func (p mut *pp) argNumber(argNum int, format string, i int, numArgs int) (newArgNum, newi int, found bool) {
 	if len(format) <= i || format[i] != '[' {
 		return argNum, i, false
 	}
@@ -894,19 +894,19 @@ func (p *pp) argNumber(argNum int, format string, i int, numArgs int) (newArgNum
 	return argNum, i + wid, ok
 }
 
-func (p *pp) badArgNum(verb rune) {
+func (p mut *pp) badArgNum(verb rune) {
 	p.buf.writeString(percentBangString)
 	p.buf.writeRune(verb)
 	p.buf.writeString(badIndexString)
 }
 
-func (p *pp) missingArg(verb rune) {
+func (p mut *pp) missingArg(verb rune) {
 	p.buf.writeString(percentBangString)
 	p.buf.writeRune(verb)
 	p.buf.writeString(missingString)
 }
 
-func (p *pp) doPrintf(format string, a []any) {
+func (p mut *pp) doPrintf(format string, a []any) {
 	end := len(format)
 	argNum := 0         // we process one argument per non-trivial format
 	afterIndex := false // previous item in format was an index like [3].
@@ -1087,7 +1087,7 @@ formatLoop:
 	}
 }
 
-func (p *pp) doPrint(a []any) {
+func (p mut *pp) doPrint(a []any) {
 	prevString := false
 	for argNum, arg := range a {
 		isString := arg != nil && valueOf(arg).Kind == "string"
@@ -1102,7 +1102,7 @@ func (p *pp) doPrint(a []any) {
 
 // doPrintln is like doPrint but always adds a space between arguments
 // and a newline after the last argument.
-func (p *pp) doPrintln(a []any) {
+func (p mut *pp) doPrintln(a []any) {
 	for argNum, arg := range a {
 		if argNum > 0 {
 			p.buf.writeByte(' ')

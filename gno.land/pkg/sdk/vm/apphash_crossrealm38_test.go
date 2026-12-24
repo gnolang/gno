@@ -267,7 +267,10 @@ import (
 // restores ce6f8886; the scenario builds no banker.
 //
 // Re-derived on the merge of port/6495-e into port/6580-e.
-const expectedCrossrealm38Hash = "dd6b01c1482752970cde39bca2c3dd1d04f7ec2cb82e2c2c54a9d542e8639f1e"
+// Hash bumped by #6648 (all 51 on-chain stdlibs migrated to gno = "0.10" with
+// per-method mut interfaces): stdlib MemPackages (gnomod.toml + .gno sources)
+// are committed into genesis state, shifting the multistore root.
+const expectedCrossrealm38Hash = "1ee69416f7a02decf597a28dcc1d59948a02446b9fb657514e3e25aad0e6e724"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()

@@ -83,7 +83,7 @@ var appendBoolTests = []appendBoolTest{
 
 func TestAppendBool(t *testing.T) {
 	for _, test := range appendBoolTests {
-		b := strconv.AppendBool(test.in, test.b)
+		b := strconv.AppendBool(append([]byte(nil), test.in...), test.b)
 		if !bytes.Equal(b, test.out) {
 			t.Errorf("AppendBool(%q, %v) = %q; want %q", test.in, test.b, b, test.out)
 		}

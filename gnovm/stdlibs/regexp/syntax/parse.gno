@@ -77,15 +77,15 @@ const (
 )
 
 type parser struct {
-	flags       Flags     // parse mode flags
-	stack       []*Regexp // stack of parsed expressions
-	free        *Regexp
+	flags       Flags             // parse mode flags
+	stack       mut []mut *Regexp // stack of parsed expressions
+	free        mut *Regexp
 	numCap      int // number of capturing groups seen
 	wholeRegexp string
-	tmpClass    []rune // temporary char class work space
+	tmpClass    mut []rune // temporary char class work space
 }
 
-func (p *parser) newRegexp(op Op) *Regexp {
+func (p mut *parser) newRegexp(op Op) mut *Regexp {
 	re := p.free
 	if re != nil {
 		p.free = re.Sub0[0]
@@ -97,7 +97,7 @@ func (p *parser) newRegexp(op Op) *Regexp {
 	return re
 }
 
-func (p *parser) reuse(re *Regexp) {
+func (p mut *parser) reuse(re mut *Regexp) {
 	re.Sub0[0] = p.free
 	p.free = re
 }
@@ -105,7 +105,7 @@ func (p *parser) reuse(re *Regexp) {
 // Parse stack manipulation.
 
 // push pushes the regexp re onto the parse stack and returns the regexp.
-func (p *parser) push(re *Regexp) *Regexp {
+func (p mut *parser) push(re mut *Regexp) mut *Regexp {
 	if re.Op == OpCharClass && len(re.Rune) == 2 && re.Rune[0] == re.Rune[1] {
 		// Single rune.
 		if p.maybeConcat(re.Rune[0], p.flags&^FoldCase) {
@@ -149,7 +149,7 @@ func (p *parser) push(re *Regexp) *Regexp {
 // If r >= 0 and there's a node left over, maybeConcat uses it
 // to push r with the given flags.
 // maybeConcat reports whether r was pushed.
-func (p *parser) maybeConcat(r rune, flags Flags) bool {
+func (p mut *parser) maybeConcat(r rune, flags Flags) bool {
 	n := len(p.stack)
 	if n < 2 {
 		return false
@@ -178,7 +178,7 @@ func (p *parser) maybeConcat(r rune, flags Flags) bool {
 }
 
 // literal pushes a literal regexp for the rune r on the stack.
-func (p *parser) literal(r rune) {
+func (p mut *parser) literal(r rune) {
 	re := p.newRegexp(OpLiteral)
 	re.Flags = p.flags
 	if p.flags&FoldCase != 0 {
@@ -206,7 +206,7 @@ func minFoldRune(r rune) rune {
 
 // op pushes a regexp with the given op onto the stack
 // and returns that regexp.
-func (p *parser) op(op Op) *Regexp {
+func (p mut *parser) op(op Op) mut *Regexp {
 	re := p.newRegexp(op)
 	re.Flags = p.flags
 	return p.push(re)
@@ -216,7 +216,7 @@ func (p *parser) op(op Op) *Regexp {
 // before is the regexp suffix starting at the repetition operator.
 // after is the regexp suffix following after the repetition operator.
 // repeat returns an updated 'after' and an error, if any.
-func (p *parser) repeat(op Op, min, max int, before, after, lastRepeat string) (string, error) {
+func (p mut *parser) repeat(op Op, min, max int, before, after, lastRepeat string) (string, error) {
 	flags := p.flags
 	if p.flags&PerlX != 0 {
 		if len(after) > 0 && after[0] == '?' {
@@ -288,7 +288,7 @@ func repeatIsValid(re *Regexp, n int) bool {
 }
 
 // concat replaces the top of the stack (above the topmost '|' or '(') with its concatenation.
-func (p *parser) concat() *Regexp {
+func (p mut *parser) concat() mut *Regexp {
 	p.maybeConcat(-1, 0)
 
 	// Scan down to find pseudo-operator | or (.
@@ -308,7 +308,7 @@ func (p *parser) concat() *Regexp {
 }
 
 // alternate replaces the top of the stack (above the topmost '(') with its alternation.
-func (p *parser) alternate() *Regexp {
+func (p mut *parser) alternate() mut *Regexp {
 	// Scan down to find pseudo-operator (.
 	// There are no | above (.
 	i := len(p.stack)
@@ -334,7 +334,7 @@ func (p *parser) alternate() *Regexp {
 }
 
 // cleanAlt cleans re for eventual inclusion in an alternation.
-func cleanAlt(re *Regexp) {
+func cleanAlt(re mut *Regexp) {
 	switch re.Op {
 	case OpCharClass:
 		re.Rune = cleanClass(&re.Rune)
@@ -360,7 +360,7 @@ func cleanAlt(re *Regexp) {
 // If sub contains op nodes, they all get hoisted up
 // so that there is never a concat of a concat or an
 // alternate of an alternate.
-func (p *parser) collapse(subs []*Regexp, op Op) *Regexp {
+func (p mut *parser) collapse(subs mut []mut *Regexp, op Op) mut *Regexp {
 	if len(subs) == 1 {
 		return subs[0]
 	}
@@ -400,7 +400,7 @@ func (p *parser) collapse(subs []*Regexp, op Op) *Regexp {
 // which simplifies by character class introduction to
 //
 //	A(B[CD]|EF)|BC[XY]
-func (p *parser) factor(sub []*Regexp) []*Regexp {
+func (p mut *parser) factor(sub mut []mut *Regexp) mut []mut *Regexp {
 	if len(sub) < 2 {
 		return sub
 	}
@@ -478,14 +478,14 @@ func (p *parser) factor(sub []*Regexp) []*Regexp {
 	// correctness in some cases.
 	start = 0
 	out = sub[:0]
-	var first *Regexp
+	var first mut *Regexp
 	for i := 0; i <= len(sub); i++ {
 		// Invariant: the Regexps that were in sub[0:start] have been
 		// used or marked for reuse, and the slice space has been reused
 		// for out (len(out) <= start).
 		//
 		// Invariant: sub[start:i] consists of regexps that all begin with ifirst.
-		var ifirst *Regexp
+		var ifirst mut *Regexp
 		if i < len(sub) {
 			ifirst = p.leadingRegexp(sub[i])
 			if first != nil && first.Equal(ifirst) &&
@@ -587,7 +587,7 @@ func (p *parser) factor(sub []*Regexp) []*Regexp {
 
 // leadingString returns the leading literal string that re begins with.
 // The string refers to storage in re or its children.
-func (p *parser) leadingString(re *Regexp) ([]rune, Flags) {
+func (p *parser) leadingString(re mut *Regexp) (mut []rune, Flags) {
 	if re.Op == OpConcat && len(re.Sub) > 0 {
 		re = re.Sub[0]
 	}
@@ -599,7 +599,7 @@ func (p *parser) leadingString(re *Regexp) ([]rune, Flags) {
 
 // removeLeadingString removes the first n leading runes
 // from the beginning of re. It returns the replacement for re.
-func (p *parser) removeLeadingString(re *Regexp, n int) *Regexp {
+func (p mut *parser) removeLeadingString(re mut *Regexp, n int) mut *Regexp {
 	if re.Op == OpConcat && len(re.Sub) > 0 {
 		// Removing a leading string in a concatenation
 		// might simplify the concatenation.
@@ -636,7 +636,7 @@ func (p *parser) removeLeadingString(re *Regexp, n int) *Regexp {
 
 // leadingRegexp returns the leading regexp that re begins with.
 // The regexp refers to storage in re or its children.
-func (p *parser) leadingRegexp(re *Regexp) *Regexp {
+func (p *parser) leadingRegexp(re mut *Regexp) mut *Regexp {
 	if re.Op == OpEmptyMatch {
 		return nil
 	}
@@ -653,7 +653,7 @@ func (p *parser) leadingRegexp(re *Regexp) *Regexp {
 // removeLeadingRegexp removes the leading regexp in re.
 // It returns the replacement for re.
 // If reuse is true, it passes the removed regexp (if no longer needed) to p.reuse.
-func (p *parser) removeLeadingRegexp(re *Regexp, reuse bool) *Regexp {
+func (p mut *parser) removeLeadingRegexp(re mut *Regexp, reuse bool) mut *Regexp {
 	if re.Op == OpConcat && len(re.Sub) > 0 {
 		if reuse {
 			p.reuse(re.Sub[0])
@@ -676,7 +676,7 @@ func (p *parser) removeLeadingRegexp(re *Regexp, reuse bool) *Regexp {
 	return p.newRegexp(OpEmptyMatch)
 }
 
-func literalRegexp(s string, flags Flags) *Regexp {
+func literalRegexp(s string, flags Flags) mut *Regexp {
 	re := &Regexp{Op: OpLiteral}
 	re.Flags = flags
 	re.Rune = re.Rune0[:0] // use local storage for small strings
@@ -696,7 +696,7 @@ func literalRegexp(s string, flags Flags) *Regexp {
 // Parse parses a regular expression string s, controlled by the specified
 // Flags, and returns a regular expression parse tree. The syntax is
 // described in the top-level comment.
-func Parse(s string, flags Flags) (*Regexp, error) {
+func Parse(s string, flags Flags) (mut *Regexp, error) {
 	if flags&Literal != 0 {
 		// Trivial parser for literal string.
 		if err := checkUTF8(s); err != nil {
@@ -942,7 +942,7 @@ func (p *parser) parseRepeat(s string) (min, max int, rest string, ok bool) {
 // parsePerlFlags parses a Perl flag setting or non-capturing group or both,
 // like (?i) or (?: or (?i:.  It removes the prefix from s and updates the parse state.
 // The caller must have ensured that s begins with "(?".
-func (p *parser) parsePerlFlags(s string) (rest string, err error) {
+func (p mut *parser) parsePerlFlags(s string) (rest string, err error) {
 	t := s
 
 	// Check for named captures, first introduced in Python's regexp library.
@@ -1122,7 +1122,7 @@ func matchRune(re *Regexp, r rune) bool {
 }
 
 // parseVerticalBar handles a | in the input.
-func (p *parser) parseVerticalBar() error {
+func (p mut *parser) parseVerticalBar() error {
 	p.concat()
 
 	// The concatenation we just parsed is on top of the stack.
@@ -1139,7 +1139,7 @@ func (p *parser) parseVerticalBar() error {
 // mergeCharClass makes dst = dst|src.
 // The caller must ensure that dst.Op >= src.Op,
 // to reduce the amount of copying.
-func mergeCharClass(dst, src *Regexp) {
+func mergeCharClass(dst mut *Regexp, src *Regexp) {
 	switch dst.Op {
 	case OpAnyChar:
 		// src doesn't add anything.
@@ -1169,7 +1169,7 @@ func mergeCharClass(dst, src *Regexp) {
 // If the top of the stack is an element followed by an opVerticalBar
 // swapVerticalBar swaps the two and returns true.
 // Otherwise it returns false.
-func (p *parser) swapVerticalBar() bool {
+func (p mut *parser) swapVerticalBar() bool {
 	// If above and below vertical bar are literal or char class,
 	// can merge into a single char class.
 	n := len(p.stack)
@@ -1205,7 +1205,7 @@ func (p *parser) swapVerticalBar() bool {
 }
 
 // parseRightParen handles a ) in the input.
-func (p *parser) parseRightParen() error {
+func (p mut *parser) parseRightParen() error {
 	p.concat()
 	if p.swapVerticalBar() {
 		// pop vertical bar
@@ -1387,7 +1387,7 @@ type charGroup struct {
 // parsePerlClassEscape parses a leading Perl character class escape like \d
 // from the beginning of s. If one is present, it appends the characters to r
 // and returns the new slice r and the remainder of the string.
-func (p *parser) parsePerlClassEscape(s string, r []rune) (out []rune, rest string) {
+func (p mut *parser) parsePerlClassEscape(s string, r mut []rune) (out mut []rune, rest string) {
 	if p.flags&PerlX == 0 || len(s) < 2 || s[0] != '\\' {
 		return
 	}
@@ -1401,7 +1401,7 @@ func (p *parser) parsePerlClassEscape(s string, r []rune) (out []rune, rest stri
 // parseNamedClass parses a leading POSIX named character class like [:alnum:]
 // from the beginning of s. If one is present, it appends the characters to r
 // and returns the new slice r and the remainder of the string.
-func (p *parser) parseNamedClass(s string, r []rune) (out []rune, rest string, err error) {
+func (p mut *parser) parseNamedClass(s string, r mut []rune) (out mut []rune, rest string, err error) {
 	if len(s) < 2 || s[0] != '[' || s[1] != ':' {
 		return
 	}
@@ -1419,7 +1419,7 @@ func (p *parser) parseNamedClass(s string, r []rune) (out []rune, rest string, e
 	return p.appendGroup(r, g), s, nil
 }
 
-func (p *parser) appendGroup(r []rune, g charGroup) []rune {
+func (p mut *parser) appendGroup(r mut []rune, g charGroup) mut []rune {
 	if p.flags&FoldCase == 0 {
 		if g.sign < 0 {
 			r = appendNegatedClass(r, g.class)
@@ -1464,7 +1464,7 @@ func unicodeTable(name string) (*unicode.RangeTable, *unicode.RangeTable) {
 // parseUnicodeClass parses a leading Unicode character class like \p{Han}
 // from the beginning of s. If one is present, it appends the characters to r
 // and returns the new slice r and the remainder of the string.
-func (p *parser) parseUnicodeClass(s string, r []rune) (out []rune, rest string, err error) {
+func (p mut *parser) parseUnicodeClass(s string, r mut []rune) (out mut []rune, rest string, err error) {
 	if p.flags&UnicodeGroups == 0 || len(s) < 2 || s[0] != '\\' || s[1] != 'p' && s[1] != 'P' {
 		return
 	}
@@ -1537,7 +1537,7 @@ func (p *parser) parseUnicodeClass(s string, r []rune) (out []rune, rest string,
 
 // parseClass parses a character class at the beginning of s
 // and pushes it onto the parse stack.
-func (p *parser) parseClass(s string) (rest string, err error) {
+func (p mut *parser) parseClass(s string) (rest string, err error) {
 	t := s[1:] // chop [
 	re := p.newRegexp(OpCharClass)
 	re.Flags = p.flags
@@ -1633,9 +1633,9 @@ func (p *parser) parseClass(s string) (rest string, err error) {
 
 // cleanClass sorts the ranges (pairs of elements of r),
 // merges them, and eliminates duplicates.
-func cleanClass(rp *[]rune) []rune {
+func cleanClass(rp mut *mut []rune) mut []rune {
 	// Sort by lo increasing, hi decreasing to break ties.
-	sort.Sort(ranges{rp})
+	sort.Sort(&ranges{rp})
 
 	r := *rp
 	if len(r) < 2 {
@@ -1663,7 +1663,7 @@ func cleanClass(rp *[]rune) []rune {
 }
 
 // appendLiteral returns the result of appending the literal x to the class r.
-func appendLiteral(r []rune, x rune, flags Flags) []rune {
+func appendLiteral(r mut []rune, x rune, flags Flags) mut []rune {
 	if flags&FoldCase != 0 {
 		return appendFoldedRange(r, x, x)
 	}
@@ -1671,7 +1671,7 @@ func appendLiteral(r []rune, x rune, flags Flags) []rune {
 }
 
 // appendRange returns the result of appending the range lo-hi to the class r.
-func appendRange(r []rune, lo, hi rune) []rune {
+func appendRange(r mut []rune, lo, hi rune) mut []rune {
 	// Expand last range or next to last range if it overlaps or abuts.
 	// Checking two ranges helps when appending case-folded
 	// alphabets, so that one range can be expanding A-Z and the
@@ -1704,7 +1704,7 @@ const (
 
 // appendFoldedRange returns the result of appending the range lo-hi
 // and its case folding-equivalent runes to the class r.
-func appendFoldedRange(r []rune, lo, hi rune) []rune {
+func appendFoldedRange(r mut []rune, lo, hi rune) mut []rune {
 	// Optimizations.
 	if lo <= minFold && hi >= maxFold {
 		// Range is full: folding can't add more.
@@ -1739,7 +1739,7 @@ func appendFoldedRange(r []rune, lo, hi rune) []rune {
 
 // appendClass returns the result of appending the class x to the class r.
 // It assume x is clean.
-func appendClass(r []rune, x []rune) []rune {
+func appendClass(r mut []rune, x []rune) mut []rune {
 	for i := 0; i < len(x); i += 2 {
 		r = appendRange(r, x[i], x[i+1])
 	}
@@ -1747,7 +1747,7 @@ func appendClass(r []rune, x []rune) []rune {
 }
 
 // appendFolded returns the result of appending the case folding of the class x to the class r.
-func appendFoldedClass(r []rune, x []rune) []rune {
+func appendFoldedClass(r mut []rune, x []rune) mut []rune {
 	for i := 0; i < len(x); i += 2 {
 		r = appendFoldedRange(r, x[i], x[i+1])
 	}
@@ -1756,7 +1756,7 @@ func appendFoldedClass(r []rune, x []rune) []rune {
 
 // appendNegatedClass returns the result of appending the negation of the class x to the class r.
 // It assumes x is clean.
-func appendNegatedClass(r []rune, x []rune) []rune {
+func appendNegatedClass(r mut []rune, x []rune) mut []rune {
 	nextLo := '\u0000'
 	for i := 0; i < len(x); i += 2 {
 		lo, hi := x[i], x[i+1]
@@ -1772,7 +1772,7 @@ func appendNegatedClass(r []rune, x []rune) []rune {
 }
 
 // appendTable returns the result of appending x to the class r.
-func appendTable(r []rune, x *unicode.RangeTable) []rune {
+func appendTable(r mut []rune, x *unicode.RangeTable) mut []rune {
 	for _, xr := range x.R16 {
 		lo, hi, stride := rune(xr.Lo), rune(xr.Hi), rune(xr.Stride)
 		if stride == 1 {
@@ -1797,7 +1797,7 @@ func appendTable(r []rune, x *unicode.RangeTable) []rune {
 }
 
 // appendNegatedTable returns the result of appending the negation of x to the class r.
-func appendNegatedTable(r []rune, x *unicode.RangeTable) []rune {
+func appendNegatedTable(r mut []rune, x *unicode.RangeTable) mut []rune {
 	nextLo := '\u0000' // lo end of next class to add
 	for _, xr := range x.R16 {
 		lo, hi, stride := rune(xr.Lo), rune(xr.Hi), rune(xr.Stride)
@@ -1839,7 +1839,7 @@ func appendNegatedTable(r []rune, x *unicode.RangeTable) []rune {
 
 // negateClass overwrites r and returns r's negation.
 // It assumes the class r is already clean.
-func negateClass(r []rune) []rune {
+func negateClass(r mut []rune) mut []rune {
 	nextLo := '\u0000' // lo end of next class to add
 	w := 0             // write index
 	for i := 0; i < len(r); i += 2 {
@@ -1865,21 +1865,21 @@ func negateClass(r []rune) []rune {
 // but avoids an allocation since we already have
 // a *[]rune.
 type ranges struct {
-	p *[]rune
+	p mut *mut []rune
 }
 
-func (ra ranges) Less(i, j int) bool {
+func (ra *ranges) Less(i, j int) bool {
 	p := *ra.p
 	i *= 2
 	j *= 2
 	return p[i] < p[j] || p[i] == p[j] && p[i+1] > p[j+1]
 }
 
-func (ra ranges) Len() int {
+func (ra *ranges) Len() int {
 	return len(*ra.p) / 2
 }
 
-func (ra ranges) Swap(i, j int) {
+func (ra mut *ranges) Swap(i, j int) {
 	p := *ra.p
 	i *= 2
 	j *= 2

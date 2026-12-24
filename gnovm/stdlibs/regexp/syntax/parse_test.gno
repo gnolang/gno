@@ -319,7 +319,7 @@ var opNames = []string{
 	OpAlternate:      "alt",
 }
 
-func fmtFprintf(b io.Writer, format string, args ...any) {
+func fmtFprintf(b mut io.Writer, format string, args ...any) {
 	res := fmt.Sprintf(format, args...)
 	b.Write([]byte(res))
 }
@@ -327,7 +327,7 @@ func fmtFprintf(b io.Writer, format string, args ...any) {
 // dumpRegexp writes an encoding of the syntax tree for the regexp re to b.
 // It is used during testing to distinguish between parses that might print
 // the same using re's String method.
-func dumpRegexp(b *strings.Builder, re *Regexp) {
+func dumpRegexp(b mut *strings.Builder, re *Regexp) {
 	if int(re.Op) >= len(opNames) || opNames[re.Op] == "" {
 		fmtFprintf(b, "op%d", re.Op)
 	} else {
