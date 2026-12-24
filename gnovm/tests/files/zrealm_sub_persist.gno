@@ -1,7 +1,7 @@
 // PKGPATH: gno.land/r/demo/subrealm
 package subrealm
 
-// Sub-tokens cannot be persisted (refusePersistRealmHIV; the origin
+// Sub-tokens cannot be persisted (refusePersistHIV; the origin
 // carve-out excludes sub-tokens by subpath).
 var stash realm
 

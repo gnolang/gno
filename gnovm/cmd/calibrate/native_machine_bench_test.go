@@ -248,6 +248,15 @@ func BenchmarkNative_Banker_RemoveCoin(b *testing.B) {
 	}
 }
 
+func BenchmarkNative_Banker_Pin(b *testing.B) {
+	m := newDispatchMachine(0)
+	h := &dispatchHarness{m: m, wrapper: resolveWrapper(b, "chain/banker", "bankerPin"), nReturns: 1}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		h.call()
+	}
+}
+
 func BenchmarkNative_Banker_OriginSend(b *testing.B) {
 	m := newDispatchMachine(0)
 	addContextAndFrames(m, "gno.land/r/x")

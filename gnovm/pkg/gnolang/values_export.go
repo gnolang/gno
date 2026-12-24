@@ -581,7 +581,7 @@ func exportRefOrCopyType(typ Type, seen map[Object]int, lim *exportLimiter) Type
 		// never reaches exportCopyTypeWithRefs, so charge them locally.
 		lim.add(exportNodeEst)
 		lim.addString(string(id))
-		return RefType{ID: id}
+		return RefType{ID: id, Mut: dt.isMut}
 	}
 	return exportCopyTypeWithRefs(typ, seen, lim)
 }
@@ -597,6 +597,7 @@ func exportCopyTypeWithRefs(typ Type, seen map[Object]int, lim *exportLimiter) T
 	case *PointerType:
 		return &PointerType{
 			Elt: exportRefOrCopyType(ct.Elt, seen, lim),
+			Mut: ct.Mut,
 		}
 	case FieldType:
 		panic("cannot copy field types")
@@ -610,6 +611,7 @@ func exportCopyTypeWithRefs(typ Type, seen map[Object]int, lim *exportLimiter) T
 		return &SliceType{
 			Elt: exportRefOrCopyType(ct.Elt, seen, lim),
 			Vrd: ct.Vrd,
+			Mut: ct.Mut,
 		}
 	case *StructType:
 		lim.add(int64(len(ct.PkgPath)))
@@ -621,11 +623,14 @@ func exportCopyTypeWithRefs(typ Type, seen map[Object]int, lim *exportLimiter) T
 		return &FuncType{
 			Params:  exportCopyFieldsWithRefs(ct.Params, seen, lim),
 			Results: exportCopyFieldsWithRefs(ct.Results, seen, lim),
+			Scoped:  ct.Scoped,
+			Mut:     ct.Mut,
 		}
 	case *MapType:
 		return &MapType{
 			Key:   exportRefOrCopyType(ct.Key, seen, lim),
 			Value: exportRefOrCopyType(ct.Value, seen, lim),
+			Mut:   ct.Mut,
 		}
 	case *InterfaceType:
 		lim.add(int64(len(ct.PkgPath) + len(ct.Generic)))
@@ -633,6 +638,7 @@ func exportCopyTypeWithRefs(typ Type, seen map[Object]int, lim *exportLimiter) T
 			PkgPath: ct.PkgPath,
 			Methods: exportCopyFieldsWithRefs(ct.Methods, seen, lim),
 			Generic: ct.Generic,
+			Mut:     ct.Mut,
 		}
 	case *TypeType:
 		return &TypeType{}
@@ -655,6 +661,7 @@ func exportCopyTypeWithRefs(typ Type, seen map[Object]int, lim *exportLimiter) T
 			Name:    ct.Name,
 			Base:    exportCopyTypeWithRefs(ct.Base, seen, lim),
 			Methods: exportCopyMethods(ct.Methods, seen, lim),
+			isMut:   ct.isMut,
 		}
 		return dt
 	case *PackageType:
@@ -676,7 +683,7 @@ func exportCopyTypeWithRefs(typ Type, seen map[Object]int, lim *exportLimiter) T
 		}
 	case RefType:
 		lim.addString(string(ct.ID))
-		return RefType{ID: ct.ID}
+		return RefType{ID: ct.ID, Mut: ct.Mut}
 	case heapItemType:
 		return ct
 	default:
@@ -701,6 +708,7 @@ func exportCopyFieldsWithRefs(fields []FieldType, seen map[Object]int, lim *expo
 			Embedded: field.Embedded,
 			Tag:      field.Tag,
 			PkgPath:  field.PkgPath,
+			MutRecv:  field.MutRecv,
 		}
 	}
 	return fieldsCpy

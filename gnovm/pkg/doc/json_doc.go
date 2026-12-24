@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"strings"
 
+	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	"github.com/gnolang/gno/tm2/pkg/std"
 )
@@ -117,6 +118,8 @@ func (d *Documentable) WriteJSONDocumentation(opt *WriteDocumentationOptions) (*
 	if err != nil {
 		return nil, err
 	}
+	// After go/doc has sorted methods by receiver, wrap qualifiers for printing.
+	defer gnoparser.WrapTypeQualifiers(astpkg, d.pkgData.quals)()
 	file := ast.MergePackageFiles(astpkg, 0) //nolint:staticcheck // deprecated in Go 1.25, but no direct replacement available
 
 	jsonDoc := &JSONDocumentation{
@@ -181,12 +184,13 @@ func (d *Documentable) WriteJSONDocumentation(opt *WriteDocumentationOptions) (*
 			continue
 		}
 		typeExpr := deparenthesize(typeSpec.Type)
+		kindExpr, _ := gnoparser.UnwrapFmtQualExpr(typeExpr)
 
 		kind := ""
 		var interElems []*JSONInterfaceElement
 		var fields []*JSONField
 
-		switch t := typeExpr.(type) {
+		switch t := kindExpr.(type) {
 		case *ast.StructType:
 			kind = structKind
 			// TODO: Anonymous fields.
@@ -212,7 +216,11 @@ func (d *Documentable) WriteJSONDocumentation(opt *WriteDocumentationOptions) (*
 				if len(iMethod.Names) != 1 {
 					continue
 				}
-				name := iMethod.Names[0].Name
+				name, isMut := gnoparser.UnwrapFmtMutMethodName(iMethod.Names[0].Name)
+				sigName := name
+				if isMut {
+					sigName = "mut " + name
+				}
 
 				docBuf := new(strings.Builder)
 				if iMethod.Doc != nil {
@@ -232,7 +240,7 @@ func (d *Documentable) WriteJSONDocumentation(opt *WriteDocumentationOptions) (*
 					Method: &JSONFunc{
 						Type:      typ.Name,
 						Name:      name,
-						Signature: name + strings.TrimPrefix(mustFormatNode(d.pkgData.fset, fun, false, file), "func"),
+						Signature: sigName + strings.TrimPrefix(mustFormatNode(d.pkgData.fset, fun, false, file), "func"),
 						Doc:       string(pkg.Markdown(docBuf.String())),
 						Params:    d.extractJSONFields(fun.Params),
 						Results:   d.extractJSONFields(fun.Results),
@@ -433,7 +441,7 @@ func mustFormatNode(fset *token.FileSet, node any, source bool, file *ast.File) 
 	if err := format.Node(buf, fset, node); err != nil {
 		panic("Error in format.Node: " + err.Error())
 	}
-	return buf.String()
+	return string(gnoparser.UnmaskTypeQualifiersFromFmt([]byte(buf.String())))
 }
 
 // isCrossing returns true if the first param has type "realm"

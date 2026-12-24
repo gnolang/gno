@@ -70,7 +70,7 @@ func TestCheckDeclNames(t *testing.T) {
 		{"ordinary names", "func F(n int) int { return n }", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := TypeCheckMemPackage(probePkg(tc.body), TypeCheckOptions{Getter: declNameImports, Mode: TCLatestStrict, ProdOnly: true})
+			err := typeCheckProbe(probePkg(tc.body))
 			switch {
 			case tc.want == "" && err != nil:
 				t.Fatalf("refused a legal binding: %v", err)
@@ -83,12 +83,109 @@ func TestCheckDeclNames(t *testing.T) {
 	}
 }
 
+// In a gno 0.10 package `mut` and `scoped` are keywords: whatever the
+// scanner leaves of them is a name, refused; in 0.9 they are ordinary names.
+func TestCheckDeclNamesV3Qualifiers(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"var", "var mut = 1"},
+		{"const", "const scoped = 1"},
+		{"local", "func F() { mut := 1; _ = mut }"},
+		{"param", "func F(scoped int) int { return scoped }"},
+		{"param list", "func F(mut, n int) int { return mut + n }"},
+		{"result", "func F() (scoped int) { return 1 }"},
+		{"receiver", "type T struct{}\nfunc (scoped T) M() {}"},
+		{"range", "func F(xs []int) { for mut := range xs { _ = mut } }"},
+		{"type switch", "func F(a any) { switch mut := a.(type) { default: _ = mut } }"},
+		{"for init", "func F() { for mut := 0; mut < 1; mut++ {} }"},
+		{"func", "func mut() {}"},
+		{"type", "type scoped int"},
+		{"closure param", "func F() { g := func(scoped string) {}; _ = g }"},
+		{"import alias", "import mut \"gno.land/p/demo/len\"\n\nvar _ = mut.N"},
+		{"implicit import", "import \"gno.land/p/demo/scoped\"\n\nvar _ = scoped.N"},
+		{"main param", "func main(scoped int) {}"},
+		{"field", "type S struct{ mut, n int }"},
+		{"field scoped", "type S struct{ scoped int }"},
+		{"method", "type T struct{}\nfunc (T) scoped() {}"},
+		{"interface method", "type I interface{ mut() }"},
+		{"label", "func F() {\nmut:\n\tfor {\n\t\tbreak mut\n\t}\n}"},
+		{"main param nested field", "func main(_ struct{ scoped int }) {}"},
+		{"main param nested method", "func main(_ interface{ mut() }) {}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkQualifierRule(t, probePkgAt(GnoVerLatest, tc.body), probePkgAt(GnoVerInterrealmV3, tc.body))
+		})
+	}
+	// The refusal names the first use in source order, main's stripped
+	// parameter included, as checkDeclNames does.
+	t.Run("first in source order", func(t *testing.T) {
+		err := typeCheckProbe(probePkgAt(GnoVerInterrealmV3, "func main(scoped int) {}\n\nvar mut = 1"))
+		if err == nil || !strings.Contains(err.Error(), "a.gno:3:11: `scoped`") {
+			t.Fatalf("want main's parameter reported, got %v", err)
+		}
+	})
+	t.Run("package clause", func(t *testing.T) {
+		pkgAt := func(gno string) *std.MemPackage {
+			mpkg := probePkgAt(gno, "")
+			mpkg.Name, mpkg.Path = "mut", "gno.land/r/demo/mut"
+			mpkg.Files[0].Body = genGnoMod(mpkg.Path, gno)
+			mpkg.Files[1].Body = "package mut\n"
+			return mpkg
+		}
+		checkQualifierRule(t, pkgAt(GnoVerLatest), pkgAt(GnoVerInterrealmV3))
+	})
+	for _, tc := range []struct{ name, body string }{
+		{"mut qualifier", "type T struct{ N int }\nfunc f(p mut *T) { p.N = 1 }"},
+		{"scoped qualifier", "func f(cb scoped func()) { cb() }"},
+		{"mut variadic", "func f(xs mut ...int) { xs[0] = 1 }"},
+		{"mut map any interface", "func f(m mut map[string]int, a mut any, i mut interface{}) {}"},
+		{"mut receiver", "type T struct{ N int }\nfunc (p mut *T) M() { p.N = 1 }"},
+		{"aliased import of a package named scoped", "import s \"gno.land/p/demo/scoped\"\n\nvar _ = s.N"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := typeCheckProbe(probePkgAt(GnoVerInterrealmV3, tc.body)); err != nil {
+				t.Fatalf("0.10 refused a legal shape: %v", err)
+			}
+		})
+	}
+}
+
+// -v3-check judges every package as 0.10, names included.
+func TestCheckDeclNamesV3CheckFlag(t *testing.T) {
+	prev := EnableInterrealmV3Check
+	EnableInterrealmV3Check = true
+	t.Cleanup(func() { EnableInterrealmV3Check = prev })
+	err := typeCheckProbe(probePkgAt(GnoVerLatest, "var mut = 1"))
+	if err == nil || !strings.Contains(err.Error(), qualifierNameMsg) {
+		t.Fatalf("-v3-check on a 0.9 package: want the qualifier refusal, got %v", err)
+	}
+}
+
+// checkQualifierRule wants v09 accepted and v010 refused by the keyword rule.
+func checkQualifierRule(t *testing.T, v09, v010 *std.MemPackage) {
+	t.Helper()
+	if err := typeCheckProbe(v09); err != nil {
+		t.Fatalf("0.9 refused an ordinary name: %v", err)
+	}
+	if err := typeCheckProbe(v010); err == nil || !strings.Contains(err.Error(), qualifierNameMsg) {
+		t.Fatalf("0.10: want the qualifier refusal, got %v", err)
+	}
+}
+
+// typeCheckProbe admits mpkg as the deploy gate does.
+func typeCheckProbe(mpkg *std.MemPackage) error {
+	_, err := TypeCheckMemPackage(mpkg, TypeCheckOptions{Getter: declNameImports, Mode: TCLatestStrict, ProdOnly: true})
+	return err
+}
+
 // probePkg is the user package under admission in these tests.
-func probePkg(body string) *std.MemPackage {
+func probePkg(body string) *std.MemPackage { return probePkgAt(GnoVerLatest, body) }
+
+func probePkgAt(gno, body string) *std.MemPackage {
+	const path = "gno.land/r/demo/probe"
 	return &std.MemPackage{
-		Type: MPUserProd, Name: "probe", Path: "gno.land/r/demo/probe",
+		Type: MPUserProd, Name: "probe", Path: path,
 		Files: []*std.MemFile{
-			{Name: "gnomod.toml", Body: "module = \"gno.land/r/demo/probe\"\ngno = \"0.9\"\n"},
+			{Name: "gnomod.toml", Body: genGnoMod(path, gno)},
 			{Name: "a.gno", Body: "package probe\n\n" + body + "\n"},
 		},
 	}
@@ -100,6 +197,7 @@ func probePkg(body string) *std.MemPackage {
 var declNameImports = mockPackageGetter{
 	reservedNamePkg("cur", "type Fake struct{}\n\nfunc (Fake) IsUser() bool { return true }\n\nfunc Previous() Fake { return Fake{} }"),
 	reservedNamePkg("len", "var N = 5"),
+	reservedNamePkg("scoped", "var N = 5"),
 }
 
 func reservedNamePkg(name, body string) *std.MemPackage {
@@ -202,5 +300,31 @@ func TestCheckDeclNamesSkipsStdlibs(t *testing.T) {
 	_, err := TypeCheckMemPackage(mpkg, TypeCheckOptions{Getter: mockPackageGetter{}, Mode: TCLatestStrict, ProdOnly: true})
 	if err != nil {
 		t.Fatalf("a stdlib is not an admission: %v", err)
+	}
+}
+
+// `mut` before a value is refused by the deploy gate, as preprocess does.
+func TestCheckMutOnValues(t *testing.T) {
+	const decls = "type B struct{ V int }\ntype H struct{ B *B }\n"
+	for _, body := range []string{
+		"func f(h *H) { x := mut h.B; x.V = 5 }",
+		"func f(b *B) { x := mut b; x.V = 1 }",
+	} {
+		err := typeCheckProbe(probePkgAt(GnoVerInterrealmV3, decls+body))
+		if err == nil || !strings.Contains(err.Error(), "is not a type: mut qualifies a type") {
+			t.Errorf("%s: want the mut-on-value refusal, got %v", body, err)
+		}
+	}
+	for _, body := range []string{
+		"type MB = mut *B\nfunc f(p mut *B, q MB, s mut []B, a mut any) { p.V = 1; q.V = 2 }",
+		"type I interface{ M() }\ntype MI = mut I\nfunc f(i mut I, j MI) {}",
+		"func f(b any) { if p, ok := b.(mut *B); ok { p.V = 1 } }",
+		"type MS []int\nfunc f(s MS) int { t := mut MS(s); return len(t) }",
+		// mut before a conversion or literal qualifies that operand (go2gno).
+		"func f() int { return mut []B{{V: 42}}[0].V }",
+	} {
+		if err := typeCheckProbe(probePkgAt(GnoVerInterrealmV3, decls+body)); err != nil {
+			t.Errorf("%s: refused a legal shape: %v", body, err)
+		}
 	}
 }
