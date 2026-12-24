@@ -172,11 +172,23 @@ func (pid PkgID) IsInternalPkg() bool {
 	return pid.Hashlet[0]&0x20 != 0
 }
 
+// viewOnlyPkgID is a non-zero, non-realm, non-immutable sentinel PkgID
+// stamped on method values bound by view-only code and on stripped foreign
+// BoundMethodValues.
+// It uses bit 0x10 of the reserved flag nibble (cleared by PkgIDFromPkgPath)
+// so it can never collide with any real package path hash.
+var viewOnlyPkgID = PkgID{Hashlet: Hashlet{0x10}}
+
+// IsViewOnlyPkg returns true if this PkgID is the synthetic view-only sentinel.
+func (pid PkgID) IsViewOnlyPkg() bool {
+	return pid == viewOnlyPkgID
+}
+
 // IsRealmPkg returns true for /r/-declared packages: non-zero PkgID
-// that is neither stdlib nor /p/ (i.e., not immutable). Used by
+// that is neither stdlib, /p/, nor the view-only sentinel. Used by
 // the construction-time check.
 func (pid PkgID) IsRealmPkg() bool {
-	return !pid.IsZero() && !pid.IsImmutablePkg()
+	return !pid.IsZero() && !pid.IsImmutablePkg() && !pid.IsViewOnlyPkg()
 }
 
 // Returns the ObjectID of the PackageValue associated with path.
@@ -332,7 +344,7 @@ func (rlm *Realm) DidUpdate(m *Machine, po, xo, co Object) {
 					pkgPath = pid.String()
 				}
 				panic(fmt.Sprintf(
-					"cannot mutate %s: package is immutable post-init",
+					refuseImmutablePkg,
 					pkgPath))
 			}
 		}
@@ -355,6 +367,10 @@ func (rlm *Realm) DidUpdate(m *Machine, po, xo, co Object) {
 	}
 	if po == nil || !po.GetIsReal() {
 		return // do nothing.
+	}
+	// A realm value written into stored state is refused at the write.
+	if hiv, ok := co.(*HeapItemValue); ok {
+		refusePersistRealmHIV(hiv)
 	}
 	if poPkgID := po.GetObjectID().PkgID; poPkgID != rlm.ID {
 		// The write target isn't the active realm's own data, yet the
@@ -381,7 +397,7 @@ func (rlm *Realm) DidUpdate(m *Machine, po, xo, co Object) {
 	if m != nil && m.Stage == StageRun &&
 		rlm.ID.IsImmutablePkg() && !rlm.ID.IsStdlibPkg() {
 		panic(fmt.Sprintf(
-			"cannot mutate %s: package is immutable post-init",
+			refuseImmutablePkg,
 			rlm.Path))
 	}
 	// XXX check if this boosts performance
@@ -532,8 +548,9 @@ func (rlm *Realm) MarkNewEscaped(oo Object) {
 //----------------------------------------
 // transactions
 
-// OpReturn calls this when exiting a realm transaction.
-func (rlm *Realm) FinalizeRealmTransaction(store Store) {
+// OpReturn calls this when exiting a realm transaction. s3Written: some object
+// was written in a by-value read-only stretch this transaction; none may be stored.
+func (rlm *Realm) FinalizeRealmTransaction(store Store, s3Written bool) {
 	if bm.Enabled {
 		old := bm.StartStore(bm.RealmFinalizeTx)
 		defer func() { bm.StopStore(bm.RealmFinalizeTx, old, 0) }()
@@ -581,6 +598,7 @@ func (rlm *Realm) FinalizeRealmTransaction(store Store) {
 	// given created and updated objects,
 	// mark all owned-ancestors also as dirty.
 	rlm.markDirtyAncestors(store)
+	rlm.assertNoUncrossedWrite(s3Written)
 	if debugAssert {
 		ensureUniq(rlm.created, rlm.updated)
 		ensureUniq(rlm.escaped)
@@ -608,6 +626,23 @@ func (rlm *Realm) FinalizeRealmTransaction(store Store) {
 		realmDiffs[fr.Path] += fr.sumDiff
 		fr.sumDiff = 0
 		store.SetPackageRealm(fr)
+	}
+}
+
+// assertNoUncrossedWrite panics if rlm is about to store an object that
+// read-only code wrote: a by-value stretch may write it, not persist it.
+func (rlm *Realm) assertNoUncrossedWrite(s3Written bool) {
+	if !s3Written {
+		return
+	}
+	for _, set := range [][]Object{rlm.created, rlm.updated} {
+		for _, oo := range set {
+			if oo.GetObjectInfo().s3Written {
+				panic(fmt.Sprintf(
+					refuseStoreUncrossed,
+					rlm.Path, rlm.Path))
+			}
+		}
 	}
 }
 
@@ -1096,7 +1131,7 @@ func (rlm *Realm) saveUnsavedObjectRecursively(store Store, oo Object, visited m
 	// StructValue (a separate Object) doesn't reach amino-serialization
 	// before this HIV-level guard fires.
 	if hiv, ok := oo.(*HeapItemValue); ok {
-		refusePersistRealmHIV(store, hiv)
+		refusePersistRealmHIV(hiv)
 	}
 
 	// assert object have no private dependencies.
@@ -1149,7 +1184,7 @@ func (rlm *Realm) saveObject(store Store, oo Object) {
 	if !oid.IsFinalized() {
 		panic("unexpected non-finalized object id at save")
 	}
-	if oid.PkgID.IsZero() {
+	if oid.PkgID.IsZero() || oid.PkgID.IsViewOnlyPkg() {
 		// Defensive: should be unreachable in practice because
 		// assignNewObjectID's transitional fallback runs first.
 		oo.SetPkgID(rlm.ID)
@@ -1244,6 +1279,11 @@ func (rlm *Realm) removeDeletedObjects(store Store) {
 
 //----------------------------------------
 // clearMarks
+
+func (rlm *Realm) hasPendingMarks() bool {
+	return len(rlm.newCreated) > 0 || len(rlm.newDeleted) > 0 ||
+		len(rlm.newEscaped) > 0 || len(rlm.updated) > 0
+}
 
 func (rlm *Realm) clearMarks() {
 	// sanity check
@@ -1464,16 +1504,11 @@ func getChildObjects(val Value, more []Value) []Value {
 		if cv.Base == nil {
 			panic("should not happen")
 		}
-		if cv.Base == originPlaceholderHIV() {
-			// The preprocessor's origin placeholder is process-global and
-			// is the prev of every realm value minted without one. Storing
-			// such a realm value panics in refusePersistRealmHIV at save
-			// time, but incRefCreatedDescendants walks it first; skip the
-			// placeholder so that walk doesn't mutate its ObjectInfo
-			// (SetOwner / IncRefCount / MarkNewReal), a mutation that
-			// would survive the tx panic and corrupt subsequent txs.
-			// A per-tx origin is counted like any other object.
-			return more
+		if hiv, ok := cv.Base.(*HeapItemValue); ok {
+			// A realm value reached by a persistence walk is refused here,
+			// before incRefCreatedDescendants mutates its ObjectInfo (the
+			// origin placeholder is shared across txs).
+			refusePersistRealmHIV(hiv)
 		}
 		more = getSelfOrChildObjects(cv.Base, more)
 		return more
@@ -2112,13 +2147,14 @@ func (rlm *Realm) assignNewObjectID(store Store, oo Object) ObjectID {
 	if oid.IsFinalized() {
 		panic("unexpected already-finalized object id")
 	}
-	if oid.PkgID.IsZero() {
+	if oid.PkgID.IsZero() || oid.PkgID.IsViewOnlyPkg() {
 		// Objects allocated outside any realm context (e.g. stdlib
-		// Block init when m.Realm is nil, non-realm filetests) reach
-		// finalize without an authority stamp. Route them to the
-		// finalizing realm — by definition they're part of its state,
-		// not someone else's. No authority leak: stdlib code can't
-		// forge /r/-declared types, only anonymous Blocks/HeapItems.
+		// Block init when m.Realm is nil, non-realm filetests, pure
+		// startView returns, or stripMaker-stripped method values) reach
+		// finalize without a owning realm stamp. Route them to the
+		// finalizing realm — assertNoUncrossedWrite rejects any object
+		// written by read-only code, and methodValueBinder never grants
+		// persisted BoundMethodValues binder authority from storage PkgID.
 		oo.SetPkgID(rlm.ID)
 		oid = oo.GetObjectID()
 	} else if oid.PkgID != rlm.ID && isPkgEphemeralFromPkgID(store, oid.PkgID) {

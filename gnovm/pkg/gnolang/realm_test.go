@@ -366,6 +366,11 @@ func TestShallowOriginRealmReload(t *testing.T) {
 	reloadedOrigin := TypedValue{T: origin.T, V: PointerValue{Base: reloaded, TV: &reloaded.Value}}
 	copied := detachedRealmCopy(nil, st, reloadedOrigin)
 	require.NotSame(t, reloaded, realmHIV(&copied))
-	require.True(t, isOriginRealmHIV(st, realmHIV(&copied)))
-	require.True(t, isOriginRealmHIV(st, reloaded))
+	// Both still read as origin-shaped: a realm struct with a nil prev.
+	for _, tv := range []TypedValue{copied, reloadedOrigin} {
+		sv := derefRealmStruct(st, &tv)
+		require.NotNil(t, sv)
+		require.Nil(t, sv.Fields[realmFieldPrev].V)
+		require.Empty(t, realmSubpathOf(sv))
+	}
 }

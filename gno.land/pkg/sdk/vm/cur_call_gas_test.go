@@ -2,6 +2,7 @@ package vm
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gnolang/gno/gnovm/pkg/gnolang"
@@ -78,8 +79,10 @@ func (*Obj) PHit(cur realm) {}
 		{"embedded method", "type In struct{}\n\nfunc (*In) M(cur realm) {}\n\ntype Out struct{ *In }\n\nvar o Out", "o.M(cur)", 235612, false},
 		{"local variable", "func local(cur realm) {}", "f := local\n\tf(cur)", 172582, false},
 		{"pkg.F", "", "dep.F(cur)", 166071, true},
-		{"value method of another realm's type", "var o dep.Obj", "o.Hit(cur)", 183788, true},
-		{"pointer method of another realm's type", "var o dep.Obj", "o.PHit(cur)", 185869, true},
+		// Another realm's value type cannot be held here, and a nil pointer's
+		// value method does not resolve at deploy: the runtime check rejects it.
+		{"value method of another realm's type", "var o *dep.Obj", "o.Hit(cur)", 198403, false},
+		{"pointer method of another realm's type", "var o *dep.Obj", "o.PHit(cur)", 186293, true},
 		{"package func variable", "func local(cur realm) {}\n\nvar f func(cur realm) = local", "f(cur)", 199196, false},
 		{"parameter", "func local(cur realm) {}\n\nfunc Use2(cur realm, g func(cur realm)) { g(cur) }", "Use2(cur, local)", 243580, false},
 		{"captured variable", "func local(cur realm) {}", "g := local\n\tfunc() { g(cur) }()", 194853, false},
@@ -89,7 +92,7 @@ func (*Obj) PHit(cur realm) {}
 		t.Run(tc.name, func(t *testing.T) {
 			pkgName := fmt.Sprintf("c%02d", i)
 			src := "package " + pkgName + "\n\n"
-			if tc.rejected {
+			if strings.Contains(tc.decls+tc.call, "dep.") {
 				src += "import \"gno.land/r/test/dep\"\n\n"
 			}
 			src += tc.decls + "\n\nfunc Use(cur realm) {\n\t" + tc.call + "\n}\n"

@@ -18,7 +18,7 @@ func (m *Machine) doOpPrecall() {
 	switch fv := v.(type) {
 	case *FuncValue:
 		m.incrCPU(OpCPUPrecallFunc)
-		m.PushFrameCall(cx, fv, TypedValue{}, false)
+		m.pushFrameCall(cx, fv, TypedValue{}, PkgID{}, 0, false, false)
 		m.PushOp(OpCall)
 		isCrossing := fv.IsCrossing()
 		if isCrossing {
@@ -37,14 +37,17 @@ func (m *Machine) doOpPrecall() {
 		if fv.IsLazy() {
 			fn, recv = resolveLazyBound(m, fv)
 		}
-		// A value method runs on a copy of its receiver. A method value bound
-		// before stored children were loaded on copy shares the receiver's
-		// unread children by ref, so copy a real receiver here to keep the
-		// method from writing through them into the stored original. A receiver
-		// bound after that change is already an unloaded-free private copy
-		// (unreal), so this is a no-op for it.
-		recv = m.copyBoundReceiver(fv, recv)
-		m.PushFrameCall(cx, fn, recv, false)
+		// The receiver of a lazy bind or of a direct x.M(...) call is copied
+		// now, under the callee's realm (see getPointerToForCall). A stored
+		// bound value's receiver is copied there too (see copyBoundReceiver).
+		uncopied := fv.IsLazy() || isDirectValMethodCall(cx)
+		bindPID, bindScratch := methodValueBinder(cx, fv)
+		m.pushFrameCall(cx, fn, recv, bindPID, bindScratch, false, uncopied)
+		if fr := m.LastFrame(); uncopied {
+			fr.Receiver = copyCallRecv(m.Alloc, m.Store, fr.Receiver)
+		} else {
+			fr.Receiver = m.copyBoundReceiver(fv, fr.Receiver)
+		}
 		m.PushOp(OpCall)
 		isCrossing := fn.IsCrossing()
 		if isCrossing {
@@ -297,7 +300,9 @@ func (m *Machine) doOpEnterCrossing() {
 		}
 		// Neither fri.WithCross nor fri.DidCrossing, yet
 		// Realm already switched implicitly.
-		if fri.LastRealm != m.Realm {
+		// A by-value call's read-only entry is the one legitimate implicit switch: it
+		// clears m.Realm but keeps this frame in its realm's code.
+		if fri.LastRealm != m.Realm && !m.readOnlyOf(fri.LastRealm) {
 			panic("crossing could not find corresponding cross(fn)(...) call")
 		}
 	}
@@ -361,7 +366,7 @@ func (m *Machine) doOpCall() {
 			numParams := len(ft.Params)
 			// Initialize return variables with default value.
 			for i, rt := range ft.Results {
-				dtv := defaultTypedValue(m.Alloc, rt.Type)
+				dtv := checkedDefaultTypedValue(m.Alloc, rt.Type)
 				ptr := b.GetPointerToInt(nil, numParams+i)
 				// Write to existing heap item if result is heap defined.
 				ptr.TV.AssignToBlock(dtv)
@@ -395,7 +400,9 @@ func (m *Machine) doOpCall() {
 		// would load every element for nothing.
 		args = []TypedValue{*m.PopValue()}
 	} else {
-		args = m.popCopyArgs(bft, fr.NumArgs, fr.IsVarg, fr.Receiver)
+		args = m.popCopyArgs(bft, fr.NumArgs, fr.IsVarg, fr.Receiver, fr.callerHold())
+		m.handOffLends(fr, args)
+		m.lendArgs(fr, fs, args)
 	}
 	// Assign parameters in forward order.
 	for i, argtv := range args {
@@ -523,12 +530,14 @@ func (m *Machine) installInheritedCur(fr *Frame, fv *FuncValue, b *Block) {
 		// not depend on that enumeration being complete, which is the only
 		// reason it is worth keeping.
 		//
-		// Skipped when there is no crossing caller (a bootstrap entry:
-		// main/init/origin, a top-level MsgRun/query, or a test harness
-		// seeding cur through non-crossing frames), when the cur was rebuilt
-		// from the preprocess-origin placeholder above, and when the caller is
-		// the testing stdlib dispatching a sub-test (see harnessSeedsCur).
-		if hasCallerCur && !rebuilt && !m.harnessSeedsCur() && !realmMatchesCurHIV(m.Store, &fr.Cur, realmHIV(&callerCur)) {
+		// Skipped only when the cur was rebuilt from the preprocess-origin
+		// placeholder above (main/init/QueryEval) or when the caller is the
+		// testing stdlib dispatching a sub-test (see harnessSeedsCur). When
+		// neither applies, a non-cross entry into a crossing function MUST
+		// have a live crossing caller whose own cur matches fr.Cur — allowing
+		// !hasCallerCur would let a non-crossing function (e.g. a second
+		// init()) launder any stashed foreign realm value into fr.Cur.
+		if !rebuilt && !m.harnessSeedsCur() && (!hasCallerCur || !realmMatchesCurHIV(m.Store, &fr.Cur, realmHIV(&callerCur))) {
 			// WORDED FOR THE PERSON MOST LIKELY TO SEE IT. The reachable
 			// source shape is a closure that captured `cur` in one crossing
 			// frame and is called from another, which is an ordinary mistake,
@@ -544,25 +553,22 @@ func (m *Machine) installInheritedCur(fr *Frame, fv *FuncValue, b *Block) {
 }
 
 // realmMatchesCurHIV reports whether the realm value tv is the same live cur
-// as the one identified by target, by HIV identity — mirroring the comparison
-// realmIsCurrentOnMachine makes against the topmost crossing frame, including
-// the sub-token relaxation (a sub-token matches iff its minting parent does).
+// as the one identified by target, by exact HIV identity. Sub-tokens minted
+// via cur.Sub(...) are rejected: a sub-token cannot be inherited as a frame's
+// cur without crossing (it would install a realm with IsCurrent() == false
+// or non-empty subpath as fr.Cur).
 func realmMatchesCurHIV(store Store, tv *TypedValue, target *HeapItemValue) bool {
 	if target == nil {
+		return false
+	}
+	if sv := derefRealmStruct(store, tv); realmSubpathOf(sv) != "" {
 		return false
 	}
 	recvHIV := realmHIV(tv)
 	if recvHIV == nil {
 		return false
 	}
-	checkHIV := recvHIV
-	if sv := derefRealmStruct(store, tv); realmSubpathOf(sv) != "" {
-		checkHIV = realmParentOf(sv)
-		if checkHIV == nil {
-			return false
-		}
-	}
-	return target == checkHIV
+	return target == recvHIV
 }
 
 // harnessSeedsCur reports whether the frame that called the function being
@@ -658,6 +664,18 @@ func (m *Machine) isRealmBoundary(cfr *Frame) bool {
 	return false
 }
 
+// isPanicBoundary: recover stops at a call that gained write power over another
+// realm (cross, or a realm switch), not at a read-only stretch; a switch into an
+// immutable package (/p/, stdlib, main) has none at StageRun, which refuses its writes.
+func (m *Machine) isPanicBoundary(cfr *Frame) bool {
+	if !m.isRealmBoundary(cfr) {
+		return false
+	}
+	// isRealmBoundary holds without cross only when m.Realm != nil.
+	return cfr.WithCross || m.Realm == cfr.LastRealm ||
+		!(m.Realm.ID.IsImmutablePkg() && m.Stage == StageRun)
+}
+
 // Finalize realm updates if realm boundary.
 // NOTE: resource intensive
 func (m *Machine) maybeFinalize(cfr *Frame) {
@@ -665,9 +683,9 @@ func (m *Machine) maybeFinalize(cfr *Frame) {
 		// /p/ and stdlib packages now carry a frozen, immutable realm
 		// (so the readonly gate works inside their method bodies), but
 		// that realm must never be persisted: skip finalization for it.
-		// isRealmBoundary still reports the frame as a boundary for
-		// panic-routing; we just don't run FinalizeRealmTransaction.
-		m.Realm.FinalizeRealmTransaction(m.Store)
+		// isRealmBoundary still reports the frame as a boundary; we just
+		// don't run FinalizeRealmTransaction. Panics use isPanicBoundary.
+		m.Realm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 	}
 }
 
@@ -754,7 +772,8 @@ func (m *Machine) doOpReturnToBlock() {
 	for i := range numResults {
 		rtv := results[i]
 		dst := &fblock.Values[numParams+i]
-		if hiv, ok := dst.V.(*HeapItemValue); ok {
+		hiv, _ := dst.V.(*HeapItemValue)
+		if hiv != nil {
 			dst = &hiv.Value
 		}
 		// `return r` of the named result r keeps r itself, so pointers
@@ -905,6 +924,56 @@ func conversionRecordedOn(target Expr) Type {
 	return nil
 }
 
+// isDirectValMethodCall reports whether cx calls a value-receiver method
+// selected in place (x.M(...)), whose receiver doOpSelector left uncopied.
+func isDirectValMethodCall(cx *CallExpr) bool {
+	sx, ok := cx.Func.(*SelectorExpr)
+	return ok && (sx.Path.Type == VPValMethod || sx.Path.Type == VPDerefValMethod)
+}
+
+func isStructOrArrayValue(v Value) bool {
+	switch v.(type) {
+	case *StructValue, *ArrayValue:
+		return true
+	}
+	return false
+}
+
+// methodValueBinder returns the realm stamp and read-only stretch scratch of a
+// method value being called, or zeroes for a plain x.M(...) call: that one is
+// bound and called in one step by the current realm, so it has no earlier
+// binder to return to.
+func methodValueBinder(cx *CallExpr, bmv *BoundMethodValue) (PkgID, uint32) {
+	if sx, ok := cx.Func.(*SelectorExpr); ok && sx.Path.IsMethod() {
+		return PkgID{}, 0
+	}
+	if bmv.GetIsReal() {
+		// A persisted method value may have been stripped of a foreign binder
+		// before being stored under this realm's PkgID; never grant it its
+		// storage realm's binder authority on reload.
+		return viewOnlyPkgID, 0
+	}
+	return bmv.ObjectInfo.ID.PkgID, bmv.ObjectInfo.scratch
+}
+
+// assignRevived sets revive()'s result to v, or to the refusal message when
+// v holds another realm's value that cannot be copied here, so revive still
+// returns instead of the refusal escaping past it.
+func (m *Machine) assignRevived(resx *TypedValue, v TypedValue) {
+	depth := m.Alloc.AnchorDepth()
+	defer func() {
+		if r := recover(); r != nil {
+			rc, ok := r.(copyRefusalError)
+			if !ok {
+				panic(r)
+			}
+			m.Alloc.TruncateAnchors(depth)
+			*resx = typedString(string(rc))
+		}
+	}()
+	resx.Assign(m.Alloc, m.Store, v, false)
+}
+
 func (m *Machine) doOpReturnCallDefers() {
 	cfr := m.MustPeekCallFrame(1)
 	dfr, ok := cfr.PopDefer()
@@ -916,22 +985,23 @@ func (m *Machine) doOpReturnCallDefers() {
 		if m.Exception != nil {
 			// If crossing a realm boundary find the revive frame
 			// for transaction revival.
-			if m.isRealmBoundary(cfr) {
+			if m.isPanicBoundary(cfr) {
 				cfr := m.PopUntilLastReviveFrame()
 				if cfr == nil {
 					// or abort the transaction.
 					panic(m.makeUnhandledPanicError())
 				}
 				m.PopFrameAndReturn()
-				// assign exception as return of revive().
+				// assign exception as return of revive(), reset first.
 				resx := m.PeekValue(1)
-				resx.Assign(m.Alloc, m.Store, m.Exception.Value, false)
-				m.Exception = nil // reset
+				ex := m.Exception
+				m.Exception = nil
+				m.assignRevived(resx, ex.Value)
 				return
 			}
 			// Handle panic by calling OpReturnCallDefers on
 			// the next (last) call frame)
-			m.PopFrame()
+			m.popFrameRestore()
 			m.PushOp(OpPanic2)
 		} else {
 			// Otherwise continue with the return process,
@@ -944,10 +1014,13 @@ func (m *Machine) doOpReturnCallDefers() {
 	// Resolve the deferred callable, mirroring doOpPrecall's dispatch.
 	var fv *FuncValue
 	var recv TypedValue // receiver for PushFrameCall: the bound receiver, or zero for a plain func
+	var bindPID PkgID
+	var bindScratch uint32
 	switch cv := dfr.Callable.(type) {
 	case *FuncValue:
 		fv = cv // plain func: no receiver, recv stays zero
 	case *BoundMethodValue:
+		bindPID, bindScratch = methodValueBinder(&dfr.Source.Call, cv)
 		// A lazy interface bind resolves its concrete method + receiver now, at
 		// the deferred call — Go's call-time dispatch on the operand's current
 		// value (nil derefs raise within the walk, caught by the Run loop). A
@@ -957,10 +1030,6 @@ func (m *Machine) doOpReturnCallDefers() {
 		} else {
 			fv, recv = cv.Func, dfr.Args[0]
 		}
-		// Copy a stored receiver so a deferred value method cannot write
-		// through its unread children into the stored original (see doOpPrecall).
-		recv = m.copyBoundReceiver(cv, recv)
-		dfr.Args[0] = recv // the param-binding loop below reads dfr.Args
 	default: // nil (deferred a nil func value)
 		m.pushPanic(typedRuntimeError("runtime error: defer called a nil function"))
 		return
@@ -970,7 +1039,22 @@ func (m *Machine) doOpReturnCallDefers() {
 	ft := fv.GetType(m.Store)
 	m.incrCPU(OpCPUSlopeCallParam*int64(len(ft.Params)) +
 		OpCPUSlopeCallCapture*int64(len(fv.Captures)))
-	m.PushFrameCall(&dfr.Source.Call, fv, recv, true)
+	bmv, bound := dfr.Callable.(*BoundMethodValue)
+	lazy := bound && bmv.IsLazy()
+	// Another realm's value receiver, snapshotted at the defer as its owner
+	// (copyRecvAsOwner), is copied again under the callee, as a direct call.
+	uncopied := lazy || bound && isDirectValMethodCall(&dfr.Source.Call) &&
+		m.Alloc.refusedCopy(recv.T) != nil
+	m.pushFrameCall(&dfr.Source.Call, fv, recv, bindPID, bindScratch, true, uncopied)
+	if bound { // copied under the callee's realm, as in doOpPrecall
+		if uncopied {
+			recv = copyCallRecv(m.Alloc, m.Store, recv)
+		} else {
+			recv = m.copyBoundReceiver(bmv, recv)
+		}
+		m.LastFrame().Receiver = recv
+		dfr.Args[0] = recv // the param-binding loop below reads dfr.Args
+	}
 	// NOTE: the following logic is largely duplicated in doOpCall().
 	// Push final empty *ReturnStmt;
 	// TODO: transform in preprocessor instead.
@@ -1010,6 +1094,11 @@ func (m *Machine) doOpReturnCallDefers() {
 		})
 		m.PushOp(OpCallDeferNativeBody)
 	}
+	m.handOffLends(m.LastFrame(), dfr.Args)
+	if fv.PkgPath == uversePkgPath && fv.Name == "revive" {
+		// defer revive(func(){...}) runs its literal in place, as revive does.
+		m.lendArgs(m.LastFrame(), nil, dfr.Args)
+	}
 	// Assign parameters in forward order.
 	for i, arg := range dfr.Args {
 		// We need to define, but b was already populated
@@ -1024,6 +1113,12 @@ func (m *Machine) doOpReturnCallDefers() {
 	// with no identity installed and no check, while the identical undeferred
 	// call was refused.
 	m.installInheritedCur(m.LastFrame(), fv, b)
+	// Match doOpPrecall: a deferred crossing call must run OpEnterCrossing
+	// before its body so fr.DidCrossing is set (making topCrossingCur see the
+	// deferred frame and verifying the crossing ancestor chain).
+	if fv.IsCrossing() {
+		m.PushOp(OpEnterCrossing)
+	}
 }
 
 // ft: the (bound) func type.
@@ -1033,7 +1128,9 @@ func (m *Machine) doOpReturnCallDefers() {
 // Returns a slice of parameters with receiver (if any) and varg conversion.
 // For bound method calls the returned slice is 1 greater than len(ft.Params).
 // Constructed varg slice is allocated, but the result slice is not.
-func (m *Machine) popCopyArgs(ft *FuncType, numArgs int, isVarg bool, recv TypedValue) []TypedValue {
+// hold: the realm handing the arguments over; function values it does not
+// hold for arrive with no maker.
+func (m *Machine) popCopyArgs(ft *FuncType, numArgs int, isVarg bool, recv TypedValue, hold PkgID) []TypedValue {
 	pts := ft.Params
 	numParams := len(pts)
 	isMethod := 0
@@ -1041,9 +1138,6 @@ func (m *Machine) popCopyArgs(ft *FuncType, numArgs int, isVarg bool, recv Typed
 		isMethod = 1
 	}
 	args := make([]TypedValue, isMethod+numParams)
-	if isMethod == 1 {
-		args[0] = recv
-	}
 	// args is a Go local, and every PopCopyValues below writes fresh copies
 	// into it. Anchor it so a GC triggered by one argument's copy still
 	// counts the arguments already copied; otherwise f(a, a, ..., a) frees
@@ -1051,7 +1145,15 @@ func (m *Machine) popCopyArgs(ft *FuncType, numArgs int, isVarg bool, recv Typed
 	// call block without allocating, so dropping the anchor on return is
 	// safe — GC only runs from Allocate. See Allocator.anchors.
 	m.Alloc.PushAnchor(args)
-	defer m.Alloc.PopAnchor()
+	lastOver, lastHold := m.Alloc.handOver, m.Alloc.handHold
+	m.Alloc.handOver, m.Alloc.handHold = true, hold
+	defer func() {
+		m.Alloc.handOver, m.Alloc.handHold = lastOver, lastHold
+		m.Alloc.PopAnchor()
+	}()
+	if isMethod == 1 {
+		args[0] = m.Alloc.stripDeep(recv, hold)
+	}
 	nvar := numArgs - (numParams - 1)
 	if ft.HasVarg() {
 		if isVarg {
@@ -1102,6 +1204,7 @@ func (m *Machine) doOpDefer() {
 	m.convertResultsPassedAsArgs(&ds.Call)
 	// Peek func to get type.
 	ftv := m.PeekValue(numArgs + 1)
+	hold, _ := m.Alloc.holdRealm()
 	// Push defer.
 	dfr := Defer{Source: ds}
 	switch cv := ftv.V.(type) {
@@ -1112,6 +1215,7 @@ func (m *Machine) doOpDefer() {
 			numArgs,
 			ds.Call.Varg,
 			TypedValue{},
+			hold,
 		)
 	case *BoundMethodValue:
 		// Args (and the receiver/operand) are captured now, at the defer
@@ -1124,6 +1228,7 @@ func (m *Machine) doOpDefer() {
 			numArgs,
 			ds.Call.Varg,
 			cv.Receiver,
+			hold,
 		)
 	case nil:
 		// deferred a nil func value; raised as call-of-nil at the deferred call.

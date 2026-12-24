@@ -74,9 +74,9 @@ func (m *Machine) doOpAssign() {
 	offset := 0
 	for i, lx := range s.Lhs {
 		sz := numStackValuesForPointer(lx)
-		lv, ro := m.resolvePointer(lx, lhsOperands[offset:offset+sz])
+		lv, ro := m.resolvePointer(lx, lhsOperands[offset:offset+sz], true)
 		if ro {
-			m.Panic(typedString(readonlyAccessPanic(lx)))
+			m.refuseWrite(lx, lv.Base)
 		}
 		offset += sz
 		if m.Stage != StagePre && isUntyped(rvs[i].T) && rvs[i].T.Kind() != BoolKind {

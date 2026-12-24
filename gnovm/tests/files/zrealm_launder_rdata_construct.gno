@@ -26,3 +26,6 @@ func main(cur realm) {
 
 // Error:
 // cannot allocate gno.land/r/tests/vm/launderrvictim.Immutable in realm gno.land/r/launderrh4
+
+// TypeCheckError:
+// gno.land/r/launderrh4/zrealm_launder_rdata_construct.gno:23:11: cannot hold a value of gno.land/r/tests/vm/launderrvictim.Immutable outside its realm (use a pointer)

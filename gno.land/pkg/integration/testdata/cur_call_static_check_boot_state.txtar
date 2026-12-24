@@ -63,8 +63,9 @@ type Hitter interface {
 	Hit(cur realm)
 }
 
+// A pointer: another realm cannot hold an Obj value.
 func GetHitter() Hitter {
-	return Obj{}
+	return &Obj{}
 }
 
 -- owner/gnomod.toml --

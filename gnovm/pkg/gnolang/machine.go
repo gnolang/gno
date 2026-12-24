@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	bm "github.com/gnolang/gno/gnovm/pkg/benchops"
 	"github.com/gnolang/gno/gnovm/pkg/gnomod"
@@ -28,22 +29,35 @@ import (
 
 type Machine struct {
 	// State
-	Ops           []Op          // main operations
-	Values        []TypedValue  // buffer of values to be operated on
-	Exprs         []Expr        // pending expressions
-	Stmts         []Stmt        // pending statements
-	Blocks        []*Block      // block (scope) stack
-	Frames        []Frame       // func call stack
-	Package       *PackageValue // active package
-	Realm         *Realm        // active realm
-	Alloc         *Allocator    // memory allocations
-	Exception     *Exception    // last exception
-	NumResults    int           // number of results returned
-	Cycles        int64         // number of "cpu" cycles
-	GCCycle       int64         // number of "gc" cycles
-	Stage         Stage         // pre for static eval, add for package init, run otherwise
-	ReviveEnabled bool          // true if revive() enabled (only in testing mode for now)
-	Lastline      int           // the line the VM is currently executing
+	Ops       []Op          // main operations
+	Values    []TypedValue  // buffer of values to be operated on
+	Exprs     []Expr        // pending expressions
+	Stmts     []Stmt        // pending statements
+	Blocks    []*Block      // block (scope) stack
+	Frames    []Frame       // func call stack
+	Package   *PackageValue // active package
+	Realm     *Realm        // active realm
+	viewOnly  bool          // no realm's stored objects may be written; implies Realm == nil
+	viewRealm *Realm        // realm whose code runs read-only (constructs its objects)
+	viewS3    bool          // read-only stretch entered by a by-value call (own unsaved objects stay writable)
+	libMemo   struct {      // last foreignLib answer
+		fv        *FuncValue
+		root      string
+		caller    string
+		enclosing string
+		test      bool
+		iface     bool
+		foreign   bool
+	}
+	Alloc         *Allocator // memory allocations
+	Exception     *Exception // last exception
+	NumResults    int        // number of results returned
+	Cycles        int64      // number of "cpu" cycles
+	GCCycle       int64      // number of "gc" cycles
+	Stage         Stage      // pre for static eval, add for package init, run otherwise
+	ReviveEnabled bool       // true if revive() enabled (only in testing mode for now)
+	TestMode      bool       // true under the test runner; enables test-file import trust
+	Lastline      int        // the line the VM is currently executing
 
 	Debugger Debugger
 
@@ -52,6 +66,11 @@ type Machine struct {
 	// conditions under which a block may be pooled. Allocator (gas)
 	// accounting is unaffected by pooling.
 	blockPool []*Block
+
+	// curCrossing is the active crossing call. Not stored: a reloaded value
+	// comes back with nil.
+	curCrossing *crossingCall
+	lends       map[*FuncValue]*lendTag // loans of literals written in place
 
 	// Configuration
 	Output   io.Writer
@@ -95,6 +114,7 @@ type MachineOptions struct {
 	MaxAllocBytes int64      // or 0 for no limit.
 	GasMeter      store.GasMeter
 	ReviveEnabled bool
+	TestMode      bool // true under the test runner (gno test); never set on chain
 	SkipPackage   bool // don't get/set package or realm.
 	// BoundedPanicRender, when true, makes makeUnhandledPanicError use
 	// the bounded printer (see bounded_strings.go) so adversarial
@@ -193,6 +213,10 @@ func NewMachineWithOptions(opts MachineOptions) *Machine {
 	// Get machine from pool.
 	mm := machinePool.Get().(*Machine)
 	mm.Alloc = alloc
+	// The message entry into a realm (main(cur realm)) is the tx's first
+	// crossing call: give it a fresh marker.
+	mm.curCrossing = &crossingCall{}
+	alloc.store = store
 	if !isPreprocessing {
 		// Skip GC fn and gas-meter installation when the alloc is the
 		// per-tx preprocess allocator inherited from the store: it's
@@ -209,6 +233,7 @@ func NewMachineWithOptions(opts MachineOptions) *Machine {
 	mm.Debugger.in = opts.Input
 	mm.Debugger.out = output
 	mm.ReviveEnabled = opts.ReviveEnabled
+	mm.TestMode = opts.TestMode
 	mm.BoundedPanicRender = opts.BoundedPanicRender
 	// Maybe get/set package and realm.
 	if !opts.SkipPackage && opts.PkgPath != "" {
@@ -303,8 +328,112 @@ func (m *Machine) SetActivePackage(pv *PackageValue) {
 //
 // Accepts nil — clears currentRealmID to PkgID{} which matches
 // "no realm context."
+// setViewOnly drops write authority: the code runs under no realm, with a
+// fresh scratch number so method values bound here never match an enclosing
+// stretch, while the write guard refuses every stored object instead of none.
+func (m *Machine) setViewOnly() {
+	hold, _ := m.Alloc.holdRealm()
+	m.setRealm(nil)
+	m.viewOnly = true
+	m.Alloc.scratch = nextScratch()
+	m.Alloc.viewHoldID = hold
+}
+
+// crossingCall marks one crossing call; a loan records the one it was made
+// in. Two live calls never share one, and it is never stored, so no counter
+// can wrap or differ between nodes. Non-zero size: Go may give zero-size
+// values one address.
+type crossingCall struct{ _ byte }
+
+// setCrossing records the active crossing call on the machine.
+func (m *Machine) setCrossing(c *crossingCall) {
+	m.curCrossing = c
+}
+
+// WritesNoState reports whether the running code is read-only or view-only:
+// it may write no realm state, a chain param included.
+func (m *Machine) WritesNoState() bool {
+	return m.viewOnly
+}
+
+// actingRealm is the realm the running code acts for: m.Realm, or the realm
+// of a read-only stretch, which may write the objects it made.
+func (m *Machine) actingRealm() *Realm {
+	if m.Realm == nil && m.viewOnly {
+		return m.viewRealm
+	}
+	return m.Realm
+}
+
+// readOnlyOf reports whether m is running realm r's code read-only: called by
+// value, or r entered without crossing. Such a frame is still r's code for cur purposes.
+func (m *Machine) readOnlyOf(r *Realm) bool {
+	return m.viewOnly && m.viewRealm != nil && r != nil && m.viewRealm.Path == r.Path
+}
+
+// enterReadOnly runs realm r's code entered without crossing: it writes no
+// stored object and constructs objects owned by r. Objects allocated since
+// the read-only stretch began (its scratch number, reset by any crossing call)
+// are no realm's stored state yet, so code in the stretch may write them.
+func (m *Machine) enterReadOnly(r *Realm) {
+	m.enterReadOnlyMode(r, false)
+}
+
+// enterReadOnlyByS3 is enterReadOnly for a stretch entered by a by-value call:
+// an object the read-only realm made and has not finalized is writable, and
+// recorded; finalize refuses if it is then stored.
+func (m *Machine) enterReadOnlyByS3(r *Realm) {
+	m.enterReadOnlyMode(r, true)
+}
+
+func (m *Machine) enterReadOnlyMode(r *Realm, s3 bool) {
+	outer := m.enclosingStretch(r)
+	m.setViewOnly()
+	m.viewRealm = r
+	m.viewS3 = s3
+	m.Alloc.currentRealmID = r.ID
+	m.Alloc.currentRealmPath = r.Path
+	if outer != 0 {
+		m.Alloc.scratch = outer
+	}
+}
+
+// enclosingStretch returns the scratch number of r's read-only stretch that
+// encloses the running code with no writing call in between, or zero: r's
+// re-entry through other code (a callback it passed down) continues it.
+func (m *Machine) enclosingStretch(r *Realm) uint32 {
+	cur := m.Alloc.scratch
+	if cur == 0 {
+		return 0
+	}
+	if m.viewRealm != nil && m.viewRealm.Path == r.Path {
+		return cur
+	}
+	var found uint32
+	for i := len(m.Frames) - 1; i >= 0; i-- {
+		fr := &m.Frames[i]
+		if !fr.IsCall() {
+			continue
+		}
+		m.incrCPU(OpCPUSlopeEnterCrossing)
+		if fr.LastScratch == 0 {
+			break
+		}
+		if fr.LastViewRealm != nil && fr.LastViewRealm.Path == r.Path {
+			found = fr.LastScratch
+			break
+		}
+	}
+	return found
+}
+
 func (m *Machine) setRealm(r *Realm) {
 	m.Realm = r
+	m.viewOnly = false
+	m.viewRealm = nil
+	m.viewS3 = false
+	m.Alloc.scratch = 0
+	m.Alloc.viewHoldID = PkgID{}
 	if r != nil {
 		m.Alloc.currentRealmID = r.ID
 		m.Alloc.currentRealmPath = r.Path
@@ -666,7 +795,7 @@ func (m *Machine) RunFiles(fns ...*FileNode) {
 	}
 	m.runInitFromUpdates(pv, updates)
 	if rlm != nil {
-		rlm.FinalizeRealmTransaction(m.Store)
+		rlm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 	}
 }
 
@@ -928,13 +1057,13 @@ func (m *Machine) saveNewPackageValuesAndTypes() (throwaway *Realm) {
 	if pv.IsRealm() {
 		rlm := pv.Realm
 		rlm.MarkNewReal(pv)
-		rlm.FinalizeRealmTransaction(m.Store)
+		rlm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 		// save package realm info.
 		m.Store.SetPackageRealm(rlm)
 	} else { // use a throwaway realm.
 		rlm := NewRealm(pv.PkgPath)
 		rlm.MarkNewReal(pv)
-		rlm.FinalizeRealmTransaction(m.Store)
+		rlm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 		throwaway = rlm
 	}
 	// save declared types — only those that belong to this package.
@@ -962,11 +1091,11 @@ func (m *Machine) resavePackageValues(rlm *Realm) {
 	pv := m.Package
 	if pv.IsRealm() {
 		rlm = pv.Realm
-		rlm.FinalizeRealmTransaction(m.Store)
+		rlm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 		// re-save package realm info.
 		m.Store.SetPackageRealm(rlm)
 	} else { // use the throwaway realm.
-		rlm.FinalizeRealmTransaction(m.Store)
+		rlm.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
 	}
 	// types were already saved, and should not change
 	// even after running the init function.
@@ -1328,6 +1457,7 @@ const (
 	OpStructLit    Op = 0x50 // X{...}
 	OpFuncLit      Op = 0x51 // func(T){Body}
 	OpConvert      Op = 0x52 // Y(X)
+	OpFuncHandle   Op = 0x53 // declared func as a value
 
 	/* Type operators */
 	OpFieldType     Op = 0x70 // Name: X `tag`
@@ -1730,7 +1860,7 @@ const (
 	// m.Frames), so cost is linear in the call depth reached. Per visit
 	// this is dearer than the superseded quadratic schedule's implied
 	// 1.2 gas/visit: that walk re-read the same few frames out of L1,
-	// whereas one pass streams a distinct 248-byte Frame per step.
+	// whereas one pass streams a distinct 264-byte Frame per step.
 	// Fit: 1.45 ns/frame from BenchmarkOpEnterCrossing_1..1000 (intercept
 	// ~580ns), measured on a host that reproduces the recorded M2 baseline
 	// for this same benchmark (0.55 vs 0.60 ns/visit on the superseded
@@ -1892,6 +2022,8 @@ func (m *Machine) runOnce() (caught *Exception) {
 		m.Alloc.TruncateAnchors(anchorDepth)
 		if ex, ok := r.(*Exception); ok {
 			caught = ex
+		} else if rc, ok := r.(copyRefusalError); ok {
+			caught = &Exception{Value: typedString(string(rc))}
 		} else {
 			panic(r)
 		}
@@ -2112,6 +2244,9 @@ func (m *Machine) runOnce() (caught *Exception) {
 			m.doOpStructLit()
 		case OpConvert:
 			m.doOpConvert()
+		case OpFuncHandle:
+			m.incrCPU(OpCPUFuncLit)
+			m.doOpFuncHandle()
 		/* Type operators */
 		case OpFieldType:
 			m.incrCPU(OpCPUFieldType)
@@ -2621,6 +2756,16 @@ func (m *Machine) numTraceCalls() int {
 // ensure the counts are consistent, otherwise we mask
 // bugs with frame pops.
 func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, isDefer bool) {
+	m.pushFrameCall(cx, fv, recv, PkgID{}, 0, isDefer, false)
+}
+
+// pushFrameCall is PushFrameCall for a method value: bindPID and bindScratch
+// are the realm stamp and read-only stretch scratch of the frame that formed
+// it (the BoundMethodValue's stamp), zero for a plain func or a plain x.M(...)
+// call.
+// recvUncopied: recv is a value receiver the caller copies after this call
+// (copyCallRecv); it is looked at as that fresh copy would be.
+func (m *Machine) pushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, bindPID PkgID, bindScratch uint32, isDefer, recvUncopied bool) {
 	withCross := cx.IsWithCross()
 	numValues := 0
 	if isDefer {
@@ -2643,6 +2788,12 @@ func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, is
 		IsVarg:        cx.Varg,
 		LastPackage:   m.Package,
 		LastRealm:     m.Realm,
+		LastViewOnly:  m.viewOnly,
+		LastViewRealm: m.viewRealm,
+		LastViewS3:    m.viewS3,
+		LastScratch:   m.Alloc.scratch,
+		LastViewHold:  m.Alloc.viewHoldID,
+		LastCrossing:  m.curCrossing,
 		WithCross:     withCross,
 		DidCrossing:   false,
 		Defers:        nil,
@@ -2669,6 +2820,10 @@ func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, is
 	if isDefer && m.Exception == pfr.LastException {
 		m.Exception = nil
 	}
+	var callerEnclosing string
+	if pfr != nil {
+		callerEnclosing = pfr.enclosingPkg
+	}
 
 	// NOTE: fr cannot be mutated from hereon, as it is a value.
 	// If it must be mutated after append, use m.LastFrame() instead.
@@ -2683,138 +2838,225 @@ func (m *Machine) PushFrameCall(cx *CallExpr, fv *FuncValue, recv TypedValue, is
 	}
 	m.Package = pv
 
-	// If with cross, always switch to pv.Realm.
-	// If method, this means the object cannot be modified if
-	// stored externally by this method; but other methods can.
-	if withCross {
-		// since gno 0.9 cross type-checking makes this impossible.
-		// XXX move this into if debug { ... }
-		if !fv.IsCrossing() {
-			// panic; notcrossing
-			mrpath := "<no realm>"
-			if m.Realm != nil {
-				mrpath = m.Realm.Path
+	f := callFacts{cx: cx, fv: fv, pv: pv, withCross: withCross,
+		realmPkg: IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath),
+		last:     fr.LastPackage, enclosing: callerEnclosing,
+		recvSet: recv.IsDefined(), bindPID: bindPID, bindScratch: bindScratch}
+	if !withCross && !fv.IsCrossing() && f.realmPkg {
+		assertBorrowedRealm(pv.PkgPath, pv.GetRealm())
+	} else if !withCross && !fv.IsCrossing() {
+		// A /p/ or stdlib callee: what the receiver is and how it was reached.
+		var oi *ObjectInfo
+		if recv.IsDefined() && !(recvUncopied && isStructOrArrayValue(recv.V)) {
+			if obj := recv.GetFirstObject(m.Store); obj != nil {
+				oi = obj.GetObjectInfo()
 			}
-			prpath := pv.PkgPath
-			panic(fmt.Sprintf(
-				"cannot cross-call a non-crossing function %s.%v from %s",
-				prpath,
-				fv.String(),
-				mrpath,
-			))
 		}
+		// A /p/ method borrows only when its own package owns the receiver;
+		// borrowing an unrelated /p/ owner (e.g. evil's global holding a
+		// trusted wrapper) would switch actor to evil and skip foreignLib.
+		f.pOwned = oi != nil && !oi.ID.IsZero() && !oi.ID.PkgID.IsStdlibPkg() &&
+			oi.ID.PkgID.IsImmutablePkg() && oi.ID.PkgID == pv.PkgID
+		if f.pOwned {
+			f.recvPID = oi.ID.PkgID
+		}
+		f.viaValue = recv.IsDefined()
+		if sx, ok := cx.Func.(*SelectorExpr); ok && sx.Path.IsMethod() {
+			f.viaIface = sx.Path.Type == VPInterface || sx.Path.Type == VPDerefInterface ||
+				cx.printMethod
+			f.viaValue = false
+		}
+	}
+	cs := m.askCallStart(&f)
+	switch cs.kind {
+	case startNotCrossing:
+		// since gno 0.9 cross type-checking makes this impossible.
+		mrpath := "<no realm>"
+		if m.Realm != nil {
+			mrpath = m.Realm.Path
+		}
+		prpath := pv.PkgPath
+		panic(fmt.Sprintf(
+			refuseNotCrossing,
+			prpath,
+			fv.String(),
+			mrpath,
+		))
+	case startExternalCur:
+		// A crossing function reached by value from another realm.
+		mrpath := "<no realm>"
+		if m.Realm != nil {
+			mrpath = m.Realm.Path
+		}
+		prpath := "<no realm>"
+		if pv.Realm != nil {
+			prpath = pv.Realm.Path
+		}
+		panic(fmt.Sprintf(
+			refuseExternalCur,
+			prpath,
+			fv.String(),
+			mrpath,
+		))
+	case startCross:
 		r := pv.GetRealm()
 		assertBorrowedRealm(pv.PkgPath, r)
 		m.setRealm(r)
-		return
+		m.setCrossing(&crossingCall{})
+	default:
+		m.applyCallStart(cs)
+		if cs.kind == startKeep && !cs.byValue && !cs.borrow && !f.realmPkg && fr.LastPackage != nil {
+			if pv.PkgPath == fr.LastPackage.PkgPath ||
+				(IsStdlib(pv.PkgPath) && IsStdlib(fr.LastPackage.PkgPath)) {
+				m.LastFrame().enclosingPkg = callerEnclosing
+			} else if !f.viaIface && !f.viaValue && (f.recvSet || f.cx.GetAttribute(ATTR_NAMED_CALLEE) == true) {
+				m.LastFrame().enclosingPkg = fr.LastPackage.PkgPath
+			}
+		}
 	}
+}
 
-	// Non-crossing call of a crossing function like Public(cur, ...).
-	if fv.IsCrossing() {
-		if m.Realm != pv.Realm {
-			// Illegal crossing to external realm.
-			// (the function was variable and run-time check was necessary).
-			// panic; not explicit
-			mrpath := "<no realm>"
-			if m.Realm != nil {
-				mrpath = m.Realm.Path
-			}
-			prpath := "<no realm>"
-			if pv.Realm != nil {
-				prpath = pv.Realm.Path
-			}
-			panic(fmt.Sprintf(
-				"cannot cur-call to external realm function %s.%v from %s",
-				prpath,
-				fv.String(),
-				mrpath,
-			))
-		}
-		// OK even if recv.Realm is different.
-		return
+// applyCallStart puts the machine in the mode decideCallStart answered.
+func (m *Machine) applyCallStart(cs callStart) {
+	switch cs.kind {
+	case startWrite:
+		m.setRealm(cs.realm)
+	case startView:
+		m.setViewOnly()
+	case startReadOnly:
+		m.enterReadOnly(cs.realm)
 	}
+	if cs.borrow {
+		m.setRealm(cs.borrowTo)
+	}
+	if cs.byValue {
+		m.enterReadOnlyByS3(m.Realm)
+	}
+}
 
-	// Not cross nor crossing. Three borrow rules apply (the first
-	// applicable one fires):
-	//
-	//   #1. /r/- or /e/-declared function/method/closure → borrow to the
-	//       callable's declaring realm (any receiver shape, or top-level
-	//       function). /r/attacker code runs with /r/attacker's
-	//       authority, not victim's. Ephemeral MsgRun code must likewise
-	//       regain its own authority when called back by another realm.
-	//
-	//   #2. Otherwise (/p/-declared) → if the receiver is a real,
-	//       foreign-stamped object, borrow to the receiver's constructing
-	//       realm (which is the same as its storage realm).
-	//
-	//   #3. Otherwise, if fv is a closure (FuncLit) declared in a /p/
-	//       package, borrow to the realm context that was active when
-	//       the closure was constructed (and will be stored).
-	//
-	// Stdlib-stamped receivers are EXCLUDED from borrow rule #2: stdlib is
-	// a trusted, frozen transform library that owns no mutable state, so
-	// its methods run with the CALLER's authority (m.Realm unchanged), not
-	// stdlib's. This lets a stdlib method write a caller-supplied out-param
-	// buffer (e.g. base64.Encode(dst, src) where dst is caller-owned), while
-	// still blocking writes to a third realm's data (foreign != caller). It
-	// also keeps the nil-realm write hole closed: a tx's entry realm is
-	// non-nil, so a stdlib method writing a foreign /r/ object is rejected
-	// by the readonly gate against the caller's realm.
-	if IsRealmPath(pv.PkgPath) || IsEphemeralPath(pv.PkgPath) {
-		if m.Realm == nil || pv.PkgPath != m.Realm.Path {
-			r := pv.GetRealm()
-			assertBorrowedRealm(pv.PkgPath, r)
-			m.setRealm(r)
-		}
-		return
+// foreignLib reports whether fv's package is untrusted; .uverse is exempt.
+// Standard library is trusted anywhere in the current realm's import tree.
+// Through an interface or a closure (iface), other code is trusted only when
+// the realm or caller (the package making the call) imports its package
+// directly; a method value keeps the whole tree. The root is the current realm.
+func (m *Machine) foreignLib(fv *FuncValue, caller string, iface bool) bool {
+	return m.foreignLibWithEnclosing(fv, caller, "", iface)
+}
+
+func (m *Machine) foreignLibWithEnclosing(fv *FuncValue, caller, enclosing string, iface bool) bool {
+	root, test := m.trustRoot()
+	if !iface {
+		caller = ""
+		enclosing = ""
 	}
-	if recv.IsDefined() {
-		obj := recv.GetFirstObject(m.Store)
-		if obj != nil {
-			recvOID := obj.GetObjectInfo().ID
-			if !recvOID.IsZero() && !recvOID.PkgID.IsStdlibPkg() &&
-				(m.Realm == nil || recvOID.PkgID != m.Realm.ID) {
-				recvPkgOID := ObjectIDFromPkgID(recvOID.PkgID)
-				objpv := m.Store.GetObject(recvPkgOID).(*PackageValue)
-				r := objpv.GetRealm()
-				assertBorrowedRealm(objpv.PkgPath, r)
-				m.setRealm(r)
+	mm := &m.libMemo
+	if mm.fv == fv && mm.root == root && mm.caller == caller && mm.enclosing == enclosing && mm.test == test && mm.iface == iface {
+		return mm.foreign
+	}
+	foreign := fv.PkgPath != uversePkgPath
+	if foreign {
+		pn, ok := m.Store.GetBlockNodeSafe(PackageNodeLocation(root)).(*PackageNode)
+		switch {
+		case !ok:
+			foreign = true
+		case !iface || IsStdlib(fv.PkgPath):
+			if test {
+				foreign = !pn.testImportClosure(m.Store)[fv.PkgPath]
+			} else {
+				foreign = !pn.importClosure(m.Store)[fv.PkgPath]
 			}
-		}
-	}
-	// borrow rule #3: closure capture-realm borrow.
-	//
-	// fv.GetObjectInfo().ID.PkgID is the realm whose currentRealmID
-	// was active at doOpFuncLit (closure construction) time. For
-	// closures persisted into /r/A's state (e.g. /p/X.MakeCounter()
-	// called from /r/A.init), this is /r/A — not /p/X. So borrowing
-	// to it routes correctly even when fv.PkgPath is a /p/.
-	//
-	// IsClosure gates this: top-level FuncDecls also carry a stamped
-	// PkgID (= the declaring package), but they don't represent a
-	// closed-over capability — borrow rule #1 handles /r/ and /e/ declarations,
-	// and /p/-declared FuncDecls shouldn't shift the realm.
-	//
-	// Stdlib-stamped closures are skipped, mirroring borrow rule #2's
-	// stdlib-receiver skip: stdlib owns no mutable state and runs with the
-	// caller's authority, so a stdlib-init-constructed closure keeps m.Realm
-	// at the caller's realm rather than borrowing to the (frozen) stdlib
-	// realm. The zero-PkgID check skips closures constructed with no realm
-	// context (uverse). The equality short-circuit avoids a redundant
-	// setRealm when we're already in the closure's home.
-	if fv.IsClosure {
-		pid := fv.GetObjectInfo().ID.PkgID
-		if !pid.IsZero() && !pid.IsStdlibPkg() && (m.Realm == nil || pid != m.Realm.ID) {
-			pkgOID := ObjectIDFromPkgID(pid)
-			if pobj := m.Store.GetObject(pkgOID); pobj != nil {
-				if objpv, ok := pobj.(*PackageValue); ok {
-					r := objpv.GetRealm()
-					assertBorrowedRealm(objpv.PkgPath, r)
-					m.setRealm(r)
+		default:
+			foreign = !pn.directImports(test)[fv.PkgPath]
+			if foreign && caller != root {
+				if caller == fv.PkgPath {
+					foreign = false
+				} else if cn, ok := m.Store.GetBlockNodeSafe(PackageNodeLocation(caller)).(*PackageNode); ok {
+					foreign = !cn.directImports(false)[fv.PkgPath]
+				}
+			}
+			if foreign && enclosing != "" && enclosing != root && enclosing != caller {
+				// The enclosing package lends its imports only when the realm
+				// imports it directly; deeper, only its own methods are trusted.
+				if enclosing == fv.PkgPath {
+					foreign = false
+				} else if pn.directImports(test)[enclosing] {
+					if en, ok := m.Store.GetBlockNodeSafe(PackageNodeLocation(enclosing)).(*PackageNode); ok {
+						foreign = !en.directImports(false)[fv.PkgPath]
+					}
 				}
 			}
 		}
 	}
+	mm.fv, mm.root, mm.caller, mm.enclosing, mm.test, mm.iface, mm.foreign = fv, root, caller, enclosing, test, iface, foreign
+	return foreign
+}
+
+// trustRoot returns the realm whose import tree foreignLib consults and
+// whether the call runs on behalf of a test file. The root is the current
+// realm; only its own frames answer the test flag.
+func (m *Machine) trustRoot() (string, bool) {
+	root := ""
+	if r := m.actingRealm(); r != nil {
+		root = r.Path
+	}
+	// _test.gno files only run under the test runner, so on chain the test
+	// flag is false and no frame is visited.
+	if !m.TestMode {
+		return root, false
+	}
+	for i := len(m.Frames) - 1; i >= 0; i-- {
+		fr := &m.Frames[i]
+		// Only the root realm's frames answer: another realm's test file
+		// below a crossing call must not widen the root's trust.
+		if fr.Func == nil || fr.Func.PkgPath != root {
+			continue
+		}
+		if fname := m.funcFile(fr.Func); fname != "" {
+			return root, IsTestFile(fname)
+		}
+	}
+	return root, false
+}
+
+// funcFile reports the file fv was declared in. A closure carries no
+// FileName, so it answers from the location of its FuncLit.
+func (m *Machine) funcFile(fv *FuncValue) string {
+	if fv.FileName != "" {
+		return fv.FileName
+	}
+	if !fv.IsClosure || fv.Source == nil {
+		return ""
+	}
+	src := fv.GetSource(m.Store)
+	if src == nil {
+		return ""
+	}
+	return src.GetLocation().File
+}
+
+// calledBy reports whether every frame from the call on top of the stack
+// down to the nearest /r/- or /e/-declared one runs as pid. A borrowed /p/
+// frame, another realm's closure or a view-only frame in between breaks it.
+// Each frame visited costs OpCPUSlopeEnterCrossing, as in doOpEnterCrossing.
+func (m *Machine) calledBy(pid PkgID) bool {
+	var n int64
+	defer func() { m.incrCPU(n * OpCPUSlopeEnterCrossing) }()
+	rlm := m.Frames[len(m.Frames)-1].LastRealm
+	for i := len(m.Frames) - 2; i >= 0; i-- {
+		fr := &m.Frames[i]
+		if fr.Func == nil {
+			continue
+		}
+		n++
+		if rlm == nil || rlm.ID != pid {
+			return false
+		}
+		if IsRealmPath(fr.Func.PkgPath) || IsEphemeralPath(fr.Func.PkgPath) {
+			return true
+		}
+		rlm = fr.LastRealm
+	}
+	return rlm != nil && rlm.ID == pid
 }
 
 func (m *Machine) PopFrame() Frame {
@@ -2823,7 +3065,7 @@ func (m *Machine) PopFrame() Frame {
 	if debug {
 		m.Printf("-F %#v\n", f)
 	}
-	m.Frames = m.Frames[:numFrames-1]
+	m.truncateFrames(numFrames - 1)
 
 	return f
 }
@@ -2839,7 +3081,7 @@ func (m *Machine) GotoJump(depthFrames, depthBlocks int) {
 		// the last popped frame
 		fr := m.Frames[len(m.Frames)-depthFrames]
 		// pop frames
-		m.Frames = m.Frames[:len(m.Frames)-depthFrames]
+		m.truncateFrames(len(m.Frames) - depthFrames)
 		// reset
 		m.Ops = m.Ops[:fr.NumOps]
 		m.Values = m.Values[:fr.NumValues]
@@ -2871,6 +3113,31 @@ func (m *Machine) PopFrameAndReset() {
 	m.PopStmt() // may be sticky
 }
 
+// restoreRealmState puts the machine back in the realm state fr's caller ran in.
+func (m *Machine) restoreRealmState(fr *Frame) {
+	m.setRealm(fr.LastRealm)
+	m.viewOnly = fr.LastViewOnly
+	m.viewS3 = fr.LastViewS3
+	if fr.LastViewRealm != nil {
+		m.viewRealm = fr.LastViewRealm
+		m.Alloc.currentRealmID = fr.LastViewRealm.ID
+		m.Alloc.currentRealmPath = fr.LastViewRealm.Path
+	}
+	m.Alloc.scratch = fr.LastScratch
+	m.Alloc.viewHoldID = fr.LastViewHold
+	m.setCrossing(fr.LastCrossing)
+}
+
+// popFrameRestore pops a call frame while a panic unwinds and restores its
+// caller's package and realm state, as PopFrameAndReturn does on a return.
+// A view-only frame is no realm boundary, so the frame that recovers may
+// have run under another state.
+func (m *Machine) popFrameRestore() {
+	fr := m.PopFrame()
+	m.Package = fr.LastPackage
+	m.restoreRealmState(&fr)
+}
+
 // TODO: optimize by passing in last frame.
 func (m *Machine) PopFrameAndReturn() {
 	fr := m.PopFrame()
@@ -2898,7 +3165,20 @@ func (m *Machine) PopFrameAndReturn() {
 	}
 	m.Values = m.Values[:fr.NumValues+numRes]
 	m.Package = fr.LastPackage
-	m.setRealm(fr.LastRealm)
+	if fr.Source != nil {
+		if line := fr.Source.GetLine(); line != 0 {
+			m.Lastline = line
+		}
+	}
+	hold, _ := m.Alloc.holdRealm()
+	m.restoreRealmState(&fr)
+	// Results handed to code with another hold are judged by the returning code.
+	if after, _ := m.Alloc.holdRealm(); after != hold {
+		for i := range numRes {
+			res := &m.Values[fr.NumValues+i]
+			*res = m.Alloc.stripDeep(*res, hold)
+		}
+	}
 	if m.Exception != nil {
 		// Inner defer exceptions replace the outer defer
 		// ones.  You can still reach the previous exceptions
@@ -3010,7 +3290,12 @@ func (m *Machine) NumCallBoundaryFrames() int {
 		if fr.Func == nil {
 			continue
 		}
-		if !fr.Func.IsClosure || fr.LastRealm == nil || ownsItsStorage(calleeRealm) && !sameRealm(fr.LastRealm, calleeRealm) {
+		// A realm's closure entered from another realm is a boundary even
+		// though it runs read-only (no realm switch).
+		foreignRealmCode := (IsRealmPath(fr.Func.PkgPath) || IsEphemeralPath(fr.Func.PkgPath)) &&
+			fr.LastRealm != nil && fr.LastRealm.Path != fr.Func.PkgPath
+		if !fr.Func.IsClosure || fr.LastRealm == nil || foreignRealmCode ||
+			ownsItsStorage(calleeRealm) && !sameRealm(fr.LastRealm, calleeRealm) {
 			count++
 		}
 		calleeRealm = fr.LastRealm
@@ -3070,7 +3355,7 @@ func (m *Machine) PopUntilLastCallFrame() *Frame {
 	for i := len(m.Frames) - 1; i >= 0; i-- {
 		fr := &m.Frames[i]
 		if fr.IsCall() {
-			m.Frames = m.Frames[:i+1]
+			m.truncateFrames(i + 1)
 			return fr
 		}
 	}
@@ -3082,11 +3367,41 @@ func (m *Machine) PopUntilLastReviveFrame() *Frame {
 	for i := len(m.Frames) - 1; i >= 0; i-- {
 		fr := &m.Frames[i]
 		if fr.IsRevive {
-			m.Frames = m.Frames[:i+1]
+			m.finalizeRevivedRealms(i)
+			m.truncateFrames(i + 1)
 			return fr
 		}
 	}
 	return nil
+}
+
+// finalizeRevivedRealms saves the writes of a realm whose cross call revive
+// unwinds when a frame left after it runs view-only in that realm: as on a
+// borrow, that frame's return would have saved them, but a view-only one never does.
+func (m *Machine) finalizeRevivedRealms(reviveIdx int) {
+	viewed := func(r *Realm) (in bool) {
+		for k := 0; k <= reviveIdx+1 && k < len(m.Frames); k++ {
+			fr := &m.Frames[k]
+			if k <= reviveIdx && fr.LastRealm == r {
+				return false // a writable frame left saves them on its return
+			}
+			in = in || fr.LastViewOnly && fr.LastViewRealm == r
+		}
+		return in
+	}
+	var done []*Realm
+	for j := len(m.Frames); j > reviveIdx; j-- {
+		r := m.Realm
+		if j < len(m.Frames) {
+			r = m.Frames[j].LastRealm
+		}
+		if r == nil || r.ID.IsImmutablePkg() || !r.hasPendingMarks() ||
+			slices.Contains(done, r) || !viewed(r) {
+			continue
+		}
+		done = append(done, r)
+		r.FinalizeRealmTransaction(m.Store, m.Alloc.s3Written)
+	}
 }
 
 // Per-shape operand counts are mirrored in numStackValuesForPointer (below)
@@ -3147,19 +3462,46 @@ func panicIllegalPointerLHS(lx Expr) {
 func (m *Machine) PopAsPointer(lx Expr) PointerValue {
 	pv, ro := m.PopAsPointer2(lx)
 	if ro {
-		m.Panic(typedString(readonlyAccessPanic(lx)))
+		m.refuseWrite(lx, pv.Base)
 	}
 	return pv
 }
 
 // The "tainted" wording in the message is historical; the failure is the
-// cross-realm ownership check (tvoid.PkgID != m.Realm.ID) — the target is
-// owned by a realm different from the one currently executing. Going
-// through a method or crossing function re-enters via PushFrameCall, whose
-// implicit borrow-realm switch (or hard cross-call) lines m.Realm up with
-// the target's owner.
-func readonlyAccessPanic(x Expr) string {
-	return "cannot directly modify readonly tainted object (use a method or crossing function): " + x.String()
+// cross-realm ownership check: the target is owned by a realm other than the
+// one writing. Only a crossing call into the owner lines them up.
+func (m *Machine) readonlyAccessPanic(x Expr, target Value) string {
+	curPkg := ""
+	if m.Package != nil {
+		curPkg = m.Package.PkgPath
+	}
+	xs := userExprString(x, curPkg)
+	if m.Package != nil && m.Package.PkgID.IsImmutablePkg() && !m.Package.PkgID.IsStdlibPkg() &&
+		!m.viewHoldsOwn(target) {
+		// /p/ code writing an object another realm owns: only that realm's
+		// own functions may write it. Stdlib receivers never borrow.
+		return refuseLibWrite + xs
+	}
+	if m.viewRealm != nil && m.viewS3 {
+		// A function value called by value with no live loan.
+		return m.viewRealm.Path + refuseByValue + xs
+	}
+	if m.viewRealm != nil {
+		// The realm's own code, entered without crossing.
+		return m.viewRealm.Path + refuseUncrossed + xs
+	}
+	return refuseTainted + xs
+}
+
+// viewHoldsOwn reports whether code running read-only or view-only writes
+// target, an object of the realm it runs for: refused for that mode.
+func (m *Machine) viewHoldsOwn(target Value) bool {
+	obj, ok := target.(Object)
+	if !m.viewOnly || !ok || obj == nil {
+		return false
+	}
+	hold, ok := m.Alloc.holdRealm()
+	return ok && hold.IsRealmPkg() && obj.GetObjectInfo().ID.PkgID == hold
 }
 
 // IsReadonly is the write-guard form, used at every mutation site
@@ -3177,16 +3519,34 @@ func readonlyAccessPanic(x Expr) string {
 // trigger it; and NOT granted to /p/ — a /p/ package writing its own
 // immutable global must still be blocked.
 func (m *Machine) IsReadonly(tv *TypedValue) bool {
+	return m.isReadonlyCheck(tv, true)
+}
+
+// isReadonlyPure is IsReadonly without s3Written/markViewWrite side effects,
+// for pure-read checks (e.g. convertValue) that never mutate tv.
+func (m *Machine) isReadonlyPure(tv *TypedValue) bool {
+	return m.isReadonlyCheck(tv, false)
+}
+
+func (m *Machine) isReadonlyCheck(tv *TypedValue, recordWrite bool) bool {
 	var ownPkgID PkgID
 	if m.Package != nil && m.Package.PkgID.IsStdlibPkg() {
 		ownPkgID = m.Package.PkgID
 	}
-	return m.isReadonly(tv, ownPkgID)
+	return m.isReadonly(tv, ownPkgID, recordWrite)
 }
 
-func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
-	//  m.Realm is nil → single user mode, nothing is readonly
-	if m.Realm == nil {
+func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID, recordWrite bool) bool {
+	//  m.Realm is nil → single user mode, nothing is readonly; unless
+	//  view-only, where rid stays zero and every stored object is.
+	var rid PkgID
+	if m.Realm != nil {
+		rid = m.Realm.ID
+	} else if !m.viewOnly {
+		return false
+	}
+	//  - tv is scratch of the active read-only entry
+	if m.viewOnly && m.scratchOwn(scratchObject(tv)) {
 		return false
 	}
 	//  - tv is a ref to package path
@@ -3197,42 +3557,59 @@ func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
 			return true // external package
 		}
 	}
+	//  - by-value stretch: the read-only realm's own object, not finalized yet
+	if m.viewOnly && m.viewS3 && m.unstoredWrite(scratchObject(tv), recordWrite) {
+		if recordWrite {
+			m.recordS3Wrapper(tv)
+		}
+		return false
+	}
+	//  - read-only code may write an unreal heap item (IsReadonlyBy exempts
+	//    it), but finalize refuses to store one it wrote.
+	if recordWrite {
+		if pv, ok := tv.V.(PointerValue); ok && m.viewOnly {
+			if hiv, ok := pv.Base.(*HeapItemValue); ok && !hiv.GetIsReal() {
+				m.markViewWrite(hiv)
+			}
+		}
+	}
 	//  - tv is a real object residing in external realm (unless it is the
 	//    executing package's own data, stamped ownPkgID).
-	return tv.IsReadonlyBy(m.Store, m.GasMeter, m.Realm.ID, ownPkgID)
+	return tv.IsReadonlyBy(m.Store, m.GasMeter, rid, ownPkgID)
 }
 
-// isExternalRealm returns true if base is a real Object belonging to
-// a different realm than m.Realm. Used for NameExpr cross-realm checks
-// where we have a Base (Block) rather than a TypedValue.
-func (m *Machine) isExternalRealm(base Value) bool {
-	if m.Realm == nil {
+// isExternalRealmCheck returns true if base is a real Object belonging to
+// a different realm than m.Realm, for checks that have a Base (Block) rather
+// than a TypedValue; recordWrite records a write by read-only code.
+func (m *Machine) isExternalRealmCheck(base Value, recordWrite bool) bool {
+	if m.Realm == nil && !m.viewOnly {
 		return false
 	}
 	obj, ok := base.(Object)
 	if !ok {
 		return false
 	}
+	if m.viewOnly && m.scratchOwn(obj) {
+		return false
+	}
+	if recordWrite {
+		if hiv, ok := base.(*HeapItemValue); ok && !hiv.GetIsReal() && m.viewOnly {
+			m.markViewWrite(hiv) // before the zero-ID return: a /p/-made item has none
+		}
+	}
 	oid := obj.GetObjectID()
 	if oid.IsZero() {
 		return false // transient (local var, unreal block)
 	}
-	// HIVs are exempt from the external-realm gate at the NameExpr
-	// write path. Two paths reach here:
-	//   - Real HIV in foreign realm: PushFrameCall's borrow rule #3 already
-	//     borrowed m.Realm to the closure's capture-realm, so by
-	//     the time we get here HIV.PkgID == m.Realm.ID. The check
-	//     would be a no-op anyway; skip to save the comparison.
-	//   - Unreal HIV (transient heap-promotion wrapper for an
-	//     escaping local): not a realm-owned slot — the alloc-site
-	//     PkgID stamp is incidental.
-	//
-	// Deref-through writes (*p = ...) take the PointerValue path
-	// via IsReadonly → IsReadonlyBy, which has its own HIV branch
-	// at ownership.go:468-490; that's still the authoritative gate
-	// for pointer-deref writes obtained via &name.
-	if _, ok := base.(*HeapItemValue); ok {
+	// By-value stretch: the read-only realm's own object, not finalized yet.
+	if m.viewOnly && m.viewS3 && m.unstoredWrite(obj, recordWrite) {
 		return false
+	}
+	// An unreal HIV (heap wrapper for an escaping local) is not a realm-owned
+	// slot, so it is exempt. A real one is gated like any object: a /p/-built
+	// closure called while another realm is current runs view-only.
+	if hiv, ok := base.(*HeapItemValue); ok && !hiv.GetIsReal() {
+		return false // marked above when read-only
 	}
 	// Stdlib own-write exemption (mirrors IsReadonly): a stdlib package may
 	// write its own stdlib-stamped package global (e.g. a top-level stdlib
@@ -3243,7 +3620,7 @@ func (m *Machine) isExternalRealm(base Value) bool {
 	if m.Package != nil && m.Package.PkgID.IsStdlibPkg() && oid.PkgID == m.Package.PkgID {
 		return false
 	}
-	return oid.PkgID != m.Realm.ID
+	return m.Realm == nil || oid.PkgID != m.Realm.ID
 }
 
 // resolvePointer resolves lx to a PointerValue from its lhsOperands (the values
@@ -3251,19 +3628,20 @@ func (m *Machine) isExternalRealm(base Value) bool {
 // itself — the caller supplies them, so this resolver has no stack side effects.
 // lhsOperands are in stack order, oldest first: for an IndexExpr lhsOperands[0]
 // is X and lhsOperands[1] is Index. ro reports a readonly/cross-realm violation.
-// Shared by PopAsPointer2 (the stack wrapper) and doOpAssign (reads in place).
-func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerValue, ro bool) {
+// When forWrite is false (doOpRef), readonly checks never record s3Written.
+// Shared by PopAsPointer2 (the stack wrapper), PopAsPointerRead, and doOpAssign.
+func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue, forWrite bool) (pv PointerValue, ro bool) {
 	switch lx := lx.(type) {
 	case *NameExpr:
 		switch lx.Type {
 		case NameExprTypeNormal:
 			lb := m.LastBlock()
 			pv = lb.GetPointerTo(m.Store, lx.Path)
-			ro = m.isExternalRealm(pv.Base)
+			ro = m.isExternalRealmCheck(pv.Base, forWrite)
 		case NameExprTypeHeapUse:
 			lb := m.LastBlock()
 			pv = lb.GetPointerTo(m.Store, lx.Path)
-			ro = m.isExternalRealm(pv.Base)
+			ro = m.isExternalRealmCheck(pv.Base, forWrite)
 		case NameExprTypeHeapClosure:
 			panic("should not happen")
 		default:
@@ -3275,20 +3653,28 @@ func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerV
 		if xv.T.Kind() == MapKind {
 			// For maps, GetPointerAtIndex unconditionally creates a new entry for
 			// missing keys. Check readonly before this mutation.
-			ro = m.IsReadonly(xv)
+			ro = m.isReadonlyCheck(xv, forWrite)
 			if ro {
 				// Ensure we always panic, without expecting the caller to do it.
-				m.Panic(typedString(readonlyAccessPanic(lx)))
+				m.refuseWrite(lx, xv.V)
 			}
 			pv = xv.GetPointerAtIndex(m, m.Realm, m.Alloc, m.Store, iv)
 		} else {
 			pv = xv.GetPointerAtIndex(m, m.Realm, m.Alloc, m.Store, iv)
-			ro = m.IsReadonly(xv)
+			ro = m.isExternalRealmCheck(pv.Base, forWrite)
 		}
 	case *SelectorExpr:
 		xv := &lhsOperands[0]
 		pv = xv.getPointerToFromTV(m.GasMeter, m.Alloc, m.Store, lx.Path, m.Package.PkgPath)
-		ro = m.IsReadonly(xv)
+		if rv, ok := xv.V.(RefValue); ok && rv.PkgPath != "" {
+			if rv.PkgPath != m.Package.PkgPath {
+				ro = m.Realm != nil || m.viewOnly
+			} else {
+				ro = m.isExternalRealmCheck(pv.Base, forWrite)
+			}
+		} else {
+			ro = m.isExternalRealmCheck(pv.Base, forWrite)
+		}
 	case *StarExpr:
 		xv := &lhsOperands[0]
 		var ok bool
@@ -3310,7 +3696,7 @@ func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerV
 			// unless the debugAssert build tag is set.
 			pv.assertBaseNotPoisoned()
 		}
-		ro = m.IsReadonly(xv)
+		ro = m.isReadonlyCheck(xv, forWrite)
 	case *CompositeLitExpr: // for *RefExpr
 		tv := lhsOperands[0]
 		// Heap-slot wrapper is anonymous; nil t skips the
@@ -3331,9 +3717,16 @@ func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerV
 }
 
 // Thin stack wrapper around resolvePointer: pops lx's operands off m.Values
-// and resolves from them.
+// and resolves from them for a write.
 func (m *Machine) PopAsPointer2(lx Expr) (pv PointerValue, ro bool) {
-	return m.resolvePointer(lx, m.PopValues(numStackValuesForPointer(lx)))
+	return m.resolvePointer(lx, m.PopValues(numStackValuesForPointer(lx)), true)
+}
+
+// PopAsPointerRead resolves lx to a PointerValue for taking its address
+// (&x, doOpRef) without recording s3Written side effects.
+func (m *Machine) PopAsPointerRead(lx Expr) PointerValue {
+	pv, _ := m.resolvePointer(lx, m.PopValues(numStackValuesForPointer(lx)), false)
+	return pv
 }
 
 // for testing.
@@ -3584,4 +3977,102 @@ func (m *Machine) ExceptionStacktrace() string {
 		builder.WriteString(last.StringWithStacktrace(m))
 	}
 	return builder.String()
+}
+
+// scratchOwn reports whether obj is an unreal object the active read-only
+// entry created; that entry may write it (rule: temporaries it made itself).
+// Nested entries share the stretch number, so the object must also belong
+// to the realm whose code runs now (none for view-only library code).
+func (m *Machine) scratchOwn(obj Object) bool {
+	if obj == nil || m.Alloc.scratch == 0 {
+		return false
+	}
+	oi := obj.GetObjectInfo()
+	return oi.scratch == m.Alloc.scratch && !oi.GetIsReal() &&
+		oi.ID.PkgID == m.Alloc.allocPkgID()
+}
+
+// unstoredWrite reports whether obj is the read-only realm's own object, not
+// finalized yet; when recordWrite is true it records obj (and a heap wrapper's
+// inner object) so finalize can refuse if the write's target is then stored.
+func (m *Machine) unstoredWrite(obj Object, recordWrite bool) bool {
+	if obj == nil || m.viewRealm == nil {
+		return false
+	}
+	oi := obj.GetObjectInfo()
+	if oi.ID.IsFinalized() || oi.ID.PkgID != m.viewRealm.ID {
+		return false
+	}
+	if !recordWrite {
+		return true
+	}
+	if oi.s3Written {
+		return true
+	}
+	oi.s3Written, m.Alloc.s3Written = true, true
+	if hiv, ok := obj.(*HeapItemValue); ok {
+		m.unstoredWrite(scratchObject(&hiv.Value), true)
+	}
+	return true
+}
+
+// markViewWrite marks a heap item read-only code wrote but did not make;
+// finalize refuses to store it.
+func (m *Machine) markViewWrite(hiv *HeapItemValue) {
+	if !m.scratchOwn(hiv) {
+		hiv.GetObjectInfo().s3Written, m.Alloc.s3Written = true, true
+	}
+}
+
+// recordS3Wrapper records the heap wrapper a write through tv passed through.
+func (m *Machine) recordS3Wrapper(tv *TypedValue) {
+	if pv, ok := tv.V.(PointerValue); ok {
+		if hiv, ok := pv.Base.(*HeapItemValue); ok {
+			hiv.GetObjectInfo().s3Written, m.Alloc.s3Written = true, true
+		}
+	}
+}
+
+// viewOwns reports whether tv belongs to the realm whose code runs read-only:
+// that code may read, and so convert, its own realm's values.
+func (m *Machine) viewOwns(tv *TypedValue) bool {
+	if m.viewRealm == nil {
+		return false
+	}
+	if rv, ok := tv.V.(RefValue); ok && rv.PkgPath != "" {
+		return rv.PkgPath == m.viewRealm.Path
+	}
+	return !tv.IsReadonlyBy(m.Store, m.GasMeter, m.viewRealm.ID, PkgID{})
+}
+
+// scratchObject returns the object a write through tv lands in, if any.
+// For PointerValue, returns cv.Base directly without unwrapping a
+// *HeapItemValue's inner value: *p writes the HeapItemValue slot itself, not
+// its pointee (and unwrapping would confuse a real or pre-stretch HIV with a
+// fresh target allocated in the current stretch).
+func scratchObject(tv *TypedValue) Object {
+	switch cv := tv.V.(type) {
+	case PointerValue:
+		obj, _ := cv.Base.(Object)
+		return obj
+	case *SliceValue:
+		obj, _ := cv.Base.(Object)
+		return obj
+	case Object:
+		return cv
+	}
+	return nil
+}
+
+// scratchSeq numbers read-only stretches across machines (package init and
+// main run on different ones). Only equality matters, so any unique value
+// is deterministic in effect; 0 means none.
+var scratchSeq atomic.Uint32
+
+func nextScratch() uint32 {
+	n := scratchSeq.Add(1)
+	if n == 0 {
+		n = scratchSeq.Add(1)
+	}
+	return n
 }

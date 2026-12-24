@@ -12,36 +12,43 @@ import (
 // TODO rename to SetRealmParam*().
 
 func SetString(m *gno.Machine, key, val string) {
+	assertWritable(m)
 	pk := pkey(m, key)
 	execctx.GetContext(m).Params.SetString(pk, val)
 }
 
 func SetBool(m *gno.Machine, key string, val bool) {
+	assertWritable(m)
 	pk := pkey(m, key)
 	execctx.GetContext(m).Params.SetBool(pk, val)
 }
 
 func SetInt64(m *gno.Machine, key string, val int64) {
+	assertWritable(m)
 	pk := pkey(m, key)
 	execctx.GetContext(m).Params.SetInt64(pk, val)
 }
 
 func SetUint64(m *gno.Machine, key string, val uint64) {
+	assertWritable(m)
 	pk := pkey(m, key)
 	execctx.GetContext(m).Params.SetUint64(pk, val)
 }
 
 func SetBytes(m *gno.Machine, key string, val []byte) {
+	assertWritable(m)
 	pk := pkey(m, key)
 	execctx.GetContext(m).Params.SetBytes(pk, val)
 }
 
 func SetStrings(m *gno.Machine, key string, val []string) {
+	assertWritable(m)
 	pk := pkey(m, key)
 	execctx.GetContext(m).Params.SetStrings(pk, val)
 }
 
 func UpdateParamStrings(m *gno.Machine, key string, val []string, add bool) {
+	assertWritable(m)
 	pk := pkey(m, key)
 	execctx.GetContext(m).Params.UpdateStrings(pk, val, add)
 }
@@ -95,6 +102,14 @@ func GetStrings(m *gno.Machine, key string) ([]string, bool) {
 }
 
 // NOTE: further validation must happen by implementor of ParamsInterface.
+// assertWritable refuses a param write from code the VM runs read-only or
+// view-only (a function value, an untrusted method, a non-crossing call).
+func assertWritable(m *gno.Machine) {
+	if m.WritesNoState() {
+		m.PanicString("read-only code cannot set a realm param")
+	}
+}
+
 func pkey(m *gno.Machine, key string) string {
 	if len(key) == 0 {
 		m.PanicString("empty param key")
