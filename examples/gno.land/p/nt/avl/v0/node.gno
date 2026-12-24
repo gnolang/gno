@@ -5,19 +5,30 @@ package avl
 
 // Node represents a node in an AVL tree.
 type Node struct {
-	key       string // key is the unique identifier for the node.
-	value     any    // value is the data stored in the node.
-	height    int8   // height is the height of the node in the tree.
-	size      int    // size is the number of leaf nodes (key-value pairs) in the subtree rooted at this node.
-	leftNode  *Node  // leftNode is the left child of the node.
-	rightNode *Node  // rightNode is the right child of the node.
+	key       string    // key is the unique identifier for the node.
+	value     any       // value is the data stored with Set; read-only to everyone.
+	mvalue    mut any   // mvalue is the data stored with SetMut; GetMut hands it out writable.
+	height    int8      // height is the height of the node in the tree.
+	size      int       // size is the number of leaf nodes (key-value pairs) in the subtree rooted at this node.
+	leftNode  mut *Node // leftNode is the left child of the node.
+	rightNode mut *Node // rightNode is the right child of the node.
 }
 
 // NewNode creates a new node with the given key and value.
-func NewNode(key string, value any) *Node {
+func NewNode(key string, value any) mut *Node {
 	return &Node{
 		key:    key,
 		value:  value,
+		height: 0,
+		size:   1,
+	}
+}
+
+// newMutNode creates a new node whose value GetMut hands out writable.
+func newMutNode(key string, value mut any) mut *Node {
+	return &Node{
+		key:    key,
+		mvalue: value,
 		height: 0,
 		size:   1,
 	}
@@ -41,12 +52,15 @@ func (node *Node) Key() string {
 	return node.key
 }
 
-// Value returns the value of the node.
+// Value returns the value of the node, read-only, whichever way it was stored.
 func (node *Node) Value() any {
+	if node.mvalue != nil {
+		return node.mvalue
+	}
 	return node.value
 }
 
-func (node *Node) _copy() *Node {
+func (node mut *Node) _copy() mut *Node {
 	if node.height == 0 {
 		panic("Why are you copying a value node?")
 	}
@@ -87,7 +101,7 @@ func (node *Node) Get(key string) (index int, value any, exists bool) {
 
 	if node.height == 0 {
 		if node.key == key {
-			return 0, node.value, true
+			return 0, node.Value(), true
 		} else if node.key < key {
 			return 1, nil, false
 		} else {
@@ -105,6 +119,22 @@ func (node *Node) Get(key string) (index int, value any, exists bool) {
 	}
 }
 
+// GetMut returns the writable value stored with SetMut under key;
+// a value stored with Set is not handed out.
+func (node mut *Node) GetMut(key string) (value mut any, exists bool) {
+	for node != nil && node.height != 0 {
+		if key < node.key {
+			node = node.leftNode
+		} else {
+			node = node.rightNode
+		}
+	}
+	if node == nil || node.key != key || node.mvalue == nil {
+		return nil, false
+	}
+	return node.mvalue, true
+}
+
 // GetByIndex retrieves the key-value pair of the node at the given index
 // in the subtree rooted at the node.
 func (node *Node) GetByIndex(index int) (key string, value any) {
@@ -116,7 +146,7 @@ func (node *Node) GetByIndex(index int) (key string, value any) {
 		if index != 0 {
 			panic("GetByIndex asked for invalid index")
 		}
-		return node.key, node.value
+		return node.key, node.Value()
 	} else {
 		// TODO: could improve this by storing the sizes
 		leftNode := node.getLeftNode()
@@ -130,44 +160,55 @@ func (node *Node) GetByIndex(index int) (key string, value any) {
 
 // Set inserts a new node with the given key-value pair into the subtree rooted at the node,
 // and returns the new root of the subtree and whether an existing node was updated.
-//
+func (node mut *Node) Set(key string, value any) (newSelf mut *Node, updated bool) {
+	return node.set(NewNode(key, value))
+}
+
+// SetMut is Set for a value that GetMut hands out writable.
+func (node mut *Node) SetMut(key string, value mut any) (newSelf mut *Node, updated bool) {
+	return node.set(newMutNode(key, value))
+}
+
+// set puts leaf, a fresh value node, into the subtree in place of any node
+// with the same key.
 // XXX consider a better way to do this... perhaps split Node from Node.
-func (node *Node) Set(key string, value any) (newSelf *Node, updated bool) {
+func (node mut *Node) set(leaf mut *Node) (newSelf mut *Node, updated bool) {
 	if node == nil {
-		return NewNode(key, value), false
+		return leaf, false
 	}
+	key := leaf.key
 	if node.height == 0 {
 		if key < node.key {
 			return &Node{
 				key:       node.key,
 				height:    1,
 				size:      2,
-				leftNode:  NewNode(key, value),
+				leftNode:  leaf,
 				rightNode: node,
 			}, false
 		} else if key == node.key {
-			return NewNode(key, value), true
+			return leaf, true
 		} else {
 			return &Node{
 				key:       key,
 				height:    1,
 				size:      2,
 				leftNode:  node,
-				rightNode: NewNode(key, value),
+				rightNode: leaf,
 			}, false
 		}
 	} else {
-		node = node._copy()
-		if key < node.key {
-			node.leftNode, updated = node.getLeftNode().Set(key, value)
+		copied := node._copy()
+		if key < copied.key {
+			copied.leftNode, updated = copied.leftNode.set(leaf)
 		} else {
-			node.rightNode, updated = node.getRightNode().Set(key, value)
+			copied.rightNode, updated = copied.rightNode.set(leaf)
 		}
 		if updated {
-			return node, updated
+			return copied, updated
 		} else {
-			node.calcHeightAndSize()
-			return node.balance(), updated
+			copied.calcHeightAndSize()
+			return copied.balance(), updated
 		}
 	}
 }
@@ -175,48 +216,46 @@ func (node *Node) Set(key string, value any) (newSelf *Node, updated bool) {
 // Remove deletes the node with the given key from the subtree rooted at the node.
 // returns the new root of the subtree, the new leftmost leaf key (if changed),
 // the removed value and the removal was successful.
-func (node *Node) Remove(key string) (
-	newNode *Node, newKey string, value any, removed bool,
+func (node mut *Node) Remove(key string) (
+	newNode mut *Node, newKey string, value any, removed bool,
 ) {
 	if node == nil {
 		return nil, "", nil, false
 	}
 	if node.height == 0 {
 		if key == node.key {
-			return nil, "", node.value, true
+			return nil, "", node.Value(), true
 		} else {
 			return node, "", nil, false
 		}
 	} else {
 		if key < node.key {
-			var newLeftNode *Node
-			newLeftNode, newKey, value, removed = node.getLeftNode().Remove(key)
+			var newLeftNode mut *Node
+			newLeftNode, newKey, value, removed = node.leftNode.Remove(key)
 			if !removed {
 				return node, "", value, false
 			} else if newLeftNode == nil { // left node held value, was removed
 				return node.rightNode, node.key, value, true
 			}
-			node = node._copy()
-			node.leftNode = newLeftNode
-			node.calcHeightAndSize()
-			node = node.balance()
-			return node, newKey, value, true
+			copied := node._copy()
+			copied.leftNode = newLeftNode
+			copied.calcHeightAndSize()
+			return copied.balance(), newKey, value, true
 		} else {
-			var newRightNode *Node
-			newRightNode, newKey, value, removed = node.getRightNode().Remove(key)
+			var newRightNode mut *Node
+			newRightNode, newKey, value, removed = node.rightNode.Remove(key)
 			if !removed {
 				return node, "", value, false
 			} else if newRightNode == nil { // right node held value, was removed
 				return node.leftNode, "", value, true
 			}
-			node = node._copy()
-			node.rightNode = newRightNode
+			copied := node._copy()
+			copied.rightNode = newRightNode
 			if newKey != "" {
-				node.key = newKey
+				copied.key = newKey
 			}
-			node.calcHeightAndSize()
-			node = node.balance()
-			return node, "", value, true
+			copied.calcHeightAndSize()
+			return copied.balance(), "", value, true
 		}
 	}
 }
@@ -232,16 +271,16 @@ func (node *Node) getRightNode() *Node {
 // rotateRight performs a right rotation on the node and returns the new root.
 // NOTE: overwrites node
 // TODO: optimize balance & rotate
-func (node *Node) rotateRight() *Node {
-	node = node._copy()
-	l := node.getLeftNode()
+func (node mut *Node) rotateRight() mut *Node {
+	copied := node._copy()
+	l := copied.leftNode
 	_l := l._copy()
 
 	_lrCached := _l.rightNode
-	_l.rightNode = node
-	node.leftNode = _lrCached
+	_l.rightNode = copied
+	copied.leftNode = _lrCached
 
-	node.calcHeightAndSize()
+	copied.calcHeightAndSize()
 	_l.calcHeightAndSize()
 
 	return _l
@@ -250,16 +289,16 @@ func (node *Node) rotateRight() *Node {
 // rotateLeft performs a left rotation on the node and returns the new root.
 // NOTE: overwrites node
 // TODO: optimize balance & rotate
-func (node *Node) rotateLeft() *Node {
-	node = node._copy()
-	r := node.getRightNode()
+func (node mut *Node) rotateLeft() mut *Node {
+	copied := node._copy()
+	r := copied.rightNode
 	_r := r._copy()
 
 	_rlCached := _r.leftNode
-	_r.leftNode = node
-	node.rightNode = _rlCached
+	_r.leftNode = copied
+	copied.rightNode = _rlCached
 
-	node.calcHeightAndSize()
+	copied.calcHeightAndSize()
 	_r.calcHeightAndSize()
 
 	return _r
@@ -267,7 +306,7 @@ func (node *Node) rotateLeft() *Node {
 
 // calcHeightAndSize updates the height and size of the node based on its children.
 // NOTE: mutates height and size
-func (node *Node) calcHeightAndSize() {
+func (node mut *Node) calcHeightAndSize() {
 	node.height = maxInt8(node.getLeftNode().height, node.getRightNode().height) + 1
 	node.size = node.getLeftNode().size + node.getRightNode().size
 }
@@ -280,7 +319,7 @@ func (node *Node) calcBalance() int {
 // balance balances the subtree rooted at the node and returns the new root.
 // NOTE: assumes that node can be modified
 // TODO: optimize balance & rotate
-func (node *Node) balance() (newSelf *Node) {
+func (node mut *Node) balance() (newSelf mut *Node) {
 	balance := node.calcBalance()
 	if balance > 1 {
 		if node.getLeftNode().calcBalance() >= 0 {
@@ -288,7 +327,7 @@ func (node *Node) balance() (newSelf *Node) {
 			return node.rotateRight()
 		} else {
 			// Left Right Case
-			left := node.getLeftNode()
+			left := node.leftNode
 			node.leftNode = left.rotateLeft()
 			return node.rotateRight()
 		}
@@ -299,7 +338,7 @@ func (node *Node) balance() (newSelf *Node) {
 			return node.rotateLeft()
 		} else {
 			// Right Left Case
-			right := node.getRightNode()
+			right := node.rightNode
 			node.rightNode = right.rotateRight()
 			return node.rotateLeft()
 		}
@@ -309,12 +348,12 @@ func (node *Node) balance() (newSelf *Node) {
 }
 
 // Shortcut for TraverseInRange.
-func (node *Node) Iterate(start, end string, cb func(*Node) bool) bool {
+func (node *Node) Iterate(start, end string, cb scoped func(*Node) bool) bool {
 	return node.TraverseInRange(start, end, true, true, cb)
 }
 
 // Shortcut for TraverseInRange.
-func (node *Node) ReverseIterate(start, end string, cb func(*Node) bool) bool {
+func (node *Node) ReverseIterate(start, end string, cb scoped func(*Node) bool) bool {
 	return node.TraverseInRange(start, end, false, true, cb)
 }
 
@@ -325,7 +364,7 @@ func (node *Node) ReverseIterate(start, end string, cb func(*Node) bool) bool {
 // If leavesOnly is true, only visit leaf nodes.
 // NOTE: To simulate an exclusive reverse traversal,
 // just append 0x00 to start.
-func (node *Node) TraverseInRange(start, end string, ascending bool, leavesOnly bool, cb func(*Node) bool) bool {
+func (node *Node) TraverseInRange(start, end string, ascending bool, leavesOnly bool, cb scoped func(*Node) bool) bool {
 	if node == nil {
 		return false
 	}
@@ -380,7 +419,7 @@ func (node *Node) TraverseInRange(start, end string, ascending bool, leavesOnly 
 
 // TraverseByOffset traverses all nodes, including inner nodes.
 // A limit of math.MaxInt means no limit.
-func (node *Node) TraverseByOffset(offset, limit int, ascending bool, leavesOnly bool, cb func(*Node) bool) bool {
+func (node *Node) TraverseByOffset(offset, limit int, ascending bool, leavesOnly bool, cb scoped func(*Node) bool) bool {
 	if node == nil {
 		return false
 	}
@@ -409,7 +448,7 @@ func (node *Node) TraverseByOffset(offset, limit int, ascending bool, leavesOnly
 // TraverseByOffset traverses the subtree rooted at the node by offset and limit,
 // in either ascending or descending order, and applies the callback function to each traversed node.
 // If leavesOnly is true, only leaf nodes are visited.
-func (node *Node) traverseByOffset(offset, limit int, ascending bool, leavesOnly bool, cb func(*Node) bool) bool {
+func (node *Node) traverseByOffset(offset, limit int, ascending bool, leavesOnly bool, cb scoped func(*Node) bool) bool {
 	// caller guarantees: offset < node.size; limit > 0.
 	if !leavesOnly {
 		if cb(node) {

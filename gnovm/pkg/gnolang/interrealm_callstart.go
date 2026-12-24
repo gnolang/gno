@@ -44,8 +44,11 @@ type callFacts struct {
 	recvPID     PkgID         // the receiver's package, when pOwned
 	bindPID     PkgID         // a method value's binder stamp
 	bindScratch uint32
+	plainBind   string   // the package forming a method value through a plain interface
+	plainEmbed  v3ROMode // resolved through an embedded plain-interface field
 	viaIface    bool
 	viaValue    bool
+	v3Checked   bool // both caller and callee opted into Interrealm v3
 
 	calledBy, haveCalledBy bool
 	foreign, haveForeign   bool
@@ -148,7 +151,8 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 	// code's package alone, however it was made or wrapped: trusted only if
 	// imported directly. A value named by the call, or lent live, is not.
 	// An untrusted library's package-owned receiver (pOwned) is checked the
-	// same way so `evil.Default` cannot bypass R2.4/R2.5.
+	// same way so `evil.Default` cannot bypass R2.4/R2.5 or retain realm write
+	// authority in 0.10.
 	closure := !f.recvSet && f.cx.GetAttribute(ATTR_NAMED_CALLEE) != true &&
 		!m.lendLiveAs(f.fv, realm, view)
 	if (f.viaIface || f.viaValue || closure) && actor != nil &&
@@ -165,7 +169,7 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 	// With no realm to borrow, read-only code stays as it is.
 	// Untrusted foreign libraries stay pure view-only when actor != nil; a
 	// method value bound elsewhere (actor == nil) still borrows read-only.
-	if f.pOwned && !f.foreign && (realm == nil || f.recvPID != realm.ID) {
+	if f.pOwned && !f.foreign && (!f.v3Checked || realm == nil || !realm.ID.IsRealmPkg()) && (realm == nil || f.recvPID != realm.ID) {
 		if !f.haveBorrow {
 			return callStart{kind: startAskBorrow}
 		}
@@ -179,8 +183,12 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 
 // byValueReadOnly reports whether a call that would run as realm (viewOnly as
 // given) runs read-only instead: a non-crossing callee reached by value whose
-// loan is not live, unless the test runner itself made the call.
+// loan is not live, unless the test runner itself made the call. Bypassed when
+// both caller and callee are statically checked under Interrealm v3 (D2).
 func (m *Machine) byValueReadOnly(f *callFacts, realm *Realm, viewOnly bool) bool {
+	if f.v3Checked || EnableInterrealmV3Check {
+		return false
+	}
 	return !f.withCross && !f.fv.IsCrossing() && realm != nil && calledByValue(f.cx) &&
 		!m.lendLiveAs(f.fv, realm, viewOnly) && !m.testRunnerCall()
 }
@@ -229,4 +237,106 @@ func madeElsewhere(maker PkgID, bmvScratch uint32, realm, actor *Realm, allocScr
 		return actor != nil
 	}
 	return actor != nil && maker != actor.ID
+}
+
+// decideV3ROMode answers whether a call enters a 0.10 strict read-only stretch
+// (D1) or a 0.9 plain-interface stored-only read-only stretch, given
+// decideCallStart's answer cs. Like it, it changes nothing.
+func (m *Machine) decideV3ROMode(f *callFacts, cs callStart, fr *Frame, recv TypedValue, isDefer bool) v3ROMode {
+	if cs.kind == startCross || f.fv.IsNative() || m.testRunnerCall() {
+		return v3RONone
+	}
+	src := f.fv.GetSource(m.Store)
+	if src == nil {
+		return v3RONone
+	}
+	scopedBMV := false
+	if !isDefer && recv.IsDefined() && fr.NumValues >= 0 && fr.NumValues < len(m.Values) {
+		if bmv, ok := m.Values[fr.NumValues].V.(*BoundMethodValue); ok && bmv != nil {
+			// Lift RO_IF_VALUE only when decideCallStart kept caller authority (a 0.9
+			// realm hop re-entering without crossing gets startReadOnly, not startKeep).
+			// A plain embedded hop makes it a plain-interface call (D1).
+			scopedBMV = bmv.v3ScopedBMV && cs.kind == startKeep && f.plainEmbed == v3RONone
+		}
+	}
+	// Cross-package calls already take decideCallStart's startReadOnly/borrow rules;
+	// fr.LastPackage == f.pv keeps direct-call inheritance scoped to the callee's package.
+	directOwn := fr.LastPackage == f.pv && f.cx != nil && f.cx.GetAttribute(ATTR_V3_DIRECT_CALL) == true
+	// An own-realm call through `mut I` (no plain embedded hop), or through a
+	// plain interface to a method whose receiver carries no write (mut data, a
+	// lent callback), keeps the writing caller's mode. So does a call that lends a
+	// callback, however it reaches the method (`f := x.each; f(cb)`).
+	mutIface := f.cx != nil && f.cx.GetAttribute(ATTR_V3_MUT_IFACE_CALL) == true && f.plainEmbed == v3RONone
+	ifaceOwn := f.cx != nil && (mutIface || (isIfaceCall(f.cx) || f.cx.lentParams != nil) && !recvCarriesWrite(src)) &&
+		cs.kind == startKeep && !m.viewOnly && m.Realm != nil && m.Realm == f.pv.GetRealm()
+
+	mode := v3RONone
+	if src.GetAttribute(ATTR_V3_READONLY) == true ||
+		(src.GetAttribute(ATTR_V3_RO_IF_VALUE) == true && !directOwn && !scopedBMV && !ifaceOwn) ||
+		m.mutErasedCall(f.cx, f.fv, src, recv.IsDefined()) || mutFuncErased(f.cx, src) {
+		// Called from 0.9 code in a by-value stretch (e.g. a mux handler):
+		// 0.9's stretch rules apply, so the realm's unsaved objects stay writable.
+		if !(!m.v3ReadOnly && !f.v3Checked && m.viewS3) {
+			mode = v3ROStrict
+		}
+	}
+	if cm := m.plainIfaceMutCall(f.cx, f.fv, src, fr.LastPackage); cm > mode {
+		mode = cm
+	}
+	if vm := m.plainIfaceMutValue(f, src, fr.LastPackage); vm > mode {
+		mode = vm
+	}
+	return mode
+}
+
+// WritesNoState reports whether the running code is read-only or view-only:
+// it may write no realm state, a chain param included.
+func (m *Machine) WritesNoState() bool {
+	if m.viewOnly || m.v3ReadOnly {
+		return true
+	}
+	// Library code down to the nearest realm code: one a 0.10 caller entered
+	// through a value acts for no realm (R2c, as 0.9's viewOnly).
+	for i := len(m.Frames) - 1; i >= 0; i-- {
+		fr := &m.Frames[i]
+		if !fr.IsCall() || fr.Func == nil {
+			continue
+		}
+		if IsRealmPath(fr.Func.PkgPath) {
+			return false
+		}
+		cx, _ := fr.Source.(*CallExpr)
+		if isV3Call(m.Store, fr.LastPackage, fr.Func) && m.libByValueRO(cx, fr.Func, fr.Func.GetSource(m.Store)) {
+			return true
+		}
+	}
+	return false
+}
+
+// libByValueRO reports whether cx enters fv, a library function, through a
+// value or interface while fv takes no mut or scoped reference: nothing lent
+// it write access, so it sets no param of the caller's realm (WritesNoState).
+func (m *Machine) libByValueRO(cx *CallExpr, fv *FuncValue, src BlockNode) bool {
+	if cx == nil || IsRealmPath(fv.PkgPath) || !(calledByValue(cx) || isIfaceCall(cx)) {
+		return false
+	}
+	var ft *FuncType
+	if fd, ok := src.(*FuncDecl); ok && fd.IsMethod {
+		rft, ok := getTypeSafe(&fd.Recv).(FieldType)
+		if !ok || ContainsMutType(rft.Type) {
+			return false
+		}
+		ft, _ = getTypeSafe(&fd.Type).(*FuncType)
+	} else {
+		ft = fv.GetType(m.Store)
+	}
+	if ft == nil || ft.IsCrossing() {
+		return false
+	}
+	for _, p := range ft.Params {
+		if IsScopedType(p.Type) || ContainsMutType(p.Type) {
+			return false
+		}
+	}
+	return true
 }

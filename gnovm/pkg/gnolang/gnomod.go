@@ -24,6 +24,7 @@ var gnomodTemplateOnce = sync.OnceValue(func() *template.Template {
 })
 
 func GenGnoModLatest(pkgPath string) string { return genGnoMod(pkgPath, GnoVerLatest) }
+func GenGnoModV3(pkgPath string) string     { return genGnoMod(pkgPath, GnoVerInterrealmV3) }
 
 func genGnoMod(pkgPath string, gnoVersion string) string {
 	var bld strings.Builder
@@ -38,8 +39,66 @@ func genGnoMod(pkgPath string, gnoVersion string) string {
 }
 
 const (
-	GnoVerLatest = `0.9` // current version
+	GnoVerLatest       = `0.9`  // current default version (legacy PR #6495 guards)
+	GnoVerInterrealmV3 = `0.10` // Interrealm v3 static type-checking opt-in (D2)
 )
+
+// IsSupportedGnoVersion reports whether ver is compiled by this toolchain.
+func IsSupportedGnoVersion(ver string) bool {
+	return ver == GnoVerLatest || ver == GnoVerInterrealmV3
+}
+
+// IsInterrealmV3Version reports whether ver opts a package into Interrealm v3
+// syntax (mut/scoped) and static checking (ADR D2).
+func IsInterrealmV3Version(ver string) bool {
+	return ver == GnoVerInterrealmV3
+}
+
+// HasInterrealmV3Directive reports whether a standalone .gno source file
+// (such as a gnovm/tests/files fixture without a gnomod.toml) opts into
+// Interrealm v3 via a leading `// GNO: 0.10` directive comment.
+func HasInterrealmV3Directive(src string) bool {
+	for line := range strings.SplitSeq(src, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, "//") {
+			break
+		}
+		if rest, ok := strings.CutPrefix(trimmed, "// GNO:"); ok {
+			if IsInterrealmV3Version(strings.TrimSpace(rest)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// MemPackageIsInterrealmV3 reports whether mpkg opts into Interrealm v3 via
+// `gno = "0.10"` in its gnomod.toml (or, for MPFiletests without gnomod.toml,
+// a `// GNO: 0.10` file directive).
+func MemPackageIsInterrealmV3(mpkg *std.MemPackage) bool {
+	if mpkg == nil {
+		return false
+	}
+	if mpkg.GetFile("gnomod.toml") != nil || mpkg.GetFile("gno.mod") != nil {
+		if mod, err := gnomod.ParseMemPackage(mpkg); err == nil && mod != nil {
+			return IsInterrealmV3Version(mod.GetGno())
+		}
+	}
+	return false
+}
+
+// DirIsInterrealmV3 reports whether dir contains a gnomod.toml/gno.mod opting
+// into Interrealm v3 (gno = "0.10").
+func DirIsInterrealmV3(dir string) bool {
+	if dir == "" {
+		dir = "."
+	}
+	mod, err := gnomod.ParseDir(dir)
+	return err == nil && mod != nil && IsInterrealmV3Version(mod.GetGno())
+}
 
 // ========================================
 // Parses and checks the gnomod.toml file from mpkg.
@@ -63,8 +122,8 @@ func ParseCheckGnoMod(mpkg *std.MemPackage) (mod *gnomod.File, err error) {
 	} else if mod.Gno == "" {
 		// gnomod.toml exists but has no gno version; default to latest.
 		mod.SetGno(GnoVerLatest)
-	} else if mod.Gno == GnoVerLatest {
-		// current version, nothing to do.
+	} else if IsSupportedGnoVersion(mod.Gno) {
+		// supported version, nothing to do.
 	} else {
 		panic("unsupported gno version " + mod.Gno + " in package " + mpkg.Path)
 	}

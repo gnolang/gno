@@ -1136,12 +1136,12 @@ func (rlm *Realm) saveUnsavedObjectRecursively(store Store, oo Object, visited m
 		}
 	}
 
-	// Refuse to persist a realm value reached via this save walk. The
-	// check runs BEFORE recursing into children, so the realm's inner
+	// Refuse to persist a realm value or a pin reached via this save walk.
+	// The check runs BEFORE recursing into children, so the realm's inner
 	// StructValue (a separate Object) doesn't reach amino-serialization
 	// before this HIV-level guard fires.
 	if hiv, ok := oo.(*HeapItemValue); ok {
-		refusePersistRealmHIV(hiv)
+		refusePersistHIV(hiv)
 	}
 
 	// assert object have no private dependencies.
@@ -1459,7 +1459,7 @@ func (rlm *Realm) assertTypeIsPublic(store Store, t Type, visited map[TypeID]str
 		}
 	case *DeclaredType:
 		rlm.assertTypeIsPublic(store, tt.Base, visited)
-		for _, method := range tt.Methods {
+		for _, method := range tt.Canonical().Methods {
 			rlm.assertTypeIsPublic(store, method.T, visited)
 			if mv, ok := method.V.(*FuncValue); ok {
 				rlm.assertTypeIsPublic(store, mv.Type, visited)
@@ -1646,7 +1646,7 @@ func copyMethods(methods []TypedValue) []TypedValue {
 
 func refOrCopyType(typ Type) Type {
 	if dt, ok := typ.(*DeclaredType); ok {
-		return RefType{ID: dt.TypeID()}
+		return RefType{ID: dt.TypeID(), Mut: dt.isMut}
 	} else {
 		return copyTypeWithRefs(typ)
 	}
@@ -1673,6 +1673,7 @@ func copyFieldsWithRefs(fields []FieldType) []FieldType {
 			Embedded: field.Embedded,
 			Tag:      field.Tag,
 			PkgPath:  field.PkgPath,
+			MutRecv:  field.MutRecv,
 		}
 	}
 	return fieldsCpy
@@ -1689,6 +1690,7 @@ func copyTypeWithRefs(typ Type) Type {
 	case *PointerType:
 		return &PointerType{
 			Elt: refOrCopyType(ct.Elt),
+			Mut: ct.Mut,
 		}
 	case FieldType:
 		panic("cannot copy field types")
@@ -1702,6 +1704,7 @@ func copyTypeWithRefs(typ Type) Type {
 		return &SliceType{
 			Elt: refOrCopyType(ct.Elt),
 			Vrd: ct.Vrd,
+			Mut: ct.Mut,
 		}
 	case *StructType:
 		return &StructType{
@@ -1712,17 +1715,21 @@ func copyTypeWithRefs(typ Type) Type {
 		return &FuncType{
 			Params:  copyFieldsWithRefs(ct.Params),
 			Results: copyFieldsWithRefs(ct.Results),
+			Scoped:  ct.Scoped,
+			Mut:     ct.Mut,
 		}
 	case *MapType:
 		return &MapType{
 			Key:   refOrCopyType(ct.Key),
 			Value: refOrCopyType(ct.Value),
+			Mut:   ct.Mut,
 		}
 	case *InterfaceType:
 		return &InterfaceType{
 			PkgPath: ct.PkgPath,
 			Methods: copyFieldsWithRefs(ct.Methods),
 			Generic: ct.Generic,
+			Mut:     ct.Mut,
 		}
 	case *TypeType:
 		return &TypeType{}
@@ -1754,7 +1761,8 @@ func copyTypeWithRefs(typ Type) Type {
 		}
 	case RefType:
 		return RefType{
-			ID: ct.ID,
+			ID:  ct.ID,
+			Mut: ct.Mut,
 		}
 	case heapItemType:
 		return ct
@@ -2006,7 +2014,10 @@ func fillType(store Store, typ Type) Type {
 	case *TypeType:
 		return ct // nothing to do
 	case *DeclaredType:
-		// replace ct with store type.
+		// replace ct with store type, keeping a filled mut form mut.
+		if c := ct.Canonical(); ct.isMut && c != ct {
+			return WithMut(fillType(store, c))
+		}
 		tid := ct.TypeID()
 		ct = nil // defensive.
 		ct2 := store.GetType(tid).(*DeclaredType)
@@ -2017,12 +2028,18 @@ func fillType(store Store, typ Type) Type {
 			return ct2
 		} else {
 			ct2.sealed = true
+			// Mut forms taken while ct2 is half filled (`type L []mut L`)
+			// are re-copied once it is whole.
+			ct2.declaring = true
 			ct2.Base = fillType(store, ct2.Base)
 			for i, method := range ct2.Methods {
 				ct2.Methods[i].T = fillType(store, method.T)
 				mv := ct2.Methods[i].V.(*FuncValue)
 				mv.Type = fillType(store, mv.Type)
 			}
+			clones := ct2.mutClones
+			ct2.declaring, ct2.mutClones = false, nil
+			refreshMutClones(ct2, clones)
 			return ct2
 		}
 	case *PackageType:
@@ -2036,6 +2053,9 @@ func fillType(store Store, typ Type) Type {
 		}
 		return ct
 	case RefType:
+		if ct.Mut {
+			return WithMut(store.GetType(ct.TypeID()))
+		}
 		return store.GetType(ct.TypeID())
 	case heapItemType:
 		return ct

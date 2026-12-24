@@ -705,8 +705,8 @@ func (vm *VMKeeper) checkCLASignature(ctx sdk.Context, params Params, creator cr
 //
 // The mod file is charged at the same rate: it is decoded on the same path
 // (twice at AddPackage — TypeCheckMemPackage's ParseCheckGnoMod, then the
-// keeper's own gnomod.ParseMemPackage; once at Run, whose generated gnomod.toml
-// replaces the caller's before RunMemPackage sees it) and was the one
+// keeper's own gnomod.ParseMemPackage; twice at Run, which then reads its gno
+// version before a generated gnomod.toml replaces it) and was the one
 // caller-controlled body reaching a parser for nothing but the ante handler's
 // 10 gas/byte. gnomod.maxFileSize bounds how many bytes are decoded and
 // tm2/pkg/toml bounds the shape (maxNestingDepth, maxKeyDepth), which together
@@ -812,10 +812,10 @@ func checkGnomodConstraints(gm *gnomod.File, mpkg *std.MemPackage, pkgPath strin
 	//
 	// The accepted set mirrors ParseCheckGnoMod's exactly: empty means "default
 	// to latest", which is why it is not rejected here either.
-	if gm.Gno != "" && gm.Gno != gno.GnoVerLatest {
+	if gm.Gno != "" && !gno.IsSupportedGnoVersion(gm.Gno) {
 		return ErrInvalidPackage(fmt.Sprintf(
-			"unsupported gno version %q in gnomod.toml (this chain compiles %q)",
-			gm.Gno, gno.GnoVerLatest))
+			"unsupported gno version %q in gnomod.toml (this chain compiles %q or %q)",
+			gm.Gno, gno.GnoVerLatest, gno.GnoVerInterrealmV3))
 	}
 	return nil
 }
@@ -1742,6 +1742,9 @@ func (vm *VMKeeper) Run(ctx sdk.Context, msg MsgRun) (res string, err error) {
 	gm := new(gnomod.File)
 	gm.Module = memPkg.Path
 	gm.Gno = gno.GnoVerLatest
+	if gno.MemPackageIsInterrealmV3(memPkg) {
+		gm.Gno = gno.GnoVerInterrealmV3 // run under the rules it was type-checked with
+	}
 	gm.Private = true
 	memPkg.SetFile("gnomod.toml", gm.WriteString())
 

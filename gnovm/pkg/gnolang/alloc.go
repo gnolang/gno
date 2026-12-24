@@ -42,6 +42,7 @@ type Allocator struct {
 	// scratch numbers the active read-only stretch (0: none); objects
 	// allocated in it carry the number and it may write them while unreal.
 	scratch uint32
+	v3Epoch uint32 // Interrealm v3 D1 read-only stretch epoch (0: none)
 	// viewHoldID is the realm whose values code may hold while view-only
 	// (setViewOnly clears currentRealmID): the realm current on entry.
 	viewHoldID PkgID
@@ -677,7 +678,7 @@ func (alloc *Allocator) stripMaker(tv TypedValue, hold PkgID) TypedValue {
 	case *FuncValue:
 		alloc.AllocateFunc()
 		cp := *cv
-		cp.ObjectInfo = ObjectInfo{}
+		cp.ObjectInfo = ObjectInfo{v3Epoch: alloc.v3Epoch}
 		tv.V = &cp
 	case *BoundMethodValue:
 		alloc.AllocateBoundMethod()
@@ -685,7 +686,7 @@ func (alloc *Allocator) stripMaker(tv TypedValue, hold PkgID) TypedValue {
 		// Stamp with viewOnlyPkgID and scratch 0: stripped method values must
 		// always be treated as madeElsewhere (even in read-only stretches) and
 		// must never be silently adopted into another realm's PkgID on finalize.
-		cp.ObjectInfo = ObjectInfo{}
+		cp.ObjectInfo = ObjectInfo{v3Epoch: alloc.v3Epoch, v3ScopedBMV: cv.v3ScopedBMV}
 		cp.ObjectInfo.SetPkgID(viewOnlyPkgID)
 		tv.V = &cp
 	}
@@ -1010,6 +1011,7 @@ func (alloc *Allocator) missedMapRead(owner PkgID, vt Type) TypedValue {
 func (alloc *Allocator) stampPkgID(oi *ObjectInfo, t Type) {
 	if alloc != nil {
 		oi.scratch = alloc.scratch
+		oi.v3Epoch = alloc.v3Epoch
 	}
 	if pid := getDeclaredPkgID(t); pid.IsRealmPkg() {
 		oi.SetPkgID(pid)

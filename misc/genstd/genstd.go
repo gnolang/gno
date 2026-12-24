@@ -24,6 +24,9 @@ import (
 	"text/template"
 
 	_ "embed"
+
+	"github.com/gnolang/gno/gnovm/pkg/gnomod"
+	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 )
 
 var skipInitOrder = flag.Bool("skip-init-order", false, "skip generating packages initialization order.")
@@ -105,6 +108,9 @@ type pkgData struct {
 	// whether there are gno files in this package; if not, it's not a valid gno
 	// package and should be ignored ie. in the initialization order.
 	hasGno bool
+
+	// whether gnomod.toml in fsDir opts into gno 0.10 type qualifiers.
+	isV3 bool
 }
 
 type funcDecl struct {
@@ -149,17 +155,27 @@ func walkStdlibs(stdlibsPath string) ([]*pkgData, error) {
 		// be in the last entry of pkgs, as all files in a directory are
 		// processed together.
 		if len(pkgs) == 0 || pkgs[len(pkgs)-1].fsDir != dir {
+			mod, modErr := gnomod.ParseDir(dir)
 			pkg = &pkgData{
 				importPath: strings.TrimPrefix(strings.ReplaceAll(dir, string(filepath.Separator), "/"), stdlibsPath+"/"),
 				fsDir:      dir,
 				imports:    make(map[string]struct{}),
+				isV3:       modErr == nil && mod != nil && mod.GetGno() == "0.10",
 			}
 			pkgs = append(pkgs, pkg)
 		} else {
 			pkg = pkgs[len(pkgs)-1]
 		}
 		fs := token.NewFileSet()
-		f, err := parser.ParseFile(fs, fpath, nil, parser.SkipObjectResolution)
+		var src any
+		if ext == ".gno" && pkg.isV3 {
+			raw, err := os.ReadFile(fpath)
+			if err != nil {
+				return err
+			}
+			src, _ = gnoparser.ScanTypeQualifiers(raw)
+		}
+		f, err := parser.ParseFile(fs, fpath, src, parser.SkipObjectResolution)
 		if err != nil {
 			return err
 		}

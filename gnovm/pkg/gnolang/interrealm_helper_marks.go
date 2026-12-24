@@ -1,5 +1,7 @@
 package gnolang
 
+import "slices"
+
 // Local helpers: a local declared once from a literal written here (or
 // `var f T` then one `f = literal`, for recursion) and only ever called never
 // travels, so calls through it are not calls by value. Runs after preprocess1:
@@ -21,6 +23,20 @@ type helperUse struct {
 	caps  []*FuncLitExpr // literals between its declaring block and a use
 	bare  int            // `var f T` declarations without a value
 	asg   int            // `f = literal` statements in the declaring block
+	lent  int            // uses as an argument that lentArg accepts (gno 0.10 only)
+	defd  bool           // called by a defer statement
+	decl  *ValueDecl     // the var declaration, if any
+	declN int            // the name's index in decl
+}
+
+// helperUses is what one declaration does with its locals and literals.
+type helperUses struct {
+	uses     map[helperKey]*helperUse
+	inPlace  map[*FuncLitExpr]bool       // called where written, or crossing
+	litOf    map[*FuncLitExpr]*helperUse // literal declaring a helper
+	crossing map[*FuncLitExpr]bool
+	deferred map[*FuncLitExpr]bool // deferred where written, or an argument of a deferred call
+	lentLit  map[*FuncLitExpr]bool // written as an argument lentArg accepts
 }
 
 func markLocalHelpers(fn *FileNode) {
@@ -37,10 +53,54 @@ func markLocalHelpers(fn *FileNode) {
 	}
 }
 
-func markLocalHelpersIn(fn *FileNode, root Decl) {
+// collectHelperUses walks root. lentArg, nil for gno 0.9, reports whether an
+// argument of a call goes to a scoped parameter that lends the caller's mode.
+func collectHelperUses(fn *FileNode, root Decl, lentArg func(last BlockNode, cx *CallExpr, i int) bool) helperUses {
 	uses := map[helperKey]*helperUse{}
-	inPlace := map[*FuncLitExpr]bool{}     // called where written, or crossing
-	litOf := map[*FuncLitExpr]*helperUse{} // literal declaring a helper
+	inPlace := map[*FuncLitExpr]bool{}
+	litOf := map[*FuncLitExpr]*helperUse{}
+	crossing, deferred, lentLit := map[*FuncLitExpr]bool{}, map[*FuncLitExpr]bool{}, map[*FuncLitExpr]bool{}
+	isDeferred := func(ns []Node) bool { // ns ends with a call: is it a defer's?
+		if len(ns) < 2 {
+			return false
+		}
+		_, ok := ns[len(ns)-2].(*DeferStmt)
+		return ok
+	}
+	// lent reports whether the node under ns, at index of the call ns ends with,
+	// is an argument lentArg accepts, maybe retyped on the way: lib.Cb(f), and
+	// whether that outer call is deferred.
+	lent := func(ns []Node, last BlockNode, index int) (ok, defd bool) {
+		if lentArg == nil {
+			return false, false
+		}
+		for ; len(ns) > 0; ns = ns[:len(ns)-1] {
+			cx, isCall := ns[len(ns)-1].(*CallExpr)
+			if !isCall {
+				return false, false
+			}
+			t := convType(cx.Func)
+			if t == nil {
+				if !lentArg(last, cx, index) {
+					return false, false
+				}
+				return true, isDeferred(ns)
+			}
+			// A plain func type on the way (F(f)) would lose the scoped mark.
+			if len(ns) < 2 || !IsScopedType(t) {
+				return false, false
+			}
+			outer, isOuter := ns[len(ns)-2].(*CallExpr)
+			if !isOuter {
+				return false, false
+			}
+			index = slices.IndexFunc(outer.Args, func(x Expr) bool { return x == Expr(cx) })
+			if index < 0 {
+				return false, false
+			}
+		}
+		return false, false
+	}
 	// Parameters, receiver and named results are declared without a NameExpr,
 	// so a later `:=` reusing one would count as its only declaration: fail closed.
 	seedParams := func(bn BlockNode, ft *FuncTypeExpr) {
@@ -64,7 +124,14 @@ func markLocalHelpersIn(fn *FileNode, root Decl) {
 		case *FuncLitExpr:
 			ft, _ := n.Type.GetAttribute(ATTR_TYPE_VALUE).(*FuncType)
 			_, isCall := ns[len(ns)-1].(*CallExpr)
-			inPlace[n] = ft != nil && ft.IsCrossing() || isCall && ftype == TRANS_CALL_FUNC
+			crossing[n] = ft != nil && ft.IsCrossing()
+			inPlace[n] = crossing[n] || isCall && ftype == TRANS_CALL_FUNC
+			isLent, lentDefd := false, false
+			if ftype == TRANS_CALL_ARG && !crossing[n] {
+				isLent, lentDefd = lent(ns, last, index)
+			}
+			deferred[n] = isCall && isDeferred(ns) || lentDefd
+			lentLit[n] = isLent
 			seedParams(n, &n.Type)
 		case *SwitchStmt:
 			// The type-switch variable is declared in each clause without a NameExpr.
@@ -101,6 +168,10 @@ func markLocalHelpersIn(fn *FileNode, root Decl) {
 			case *CallExpr:
 				if ftype == TRANS_CALL_FUNC {
 					u.calls = append(u.calls, parent)
+					u.defd = u.defd || isDeferred(ns)
+				} else if isLent, lentDefd := lent(ns, last, index); ftype == TRANS_CALL_ARG && isLent {
+					u.lent++
+					u.defd = u.defd || lentDefd
 				} else {
 					u.bad = true
 				}
@@ -124,6 +195,7 @@ func markLocalHelpersIn(fn *FileNode, root Decl) {
 					break
 				}
 				u.defs++
+				u.decl, u.declN = parent, index
 				if len(parent.Values) == 0 {
 					u.bare++
 					break
@@ -136,6 +208,12 @@ func markLocalHelpersIn(fn *FileNode, root Decl) {
 		}
 		return n, TRANS_CONTINUE
 	})
+	return helperUses{uses: uses, inPlace: inPlace, litOf: litOf, crossing: crossing, deferred: deferred, lentLit: lentLit}
+}
+
+func markLocalHelpersIn(fn *FileNode, root Decl) {
+	hu := collectHelperUses(fn, root, nil)
+	uses, inPlace, litOf := hu.uses, hu.inPlace, hu.litOf
 	for k, u := range uses {
 		if _, isPkg := k.bn.(*PackageNode); isPkg {
 			u.bad = true // a package variable may be reassigned anywhere

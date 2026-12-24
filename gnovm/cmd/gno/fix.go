@@ -18,6 +18,7 @@ import (
 	"github.com/gnolang/gno/gnovm/cmd/gno/internal/fix"
 	gno "github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/gnovm/pkg/gnomod"
+	gnoparser "github.com/gnolang/gno/gnovm/pkg/parser"
 	"github.com/gnolang/gno/tm2/pkg/commands"
 	"github.com/pmezard/go-difflib/difflib"
 	"golang.org/x/tools/txtar"
@@ -288,9 +289,14 @@ func (c *fixCmd) applyFixesToFile(
 	src []byte,
 	gm *gnomod.File,
 ) (rewritten []byte, fixed bool, err error) {
+	// gno 0.10 mut/scoped qualifiers are masked as gno fmt does, then restored.
+	parseSrc, masked := src, false
+	if (gm != nil && gno.IsInterrealmV3Version(gm.GetGno())) || gno.HasInterrealmV3Directive(string(src)) {
+		parseSrc, masked = gnoparser.MaskTypeQualifiersForFmt(src)
+	}
 	fset := token.NewFileSet()
 	parsed, err := parser.ParseFile(
-		fset, filename, src,
+		fset, filename, parseSrc,
 		parser.SkipObjectResolution|parser.ParseComments,
 	)
 	if err != nil {
@@ -335,6 +341,8 @@ func (c *fixCmd) applyFixesToFile(
 	if err := format.Node(&buf, fset, parsed); err != nil {
 		return nil, false, fmt.Errorf("error formatting: %w", err)
 	}
-
+	if masked {
+		return gnoparser.UnmaskTypeQualifiersFromFmt(buf.Bytes()), true, nil
+	}
 	return buf.Bytes(), true, nil
 }

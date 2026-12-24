@@ -226,8 +226,13 @@ func (m *Machine) doOpEval() {
 		m.PushExpr(x.X)
 		m.PushOp(OpEval)
 	case *StarExpr:
-		m.PopExpr()
-		m.PushOp(OpStar)
+		if x.isMut {
+			// `mut *T` is always a type; OpPointerType pops x.
+			m.PushOp(OpPointerType)
+		} else {
+			m.PopExpr()
+			m.PushOp(OpStar)
+		}
 		// evaluate x.
 		m.PushExpr(x.X)
 		m.PushOp(OpEval)
@@ -316,7 +321,6 @@ func (m *Machine) doOpEval() {
 			m.PushOp(OpEval)
 		}
 	case *MapTypeExpr:
-		m.PopExpr()
 		m.PushOp(OpMapType)
 		// evaluate value type
 		m.PushExpr(x.Value)
@@ -331,6 +335,11 @@ func (m *Machine) doOpEval() {
 			m.PushExpr(&x.Fields[i])
 			m.PushOp(OpEval)
 		}
+	case *MutTypeExpr:
+		// OpPointerType pops x and marks the named type.
+		m.PushOp(OpPointerType)
+		m.PushExpr(x.X)
+		m.PushOp(OpEval)
 	case *TypeAssertExpr:
 		if x.HasOK {
 			m.PushOp(OpTypeAssert2)
