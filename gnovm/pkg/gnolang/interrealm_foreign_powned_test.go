@@ -194,4 +194,11 @@ func Sum(cur realm) {
 	// Cross-package /p/ global (`holder.Tree` with method in `iterlib`) succeeds at runtime.
 	p := e.drive([]string{"gno.land/r/fplint/okapp"}, `okapp.Sum(cross(cur)); if okapp.Total != 3 { panic("bad") }`)
 	require.Nil(t, p, "holder.Tree.Each must preserve caller loan")
+
+	// And LentCallbackWarnings emits zero warnings for okapp, while still warning for warnapp.
+	okPN := e.store.GetBlockNode(PackageNodeLocation("gno.land/r/fplint/okapp")).(*PackageNode)
+	require.Empty(t, LentCallbackWarnings(e.store, okPN), "no false lint warning for cross-package /p/ global")
+
+	warnPN := e.store.GetBlockNode(PackageNodeLocation("gno.land/r/fplint/warnapp")).(*PackageNode)
+	require.NotEmpty(t, LentCallbackWarnings(e.store, warnPN), "same-package /p/ global must still warn")
 }

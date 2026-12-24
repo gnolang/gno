@@ -303,20 +303,6 @@ func lendPlace(ns []Node, ftype TransField, index int) bool {
 	return false
 }
 
-func uverseName(x Expr) Name {
-	switch e := x.(type) {
-	case *NameExpr:
-		if e.Path.Type == VPUverse {
-			return e.Name
-		}
-	case *ConstExpr:
-		if fv, ok := e.V.(*FuncValue); ok && fv.PkgPath == uversePkgPath {
-			return fv.Name
-		}
-	}
-	return ""
-}
-
 // lendArgs runs in doOpCall once the callee's arguments are copied: a literal
 // written in place for a non-escaping parameter is lent to this frame; a lent
 // value handed to any other parameter loses its loan, and so does a lent value
