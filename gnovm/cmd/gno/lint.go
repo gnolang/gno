@@ -66,8 +66,10 @@ func (c *lintCmd) RegisterFlags(fs *flag.FlagSet) {
 //
 // Decided by location: the package path cannot be trusted for this, because a
 // locally developed package may use a short module path that IsStdlib matches.
+// Symlinks are resolved on both sides, so what counts is where dir really is: a
+// checkout reached through a link is exempt, a link out of the stdlibs is not.
 func isStdlibDir(rootDir, dir string) bool {
-	abs, err := filepath.Abs(dir)
+	abs, err := realPath(dir)
 	if err != nil {
 		return false
 	}
@@ -75,7 +77,7 @@ func isStdlibDir(rootDir, dir string) bool {
 		{"gnovm", "stdlibs"},
 		{"gnovm", "tests", "stdlibs"},
 	} {
-		root, err := filepath.Abs(filepath.Join(rootDir, filepath.Join(parts...)))
+		root, err := realPath(filepath.Join(rootDir, filepath.Join(parts...)))
 		if err != nil {
 			continue
 		}
@@ -84,6 +86,15 @@ func isStdlibDir(rootDir, dir string) bool {
 		}
 	}
 	return false
+}
+
+// realPath returns the absolute path of an existing file, symlinks resolved.
+func realPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
 }
 
 func execLint(cmd *lintCmd, args []string, io commands.IO) error {
@@ -225,7 +236,7 @@ func execLint(cmd *lintCmd, args []string, io commands.IO) error {
 		// that short path as a stdlib, so gating on it would let lint pass a
 		// package the chain rejects.
 		if !isStdlibDir(cmd.rootDir, dir) {
-			tagged := false
+			hasDirective := false
 			// The same list ReadMemPackage will read, from the same function,
 			// so lint cannot disagree with the package about which files are
 			// in it. An error here is left to ReadMemPackage to report.
@@ -239,8 +250,11 @@ func execLint(cmd *lintCmd, args []string, io commands.IO) error {
 					continue // ReadMemPackage below reports the read error.
 				}
 				directive, ok, serr := gno.FindDirectiveComment(string(body))
-				if serr != nil || !ok {
-					// An unscannable file is reported by the parse below.
+				if serr != nil {
+					// The parse below reports it, with a position.
+					continue
+				}
+				if !ok {
 					continue
 				}
 				io.ErrPrintln(gnoIssue{
@@ -250,9 +264,9 @@ func execLint(cmd *lintCmd, args []string, io commands.IO) error {
 					Msg:        fmt.Sprintf("directives are not supported: %+q", directive),
 				})
 				hasError = true
-				tagged = true
+				hasDirective = true
 			}
-			if tagged {
+			if hasDirective {
 				continue
 			}
 		}

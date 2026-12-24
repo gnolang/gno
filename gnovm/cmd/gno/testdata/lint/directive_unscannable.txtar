@@ -1,0 +1,47 @@
+# The directive scan of gno lint leaves a file it cannot read or scan to the
+# later steps. Such a file must still end in an error.
+
+# a byte go/scanner cannot lex, deep in a file whose package clause is fine
+cd $WORK/unscannable
+! gno lint .
+stderr 'bad\.gno:4:.*illegal character'
+
+# the same in a filetest that expects an error
+cd $WORK/filetest
+! gno lint .
+stderr 'bad_filetest\.gno:4:.*illegal character'
+
+# a file that cannot be read
+cd $WORK/unreadable
+symlink bad.gno -> missing.gno
+! gno lint .
+stderr 'bad\.gno: no such file or directory'
+
+-- unscannable/gnomod.toml --
+module = "gno.land/p/test/unscannable"
+gno = "0.9"
+-- unscannable/bad.gno --
+package unscannable
+
+func F() int {
+	return 1 # 2
+}
+-- filetest/gnomod.toml --
+module = "gno.land/p/test/filetest"
+gno = "0.9"
+-- filetest/ok.gno --
+package filetest
+-- filetest/bad_filetest.gno --
+package main
+
+func main() {
+	println(1 # 2)
+}
+
+// Error:
+// illegal character
+-- unreadable/gnomod.toml --
+module = "gno.land/p/test/unreadable"
+gno = "0.9"
+-- unreadable/ok.gno --
+package unreadable
