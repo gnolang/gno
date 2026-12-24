@@ -218,7 +218,8 @@ func WrapMeter(inner store.GasMeter, p *Profiler) store.GasMeter {
 	return &meter{inner: inner, prof: p}
 }
 
-// Unwrap returns the wrapped meter (used to disable profiling).
+// Unwrap returns the wrapped meter. Machine.AttachGasProfiler looks for this
+// method to tell that a meter is already wrapped.
 func (m *meter) Unwrap() store.GasMeter { return m.inner }
 
 func (m *meter) ConsumeGas(amount store.Gas, descriptor string) {

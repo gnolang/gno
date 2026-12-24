@@ -264,8 +264,8 @@ charged. The one exception booked as a distinct synthetic child today is
 `(ante)`: the on-chain path snapshots `GasConsumed()` at meter-install time
 and books it via `Profiler.Book("(ante)", …)` so the tree reconciles with
 the meter. Real-world realm txs spend heavily in finalize-time store
-writes; those currently show up under `(root)` rather than a dedicated
-`(finalize)` node. Finer synthetic labels (`(finalize)`, `(preprocess)`,
+writes; a crossing call's save is booked to that call's own frame (see
+*Ascend* above), not to a dedicated `(finalize)` child. Finer synthetic labels (`(finalize)`, `(preprocess)`,
 `(init)`, per-file preprocess) are an open refinement, not yet implemented.
 
 **GC**: gas charged during a GC sweep (descriptor `"GC"`) attributes to

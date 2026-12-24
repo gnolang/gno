@@ -131,17 +131,18 @@ func main() {` + mainBody + `}
 	inInit := storeGas("rowsinit", fill, "")
 	inMain := storeGas("rowsmain", "", fill)
 	t.Logf("store gas: init %d, main %d", inInit, inMain)
-	require.InEpsilon(t, inMain, inInit, 0.5, "init and main must charge store gas in the same range")
+	require.InEpsilon(t, inMain, inInit, 0.05, "init and main must charge about the same store gas")
 }
 
 // The next package's load gas is charged to the same profiler, so the cursor
-// must be back at the root once a failing test run returns. (A gno panic is
-// recovered by the testing harness, which unwinds the cursor itself; the
-// deferred Reset in runTestFiles also covers a panic that escapes a machine.)
+// must be back at the root once a failing test run returns. The panic crosses a
+// realm boundary, so it escapes the machine with its call frames still on the
+// cursor. (The testing harness recovers a plain gno panic, which unwinds the
+// cursor by itself.)
 func TestGasProfile_panickingTestResetsCursor(t *testing.T) {
-	p, _, err := testProfiledPackage(t, "gno.land/p/demo/boom", map[string]string{
-		"boom.gno":      "package boom\n\nfunc Deep(n int) {\n\tif n == 0 {\n\t\tpanic(\"boom\")\n\t}\n\tDeep(n - 1)\n}\n",
-		"boom_test.gno": "package boom\n\nimport \"testing\"\n\nfunc TestBoom(t *testing.T) {\n\tDeep(3)\n}\n",
+	p, _, err := testProfiledPackage(t, "gno.land/r/demo/boom", map[string]string{
+		"boom.gno":      "package boom\n\nfunc Deep(cur realm, n int) {\n\tif n == 0 {\n\t\tpanic(\"boom\")\n\t}\n\tDeep(cur, n-1)\n}\n",
+		"boom_test.gno": "package boom\n\nimport \"testing\"\n\nfunc TestBoom(cur realm, t *testing.T) {\n\tDeep(cross(cur), 3)\n}\n",
 	})
 	require.Error(t, err, "the test panics")
 

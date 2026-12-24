@@ -85,8 +85,9 @@ Notes:
 - A plain `gno test` run charges no store gas and does not meter allocation
   against the test meter; `-gasprofile` additionally wires both, so a profiled
   run reports `store_gas` and `alloc_gas` dimensions a normal run does not — and
-  its `--- GAS:` total is correspondingly higher. This is expected: the extra
-  metering is what makes those dimensions observable. On-chain profiling
+  its `--- GAS:` total can be higher. This is expected: the extra metering is
+  what makes those dimensions observable. Some store gas, such as package
+  loading, is in the profile but not in that total. On-chain profiling
   (`.app/profiletx`) is observation-only and does not change gas.
 - `go tool pprof -top`/`-tree`/`-peek` work without Graphviz; the graph views
   `-http`/`-svg` need it installed.

@@ -477,9 +477,8 @@ func (app *BaseApp) Query(req abci.RequestQuery) (res abci.ResponseQuery) {
 
 // QueryRunsCode implements abci.CodeExecutionQuerier. It reports whether Query
 // runs code for path: .app/simulate and .app/profiletx run a whole
-// transaction, and a custom
-// route runs code when its handler implements abci.CodeExecutionQuerier and
-// says so.
+// transaction, and a custom route runs code when its handler implements
+// abci.CodeExecutionQuerier and says so.
 func (app *BaseApp) QueryRunsCode(reqPath string) bool {
 	path := splitPath(reqPath)
 	if len(path) == 0 {
