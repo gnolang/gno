@@ -187,7 +187,7 @@ type badReader struct {
 // number of bytes returned is determined by the size of the input buffer
 // the test passes to decoder.Read and will be a multiple of 8, unless
 // badReader.limit is non zero.
-func (b *badReader) Read(p []byte) (int, error) {
+func (b mut *badReader) Read(p mut []byte) (int, error) {
 	lim := len(p)
 	if b.limit != 0 && b.limit < lim {
 		lim = b.limit
@@ -702,7 +702,7 @@ type chunkReader struct {
 	read   int
 }
 
-func (c *chunkReader) Read(b []byte) (int, error) {
+func (c mut *chunkReader) Read(b mut []byte) (int, error) {
 	if c.nChunk >= len(c.chunks) {
 		return 0, io.EOF
 	}

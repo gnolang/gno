@@ -18,7 +18,7 @@ type AEAD interface {
 	//
 	// To reuse plaintext's storage for the encrypted output, use plaintext[:0]
 	// as dst. Otherwise, the remaining capacity of dst must not overlap plaintext.
-	Seal(dst, nonce, plaintext, additionalData []byte) []byte
+	Seal(dst mut []byte, nonce, plaintext, additionalData []byte) []byte
 
 	// Open decrypts and authenticates ciphertext, authenticates the
 	// additional data and, if successful, appends the resulting plaintext
@@ -31,7 +31,7 @@ type AEAD interface {
 	//
 	// Even if the function fails, the contents of dst, up to its capacity,
 	// may be overwritten.
-	Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error)
+	Open(dst mut []byte, nonce, ciphertext, additionalData []byte) ([]byte, error)
 }
 
 type Block interface {
@@ -40,11 +40,11 @@ type Block interface {
 
 	// Encrypt encrypts the first block in src into dst.
 	// Dst and src must overlap entirely or not at all.
-	Encrypt(dst, src []byte)
+	Encrypt(dst mut []byte, src []byte)
 
 	// Decrypt decrypts the first block in src into dst.
 	// Dst and src must overlap entirely or not at all.
-	Decrypt(dst, src []byte)
+	Decrypt(dst mut []byte, src []byte)
 }
 
 type BlockMode interface {
@@ -62,7 +62,7 @@ type BlockMode interface {
 	// Multiple calls to CryptBlocks behave as if the concatenation of
 	// the src buffers was passed in a single run. That is, BlockMode
 	// maintains state and does not reset at each CryptBlocks call.
-	CryptBlocks(dst, src []byte)
+	mut CryptBlocks(dst mut []byte, src []byte)
 }
 
 type Stream interface {
@@ -76,16 +76,16 @@ type Stream interface {
 	// Multiple calls to XORKeyStream behave as if the concatenation of
 	// the src buffers was passed in a single run. That is, Stream
 	// maintains state and does not reset at each XORKeyStream call.
-	XORKeyStream(dst, src []byte)
+	mut XORKeyStream(dst mut []byte, src []byte)
 }
 
 type StreamReader struct {
-	S Stream
-	R io.Reader
+	S mut Stream
+	R mut io.Reader
 }
 
 type StreamWriter struct {
-	S   Stream
-	W   io.Writer
+	S   mut Stream
+	W   mut io.Writer
 	Err error // unused
 }

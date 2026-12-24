@@ -148,7 +148,7 @@ type Reader struct {
 	// Deprecated: TrailingComma is no longer used.
 	TrailingComma bool
 
-	r *bufio.Reader
+	r mut *bufio.Reader
 
 	// numLine is the current line being read in the CSV file.
 	numLine int
@@ -157,28 +157,28 @@ type Reader struct {
 	offset int64
 
 	// rawBuffer is a line buffer only used by the readLine method.
-	rawBuffer []byte
+	rawBuffer mut []byte
 
 	// recordBuffer holds the unescaped fields, one after another.
 	// The fields can be accessed by using the indexes in fieldIndexes.
 	// E.g., For the row `a,"b","c""d",e`, recordBuffer will contain `abc"de`
 	// and fieldIndexes will contain the indexes [1, 2, 5, 6].
-	recordBuffer []byte
+	recordBuffer mut []byte
 
 	// fieldIndexes is an index of fields inside recordBuffer.
 	// The i'th field ends at offset fieldIndexes[i] in recordBuffer.
-	fieldIndexes []int
+	fieldIndexes mut []int
 
 	// fieldPositions is an index of field positions for the
 	// last record returned by Read.
-	fieldPositions []position
+	fieldPositions mut []position
 
 	// lastRecord is a record cache and only used when ReuseRecord == true.
-	lastRecord []string
+	lastRecord mut []string
 }
 
 // NewReader returns a new Reader that reads from r.
-func NewReader(r io.Reader) *Reader {
+func NewReader(r mut io.Reader) mut *Reader {
 	return &Reader{
 		Comma: ',',
 		r:     bufio.NewReader(r),
@@ -194,7 +194,7 @@ func NewReader(r io.Reader) *Reader {
 // If there is no data left to be read, Read returns nil, [io.EOF].
 // If [Reader.ReuseRecord] is true, the returned slice may be shared
 // between multiple calls to Read.
-func (r *Reader) Read() (record []string, err error) {
+func (r mut *Reader) Read() (record mut []string, err error) {
 	if r.ReuseRecord {
 		record, err = r.readRecord(r.lastRecord)
 		r.lastRecord = record
@@ -235,7 +235,7 @@ type position struct {
 // A successful call returns err == nil, not err == [io.EOF]. Because ReadAll is
 // defined to read until EOF, it does not treat end of file as an error to be
 // reported.
-func (r *Reader) ReadAll() (records [][]string, err error) {
+func (r mut *Reader) ReadAll() (records mut []mut []string, err error) {
 	for {
 		record, err := r.readRecord(nil)
 		if err == io.EOF {
@@ -252,7 +252,7 @@ func (r *Reader) ReadAll() (records [][]string, err error) {
 // If EOF is hit without a trailing endline, it will be omitted.
 // If some bytes were read, then the error is never [io.EOF].
 // The result is only valid until the next call to readLine.
-func (r *Reader) readLine() ([]byte, error) {
+func (r mut *Reader) readLine() (mut []byte, error) {
 	line, err := r.r.ReadSlice('\n')
 	if err == bufio.ErrBufferFull {
 		r.rawBuffer = append(r.rawBuffer[:0], line...)
@@ -294,7 +294,7 @@ func nextRune(b []byte) rune {
 	return r
 }
 
-func (r *Reader) readRecord(dst []string) ([]string, error) {
+func (r mut *Reader) readRecord(dst mut []string) (mut []string, error) {
 	if r.Comma == r.Comment || !validDelim(r.Comma) || (r.Comment != 0 && !validDelim(r.Comment)) {
 		return nil, ErrInvalidDelim
 	}

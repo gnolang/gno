@@ -29,38 +29,38 @@ import (
 //
 // A Source is not safe for concurrent use by multiple goroutines.
 type Source interface {
-	Uint64() uint64
+	mut Uint64() uint64
 }
 
 // A Rand is a source of random numbers.
 type Rand struct {
-	src Source
+	src mut Source
 }
 
 // New returns a new Rand that uses random values from src
 // to generate other random values.
-func New(src Source) *Rand {
+func New(src mut Source) mut *Rand {
 	return &Rand{src: src}
 }
 
 // Int64 returns a non-negative pseudo-random 63-bit integer as an int64.
-func (r *Rand) Int64() int64 { return int64(r.src.Uint64() &^ (1 << 63)) }
+func (r mut *Rand) Int64() int64 { return int64(r.src.Uint64() &^ (1 << 63)) }
 
 // Uint32 returns a pseudo-random 32-bit value as a uint32.
-func (r *Rand) Uint32() uint32 { return uint32(r.src.Uint64() >> 32) }
+func (r mut *Rand) Uint32() uint32 { return uint32(r.src.Uint64() >> 32) }
 
 // Uint64 returns a pseudo-random 64-bit value as a uint64.
-func (r *Rand) Uint64() uint64 { return r.src.Uint64() }
+func (r mut *Rand) Uint64() uint64 { return r.src.Uint64() }
 
 // Int32 returns a non-negative pseudo-random 31-bit integer as an int32.
-func (r *Rand) Int32() int32 { return int32(r.src.Uint64() >> 33) }
+func (r mut *Rand) Int32() int32 { return int32(r.src.Uint64() >> 33) }
 
 // Int returns a non-negative pseudo-random int.
-func (r *Rand) Int() int { return int(uint(r.src.Uint64()) << 1 >> 1) }
+func (r mut *Rand) Int() int { return int(uint(r.src.Uint64()) << 1 >> 1) }
 
 // Int64N returns, as an int64, a non-negative pseudo-random number in the half-open interval [0,n).
 // It panics if n <= 0.
-func (r *Rand) Int64N(n int64) int64 {
+func (r mut *Rand) Int64N(n int64) int64 {
 	if n <= 0 {
 		panic("invalid argument to Int64N")
 	}
@@ -69,7 +69,7 @@ func (r *Rand) Int64N(n int64) int64 {
 
 // Uint64N returns, as a uint64, a non-negative pseudo-random number in the half-open interval [0,n).
 // It panics if n == 0.
-func (r *Rand) Uint64N(n uint64) uint64 {
+func (r mut *Rand) Uint64N(n uint64) uint64 {
 	if n == 0 {
 		panic("invalid argument to Uint64N")
 	}
@@ -77,7 +77,7 @@ func (r *Rand) Uint64N(n uint64) uint64 {
 }
 
 // uint64n is the no-bounds-checks version of Uint64N.
-func (r *Rand) uint64n(n uint64) uint64 {
+func (r mut *Rand) uint64n(n uint64) uint64 {
 	if is32bit && uint64(uint32(n)) == n {
 		return uint64(r.uint32n(uint32(n)))
 	}
@@ -127,7 +127,7 @@ func (r *Rand) uint64n(n uint64) uint64 {
 
 // uint32n is an identical computation to uint64n
 // but optimized for 32-bit systems.
-func (r *Rand) uint32n(n uint32) uint32 {
+func (r mut *Rand) uint32n(n uint32) uint32 {
 	if n&(n-1) == 0 { // n is power of two, can mask
 		return uint32(r.Uint64()) & (n - 1)
 	}
@@ -167,7 +167,7 @@ func (r *Rand) uint32n(n uint32) uint32 {
 
 // Int32N returns, as an int32, a non-negative pseudo-random number in the half-open interval [0,n).
 // It panics if n <= 0.
-func (r *Rand) Int32N(n int32) int32 {
+func (r mut *Rand) Int32N(n int32) int32 {
 	if n <= 0 {
 		panic("invalid argument to Int32N")
 	}
@@ -176,7 +176,7 @@ func (r *Rand) Int32N(n int32) int32 {
 
 // Uint32N returns, as a uint32, a non-negative pseudo-random number in the half-open interval [0,n).
 // It panics if n == 0.
-func (r *Rand) Uint32N(n uint32) uint32 {
+func (r mut *Rand) Uint32N(n uint32) uint32 {
 	if n == 0 {
 		panic("invalid argument to Uint32N")
 	}
@@ -187,7 +187,7 @@ const is32bit = ^uint(0)>>32 == 0
 
 // IntN returns, as an int, a non-negative pseudo-random number in the half-open interval [0,n).
 // It panics if n <= 0.
-func (r *Rand) IntN(n int) int {
+func (r mut *Rand) IntN(n int) int {
 	if n <= 0 {
 		panic("invalid argument to IntN")
 	}
@@ -196,7 +196,7 @@ func (r *Rand) IntN(n int) int {
 
 // UintN returns, as a uint, a non-negative pseudo-random number in the half-open interval [0,n).
 // It panics if n == 0.
-func (r *Rand) UintN(n uint) uint {
+func (r mut *Rand) UintN(n uint) uint {
 	if n == 0 {
 		panic("invalid argument to UintN")
 	}
@@ -204,20 +204,20 @@ func (r *Rand) UintN(n uint) uint {
 }
 
 // Float64 returns, as a float64, a pseudo-random number in the half-open interval [0.0,1.0).
-func (r *Rand) Float64() float64 {
+func (r mut *Rand) Float64() float64 {
 	// There are exactly 1<<53 float64s in [0,1). Use Intn(1<<53) / (1<<53).
 	return float64(r.Uint64()<<11>>11) / (1 << 53)
 }
 
 // Float32 returns, as a float32, a pseudo-random number in the half-open interval [0.0,1.0).
-func (r *Rand) Float32() float32 {
+func (r mut *Rand) Float32() float32 {
 	// There are exactly 1<<24 float32s in [0,1). Use Intn(1<<24) / (1<<24).
 	return float32(r.Uint32()<<8>>8) / (1 << 24)
 }
 
 // Perm returns, as a slice of n ints, a pseudo-random permutation of the integers
 // in the half-open interval [0,n).
-func (r *Rand) Perm(n int) []int {
+func (r mut *Rand) Perm(n int) mut []int {
 	p := make([]int, n)
 	for i := range p {
 		p[i] = i
@@ -229,7 +229,7 @@ func (r *Rand) Perm(n int) []int {
 // Shuffle pseudo-randomizes the order of elements.
 // n is the number of elements. Shuffle panics if n < 0.
 // swap swaps the elements with indexes i and j.
-func (r *Rand) Shuffle(n int, swap func(i, j int)) {
+func (r mut *Rand) Shuffle(n int, swap scoped func(i, j int)) {
 	if n < 0 {
 		panic("invalid argument to Shuffle")
 	}
@@ -313,12 +313,12 @@ func Float32() float32 { return globalRand.Float32() }
 
 // Perm returns, as a slice of n ints, a pseudo-random permutation of the integers
 // in the half-open interval [0,n) from the default Source.
-func Perm(n int) []int { return globalRand.Perm(n) }
+func Perm(n int) mut []int { return globalRand.Perm(n) }
 
 // Shuffle pseudo-randomizes the order of elements using the default Source.
 // n is the number of elements. Shuffle panics if n < 0.
 // swap swaps the elements with indexes i and j.
-func Shuffle(n int, swap func(i, j int)) { globalRand.Shuffle(n, swap) }
+func Shuffle(n int, swap scoped func(i, j int)) { globalRand.Shuffle(n, swap) }
 
 // NormFloat64 returns a normally distributed float64 in the range
 // [-math.MaxFloat64, +math.MaxFloat64] with

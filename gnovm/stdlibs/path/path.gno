@@ -17,7 +17,7 @@ package path
 // to hold the output until that output diverges from s.
 type lazybuf struct {
 	s   string
-	buf []byte
+	buf mut []byte
 	w   int
 }
 
@@ -28,7 +28,7 @@ func (b *lazybuf) index(i int) byte {
 	return b.s[i]
 }
 
-func (b *lazybuf) append(c byte) {
+func (b mut *lazybuf) append(c byte) {
 	if b.buf == nil {
 		if b.w < len(b.s) && b.s[b.w] == c {
 			b.w++

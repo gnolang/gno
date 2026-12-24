@@ -350,7 +350,7 @@ func BenchmarkBuildString_Builder(b *testing.B) {
 			for i := 0; i < numWrite; i++ {
 				buf.Write(someBytes)
 			}
-			sinkS = buf.String()
+			_ = buf.String()
 		}
 	})
 }
@@ -365,7 +365,7 @@ func BenchmarkBuildString_ByteBuffer(b *testing.B) {
 			for i := 0; i < numWrite; i++ {
 				buf.Write(someBytes)
 			}
-			sinkS = buf.String()
+			_ = buf.String()
 		}
 	})
 }

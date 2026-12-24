@@ -1,2 +1,2 @@
 module = "hash/adler32"
-gno = "0.9"
+gno = "0.10"

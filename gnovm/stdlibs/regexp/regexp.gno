@@ -115,9 +115,25 @@ func (re *Regexp) String() string {
 // As of Go 1.12, using Copy is no longer necessary to avoid lock contention.
 // Copy may still be appropriate if the reason for its use is to make
 // two copies with different Longest settings.
-func (re *Regexp) Copy() *Regexp {
-	re2 := *re
-	return &re2
+func (re *Regexp) Copy() mut *Regexp {
+	return &Regexp{
+		expr:           re.expr,
+		prog:           re.prog,
+		onepass:        re.onepass,
+		numSubexp:      re.numSubexp,
+		maxBitStateLen: re.maxBitStateLen,
+		subexpNames:    re.subexpNames,
+		prefix:         re.prefix,
+		prefixBytes:    re.prefixBytes,
+		prefixRune:     re.prefixRune,
+		prefixEnd:      re.prefixEnd,
+		mpool:          re.mpool,
+		matchcap:       re.matchcap,
+		prefixComplete: re.prefixComplete,
+		cond:           re.cond,
+		minInputLen:    re.minInputLen,
+		longest:        re.longest,
+	}
 }
 
 // Compile parses a regular expression and returns, if successful,
@@ -130,7 +146,7 @@ func (re *Regexp) Copy() *Regexp {
 // that Perl, Python, and other implementations use, although this
 // package implements it without the expense of backtracking.
 // For POSIX leftmost-longest matching, see CompilePOSIX.
-func Compile(expr string) (*Regexp, error) {
+func Compile(expr string) (mut *Regexp, error) {
 	return compile(expr, syntax.Perl, false)
 }
 
@@ -153,7 +169,7 @@ func Compile(expr string) (*Regexp, error) {
 // subexpression, then the second, and so on from left to right.
 // The POSIX rule is computationally prohibitive and not even well-defined.
 // See https://swtch.com/~rsc/regexp/regexp2.html#posix for details.
-func CompilePOSIX(expr string) (*Regexp, error) {
+func CompilePOSIX(expr string) (mut *Regexp, error) {
 	return compile(expr, syntax.POSIX, true)
 }
 
@@ -163,11 +179,11 @@ func CompilePOSIX(expr string) (*Regexp, error) {
 // it chooses a match that is as long as possible.
 // This method modifies the Regexp and may not be called concurrently
 // with any other methods.
-func (re *Regexp) Longest() {
+func (re mut *Regexp) Longest() {
 	re.longest = true
 }
 
-func compile(expr string, mode syntax.Flags, longest bool) (*Regexp, error) {
+func compile(expr string, mode syntax.Flags, longest bool) (mut *Regexp, error) {
 	re, err := syntax.Parse(expr, mode)
 	if err != nil {
 		return nil, err
@@ -175,8 +191,8 @@ func compile(expr string, mode syntax.Flags, longest bool) (*Regexp, error) {
 	maxCap := re.MaxCap()
 	capNames := re.CapNames()
 
-	re = re.Simplify()
-	prog, err := syntax.Compile(re)
+	re2 := re.Simplify()
+	prog, err := syntax.Compile(re2)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +209,7 @@ func compile(expr string, mode syntax.Flags, longest bool) (*Regexp, error) {
 		cond:        prog.StartCond(),
 		longest:     longest,
 		matchcap:    matchcap,
-		minInputLen: minInputLen(re),
+		minInputLen: minInputLen(re2),
 	}
 	if regexp.onepass == nil {
 		regexp.prefix, regexp.prefixComplete = prog.Prefix()
@@ -233,7 +249,7 @@ var (
 // get returns a machine to use for matching re.
 // It uses the re's machine cache if possible, to avoid
 // unnecessary allocation.
-func (re *Regexp) get() *machine {
+func (re *Regexp) get() mut *machine {
 	// m, ok := matchPool[re.mpool].Get().(*machine)
 	// if !ok {
 	m := new(machine)
@@ -261,7 +277,7 @@ func (re *Regexp) get() *machine {
 }
 
 // put returns a machine to the correct machine pool.
-func (re *Regexp) put(m *machine) {
+func (re *Regexp) put(m mut *machine) {
 	m.re = nil
 	m.p = nil
 	m.inputs.clear()
@@ -307,7 +323,7 @@ func minInputLen(re *syntax.Regexp) int {
 // MustCompile is like Compile but panics if the expression cannot be parsed.
 // It simplifies safe initialization of global variables holding compiled regular
 // expressions.
-func MustCompile(str string) *Regexp {
+func MustCompile(str string) mut *Regexp {
 	regexp, err := Compile(str)
 	if err != nil {
 		panic(`regexp: Compile(` + quote(str) + `): ` + err.Error())
@@ -318,7 +334,7 @@ func MustCompile(str string) *Regexp {
 // MustCompilePOSIX is like CompilePOSIX but panics if the expression cannot be parsed.
 // It simplifies safe initialization of global variables holding compiled regular
 // expressions.
-func MustCompilePOSIX(str string) *Regexp {
+func MustCompilePOSIX(str string) mut *Regexp {
 	regexp, err := CompilePOSIX(str)
 	if err != nil {
 		panic(`regexp: CompilePOSIX(` + quote(str) + `): ` + err.Error())
@@ -370,8 +386,8 @@ const endOfText rune = -1
 // input abstracts different representations of the input text. It provides
 // one-character lookahead.
 type input interface {
-	step(pos int) (r rune, width int) // advance one rune
-	canCheckPrefix() bool             // can we look ahead without losing info?
+	mut step(pos int) (r rune, width int) // advance one rune
+	canCheckPrefix() bool                 // can we look ahead without losing info?
 	hasPrefix(re *Regexp) bool
 	index(re *Regexp, pos int) int
 	context(pos int) lazyFlag
@@ -473,12 +489,12 @@ func (i *inputBytes) context(pos int) lazyFlag {
 
 // inputReader scans a RuneReader.
 type inputReader struct {
-	r     io.RuneReader
+	r     mut io.RuneReader
 	atEOT bool
 	pos   int
 }
 
-func (i *inputReader) step(pos int) (rune, int) {
+func (i mut *inputReader) step(pos int) (rune, int) {
 	if !i.atEOT && pos != i.pos {
 		return endOfText, 0
 	}
@@ -516,7 +532,7 @@ func (re *Regexp) LiteralPrefix() (prefix string, complete bool) {
 
 // MatchReader reports whether the text returned by the RuneReader
 // contains any match of the regular expression re.
-func (re *Regexp) MatchReader(r io.RuneReader) bool {
+func (re *Regexp) MatchReader(r mut io.RuneReader) bool {
 	return re.doMatch(r, nil, "")
 }
 
@@ -535,7 +551,7 @@ func (re *Regexp) Match(b []byte) bool {
 // MatchReader reports whether the text returned by the RuneReader
 // contains any match of the regular expression pattern.
 // More complicated queries need to use Compile and the full Regexp interface.
-func MatchReader(pattern string, r io.RuneReader) (matched bool, err error) {
+func MatchReader(pattern string, r mut io.RuneReader) (matched bool, err error) {
 	re, err := Compile(pattern)
 	if err != nil {
 		return false, err
@@ -573,7 +589,7 @@ func (re *Regexp) ReplaceAllString(src, repl string) string {
 	if strings.Contains(repl, "$") {
 		n = 2 * (re.numSubexp + 1)
 	}
-	b := re.replaceAll(nil, src, n, func(dst []byte, match []int) []byte {
+	b := re.replaceAll(nil, src, n, func(dst mut []byte, match []int) mut []byte {
 		return re.expand(dst, repl, nil, src, match)
 	})
 	return string(b)
@@ -583,7 +599,7 @@ func (re *Regexp) ReplaceAllString(src, repl string) string {
 // with the replacement string repl. The replacement repl is substituted directly,
 // without using Expand.
 func (re *Regexp) ReplaceAllLiteralString(src, repl string) string {
-	return string(re.replaceAll(nil, src, 2, func(dst []byte, match []int) []byte {
+	return string(re.replaceAll(nil, src, 2, func(dst mut []byte, match []int) mut []byte {
 		return append(dst, repl...)
 	}))
 }
@@ -592,14 +608,14 @@ func (re *Regexp) ReplaceAllLiteralString(src, repl string) string {
 // Regexp have been replaced by the return value of function repl applied
 // to the matched substring. The replacement returned by repl is substituted
 // directly, without using Expand.
-func (re *Regexp) ReplaceAllStringFunc(src string, repl func(string) string) string {
-	b := re.replaceAll(nil, src, 2, func(dst []byte, match []int) []byte {
+func (re *Regexp) ReplaceAllStringFunc(src string, repl scoped func(string) string) string {
+	b := re.replaceAll(nil, src, 2, func(dst mut []byte, match []int) mut []byte {
 		return append(dst, repl(src[match[0]:match[1]])...)
 	})
 	return string(b)
 }
 
-func (re *Regexp) replaceAll(bsrc []byte, src string, nmatch int, repl func(dst []byte, m []int) []byte) []byte {
+func (re *Regexp) replaceAll(bsrc []byte, src string, nmatch int, repl scoped func(dst mut []byte, m []int) mut []byte) mut []byte {
 	lastMatchEnd := 0 // end position of the most recent match
 	searchPos := 0    // position where we next look for a match
 	var buf []byte
@@ -667,13 +683,13 @@ func (re *Regexp) replaceAll(bsrc []byte, src string, nmatch int, repl func(dst 
 // ReplaceAll returns a copy of src, replacing matches of the Regexp
 // with the replacement text repl. Inside repl, $ signs are interpreted as
 // in Expand, so for instance $1 represents the text of the first submatch.
-func (re *Regexp) ReplaceAll(src, repl []byte) []byte {
+func (re *Regexp) ReplaceAll(src, repl []byte) mut []byte {
 	n := 2
 	if bytes.IndexByte(repl, '$') >= 0 {
 		n = 2 * (re.numSubexp + 1)
 	}
 	srepl := ""
-	b := re.replaceAll(src, "", n, func(dst []byte, match []int) []byte {
+	b := re.replaceAll(src, "", n, func(dst mut []byte, match []int) mut []byte {
 		if len(srepl) != len(repl) {
 			srepl = string(repl)
 		}
@@ -685,8 +701,8 @@ func (re *Regexp) ReplaceAll(src, repl []byte) []byte {
 // ReplaceAllLiteral returns a copy of src, replacing matches of the Regexp
 // with the replacement bytes repl. The replacement repl is substituted directly,
 // without using Expand.
-func (re *Regexp) ReplaceAllLiteral(src, repl []byte) []byte {
-	return re.replaceAll(src, "", 2, func(dst []byte, match []int) []byte {
+func (re *Regexp) ReplaceAllLiteral(src, repl []byte) mut []byte {
+	return re.replaceAll(src, "", 2, func(dst mut []byte, match []int) mut []byte {
 		return append(dst, repl...)
 	})
 }
@@ -695,8 +711,8 @@ func (re *Regexp) ReplaceAllLiteral(src, repl []byte) []byte {
 // Regexp have been replaced by the return value of function repl applied
 // to the matched byte slice. The replacement returned by repl is substituted
 // directly, without using Expand.
-func (re *Regexp) ReplaceAllFunc(src []byte, repl func([]byte) []byte) []byte {
-	return re.replaceAll(src, "", 2, func(dst []byte, match []int) []byte {
+func (re *Regexp) ReplaceAllFunc(src []byte, repl scoped func([]byte) []byte) mut []byte {
+	return re.replaceAll(src, "", 2, func(dst mut []byte, match []int) mut []byte {
 		return append(dst, repl(src[match[0]:match[1]])...)
 	})
 }
@@ -750,7 +766,7 @@ func QuoteMeta(s string) string {
 // For example, "(a){0}" turns into an empty program, so the
 // maximum capture in the program is 0 but we need to return
 // an expression for \1.  Pad appends -1s to the slice a as needed.
-func (re *Regexp) pad(a []int) []int {
+func (re *Regexp) pad(a mut []int) mut []int {
 	if a == nil {
 		// No match.
 		return nil
@@ -765,7 +781,7 @@ func (re *Regexp) pad(a []int) []int {
 // allMatches calls deliver at most n times
 // with the location of successive matches in the input text.
 // The input text is b if non-nil, otherwise s.
-func (re *Regexp) allMatches(s string, b []byte, n int, deliver func([]int)) {
+func (re *Regexp) allMatches(s string, b []byte, n int, deliver scoped func(mut []int)) {
 	var end int
 	if b == nil {
 		end = len(s)
@@ -826,7 +842,7 @@ func (re *Regexp) Find(b []byte) []byte {
 // the leftmost match in b of the regular expression. The match itself is at
 // b[loc[0]:loc[1]].
 // A return value of nil indicates no match.
-func (re *Regexp) FindIndex(b []byte) (loc []int) {
+func (re *Regexp) FindIndex(b []byte) (loc mut []int) {
 	a := re.doExecute(nil, b, "", 0, 2, nil)
 	if a == nil {
 		return nil
@@ -852,7 +868,7 @@ func (re *Regexp) FindString(s string) string {
 // location of the leftmost match in s of the regular expression. The match
 // itself is at s[loc[0]:loc[1]].
 // A return value of nil indicates no match.
-func (re *Regexp) FindStringIndex(s string) (loc []int) {
+func (re *Regexp) FindStringIndex(s string) (loc mut []int) {
 	a := re.doExecute(nil, nil, s, 0, 2, nil)
 	if a == nil {
 		return nil
@@ -865,7 +881,7 @@ func (re *Regexp) FindStringIndex(s string) (loc []int) {
 // the RuneReader. The match text was found in the input stream at
 // byte offset loc[0] through loc[1]-1.
 // A return value of nil indicates no match.
-func (re *Regexp) FindReaderIndex(r io.RuneReader) (loc []int) {
+func (re *Regexp) FindReaderIndex(r mut io.RuneReader) (loc mut []int) {
 	a := re.doExecute(r, nil, "", 0, 2, nil)
 	if a == nil {
 		return nil
@@ -878,7 +894,7 @@ func (re *Regexp) FindReaderIndex(r io.RuneReader) (loc []int) {
 // subexpressions, as defined by the 'Submatch' descriptions in the package
 // comment.
 // A return value of nil indicates no match.
-func (re *Regexp) FindSubmatch(b []byte) [][]byte {
+func (re *Regexp) FindSubmatch(b []byte) mut [][]byte {
 	var dstCap [4]int
 	a := re.doExecute(nil, b, "", 0, re.prog.NumCap, dstCap[:0])
 	if a == nil {
@@ -910,18 +926,18 @@ func (re *Regexp) FindSubmatch(b []byte) [][]byte {
 // equivalent to ${1x}, not ${1}x, and, $10 is equivalent to ${10}, not ${1}0.
 //
 // To insert a literal $ in the output, use $$ in the template.
-func (re *Regexp) Expand(dst []byte, template []byte, src []byte, match []int) []byte {
+func (re *Regexp) Expand(dst mut []byte, template []byte, src []byte, match []int) mut []byte {
 	return re.expand(dst, string(template), src, "", match)
 }
 
 // ExpandString is like Expand but the template and source are strings.
 // It appends to and returns a byte slice in order to give the calling
 // code control over allocation.
-func (re *Regexp) ExpandString(dst []byte, template string, src string, match []int) []byte {
+func (re *Regexp) ExpandString(dst mut []byte, template string, src string, match []int) mut []byte {
 	return re.expand(dst, template, nil, src, match)
 }
 
-func (re *Regexp) expand(dst []byte, template string, bsrc []byte, src string, match []int) []byte {
+func (re *Regexp) expand(dst mut []byte, template string, bsrc []byte, src string, match []int) mut []byte {
 	for len(template) > 0 {
 		i := strings.Index(template, "$")
 		if i < 0 {
@@ -1026,7 +1042,7 @@ func extract(str string) (name string, num int, rest string, ok bool) {
 // its subexpressions, as defined by the 'Submatch' and 'Index' descriptions
 // in the package comment.
 // A return value of nil indicates no match.
-func (re *Regexp) FindSubmatchIndex(b []byte) []int {
+func (re *Regexp) FindSubmatchIndex(b []byte) mut []int {
 	return re.pad(re.doExecute(nil, b, "", 0, re.prog.NumCap, nil))
 }
 
@@ -1035,7 +1051,7 @@ func (re *Regexp) FindSubmatchIndex(b []byte) []int {
 // its subexpressions, as defined by the 'Submatch' description in the
 // package comment.
 // A return value of nil indicates no match.
-func (re *Regexp) FindStringSubmatch(s string) []string {
+func (re *Regexp) FindStringSubmatch(s string) mut []string {
 	var dstCap [4]int
 	a := re.doExecute(nil, nil, s, 0, re.prog.NumCap, dstCap[:0])
 	if a == nil {
@@ -1055,7 +1071,7 @@ func (re *Regexp) FindStringSubmatch(s string) []string {
 // matches, if any, of its subexpressions, as defined by the 'Submatch' and
 // 'Index' descriptions in the package comment.
 // A return value of nil indicates no match.
-func (re *Regexp) FindStringSubmatchIndex(s string) []int {
+func (re *Regexp) FindStringSubmatchIndex(s string) mut []int {
 	return re.pad(re.doExecute(nil, nil, s, 0, re.prog.NumCap, nil))
 }
 
@@ -1064,7 +1080,7 @@ func (re *Regexp) FindStringSubmatchIndex(s string) []int {
 // the RuneReader, and the matches, if any, of its subexpressions, as defined
 // by the 'Submatch' and 'Index' descriptions in the package comment. A
 // return value of nil indicates no match.
-func (re *Regexp) FindReaderSubmatchIndex(r io.RuneReader) []int {
+func (re *Regexp) FindReaderSubmatchIndex(r mut io.RuneReader) mut []int {
 	return re.pad(re.doExecute(r, nil, "", 0, re.prog.NumCap, nil))
 }
 
@@ -1074,12 +1090,12 @@ const startSize = 10 // The size at which to start a slice in the 'All' routines
 // matches of the expression, as defined by the 'All' description in the
 // package comment.
 // A return value of nil indicates no match.
-func (re *Regexp) FindAll(b []byte, n int) [][]byte {
+func (re *Regexp) FindAll(b []byte, n int) mut [][]byte {
 	if n < 0 {
 		n = len(b) + 1
 	}
-	var result [][]byte
-	re.allMatches("", b, n, func(match []int) {
+	var result mut [][]byte
+	re.allMatches("", b, n, func(match mut []int) {
 		if result == nil {
 			result = make([][]byte, 0, startSize)
 		}
@@ -1092,14 +1108,14 @@ func (re *Regexp) FindAll(b []byte, n int) [][]byte {
 // successive matches of the expression, as defined by the 'All' description
 // in the package comment.
 // A return value of nil indicates no match.
-func (re *Regexp) FindAllIndex(b []byte, n int) [][]int {
+func (re *Regexp) FindAllIndex(b []byte, n int) mut []mut []int {
 	if n < 0 {
 		n = len(b) + 1
 	}
-	var result [][]int
-	re.allMatches("", b, n, func(match []int) {
+	var result mut []mut []int
+	re.allMatches("", b, n, func(match mut []int) {
 		if result == nil {
-			result = make([][]int, 0, startSize)
+			result = make([]mut []int, 0, startSize)
 		}
 		result = append(result, match[0:2])
 	})
@@ -1110,12 +1126,12 @@ func (re *Regexp) FindAllIndex(b []byte, n int) [][]int {
 // successive matches of the expression, as defined by the 'All' description
 // in the package comment.
 // A return value of nil indicates no match.
-func (re *Regexp) FindAllString(s string, n int) []string {
+func (re *Regexp) FindAllString(s string, n int) mut []string {
 	if n < 0 {
 		n = len(s) + 1
 	}
-	var result []string
-	re.allMatches(s, nil, n, func(match []int) {
+	var result mut []string
+	re.allMatches(s, nil, n, func(match mut []int) {
 		if result == nil {
 			result = make([]string, 0, startSize)
 		}
@@ -1128,14 +1144,14 @@ func (re *Regexp) FindAllString(s string, n int) []string {
 // slice of all successive matches of the expression, as defined by the 'All'
 // description in the package comment.
 // A return value of nil indicates no match.
-func (re *Regexp) FindAllStringIndex(s string, n int) [][]int {
+func (re *Regexp) FindAllStringIndex(s string, n int) mut []mut []int {
 	if n < 0 {
 		n = len(s) + 1
 	}
-	var result [][]int
-	re.allMatches(s, nil, n, func(match []int) {
+	var result mut []mut []int
+	re.allMatches(s, nil, n, func(match mut []int) {
 		if result == nil {
-			result = make([][]int, 0, startSize)
+			result = make([]mut []int, 0, startSize)
 		}
 		result = append(result, match[0:2])
 	})
@@ -1146,14 +1162,14 @@ func (re *Regexp) FindAllStringIndex(s string, n int) [][]int {
 // of all successive matches of the expression, as defined by the 'All'
 // description in the package comment.
 // A return value of nil indicates no match.
-func (re *Regexp) FindAllSubmatch(b []byte, n int) [][][]byte {
+func (re *Regexp) FindAllSubmatch(b []byte, n int) mut []mut [][]byte {
 	if n < 0 {
 		n = len(b) + 1
 	}
-	var result [][][]byte
-	re.allMatches("", b, n, func(match []int) {
+	var result mut []mut [][]byte
+	re.allMatches("", b, n, func(match mut []int) {
 		if result == nil {
-			result = make([][][]byte, 0, startSize)
+			result = make([]mut [][]byte, 0, startSize)
 		}
 		slice := make([][]byte, len(match)/2)
 		for j := range slice {
@@ -1170,14 +1186,14 @@ func (re *Regexp) FindAllSubmatch(b []byte, n int) [][][]byte {
 // a slice of all successive matches of the expression, as defined by the
 // 'All' description in the package comment.
 // A return value of nil indicates no match.
-func (re *Regexp) FindAllSubmatchIndex(b []byte, n int) [][]int {
+func (re *Regexp) FindAllSubmatchIndex(b []byte, n int) mut []mut []int {
 	if n < 0 {
 		n = len(b) + 1
 	}
-	var result [][]int
-	re.allMatches("", b, n, func(match []int) {
+	var result mut []mut []int
+	re.allMatches("", b, n, func(match mut []int) {
 		if result == nil {
-			result = make([][]int, 0, startSize)
+			result = make([]mut []int, 0, startSize)
 		}
 		result = append(result, match)
 	})
@@ -1188,14 +1204,14 @@ func (re *Regexp) FindAllSubmatchIndex(b []byte, n int) [][]int {
 // returns a slice of all successive matches of the expression, as defined by
 // the 'All' description in the package comment.
 // A return value of nil indicates no match.
-func (re *Regexp) FindAllStringSubmatch(s string, n int) [][]string {
+func (re *Regexp) FindAllStringSubmatch(s string, n int) mut []mut []string {
 	if n < 0 {
 		n = len(s) + 1
 	}
-	var result [][]string
-	re.allMatches(s, nil, n, func(match []int) {
+	var result mut []mut []string
+	re.allMatches(s, nil, n, func(match mut []int) {
 		if result == nil {
-			result = make([][]string, 0, startSize)
+			result = make([]mut []string, 0, startSize)
 		}
 		slice := make([]string, len(match)/2)
 		for j := range slice {
@@ -1213,14 +1229,14 @@ func (re *Regexp) FindAllStringSubmatch(s string, n int) [][]string {
 // the expression, as defined by the 'All' description in the package
 // comment.
 // A return value of nil indicates no match.
-func (re *Regexp) FindAllStringSubmatchIndex(s string, n int) [][]int {
+func (re *Regexp) FindAllStringSubmatchIndex(s string, n int) mut []mut []int {
 	if n < 0 {
 		n = len(s) + 1
 	}
-	var result [][]int
-	re.allMatches(s, nil, n, func(match []int) {
+	var result mut []mut []int
+	re.allMatches(s, nil, n, func(match mut []int) {
 		if result == nil {
-			result = make([][]int, 0, startSize)
+			result = make([]mut []int, 0, startSize)
 		}
 		result = append(result, match)
 	})
@@ -1244,7 +1260,7 @@ func (re *Regexp) FindAllStringSubmatchIndex(s string, n int) [][]int {
 //	n > 0: at most n substrings; the last substring will be the unsplit remainder.
 //	n == 0: the result is nil (zero substrings)
 //	n < 0: all substrings
-func (re *Regexp) Split(s string, n int) []string {
+func (re *Regexp) Split(s string, n int) mut []string {
 	if n == 0 {
 		return nil
 	}

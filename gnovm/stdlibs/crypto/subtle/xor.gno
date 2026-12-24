@@ -10,7 +10,7 @@ package subtle
 // XXX: In the original implementation, XORBytes also checked for memory overlap
 // between the destination and the input slices. Since buf is always freshly
 // allocated here, overlap with x or y is impossible and the check is omitted.
-func XORBytes(x, y []byte) []byte {
+func XORBytes(x, y []byte) mut []byte {
 	n := min(len(x), len(y))
 	buf := make([]byte, n)
 	xorBytes(buf, x, y, n)
@@ -22,7 +22,7 @@ func XORBytes(x, y []byte) []byte {
 //
 // WARNING: dst must not overlap with x or y unless it is exactly the same slice.
 // Otherwise, the behavior may be surprising and incorrect because overlap checks were removed.
-func XORBytesUnsafe(dst, x, y []byte) int {
+func XORBytesUnsafe(dst mut []byte, x, y []byte) int {
 	n := min(len(x), len(y))
 	if n == 0 {
 		return 0
@@ -37,7 +37,7 @@ func XORBytesUnsafe(dst, x, y []byte) int {
 
 // xorBytes XORs bytes from x and y into dst.
 // All slices must have length >= n.
-func xorBytes(dst, x, y []byte, n int) {
+func xorBytes(dst mut []byte, x, y []byte, n int) {
 	for i := 0; i < n; i++ {
 		dst[i] = x[i] ^ y[i]
 	}

@@ -71,7 +71,7 @@ func special(s string) (f float64, n int, ok bool) {
 	return 0, 0, false
 }
 
-func (b *decimal) set(s string) (ok bool) {
+func (b mut *decimal) set(s string) (ok bool) {
 	i := 0
 	b.neg = false
 	b.trunc = false
@@ -311,7 +311,7 @@ loop:
 // decimal power of ten to binary power of two.
 var powtab = []int{1, 3, 6, 9, 13, 16, 19, 23, 26}
 
-func (d *decimal) floatBits(flt *floatInfo) (b uint64, overflow bool) {
+func (d mut *decimal) floatBits(flt *floatInfo) (b uint64, overflow bool) {
 	var exp int
 	var mant uint64
 

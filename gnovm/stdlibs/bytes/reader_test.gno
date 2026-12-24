@@ -200,13 +200,13 @@ func TestReaderLen(t *testing.T) {
 
 var UnreadRuneErrorTests = []struct {
 	name string
-	f    func(*bytes.Reader)
+	f    mut func(mut *bytes.Reader)
 }{
-	{"Read", func(r *bytes.Reader) { r.Read([]byte{0}) }},
-	{"ReadByte", func(r *bytes.Reader) { r.ReadByte() }},
-	{"UnreadRune", func(r *bytes.Reader) { r.UnreadRune() }},
-	{"Seek", func(r *bytes.Reader) { r.Seek(0, io.SeekCurrent) }},
-	{"WriteTo", func(r *bytes.Reader) { r.WriteTo(&bytes.Buffer{}) }},
+	{"Read", func(r mut *bytes.Reader) { r.Read([]byte{0}) }},
+	{"ReadByte", func(r mut *bytes.Reader) { r.ReadByte() }},
+	{"UnreadRune", func(r mut *bytes.Reader) { r.UnreadRune() }},
+	{"Seek", func(r mut *bytes.Reader) { r.Seek(0, io.SeekCurrent) }},
+	{"WriteTo", func(r mut *bytes.Reader) { r.WriteTo(&bytes.Buffer{}) }},
 }
 
 func TestUnreadRuneError(t *testing.T) {
@@ -247,10 +247,10 @@ func TestReaderCopyNothing(t *testing.T) {
 		err error
 	}
 	type justReader struct {
-		io.Reader
+		mut io.Reader
 	}
 	type justWriter struct {
-		io.Writer
+		mut io.Writer
 	}
 	discard := justWriter{io.Discard} // hide ReadFrom
 

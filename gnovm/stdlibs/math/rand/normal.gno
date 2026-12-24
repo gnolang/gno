@@ -34,7 +34,7 @@ func absInt32(i int32) uint32 {
 // adjust the output using:
 //
 //	sample = NormFloat64() * desiredStdDev + desiredMean
-func (r *Rand) NormFloat64() float64 {
+func (r mut *Rand) NormFloat64() float64 {
 	for {
 		u := r.Uint64()
 		j := int32(u) // Possibly negative

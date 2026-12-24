@@ -7,14 +7,14 @@ import (
 	"strconv"
 )
 
-func erase(b []byte) {
+func erase(b mut []byte) {
 	// compiles to memclr
 	for i := range b {
 		b[i] = 0
 	}
 }
 
-func copyAndErase(dst, src []byte) int {
+func copyAndErase(dst mut []byte, src mut []byte) int {
 	n := copy(dst, src)
 	erase(src[:n])
 	return n
@@ -23,7 +23,7 @@ func copyAndErase(dst, src []byte) int {
 // An RNG is a cryptographically-strong RNG constructed from the ChaCha stream
 // cipher.
 type RNG struct {
-	buf    []byte
+	buf    mut []byte
 	n      int
 	rounds int
 }
@@ -37,7 +37,7 @@ type RNG struct {
 // io.CopyBuffer instead of io.Copy. Callers should also be aware that b is
 // xored with random data, not directly overwritten; this means that the new
 // contents of b depend on its previous contents.
-func (r *RNG) Read(b []byte) (int, error) {
+func (r mut *RNG) Read(b mut []byte) (int, error) {
 	if len(b) <= len(r.buf[r.n:]) {
 		// can fill b entirely from buffer
 		r.n += copyAndErase(b, r.buf[r.n:])
@@ -58,32 +58,32 @@ func (r *RNG) Read(b []byte) (int, error) {
 }
 
 // Bytes is a helper function that allocates and returns n bytes of random data.
-func (r *RNG) Bytes(n int) []byte {
+func (r mut *RNG) Bytes(n int) mut []byte {
 	b := make([]byte, n)
 	r.Read(b)
 	return b
 }
 
 // Entropy256 is a helper function that returns 256 bits of random data.
-func (r *RNG) Entropy256() (entropy [32]byte) {
+func (r mut *RNG) Entropy256() (entropy [32]byte) {
 	r.Read(entropy[:])
 	return
 }
 
 // Entropy192 is a helper function that returns 192 bits of random data.
-func (r *RNG) Entropy192() (entropy [24]byte) {
+func (r mut *RNG) Entropy192() (entropy [24]byte) {
 	r.Read(entropy[:])
 	return
 }
 
 // Entropy128 is a helper function that returns 128 bits of random data.
-func (r *RNG) Entropy128() (entropy [16]byte) {
+func (r mut *RNG) Entropy128() (entropy [16]byte) {
 	r.Read(entropy[:])
 	return
 }
 
 // Uint64n returns a uniform random uint64 in [0,n). It panics if n == 0.
-func (r *RNG) Uint64n(n uint64) uint64 {
+func (r mut *RNG) Uint64n(n uint64) uint64 {
 	if n == 0 {
 		panic("frand: argument to Uint64n is 0")
 	}
@@ -104,7 +104,7 @@ again:
 }
 
 // Intn returns a uniform random int in [0,n). It panics if n <= 0.
-func (r *RNG) Intn(n int) int {
+func (r mut *RNG) Intn(n int) int {
 	if n <= 0 {
 		panic("frand: argument to Intn is <= 0: " + strconv.Itoa(n))
 	}
@@ -122,7 +122,7 @@ func (r *RNG) Float64() float64 {
 */
 
 // Perm returns a random permutation of the integers [0,n). It panics if n < 0.
-func (r *RNG) Perm(n int) []int {
+func (r mut *RNG) Perm(n int) mut []int {
 	m := make([]int, n)
 	for i := 1; i < n; i++ {
 		j := r.Intn(i + 1)
@@ -134,7 +134,7 @@ func (r *RNG) Perm(n int) []int {
 
 // Shuffle randomly permutes n elements by repeatedly calling swap in the range
 // [0,n). It panics if n < 0.
-func (r *RNG) Shuffle(n int, swap func(i, j int)) {
+func (r mut *RNG) Shuffle(n int, swap scoped func(i, j int)) {
 	for i := n - 1; i > 0; i-- {
 		swap(i, r.Intn(i+1))
 	}
@@ -143,7 +143,7 @@ func (r *RNG) Shuffle(n int, swap func(i, j int)) {
 // NewCustom returns a new RNG instance seeded with the provided entropy and
 // using the specified buffer size and number of ChaCha rounds. It panics if
 // len(seed) != 32, bufsize < 32, or rounds != 8, 12 or 20.
-func NewCustom(seed []byte, bufsize int, rounds int) *RNG {
+func NewCustom(seed []byte, bufsize int, rounds int) mut *RNG {
 	if len(seed) != chacha.KeySize {
 		panic("frand: invalid seed size")
 	} else if bufsize < chacha.KeySize {
@@ -160,7 +160,7 @@ func NewCustom(seed []byte, bufsize int, rounds int) *RNG {
 	}
 }
 
-func NewFromSeed(seed []byte) *RNG {
+func NewFromSeed(seed []byte) mut *RNG {
 	return NewCustom(seed, 1024, 12)
 }
 
@@ -280,13 +280,13 @@ func (rngReader) Read(b []byte) (int, error) { return Read(b) }
 // A Source is a math/rand-compatible source of entropy. It is safe for
 // concurrent use by multiple goroutines
 type Source struct {
-	rng *RNG
+	rng mut *RNG
 	// mu  sync.Mutex XXX
 }
 
 // Seed uses the provided seed value to initialize the Source to a
 // deterministic state.
-func (s *Source) Seed(i int64) {
+func (s mut *Source) Seed(i int64) {
 	// s.mu.Lock()
 	// defer s.mu.Unlock()
 	seed := make([]byte, chacha.KeySize)
@@ -299,18 +299,18 @@ func (s *Source) Seed(i int64) {
 }
 
 // Int63 returns a non-negative random 63-bit integer as an int64.
-func (s *Source) Int63() int64 {
+func (s mut *Source) Int63() int64 {
 	// s.mu.Lock()
 	// defer s.mu.Unlock()
 	return int64(s.rng.Uint64n(1 << 63))
 }
 
 // Uint64 returns a random 64-bit integer.
-func (s *Source) Uint64() uint64 {
+func (s mut *Source) Uint64() uint64 {
 	// s.mu.Lock()
 	// defer s.mu.Unlock()
 	return s.rng.Uint64n(math.MaxUint64)
 }
 
 // NewSource returns a source for use with the math/rand package.
-func NewSourceFromSeed(seed []byte) *Source { return &Source{rng: NewFromSeed(seed)} }
+func NewSourceFromSeed(seed []byte) mut *Source { return &Source{rng: NewFromSeed(seed)} }

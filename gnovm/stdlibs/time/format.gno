@@ -396,7 +396,7 @@ func lookup(tab []string, val string) (int, string, error) {
 // appendInt appends the decimal form of x to b and returns the result.
 // If the decimal form (excluding sign) is shorter than width, the result is padded with leading 0's.
 // Duplicates functionality in strconv, but avoids dependency.
-func appendInt(b []byte, x int, width int) []byte {
+func appendInt(b mut []byte, x int, width int) mut []byte {
 	u := uint(x)
 	if x < 0 {
 		b = append(b, '-')
@@ -468,7 +468,7 @@ func separator(std int) byte {
 
 // formatNano appends a fractional second, as nanoseconds, to b
 // and returns the result.
-func formatNano(b []byte, nanosec uint, std int) []byte {
+func formatNano(b mut []byte, nanosec uint, std int) mut []byte {
 	var (
 		n         = digitsLen(std)
 		separator = separator(std)
@@ -589,7 +589,7 @@ func (t Time) Format(layout string) string {
 
 // AppendFormat is like Format but appends the textual
 // representation to b and returns the extended buffer.
-func (t Time) AppendFormat(b []byte, layout string) []byte {
+func (t Time) AppendFormat(b mut []byte, layout string) mut []byte {
 	var (
 		name, offset, abs = t.locabs()
 

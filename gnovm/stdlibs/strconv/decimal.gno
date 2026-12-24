@@ -58,7 +58,7 @@ func (a *decimal) String() string {
 	return string(buf[0:w])
 }
 
-func digitZero(dst []byte) int {
+func digitZero(dst mut []byte) int {
 	for i := range dst {
 		dst[i] = '0'
 	}
@@ -68,7 +68,7 @@ func digitZero(dst []byte) int {
 // trim trailing zeros from number.
 // (They are meaningless; the decimal point is tracked
 // independent of the number of digits.)
-func trim(a *decimal) {
+func trim(a mut *decimal) {
 	for a.nd > 0 && a.d[a.nd-1] == '0' {
 		a.nd--
 	}
@@ -78,7 +78,7 @@ func trim(a *decimal) {
 }
 
 // Assign v to a.
-func (a *decimal) Assign(v uint64) {
+func (a mut *decimal) Assign(v uint64) {
 	var buf [24]byte
 
 	// Write reversed decimal in buf.
@@ -107,7 +107,7 @@ const uintSize = 32 << (^uint(0) >> 63)
 const maxShift = uintSize - 4
 
 // Binary shift right (/ 2) by k bits.  k <= maxShift to avoid overflow.
-func rightShift(a *decimal, k uint) {
+func rightShift(a mut *decimal, k uint) {
 	r := 0 // read pointer
 	w := 0 // write pointer
 
@@ -266,7 +266,7 @@ func prefixIsLessThan(b []byte, s string) bool {
 }
 
 // Binary shift left (* 2) by k bits.  k <= maxShift to avoid overflow.
-func leftShift(a *decimal, k uint) {
+func leftShift(a mut *decimal, k uint) {
 	delta := leftcheats[k].delta
 	if prefixIsLessThan(a.d[0:a.nd], leftcheats[k].cutoff) {
 		delta--
@@ -312,7 +312,7 @@ func leftShift(a *decimal, k uint) {
 }
 
 // Binary shift left (k > 0) or right (k < 0).
-func (a *decimal) Shift(k int) {
+func (a mut *decimal) Shift(k int) {
 	switch {
 	case a.nd == 0:
 		// nothing to do: a == 0
@@ -351,7 +351,7 @@ func shouldRoundUp(a *decimal, nd int) bool {
 // If nd is zero, it means we're rounding
 // just to the left of the digits, as in
 // 0.09 -> 0.1.
-func (a *decimal) Round(nd int) {
+func (a mut *decimal) Round(nd int) {
 	if nd < 0 || nd >= a.nd {
 		return
 	}
@@ -363,7 +363,7 @@ func (a *decimal) Round(nd int) {
 }
 
 // Round a down to nd digits (or fewer).
-func (a *decimal) RoundDown(nd int) {
+func (a mut *decimal) RoundDown(nd int) {
 	if nd < 0 || nd >= a.nd {
 		return
 	}
@@ -372,7 +372,7 @@ func (a *decimal) RoundDown(nd int) {
 }
 
 // Round a up to nd digits (or fewer).
-func (a *decimal) RoundUp(nd int) {
+func (a mut *decimal) RoundUp(nd int) {
 	if nd < 0 || nd >= a.nd {
 		return
 	}

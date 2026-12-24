@@ -27,7 +27,7 @@ func FormatBool(b bool) string {
 
 // AppendBool appends "true" or "false", according to the value of b,
 // to dst and returns the extended buffer.
-func AppendBool(dst []byte, b bool) []byte {
+func AppendBool(dst mut []byte, b bool) mut []byte {
 	if b {
 		return append(dst, "true"...)
 	}

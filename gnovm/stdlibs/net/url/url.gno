@@ -462,7 +462,7 @@ func getScheme(rawURL string) (scheme, path string, err error) {
 // (starting with a scheme). Trying to parse a hostname and path
 // without a scheme is invalid but may not necessarily return an
 // error, due to parsing ambiguities.
-func Parse(rawURL string) (*URL, error) {
+func Parse(rawURL string) (mut *URL, error) {
 	// Cut off #frag
 	u, frag, _ := strings.Cut(rawURL, "#")
 	url, err := parse(u, false)
@@ -483,7 +483,7 @@ func Parse(rawURL string) (*URL, error) {
 // only as an absolute URI or an absolute path.
 // The string url is assumed not to have a #fragment suffix.
 // (Web browsers strip #fragment before sending the URL to a web server.)
-func ParseRequestURI(rawURL string) (*URL, error) {
+func ParseRequestURI(rawURL string) (mut *URL, error) {
 	url, err := parse(rawURL, true)
 	if err != nil {
 		return nil, &Error{"parse", rawURL, err}
@@ -495,7 +495,7 @@ func ParseRequestURI(rawURL string) (*URL, error) {
 // viaRequest is true, the URL is assumed to have arrived via an HTTP request,
 // in which case only absolute URLs or path-absolute relative URLs are allowed.
 // If viaRequest is false, all forms of relative URLs are allowed.
-func parse(rawURL string, viaRequest bool) (*URL, error) {
+func parse(rawURL string, viaRequest bool) (mut *URL, error) {
 	var rest string
 	var err error
 
@@ -669,7 +669,7 @@ func parseHost(host string) (string, error) {
 // - setPath("/foo%2fbar") will set Path="/foo/bar" and RawPath="/foo%2fbar"
 // setPath will return an error only if the provided path contains an invalid
 // escaping.
-func (u *URL) setPath(p string) error {
+func (u mut *URL) setPath(p string) error {
 	path, err := unescape(p, encodePath)
 	if err != nil {
 		return err
@@ -733,7 +733,7 @@ func validEncoded(s string, mode encoding) bool {
 }
 
 // setFragment is like setPath but for Fragment/RawFragment.
-func (u *URL) setFragment(f string) error {
+func (u mut *URL) setFragment(f string) error {
 	frag, err := unescape(f, encodeFragment)
 	if err != nil {
 		return err
@@ -891,18 +891,18 @@ func (v Values) Get(key string) string {
 
 // Set sets the key to value. It replaces any existing
 // values.
-func (v Values) Set(key, value string) {
+func (v mut Values) Set(key, value string) {
 	v[key] = []string{value}
 }
 
 // Add adds the value to key. It appends to any existing
 // values associated with key.
-func (v Values) Add(key, value string) {
-	v[key] = append(v[key], value)
+func (v mut Values) Add(key, value string) {
+	v[key] = append(append([]string(nil), v[key]...), value)
 }
 
 // Del deletes the values associated with key.
-func (v Values) Del(key string) {
+func (v mut Values) Del(key string) {
 	delete(v, key)
 }
 
@@ -922,13 +922,15 @@ func (v Values) Has(key string) bool {
 // A setting without an equals sign is interpreted as a key set to an empty
 // value.
 // Settings containing a non-URL-encoded semicolon are considered invalid.
-func ParseQuery(query string) (Values, error) {
+func ParseQuery(query string) (mut Values, error) {
 	m := make(Values)
 	err := parseQuery(m, query)
 	return m, err
 }
 
-func parseQuery(m Values, query string) (err error) {
+// parseQuery populates an empty Values map m (allocated by ParseQuery).
+func parseQuery(m mut Values, query string) (err error) {
+	tmp := make(map[string]mut []string)
 	for query != "" {
 		var key string
 		key, query, _ = strings.Cut(query, "&")
@@ -954,7 +956,10 @@ func parseQuery(m Values, query string) (err error) {
 			}
 			continue
 		}
-		m[key] = append(m[key], value)
+		tmp[key] = append(tmp[key], value)
+	}
+	for k, vs := range tmp {
+		m[k] = vs
 	}
 	return err
 }
@@ -1061,7 +1066,7 @@ func (u *URL) IsAbs() bool {
 // Parse parses a URL in the context of the receiver. The provided URL
 // may be relative or absolute. Parse returns nil, err on parse
 // failure, otherwise its return value is the same as ResolveReference.
-func (u *URL) Parse(ref string) (*URL, error) {
+func (u *URL) Parse(ref string) (mut *URL, error) {
 	refURL, err := Parse(ref)
 	if err != nil {
 		return nil, err
@@ -1075,7 +1080,7 @@ func (u *URL) Parse(ref string) (*URL, error) {
 // URL instance, even if the returned URL is identical to either the
 // base or reference. If ref is an absolute URL, then ResolveReference
 // ignores base and returns a copy of ref.
-func (u *URL) ResolveReference(ref *URL) *URL {
+func (u *URL) ResolveReference(ref *URL) mut *URL {
 	url := *ref
 	if ref.Scheme == "" {
 		url.Scheme = u.Scheme
@@ -1110,7 +1115,7 @@ func (u *URL) ResolveReference(ref *URL) *URL {
 // Query parses RawQuery and returns the corresponding values.
 // It silently discards malformed value pairs.
 // To check errors use ParseQuery.
-func (u *URL) Query() Values {
+func (u *URL) Query() mut Values {
 	v, _ := ParseQuery(u.RawQuery)
 	return v
 }
@@ -1177,7 +1182,7 @@ func (u *URL) MarshalBinary() (text []byte, err error) {
 	return []byte(u.String()), nil
 }
 
-func (u *URL) UnmarshalBinary(text []byte) error {
+func (u mut *URL) UnmarshalBinary(text []byte) error {
 	u1, err := Parse(string(text))
 	if err != nil {
 		return err
@@ -1189,20 +1194,20 @@ func (u *URL) UnmarshalBinary(text []byte) error {
 // JoinPath returns a new URL with the provided path elements joined to
 // any existing path and the resulting path cleaned of any ./ or ../ elements.
 // Any sequences of multiple / characters will be reduced to a single /.
-func (u *URL) JoinPath(elem ...string) *URL {
-	elem = append([]string{u.EscapedPath()}, elem...)
+func (u *URL) JoinPath(elem ...string) mut *URL {
+	elems := append([]string{u.EscapedPath()}, elem...)
 	var p string
-	if !strings.HasPrefix(elem[0], "/") {
+	if !strings.HasPrefix(elems[0], "/") {
 		// Return a relative path if u is relative,
 		// but ensure that it contains no ../ elements.
-		elem[0] = "/" + elem[0]
-		p = path.Join(elem...)[1:]
+		elems[0] = "/" + elems[0]
+		p = path.Join(elems...)[1:]
 	} else {
-		p = path.Join(elem...)
+		p = path.Join(elems...)
 	}
 	// path.Join will remove any trailing slashes.
 	// Preserve at least one.
-	if strings.HasSuffix(elem[len(elem)-1], "/") && !strings.HasSuffix(p, "/") {
+	if strings.HasSuffix(elems[len(elems)-1], "/") && !strings.HasSuffix(p, "/") {
 		p += "/"
 	}
 	url := *u

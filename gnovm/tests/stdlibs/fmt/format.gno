@@ -39,7 +39,7 @@ type fmtFlags struct {
 // A fmt is the raw formatter used by Printf etc.
 // It prints into a buffer that must be set up separately.
 type fmt struct {
-	buf *buffer
+	buf mut *buffer
 
 	fmtFlags
 
@@ -51,19 +51,19 @@ type fmt struct {
 	intbuf [68]byte
 }
 
-func (f *fmt) clearflags() {
+func (f mut *fmt) clearflags() {
 	f.fmtFlags = fmtFlags{}
 	f.wid = 0
 	f.prec = 0
 }
 
-func (f *fmt) init(buf *buffer) {
+func (f mut *fmt) init(buf mut *buffer) {
 	f.buf = buf
 	f.clearflags()
 }
 
 // writePadding generates n bytes of padding.
-func (f *fmt) writePadding(n int) {
+func (f mut *fmt) writePadding(n int) {
 	if n <= 0 { // No padding bytes needed.
 		return
 	}
@@ -90,7 +90,7 @@ func (f *fmt) writePadding(n int) {
 }
 
 // pad appends b to f.buf, padded on left (!f.minus) or right (f.minus).
-func (f *fmt) pad(b []byte) {
+func (f mut *fmt) pad(b []byte) {
 	if !f.widPresent || f.wid == 0 {
 		f.buf.write(b)
 		return
@@ -108,7 +108,7 @@ func (f *fmt) pad(b []byte) {
 }
 
 // padString appends s to f.buf, padded on left (!f.minus) or right (f.minus).
-func (f *fmt) padString(s string) {
+func (f mut *fmt) padString(s string) {
 	if !f.widPresent || f.wid == 0 {
 		f.buf.writeString(s)
 		return
@@ -126,7 +126,7 @@ func (f *fmt) padString(s string) {
 }
 
 // fmtBoolean formats a boolean.
-func (f *fmt) fmtBoolean(v bool) {
+func (f mut *fmt) fmtBoolean(v bool) {
 	if v {
 		f.padString("true")
 	} else {
@@ -135,7 +135,7 @@ func (f *fmt) fmtBoolean(v bool) {
 }
 
 // fmtUnicode formats a uint64 as "U+0078" or with f.sharp set as "U+0078 'x'".
-func (f *fmt) fmtUnicode(u uint64) {
+func (f mut *fmt) fmtUnicode(u uint64) {
 	buf := f.intbuf[0:]
 
 	// With default precision set the maximum needed buf length is 18
@@ -194,7 +194,7 @@ func (f *fmt) fmtUnicode(u uint64) {
 }
 
 // fmtInteger formats signed and unsigned integers.
-func (f *fmt) fmtInteger(u uint64, base int, isSigned bool, verb rune, digits string) {
+func (f mut *fmt) fmtInteger(u uint64, base int, isSigned bool, verb rune, digits string) {
 	negative := isSigned && int64(u) < 0
 	if negative {
 		u = -u
@@ -357,19 +357,19 @@ func (f *fmt) truncate(b []byte) []byte {
 }
 
 // fmtS formats a string.
-func (f *fmt) fmtS(s string) {
+func (f mut *fmt) fmtS(s string) {
 	s = f.truncateString(s)
 	f.padString(s)
 }
 
 // fmtBs formats the byte slice b as if it was formatted as string with fmtS.
-func (f *fmt) fmtBs(b []byte) {
+func (f mut *fmt) fmtBs(b []byte) {
 	b = f.truncate(b)
 	f.pad(b)
 }
 
 // fmtSbx formats a string or byte slice as a hexadecimal encoding of its bytes.
-func (f *fmt) fmtSbx(s string, b []byte, digits string) {
+func (f mut *fmt) fmtSbx(s string, b []byte, digits string) {
 	length := len(b)
 	if b == nil {
 		// No byte slice present. Assume string s should be encoded.
@@ -435,19 +435,19 @@ func (f *fmt) fmtSbx(s string, b []byte, digits string) {
 }
 
 // fmtSx formats a string as a hexadecimal encoding of its bytes.
-func (f *fmt) fmtSx(s, digits string) {
+func (f mut *fmt) fmtSx(s, digits string) {
 	f.fmtSbx(s, nil, digits)
 }
 
 // fmtBx formats a byte slice as a hexadecimal encoding of its bytes.
-func (f *fmt) fmtBx(b []byte, digits string) {
+func (f mut *fmt) fmtBx(b []byte, digits string) {
 	f.fmtSbx("", b, digits)
 }
 
 // fmtQ formats a string as a double-quoted, escaped Go string constant.
 // If f.sharp is set a raw (backquoted) string may be returned instead
 // if the string does not contain any control characters other than tab.
-func (f *fmt) fmtQ(s string) {
+func (f mut *fmt) fmtQ(s string) {
 	s = f.truncateString(s)
 	if f.sharp && strconv.CanBackquote(s) {
 		f.padString("`" + s + "`")
@@ -463,7 +463,7 @@ func (f *fmt) fmtQ(s string) {
 
 // fmtC formats an integer as a Unicode character.
 // If the character is not valid Unicode, it will print '\ufffd'.
-func (f *fmt) fmtC(c uint64) {
+func (f mut *fmt) fmtC(c uint64) {
 	// Explicitly check whether c exceeds utf8.MaxRune since the conversion
 	// of a uint64 to a rune may lose precision that indicates an overflow.
 	r := rune(c)
@@ -476,7 +476,7 @@ func (f *fmt) fmtC(c uint64) {
 
 // fmtQc formats an integer as a single-quoted, escaped Go character constant.
 // If the character is not valid Unicode, it will print '\ufffd'.
-func (f *fmt) fmtQc(c uint64) {
+func (f mut *fmt) fmtQc(c uint64) {
 	r := rune(c)
 	if c > utf8.MaxRune {
 		r = utf8.RuneError
@@ -491,7 +491,7 @@ func (f *fmt) fmtQc(c uint64) {
 
 // fmtFloat formats a float64. It assumes that verb is a valid format specifier
 // for strconv.AppendFloat and therefore fits into a byte.
-func (f *fmt) fmtFloat(v float64, size int, verb rune, prec int) {
+func (f mut *fmt) fmtFloat(v float64, size int, verb rune, prec int) {
 	// Explicit precision in format specifier overrules default precision.
 	if f.precPresent {
 		prec = f.prec

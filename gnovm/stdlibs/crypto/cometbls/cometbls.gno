@@ -55,7 +55,7 @@ func VerifyZKP(chainID string, trustedValidatorsHash []byte, header LightHeader,
 	return errors.New("cometbls: " + msg)
 }
 
-func putUint64BE(dst []byte, v uint64) {
+func putUint64BE(dst mut []byte, v uint64) {
 	dst[0] = byte(v >> 56)
 	dst[1] = byte(v >> 48)
 	dst[2] = byte(v >> 40)
@@ -66,7 +66,7 @@ func putUint64BE(dst []byte, v uint64) {
 	dst[7] = byte(v)
 }
 
-func putUint32BE(dst []byte, v uint32) {
+func putUint32BE(dst mut []byte, v uint32) {
 	dst[0] = byte(v >> 24)
 	dst[1] = byte(v >> 16)
 	dst[2] = byte(v >> 8)

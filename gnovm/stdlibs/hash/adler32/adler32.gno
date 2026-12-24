@@ -34,14 +34,14 @@ const Size = 4
 // The low 16 bits are s1, the high 16 bits are s2.
 type digest uint32
 
-func (d *digest) Reset() { *d = 1 }
+func (d mut *digest) Reset() { *d = 1 }
 
 // New returns a new hash.Hash32 computing the Adler-32 checksum. Its
 // Sum method will lay the value out in big-endian byte order. The
 // returned Hash32 also implements encoding.BinaryMarshaler and
 // encoding.BinaryUnmarshaler to marshal and unmarshal the internal
 // state of the hash.
-func New() hash.Hash32 {
+func New() mut hash.Hash32 {
 	d := new(digest)
 	d.Reset()
 	return d
@@ -63,7 +63,7 @@ func (d *digest) MarshalBinary() ([]byte, error) {
 	return b, nil
 }
 
-func (d *digest) UnmarshalBinary(b []byte) error {
+func (d mut *digest) UnmarshalBinary(b []byte) error {
 	if len(b) < len(magic) || string(b[:len(magic)]) != magic {
 		return errors.New("hash/adler32: invalid hash state identifier")
 	}
@@ -74,7 +74,7 @@ func (d *digest) UnmarshalBinary(b []byte) error {
 	return nil
 }
 
-func appendUint32(b []byte, x uint32) []byte {
+func appendUint32(b mut []byte, x uint32) mut []byte {
 	a := [4]byte{
 		byte(x >> 24),
 		byte(x >> 16),
@@ -93,7 +93,7 @@ func readUint32(b []byte) uint32 {
 func update(d digest, p []byte) digest {
 	s1, s2 := uint32(d&0xffff), uint32(d>>16)
 	for len(p) > 0 {
-		var q []byte
+		q := p[len(p):]
 		if len(p) > nmax {
 			p, q = p[:nmax], p[nmax:]
 		}
@@ -119,14 +119,14 @@ func update(d digest, p []byte) digest {
 	return digest(s2<<16 | s1)
 }
 
-func (d *digest) Write(p []byte) (nn int, err error) {
+func (d mut *digest) Write(p []byte) (nn int, err error) {
 	*d = update(*d, p)
 	return len(p), nil
 }
 
 func (d *digest) Sum32() uint32 { return uint32(*d) }
 
-func (d *digest) Sum(in []byte) []byte {
+func (d *digest) Sum(in mut []byte) mut []byte {
 	s := uint32(*d)
 	return append(in, byte(s>>24), byte(s>>16), byte(s>>8), byte(s))
 }

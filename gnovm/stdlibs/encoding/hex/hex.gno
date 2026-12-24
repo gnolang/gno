@@ -22,7 +22,7 @@ func EncodedLen(n int) int { return n * 2 }
 // bytes of dst. As a convenience, it returns the number
 // of bytes written to dst, but this value is always EncodedLen(len(src)).
 // Encode implements hexadecimal encoding.
-func Encode(dst, src []byte) int {
+func Encode(dst mut []byte, src []byte) int {
 	j := 0
 	for _, v := range src {
 		dst[j] = hextable[v>>4]
@@ -57,7 +57,7 @@ func DecodedLen(x int) int { return x / 2 }
 // characters and that src has even length.
 // If the input is malformed, Decode returns the number
 // of bytes decoded before the error.
-func Decode(dst, src []byte) (int, error) {
+func Decode(dst mut []byte, src []byte) (int, error) {
 	i, j := 0, 1
 	for ; j < len(src); j += 2 {
 		a, ok := fromHexChar(src[j-1])
@@ -109,7 +109,7 @@ func EncodeToString(src []byte) string {
 // characters and that src has even length.
 // If the input is malformed, DecodeString returns
 // the bytes decoded before the error.
-func DecodeString(s string) ([]byte, error) {
+func DecodeString(s string) (mut []byte, error) {
 	src := []byte(s)
 	// We can use the source slice itself as the destination
 	// because the decode loop increments by one and then the 'seen' byte is not used anymore.
@@ -140,17 +140,17 @@ func Dump(data []byte) string {
 const bufferSize = 1024
 
 type encoder struct {
-	w   io.Writer
+	w   mut io.Writer
 	err error
 	out [bufferSize]byte // output buffer
 }
 
 // NewEncoder returns an io.Writer that writes lowercase hexadecimal characters to w.
-func NewEncoder(w io.Writer) io.Writer {
+func NewEncoder(w mut io.Writer) mut io.Writer {
 	return &encoder{w: w}
 }
 
-func (e *encoder) Write(p []byte) (n int, err error) {
+func (e mut *encoder) Write(p []byte) (n int, err error) {
 	for len(p) > 0 && e.err == nil {
 		chunkSize := bufferSize / 2
 		if len(p) < chunkSize {
@@ -167,7 +167,7 @@ func (e *encoder) Write(p []byte) (n int, err error) {
 }
 
 type decoder struct {
-	r   io.Reader
+	r   mut io.Reader
 	err error
 	in  []byte           // input buffer (encoded form)
 	arr [bufferSize]byte // backing array for in
@@ -175,11 +175,11 @@ type decoder struct {
 
 // NewDecoder returns an io.Reader that decodes hexadecimal characters from r.
 // NewDecoder expects that r contain only an even number of hexadecimal characters.
-func NewDecoder(r io.Reader) io.Reader {
+func NewDecoder(r mut io.Reader) mut io.Reader {
 	return &decoder{r: r}
 }
 
-func (d *decoder) Read(p []byte) (n int, err error) {
+func (d mut *decoder) Read(p mut []byte) (n int, err error) {
 	// Fill internal buffer with sufficient bytes to decode
 	if len(d.in) < 2 && d.err == nil {
 		var numCopy, numRead int
@@ -214,12 +214,12 @@ func (d *decoder) Read(p []byte) (n int, err error) {
 // Dumper returns a WriteCloser that writes a hex dump of all written data to
 // w. The format of the dump matches the output of `hexdump -C` on the command
 // line.
-func Dumper(w io.Writer) io.WriteCloser {
+func Dumper(w mut io.Writer) mut io.WriteCloser {
 	return &dumper{w: w}
 }
 
 type dumper struct {
-	w          io.Writer
+	w          mut io.Writer
 	rightChars [18]byte
 	buf        [14]byte
 	used       int  // number of bytes in the current line
@@ -234,7 +234,7 @@ func toChar(b byte) byte {
 	return b
 }
 
-func (h *dumper) Write(data []byte) (n int, err error) {
+func (h mut *dumper) Write(data []byte) (n int, err error) {
 	if h.closed {
 		return 0, errors.New("encoding/hex: dumper closed")
 	}
@@ -293,7 +293,7 @@ func (h *dumper) Write(data []byte) (n int, err error) {
 	return
 }
 
-func (h *dumper) Close() (err error) {
+func (h mut *dumper) Close() (err error) {
 	// See the comments in Write() for the details of this format.
 	if h.closed {
 		return

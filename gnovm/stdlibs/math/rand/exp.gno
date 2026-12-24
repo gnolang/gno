@@ -27,7 +27,7 @@ const (
 // callers can adjust the output using:
 //
 //	sample = ExpFloat64() / desiredRateParameter
-func (r *Rand) ExpFloat64() float64 {
+func (r mut *Rand) ExpFloat64() float64 {
 	for {
 		u := r.Uint64()
 		j := uint32(u)

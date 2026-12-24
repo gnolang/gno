@@ -37,7 +37,7 @@ func (r *Reader) Len() int {
 func (r *Reader) Size() int64 { return int64(len(r.s)) }
 
 // Read implements the io.Reader interface.
-func (r *Reader) Read(b []byte) (n int, err error) {
+func (r mut *Reader) Read(b mut []byte) (n int, err error) {
 	if r.i >= int64(len(r.s)) {
 		return 0, io.EOF
 	}
@@ -48,7 +48,7 @@ func (r *Reader) Read(b []byte) (n int, err error) {
 }
 
 // ReadAt implements the io.ReaderAt interface.
-func (r *Reader) ReadAt(b []byte, off int64) (n int, err error) {
+func (r *Reader) ReadAt(b mut []byte, off int64) (n int, err error) {
 	// cannot modify state - see io.ReaderAt
 	if off < 0 {
 		return 0, errors.New("bytes.Reader.ReadAt: negative offset")
@@ -64,7 +64,7 @@ func (r *Reader) ReadAt(b []byte, off int64) (n int, err error) {
 }
 
 // ReadByte implements the io.ByteReader interface.
-func (r *Reader) ReadByte() (byte, error) {
+func (r mut *Reader) ReadByte() (byte, error) {
 	r.prevRune = -1
 	if r.i >= int64(len(r.s)) {
 		return 0, io.EOF
@@ -75,7 +75,7 @@ func (r *Reader) ReadByte() (byte, error) {
 }
 
 // UnreadByte complements ReadByte in implementing the io.ByteScanner interface.
-func (r *Reader) UnreadByte() error {
+func (r mut *Reader) UnreadByte() error {
 	if r.i <= 0 {
 		return errors.New("bytes.Reader.UnreadByte: at beginning of slice")
 	}
@@ -85,7 +85,7 @@ func (r *Reader) UnreadByte() error {
 }
 
 // ReadRune implements the io.RuneReader interface.
-func (r *Reader) ReadRune() (ch rune, size int, err error) {
+func (r mut *Reader) ReadRune() (ch rune, size int, err error) {
 	if r.i >= int64(len(r.s)) {
 		r.prevRune = -1
 		return 0, 0, io.EOF
@@ -101,7 +101,7 @@ func (r *Reader) ReadRune() (ch rune, size int, err error) {
 }
 
 // UnreadRune complements ReadRune in implementing the io.RuneScanner interface.
-func (r *Reader) UnreadRune() error {
+func (r mut *Reader) UnreadRune() error {
 	if r.i <= 0 {
 		return errors.New("bytes.Reader.UnreadRune: at beginning of slice")
 	}
@@ -114,7 +114,7 @@ func (r *Reader) UnreadRune() error {
 }
 
 // Seek implements the io.Seeker interface.
-func (r *Reader) Seek(offset int64, whence int) (int64, error) {
+func (r mut *Reader) Seek(offset int64, whence int) (int64, error) {
 	r.prevRune = -1
 	var abs int64
 	switch whence {
@@ -135,7 +135,7 @@ func (r *Reader) Seek(offset int64, whence int) (int64, error) {
 }
 
 // WriteTo implements the io.WriterTo interface.
-func (r *Reader) WriteTo(w io.Writer) (n int64, err error) {
+func (r mut *Reader) WriteTo(w mut io.Writer) (n int64, err error) {
 	r.prevRune = -1
 	if r.i >= int64(len(r.s)) {
 		return 0, nil
@@ -154,7 +154,7 @@ func (r *Reader) WriteTo(w io.Writer) (n int64, err error) {
 }
 
 // Reset resets the Reader to be reading from b.
-func (r *Reader) Reset(b []byte) { *r = Reader{b, 0, -1} }
+func (r mut *Reader) Reset(b []byte) { *r = Reader{b, 0, -1} }
 
 // NewReader returns a new Reader reading from b.
-func NewReader(b []byte) *Reader { return &Reader{b, 0, -1} }
+func NewReader(b []byte) mut *Reader { return &Reader{b, 0, -1} }

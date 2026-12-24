@@ -220,9 +220,7 @@ func ParseInt(s string, base int, bitSize int) (i int64, err error) {
 	var un uint64
 	un, err = ParseUint(s, base, bitSize)
 	if err != nil && err.(*NumError).Err != ErrRange {
-		err.(*NumError).Func = fnParseInt
-		err.(*NumError).Num = cloneString(s0)
-		return 0, err
+		return 0, &NumError{Func: fnParseInt, Num: cloneString(s0), Err: err.(*NumError).Err}
 	}
 
 	if bitSize == 0 {
@@ -276,7 +274,7 @@ func Atoi(s string) (int, error) {
 	// Slow path for invalid, big, or underscored integers.
 	i64, err := ParseInt(s, 10, 0)
 	if nerr, ok := err.(*NumError); ok {
-		nerr.Func = fnAtoi
+		err = &NumError{Func: fnAtoi, Num: nerr.Num, Err: nerr.Err}
 	}
 	return int(i64), err
 }

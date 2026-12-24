@@ -32,11 +32,11 @@ import (
 type Writer struct {
 	Comma   rune // Field delimiter (set to ',' by NewWriter)
 	UseCRLF bool // True to use \r\n as the line terminator
-	w       *bufio.Writer
+	w       mut *bufio.Writer
 }
 
 // NewWriter returns a new Writer that writes to w.
-func NewWriter(w io.Writer) *Writer {
+func NewWriter(w mut io.Writer) mut *Writer {
 	return &Writer{
 		Comma: ',',
 		w:     bufio.NewWriter(w),
@@ -47,7 +47,7 @@ func NewWriter(w io.Writer) *Writer {
 // A record is a slice of strings with each string being one field.
 // Writes are buffered, so [Writer.Flush] must eventually be called to ensure
 // that the record is written to the underlying [io.Writer].
-func (w *Writer) Write(record []string) error {
+func (w mut *Writer) Write(record []string) error {
 	if !validDelim(w.Comma) {
 		return ErrInvalidDelim
 	}
@@ -122,20 +122,20 @@ func (w *Writer) Write(record []string) error {
 
 // Flush writes any buffered data to the underlying [io.Writer].
 // To check if an error occurred during Flush, call [Writer.Error].
-func (w *Writer) Flush() {
+func (w mut *Writer) Flush() {
 	w.w.Flush()
 }
 
 // Error reports any error that has occurred during
 // a previous [Writer.Write] or [Writer.Flush].
-func (w *Writer) Error() error {
+func (w mut *Writer) Error() error {
 	_, err := w.w.Write(nil)
 	return err
 }
 
 // WriteAll writes multiple CSV records to w using [Writer.Write] and
 // then calls [Writer.Flush], returning any error from the Flush.
-func (w *Writer) WriteAll(records [][]string) error {
+func (w mut *Writer) WriteAll(records [][]string) error {
 	for _, record := range records {
 		err := w.Write(record)
 		if err != nil {

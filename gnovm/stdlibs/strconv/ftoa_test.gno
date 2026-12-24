@@ -313,9 +313,9 @@ func BenchmarkFormatFloat(b *testing.B) {
 }
 
 func BenchmarkAppendFloat(b *testing.B) {
-	dst := make([]byte, 30)
 	for _, c := range ftoaBenches {
 		b.Run(c.name, func(b *testing.B) {
+			dst := make([]byte, 30)
 			for i := 0; i < b.N; i++ {
 				strconv.AppendFloat(dst[:0], c.float, c.fmt, c.prec, c.bitSize)
 			}

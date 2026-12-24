@@ -30,10 +30,10 @@ type Hash interface {
 
 	// Sum appends the current hash to b and returns the resulting slice.
 	// It does not change the underlying hash state.
-	Sum(b []byte) []byte
+	Sum(b mut []byte) []byte
 
 	// Reset resets the Hash to its initial state.
-	Reset()
+	mut Reset()
 
 	// Size returns the number of bytes Sum will return.
 	Size() int

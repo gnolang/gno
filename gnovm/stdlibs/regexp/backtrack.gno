@@ -35,10 +35,10 @@ const (
 // bitState holds state for the backtracker.
 type bitState struct {
 	end      int
-	cap      []int
-	matchcap []int
-	jobs     []job
-	visited  []uint32
+	cap      mut []int
+	matchcap mut []int
+	jobs     mut []job
+	visited  mut []uint32
 
 	inputs inputs
 }
@@ -46,7 +46,7 @@ type bitState struct {
 // XXX sync not yet supported.
 // var bitStatePool sync.Pool
 
-func newBitState() *bitState {
+func newBitState() mut *bitState {
 	// b, ok := bitStatePool.Get().(*bitState)
 	// if !ok {
 	b := new(bitState)
@@ -54,7 +54,7 @@ func newBitState() *bitState {
 	return b
 }
 
-func freeBitState(b *bitState) {
+func freeBitState(b mut *bitState) {
 	b.inputs.clear()
 	// bitStatePool.Put(b)
 }
@@ -77,7 +77,7 @@ func shouldBacktrack(prog *syntax.Prog) bool {
 // reset resets the state of the backtracker.
 // end is the end position in the input.
 // ncap is the number of captures.
-func (b *bitState) reset(prog *syntax.Prog, end int, ncap int) {
+func (b mut *bitState) reset(prog *syntax.Prog, end int, ncap int) {
 	b.end = end
 
 	if cap(b.jobs) == 0 {
@@ -117,7 +117,7 @@ func (b *bitState) reset(prog *syntax.Prog, end int, ncap int) {
 
 // shouldVisit reports whether the combination of (pc, pos) has not
 // been visited yet.
-func (b *bitState) shouldVisit(pc uint32, pos int) bool {
+func (b mut *bitState) shouldVisit(pc uint32, pos int) bool {
 	n := uint(int(pc)*(b.end+1) + pos)
 	if b.visited[n/visitedBits]&(1<<(n&(visitedBits-1))) != 0 {
 		return false
@@ -128,7 +128,7 @@ func (b *bitState) shouldVisit(pc uint32, pos int) bool {
 
 // push pushes (pc, pos, arg) onto the job stack if it should be
 // visited.
-func (b *bitState) push(re *Regexp, pc uint32, pos int, arg bool) {
+func (b mut *bitState) push(re *Regexp, pc uint32, pos int, arg bool) {
 	// Only check shouldVisit when arg is false.
 	// When arg is true, we are continuing a previous visit.
 	if re.prog.Inst[pc].Op != syntax.InstFail && (arg || b.shouldVisit(pc, pos)) {
@@ -137,7 +137,7 @@ func (b *bitState) push(re *Regexp, pc uint32, pos int, arg bool) {
 }
 
 // tryBacktrack runs a backtracking search starting at pos.
-func (re *Regexp) tryBacktrack(b *bitState, i input, pc uint32, pos int) bool {
+func (re *Regexp) tryBacktrack(b mut *bitState, i mut input, pc uint32, pos int) bool {
 	longest := re.longest
 
 	b.push(re, pc, pos, false)
@@ -303,7 +303,7 @@ func (re *Regexp) tryBacktrack(b *bitState, i input, pc uint32, pos int) bool {
 }
 
 // backtrack runs a backtracking search of prog on the input starting at pos.
-func (re *Regexp) backtrack(ib []byte, is string, pos int, ncap int, dstCap []int) []int {
+func (re *Regexp) backtrack(ib []byte, is string, pos int, ncap int, dstCap mut []int) mut []int {
 	startCond := re.cond
 	if startCond == ^syntax.EmptyOp(0) { // impossible
 		return nil

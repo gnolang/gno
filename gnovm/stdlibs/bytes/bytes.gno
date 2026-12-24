@@ -30,7 +30,7 @@ func Compare(a, b []byte) int {
 
 // explode splits s into a slice of UTF-8 sequences, one per Unicode code point (still slices of bytes),
 // up to a maximum of n byte slices. Invalid UTF-8 sequences are chopped into individual bytes.
-func explode(s []byte, n int) [][]byte {
+func explode(s []byte, n int) mut [][]byte {
 	if n <= 0 {
 		n = len(s)
 	}
@@ -339,7 +339,7 @@ func LastIndexAny(s []byte, chars string) int {
 
 // Generic split: splits after each instance of sep,
 // including sepSave bytes of sep in the subslices.
-func genSplit(s, sep []byte, sepSave, n int) [][]byte {
+func genSplit(s, sep []byte, sepSave, n int) mut [][]byte {
 	if n == 0 {
 		return nil
 	}
@@ -374,7 +374,7 @@ func genSplit(s, sep []byte, sepSave, n int) [][]byte {
 //	n > 0: at most n subslices; the last subslice will be the unsplit remainder.
 //	n == 0: the result is nil (zero subslices)
 //	n < 0: all subslices
-func SplitN(s, sep []byte, n int) [][]byte { return genSplit(s, sep, 0, n) }
+func SplitN(s, sep []byte, n int) mut [][]byte { return genSplit(s, sep, 0, n) }
 
 // SplitAfterN slices s into subslices after each instance of sep and
 // returns a slice of those subslices.
@@ -384,7 +384,7 @@ func SplitN(s, sep []byte, n int) [][]byte { return genSplit(s, sep, 0, n) }
 //	n > 0: at most n subslices; the last subslice will be the unsplit remainder.
 //	n == 0: the result is nil (zero subslices)
 //	n < 0: all subslices
-func SplitAfterN(s, sep []byte, n int) [][]byte {
+func SplitAfterN(s, sep []byte, n int) mut [][]byte {
 	return genSplit(s, sep, len(sep), n)
 }
 
@@ -392,13 +392,13 @@ func SplitAfterN(s, sep []byte, n int) [][]byte {
 // the subslices between those separators.
 // If sep is empty, Split splits after each UTF-8 sequence.
 // It is equivalent to SplitN with a count of -1.
-func Split(s, sep []byte) [][]byte { return genSplit(s, sep, 0, -1) }
+func Split(s, sep []byte) mut [][]byte { return genSplit(s, sep, 0, -1) }
 
 // SplitAfter slices s into all subslices after each instance of sep and
 // returns a slice of those subslices.
 // If sep is empty, SplitAfter splits after each UTF-8 sequence.
 // It is equivalent to SplitAfterN with a count of -1.
-func SplitAfter(s, sep []byte) [][]byte {
+func SplitAfter(s, sep []byte) mut [][]byte {
 	return genSplit(s, sep, len(sep), -1)
 }
 
@@ -408,7 +408,7 @@ var asciiSpace = [256]uint8{'\t': 1, '\n': 1, '\v': 1, '\f': 1, '\r': 1, ' ': 1}
 // It splits the slice s around each instance of one or more consecutive white space
 // characters, as defined by unicode.IsSpace, returning a slice of subslices of s or an
 // empty slice if s contains only white space.
-func Fields(s []byte) [][]byte {
+func Fields(s []byte) mut [][]byte {
 	// First count the fields.
 	// This is an exact count if s is ASCII, otherwise it is an approximation.
 	n := 0
@@ -465,7 +465,7 @@ func Fields(s []byte) [][]byte {
 //
 // FieldsFunc makes no guarantees about the order in which it calls f(c)
 // and assumes that f always returns the same value for a given c.
-func FieldsFunc(s []byte, f func(rune) bool) [][]byte {
+func FieldsFunc(s []byte, f scoped func(rune) bool) mut [][]byte {
 	// A span is used to record a slice of s of the form s[start:end].
 	// The start index is inclusive and the end index is exclusive.
 	type span struct {
@@ -514,7 +514,7 @@ func FieldsFunc(s []byte, f func(rune) bool) [][]byte {
 
 // Join concatenates the elements of s to create a new byte slice. The separator
 // sep is placed between elements in the resulting slice.
-func Join(s [][]byte, sep []byte) []byte {
+func Join(s [][]byte, sep []byte) mut []byte {
 	if len(s) == 0 {
 		return []byte{}
 	}
@@ -550,7 +550,7 @@ func HasSuffix(s, suffix []byte) bool {
 // according to the mapping function. If mapping returns a negative value, the character is
 // dropped from the byte slice with no replacement. The characters in s and the
 // output are interpreted as UTF-8-encoded code points.
-func Map(mapping func(r rune) rune, s []byte) []byte {
+func Map(mapping scoped func(r rune) rune, s []byte) mut []byte {
 	// In the worst case, the slice can grow when mapped, making
 	// things unpleasant. But it's so rare we barge in assuming it's
 	// fine. It could also shrink but that falls out naturally.
@@ -587,7 +587,7 @@ func Map(mapping func(r rune) rune, s []byte) []byte {
 //
 // It panics if count is negative or if
 // the result of (len(b) * count) overflows.
-func Repeat(b []byte, count int) []byte {
+func Repeat(b []byte, count int) mut []byte {
 	if count == 0 {
 		return []byte{}
 	}
@@ -612,7 +612,7 @@ func Repeat(b []byte, count int) []byte {
 
 // ToUpper returns a copy of the byte slice s with all Unicode letters mapped to
 // their upper case.
-func ToUpper(s []byte) []byte {
+func ToUpper(s []byte) mut []byte {
 	isASCII, hasLower := true, false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -643,7 +643,7 @@ func ToUpper(s []byte) []byte {
 
 // ToLower returns a copy of the byte slice s with all Unicode letters mapped to
 // their lower case.
-func ToLower(s []byte) []byte {
+func ToLower(s []byte) mut []byte {
 	isASCII, hasUpper := true, false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -672,29 +672,29 @@ func ToLower(s []byte) []byte {
 }
 
 // ToTitle treats s as UTF-8-encoded bytes and returns a copy with all the Unicode letters mapped to their title case.
-func ToTitle(s []byte) []byte { return Map(unicode.ToTitle, s) }
+func ToTitle(s []byte) mut []byte { return Map(unicode.ToTitle, s) }
 
 // ToUpperSpecial treats s as UTF-8-encoded bytes and returns a copy with all the Unicode letters mapped to their
 // upper case, giving priority to the special casing rules.
-func ToUpperSpecial(c unicode.SpecialCase, s []byte) []byte {
+func ToUpperSpecial(c unicode.SpecialCase, s []byte) mut []byte {
 	return Map(c.ToUpper, s)
 }
 
 // ToLowerSpecial treats s as UTF-8-encoded bytes and returns a copy with all the Unicode letters mapped to their
 // lower case, giving priority to the special casing rules.
-func ToLowerSpecial(c unicode.SpecialCase, s []byte) []byte {
+func ToLowerSpecial(c unicode.SpecialCase, s []byte) mut []byte {
 	return Map(c.ToLower, s)
 }
 
 // ToTitleSpecial treats s as UTF-8-encoded bytes and returns a copy with all the Unicode letters mapped to their
 // title case, giving priority to the special casing rules.
-func ToTitleSpecial(c unicode.SpecialCase, s []byte) []byte {
+func ToTitleSpecial(c unicode.SpecialCase, s []byte) mut []byte {
 	return Map(c.ToTitle, s)
 }
 
 // ToValidUTF8 treats s as UTF-8-encoded bytes and returns a copy with each run of bytes
 // representing invalid UTF-8 replaced with the bytes in replacement, which may be empty.
-func ToValidUTF8(s, replacement []byte) []byte {
+func ToValidUTF8(s, replacement []byte) mut []byte {
 	b := make([]byte, 0, len(s)+len(replacement))
 	invalid := false // previous byte was from an invalid UTF-8 sequence
 	for i := 0; i < len(s); {
@@ -750,7 +750,7 @@ func isSeparator(r rune) bool {
 // words mapped to their title case.
 //
 // BUG(rsc): The rule Title uses for word boundaries does not handle Unicode punctuation properly.
-func Title(s []byte) []byte {
+func Title(s []byte) mut []byte {
 	// Use a closure here to remember state.
 	// Hackish but effective. Depends on Map scanning in order and calling
 	// the closure once per rune.
@@ -769,7 +769,7 @@ func Title(s []byte) []byte {
 
 // TrimLeftFunc treats s as UTF-8-encoded bytes and returns a subslice of s by slicing off
 // all leading UTF-8-encoded code points c that satisfy f(c).
-func TrimLeftFunc(s []byte, f func(r rune) bool) []byte {
+func TrimLeftFunc(s []byte, f scoped func(r rune) bool) []byte {
 	i := indexFunc(s, f, false)
 	if i == -1 {
 		return nil
@@ -779,7 +779,7 @@ func TrimLeftFunc(s []byte, f func(r rune) bool) []byte {
 
 // TrimRightFunc returns a subslice of s by slicing off all trailing
 // UTF-8-encoded code points c that satisfy f(c).
-func TrimRightFunc(s []byte, f func(r rune) bool) []byte {
+func TrimRightFunc(s []byte, f scoped func(r rune) bool) []byte {
 	i := lastIndexFunc(s, f, false)
 	if i >= 0 && s[i] >= utf8.RuneSelf {
 		_, wid := utf8.DecodeRune(s[i:])
@@ -792,7 +792,7 @@ func TrimRightFunc(s []byte, f func(r rune) bool) []byte {
 
 // TrimFunc returns a subslice of s by slicing off all leading and trailing
 // UTF-8-encoded code points c that satisfy f(c).
-func TrimFunc(s []byte, f func(r rune) bool) []byte {
+func TrimFunc(s []byte, f scoped func(r rune) bool) []byte {
 	return TrimRightFunc(TrimLeftFunc(s, f), f)
 }
 
@@ -817,21 +817,21 @@ func TrimSuffix(s, suffix []byte) []byte {
 // IndexFunc interprets s as a sequence of UTF-8-encoded code points.
 // It returns the byte index in s of the first Unicode
 // code point satisfying f(c), or -1 if none do.
-func IndexFunc(s []byte, f func(r rune) bool) int {
+func IndexFunc(s []byte, f scoped func(r rune) bool) int {
 	return indexFunc(s, f, true)
 }
 
 // LastIndexFunc interprets s as a sequence of UTF-8-encoded code points.
 // It returns the byte index in s of the last Unicode
 // code point satisfying f(c), or -1 if none do.
-func LastIndexFunc(s []byte, f func(r rune) bool) int {
+func LastIndexFunc(s []byte, f scoped func(r rune) bool) int {
 	return lastIndexFunc(s, f, true)
 }
 
 // indexFunc is the same as IndexFunc except that if
 // truth==false, the sense of the predicate function is
 // inverted.
-func indexFunc(s []byte, f func(r rune) bool, truth bool) int {
+func indexFunc(s []byte, f scoped func(r rune) bool, truth bool) int {
 	start := 0
 	for start < len(s) {
 		wid := 1
@@ -850,7 +850,7 @@ func indexFunc(s []byte, f func(r rune) bool, truth bool) int {
 // lastIndexFunc is the same as LastIndexFunc except that if
 // truth==false, the sense of the predicate function is
 // inverted.
-func lastIndexFunc(s []byte, f func(r rune) bool, truth bool) int {
+func lastIndexFunc(s []byte, f scoped func(r rune) bool, truth bool) int {
 	for i := len(s); i > 0; {
 		r, size := rune(s[i-1]), 1
 		if r >= utf8.RuneSelf {
@@ -971,7 +971,7 @@ func TrimSpace(s []byte) []byte {
 
 // Runes interprets s as a sequence of UTF-8-encoded code points.
 // It returns a slice of runes (Unicode code points) equivalent to s.
-func Runes(s []byte) []rune {
+func Runes(s []byte) mut []rune {
 	t := make([]rune, utf8.RuneCount(s))
 	i := 0
 	for len(s) > 0 {
@@ -989,7 +989,7 @@ func Runes(s []byte) []rune {
 // and after each UTF-8 sequence, yielding up to k+1 replacements
 // for a k-rune slice.
 // If n < 0, there is no limit on the number of replacements.
-func Replace(s, old, new_ []byte, n int) []byte {
+func Replace(s, old, new_ []byte, n int) mut []byte {
 	m := 0
 	if n != 0 {
 		// Compute number of replacements.
@@ -1030,7 +1030,7 @@ func Replace(s, old, new_ []byte, n int) []byte {
 // If old is empty, it matches at the beginning of the slice
 // and after each UTF-8 sequence, yielding up to k+1 replacements
 // for a k-rune slice.
-func ReplaceAll(s, old, new_ []byte) []byte {
+func ReplaceAll(s, old, new_ []byte) mut []byte {
 	return Replace(s, old, new_, -1)
 }
 

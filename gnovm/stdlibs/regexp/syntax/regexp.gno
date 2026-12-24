@@ -17,13 +17,13 @@ import (
 type Regexp struct {
 	Op       Op // operator
 	Flags    Flags
-	Sub      []*Regexp  // subexpressions, if any
-	Sub0     [1]*Regexp // storage for short Sub
-	Rune     []rune     // matched runes, for OpLiteral, OpCharClass
-	Rune0    [2]rune    // storage for short Rune
-	Min, Max int        // min, max for OpRepeat
-	Cap      int        // capturing index, for OpCapture
-	Name     string     // capturing name, for OpCapture
+	Sub      mut []mut *Regexp // subexpressions, if any
+	Sub0     [1]mut *Regexp    // storage for short Sub
+	Rune     mut []rune        // matched runes, for OpLiteral, OpCharClass
+	Rune0    [2]rune           // storage for short Rune
+	Min, Max int               // min, max for OpRepeat
+	Cap      int               // capturing index, for OpCapture
+	Name     string            // capturing name, for OpCapture
 }
 
 //go:generate stringer -type Op -trimprefix Op
@@ -113,7 +113,7 @@ func (x *Regexp) Equal(y *Regexp) bool {
 }
 
 // writeRegexp writes the Perl syntax for the regular expression re to b.
-func writeRegexp(b *strings.Builder, re *Regexp) {
+func writeRegexp(b mut *strings.Builder, re *Regexp) {
 	switch re.Op {
 	default:
 		b.WriteString("<invalid op" + strconv.Itoa(int(re.Op)) + ">")
@@ -251,7 +251,7 @@ func (re *Regexp) String() string {
 
 const meta = `\.+*?()|[]{}^$`
 
-func escape(b *strings.Builder, r rune, force bool) {
+func escape(b mut *strings.Builder, r rune, force bool) {
 	if unicode.IsPrint(r) {
 		if strings.ContainsRune(meta, r) || force {
 			b.WriteRune('\\')
@@ -304,13 +304,13 @@ func (re *Regexp) MaxCap() int {
 }
 
 // CapNames walks the regexp to find the names of capturing groups.
-func (re *Regexp) CapNames() []string {
+func (re *Regexp) CapNames() mut []string {
 	names := make([]string, re.MaxCap()+1)
 	re.capNames(names)
 	return names
 }
 
-func (re *Regexp) capNames(names []string) {
+func (re *Regexp) capNames(names mut []string) {
 	if re.Op == OpCapture {
 		names[re.Cap] = re.Name
 	}

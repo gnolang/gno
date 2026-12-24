@@ -527,9 +527,6 @@ func benchBytes(b *testing.B, sizes []int, f func(b *testing.B, n int)) {
 		}
 		*/
 		b.Run(valName(n), func(b *testing.B) {
-			if len(bmbuf) < n {
-				bmbuf = make([]byte, n)
-			}
 			b.SetBytes(int64(n))
 			f(b, n)
 		})
@@ -551,7 +548,7 @@ func BenchmarkIndexBytePortable(b *testing.B) {
 
 func bmIndexByte(index func([]byte, byte) int) func(b *testing.B, n int) {
 	return func(b *testing.B, n int) {
-		buf := bmbuf[0:n]
+		buf := make([]byte, n)
 		buf[n-1] = 'x'
 		for i := 0; i < b.N; i++ {
 			j := index(buf, 'x')
@@ -573,7 +570,7 @@ func BenchmarkIndexRuneASCII(b *testing.B) {
 
 func bmIndexRuneASCII(index func([]byte, rune) int) func(b *testing.B, n int) {
 	return func(b *testing.B, n int) {
-		buf := bmbuf[0:n]
+		buf := make([]byte, n)
 		buf[n-1] = 'x'
 		for i := 0; i < b.N; i++ {
 			j := index(buf, 'x')
@@ -587,7 +584,7 @@ func bmIndexRuneASCII(index func([]byte, rune) int) func(b *testing.B, n int) {
 
 func bmIndexRune(index func([]byte, rune) int) func(b *testing.B, n int) {
 	return func(b *testing.B, n int) {
-		buf := bmbuf[0:n]
+		buf := make([]byte, n)
 		utf8.EncodeRune(buf[n-3:], '世')
 		for i := 0; i < b.N; i++ {
 			j := index(buf, '世')
@@ -620,11 +617,9 @@ func BenchmarkEqual(b *testing.B) {
 
 func bmEqual(equal func([]byte, []byte) bool) func(b *testing.B, n int) {
 	return func(b *testing.B, n int) {
-		if len(bmbuf) < 2*n {
-			bmbuf = make([]byte, 2*n)
-		}
-		buf1 := bmbuf[0:n]
-		buf2 := bmbuf[n : 2*n]
+		buf := make([]byte, 2*n)
+		buf1 := buf[0:n]
+		buf2 := buf[n : 2*n]
 		buf1[n-1] = 'x'
 		buf2[n-1] = 'x'
 		for i := 0; i < b.N; i++ {
@@ -640,7 +635,7 @@ func bmEqual(equal func([]byte, []byte) bool) func(b *testing.B, n int) {
 
 func BenchmarkIndex(b *testing.B) {
 	benchBytes(b, indexSizes, func(b *testing.B, n int) {
-		buf := bmbuf[0:n]
+		buf := make([]byte, n)
 		buf[n-1] = 'x'
 		for i := 0; i < b.N; i++ {
 			j := bytes.Index(buf, buf[n-7:])
@@ -654,7 +649,7 @@ func BenchmarkIndex(b *testing.B) {
 
 func BenchmarkIndexEasy(b *testing.B) {
 	benchBytes(b, indexSizes, func(b *testing.B, n int) {
-		buf := bmbuf[0:n]
+		buf := make([]byte, n)
 		buf[n-1] = 'x'
 		buf[n-7] = 'x'
 		for i := 0; i < b.N; i++ {
@@ -670,7 +665,7 @@ func BenchmarkIndexEasy(b *testing.B) {
 
 func BenchmarkCount(b *testing.B) {
 	benchBytes(b, indexSizes, func(b *testing.B, n int) {
-		buf := bmbuf[0:n]
+		buf := make([]byte, n)
 		buf[n-1] = 'x'
 		for i := 0; i < b.N; i++ {
 			j := bytes.Count(buf, buf[n-7:])
@@ -684,7 +679,7 @@ func BenchmarkCount(b *testing.B) {
 
 func BenchmarkCountEasy(b *testing.B) {
 	benchBytes(b, indexSizes, func(b *testing.B, n int) {
-		buf := bmbuf[0:n]
+		buf := make([]byte, n)
 		buf[n-1] = 'x'
 		buf[n-7] = 'x'
 		for i := 0; i < b.N; i++ {
@@ -700,7 +695,7 @@ func BenchmarkCountEasy(b *testing.B) {
 
 func BenchmarkCountSingle(b *testing.B) {
 	benchBytes(b, indexSizes, func(b *testing.B, n int) {
-		buf := bmbuf[0:n]
+		buf := make([]byte, n)
 		step := 8
 		for i := 0; i < len(buf); i += step {
 			buf[i] = 1
@@ -750,7 +745,7 @@ func TestSplit(t *testing.T) {
 		// Appending to the results should not change future results.
 		var x []byte
 		for _, v := range a {
-			x = append(v, 'z')
+			x = append(append([]byte(nil), v...), 'z')
 		}
 
 		result := sliceOfString(a)
@@ -808,7 +803,7 @@ func TestSplitAfter(t *testing.T) {
 		// Appending to the results should not change future results.
 		var x []byte
 		for _, v := range a {
-			x = append(v, 'z')
+			x = append(append([]byte(nil), v...), 'z')
 		}
 
 		result := sliceOfString(a)
@@ -861,7 +856,7 @@ func TestFields(t *testing.T) {
 		// Appending to the results should not change future results.
 		var x []byte
 		for _, v := range a {
-			x = append(v, 'z')
+			x = append(append([]byte(nil), v...), 'z')
 		}
 
 		result := sliceOfString(a)
@@ -904,7 +899,7 @@ func TestFieldsFunc(t *testing.T) {
 		// Appending to the results should not change future results.
 		var x []byte
 		for _, v := range a {
-			x = append(v, 'z')
+			x = append(append([]byte(nil), v...), 'z')
 		}
 
 		result := sliceOfString(a)
@@ -1073,9 +1068,13 @@ func TestMap(t *testing.T) {
 	}
 }
 
-func TestToUpper(t *testing.T) { runStringTests(t, bytes.ToUpper, "ToUpper", upperTests) }
+func TestToUpper(t *testing.T) {
+	runStringTests(t, func(b []byte) []byte { return bytes.ToUpper(b) }, "ToUpper", upperTests)
+}
 
-func TestToLower(t *testing.T) { runStringTests(t, bytes.ToLower, "ToLower", lowerTests) }
+func TestToLower(t *testing.T) {
+	runStringTests(t, func(b []byte) []byte { return bytes.ToLower(b) }, "ToLower", lowerTests)
+}
 
 func BenchmarkToUpper(b *testing.B) {
 	for _, tc := range upperTests {
@@ -1422,7 +1421,7 @@ func TestTrimFunc(t *testing.T) {
 	for _, tc := range trimFuncTests {
 		trimmers := []struct {
 			name string
-			trim func(s []byte, f func(r rune) bool) []byte
+			trim func(s []byte, f scoped func(r rune) bool) []byte
 			out  []byte
 		}{
 			{"TrimFunc", bytes.TrimFunc, tc.trimOut},
