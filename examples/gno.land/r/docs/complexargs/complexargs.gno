@@ -22,9 +22,10 @@ type CustomType struct {
 // NewCustomType constructs a CustomType. The storage = authority rule forbids
 // allocating a foreign realm's /r/-declared type outside its home realm, so
 // callers (including MsgRun ephemerals) build CustomType values here rather
-// than by struct literal.
-func NewCustomType(name string, numbers []int) CustomType {
-	return CustomType{Name: name, Numbers: numbers}
+// than by struct literal. It returns a pointer: a value of this realm's type
+// cannot be held outside the realm.
+func NewCustomType(name string, numbers []int) *CustomType {
+	return &CustomType{Name: name, Numbers: numbers}
 }
 
 // SetSlice takes a complex argument that must be called using MsgRun or from
@@ -38,8 +39,8 @@ func SetSlice(_ realm, newSlice []int) {
 // SetMyObject takes a complex argument that must be called using MsgRun or from
 // another contract that imports this one. Like SetSlice, it is intentionally
 // unguarded, unlike a production setter.
-func SetMyObject(_ realm, newCoolObject CustomType) {
-	myObject = &newCoolObject
+func SetMyObject(_ realm, newCoolObject *CustomType) {
+	myObject = newCoolObject
 }
 
 func Render(_ string) string {
@@ -49,7 +50,7 @@ func Render(_ string) string {
 		"`MsgRun`. Byte slices and byte arrays are the exception: `[]byte` and `[N]byte` parameters are accepted by " +
 		"`MsgCall`, passed base64-encoded.\n\n"
 	out += "Check out the source code to see example functions and objects.\n\n"
-	out += "Note that a realm's own struct type cannot be constructed outside that realm, so the realm exposes a constructor (`NewCustomType`) that `MsgRun` callers use to build the value before passing it back.\n\n"
+	out += "Note that a realm's own struct type cannot be constructed outside that realm, so the realm exposes a constructor (`NewCustomType`) that `MsgRun` callers use to build the value, held by pointer, before passing it back.\n\n"
 	out += "In this case, the following `MsgRun` code would be used to call the function:\n"
 
 	out += ufmt.Sprintf("```go\n%s\n```\n\n", msgrun)
@@ -91,8 +92,8 @@ func main(cur realm) {
 	complexargs.SetSlice(cross(cur), slice)
 
 	// A realm's own struct type cannot be constructed outside that realm
-	// (the storage = authority rule), so obtain it from the realm's
-	// constructor before passing it back.
+	// (the storage = authority rule), so obtain a pointer to it from the
+	// realm's constructor before passing it back.
 	obj := complexargs.NewCustomType("whatever", []int{1, 10, 100})
 	complexargs.SetMyObject(cross(cur), obj)
 }`

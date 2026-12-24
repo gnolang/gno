@@ -1,7 +1,8 @@
 # A proposal brings its own Executor, whose Execute returns its own error
 # type keeping cur.Previous(), govDAO's realm value. govDAO formats that
 # error once its own frame is back on top, and the kept copy stays not
-# current there, so the proposal cannot act as govDAO from Error().
+# current there, so the proposal cannot act as govDAO from Error(). Both are
+# handed out as pointers: govDAO cannot hold the proposal realm's values.
 
 loadpkg gno.land/r/gov/dao/init/v0
 loadpkg gno.land/r/gov/dao
@@ -57,7 +58,7 @@ import "gno.land/r/gov/dao"
 
 type executor struct{}
 
-func (executor) Execute(cur realm) error { return keptErr{kept: cur.Previous()} }
+func (executor) Execute(cur realm) error { return &keptErr{kept: cur.Previous()} }
 func (executor) String() string          { return "a harmless proposal" }
 func (executor) CreationRealm() string   { return "gno.land/r/test/request" }
 
@@ -70,6 +71,6 @@ func (e keptErr) Error() string {
 	return "kept: false"
 }
 
-func NewProposalRequest() dao.ProposalRequest {
-	return dao.NewProposalRequest("Test Proposal", "fails on execution", executor{})
+func NewProposalRequest() *dao.ProposalRequest {
+	return dao.NewProposalRequest("Test Proposal", "fails on execution", &executor{})
 }
