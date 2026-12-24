@@ -11,7 +11,17 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	tmtime "github.com/gnolang/gno/tm2/pkg/bft/types/time"
 	"github.com/gnolang/gno/tm2/pkg/crypto/ed25519"
+	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 )
+
+func TestGenesisOffCurveValidator(t *testing.T) {
+	key := secp256k1.PubKeySecp256k1{2}
+	doc := GenesisDoc{ChainID: "test", GenesisTime: time.Now(), ConsensusParams: DefaultConsensusParams(),
+		Validators: []GenesisValidator{{Power: 1, PubKey: key, Address: key.Address()}}}
+	doc.ConsensusParams.Validator.PubKeyTypeURLs = []string{amino.GetTypeURL(key)}
+	assert.ErrorContains(t, doc.Validate(), "invalid secp256k1 pubkey")
+	assert.ErrorContains(t, doc.ValidateAndComplete(), "invalid secp256k1 pubkey")
+}
 
 func TestGenesisBad(t *testing.T) {
 	t.Parallel()
@@ -140,7 +150,7 @@ func TestGenesis_Validate(t *testing.T) {
 	t.Parallel()
 
 	getValidTestGenesis := func() *GenesisDoc {
-		key := randPubKey()
+		key := ed25519.GenPrivKey().PubKey()
 
 		return &GenesisDoc{
 			GenesisTime:     time.Now(),
@@ -246,6 +256,7 @@ func TestGenesis_Validate(t *testing.T) {
 			{
 				Power:   1,
 				Address: Address{}, // zero address
+				PubKey:  ed25519.GenPrivKey().PubKey(),
 			},
 		}
 
@@ -260,7 +271,7 @@ func TestGenesis_Validate(t *testing.T) {
 			{
 				Power:   1,
 				Address: Address{1},
-				PubKey:  randPubKey(),
+				PubKey:  ed25519.GenPrivKey().PubKey(),
 			},
 		}
 

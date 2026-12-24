@@ -21,3 +21,9 @@ func (privKey PrivKeySecp256k1) Sign(msg []byte) ([]byte, error) {
 func (pubKey PubKeySecp256k1) VerifyBytes(msg []byte, sig []byte) bool {
 	return secp256k1.VerifySignature(pubKey[:], crypto.Sha256(msg), sig)
 }
+
+// IsValid reports whether the compressed public key encodes a curve point.
+func (pubKey PubKeySecp256k1) IsValid() bool {
+	x, _ := secp256k1.DecompressPubkey(pubKey[:])
+	return x != nil
+}

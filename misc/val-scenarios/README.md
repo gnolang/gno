@@ -118,6 +118,7 @@ All scenario scripts live in `scenarios/`. Each script declares whether it shoul
 - `scenarios/14_four_validators_drop_proposals_with_signers.sh`: 4 validators with controllable signer sidecars; drop proposal signatures on all validators and assert consensus resumes after clearing the rules
 - `scenarios/15_four_validators_drop_prevotes_thresholds.sh`: 4 validators with controllable signer sidecars; drop prevotes below and above quorum thresholds
 - `scenarios/16_four_validators_precommit_delays_thresholds.sh`: 4 validators with controllable signer sidecars; delay precommits below and above `timeout_commit`
+- `scenarios/19_govdao_validator_pubkey_types.sh` exercises governed key-type expansion, secp256k1 signing, restart and contraction. Step 7 checks old-binary replay when `MASTER_IMAGE` is installed (default `gno-val-scenario-core:master`).
 
 ## Reusable Scenario API
 
