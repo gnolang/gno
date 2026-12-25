@@ -1065,7 +1065,9 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 							defineSwitchVar(tt)
 						}
 					} else {
-						// evaluate case types.
+						// evaluate case types before defining the switch variable so
+						// a switch variable named like a type cannot shadow case types.
+						var singleCaseType Type
 						for i, cx := range n.Cases {
 							cx = Preprocess(
 								store, last, cx).(Expr)
@@ -1082,20 +1084,23 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 								ct = evalStaticType(store, last, cx)
 							}
 							n.Cases[i] = toConstTypeExpr(last, cx, ct)
-							// maybe type-switch def.
-							if ss.VarName != "" {
-								if len(n.Cases) == 1 && ct != nil {
-									// If there is only 1 case, the
-									// define applies with type.
-									// (re-definition).
-									defineSwitchVar(ct)
-								} else {
-									// If there are 2 or more
-									// cases, or the sole case is nil,
-									// the type is the tag type.
-									tt := evalStaticTypeOf(store, last, ss.X)
-									defineSwitchVar(tt)
-								}
+							if len(n.Cases) == 1 {
+								singleCaseType = ct
+							}
+						}
+						// maybe type-switch def.
+						if ss.VarName != "" {
+							if len(n.Cases) == 1 && singleCaseType != nil {
+								// If there is only 1 case, the
+								// define applies with type.
+								// (re-definition).
+								defineSwitchVar(singleCaseType)
+							} else {
+								// If there are 2 or more
+								// cases, or the sole case is nil,
+								// the type is the tag type.
+								tt := evalStaticTypeOf(store, last, ss.X)
+								defineSwitchVar(tt)
 							}
 						}
 					}
