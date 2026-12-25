@@ -15,6 +15,10 @@ package runtime
 // what maxFee buys at the current gas price, capped by the credit window; the
 // realm is charged for the gas actually used, and only if the transaction
 // succeeds.
+//
+// The signer must already have an account. Before any realm runs, the chain
+// refuses a transaction from an address that never received a coin, so PayGas
+// cannot sponsor it. One ugnot is enough; GRC20 tokens do not count.
 func PayGas(maxFee int64, rlm realm) {
 	if !rlm.IsCurrent() {
 		panic("PayGas: rlm must be the current realm")

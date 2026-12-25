@@ -83,7 +83,7 @@ A 0-fee tx that never calls `PayGas` has no payer and fails in `runTx` (shared b
 Check, CheckExecute and Deliver), so it never changes state. It is read from the
 in-process `PayGasInfo.MaxFee > 0`. It is checked after the messages run, so a
 proposer can still include one: it fails, but burns up to the credit window of
-block gas that nobody pays for (see Open below).
+block gas that nobody pays for (see "Open: failing sponsored txs" below).
 
 ### 5. Settlement via a success-only `EndTxHook`; `CommitTxHook`; `GasMeter.SetLimit`
 
@@ -177,6 +177,19 @@ cap is only known after execution), so a block holds at most
   charge. The mitigation has to act at delivery, e.g. an on-chain penalty on
   the signer of a failing 0-fee tx; an admission limit alone does not cover
   the proposer. Required before enabling the window on a public chain.
+- **Open: a sponsor pays for less than its txs reserve.** A sponsored tx
+  reserves the whole window (decision 7), but its sponsor pays
+  `ceil(gasUsed × price)`. A fee-paying tx must offer the price for all the gas
+  it reserves to enter the mempool. The mempool packs in arrival order and
+  stops at the first tx that does not fit, so cheap sponsored txs can fill
+  blocks and keep fee payers out. Measured with a 100M block and a 10M window:
+  ten calls that only call `PayGas` fill the block, use 7% of its gas, and cost
+  their sponsor about 7,000ugnot, where fees for the same reservation are
+  100,000ugnot. That block is under the gas price's 70% target, so the price
+  does not rise while fee payers wait. These txs succeed and pay, so a penalty
+  on failing 0-fee txs does not reach them. Closing this, e.g. by charging the
+  sponsor for the whole reservation (which `maxFee` must then cover), is also
+  required before enabling the window on a public chain.
 
 ## Alternatives considered
 
