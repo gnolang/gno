@@ -1,11 +1,14 @@
 package gnoweb_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoweb"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNewStaticAlias(t *testing.T) {
@@ -245,4 +248,51 @@ func TestNewStaticAlias(t *testing.T) {
 			assert.Equal(t, tc.body, target.Value)
 		})
 	}
+}
+
+func TestNewStaticFileAliasReloads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "home.md")
+	require.NoError(t, os.WriteFile(path, []byte("# One"), 0o644))
+
+	target, err := gnoweb.NewStaticFileAlias(path)
+	require.NoError(t, err)
+	assert.Equal(t, gnoweb.StaticMarkdown, target.Kind)
+	assert.Equal(t, "# One", target.Value)
+
+	// A new file renamed over the old one, as gnoalias.sh does.
+	next := path + ".new"
+	require.NoError(t, os.WriteFile(next, []byte("---\ntitle: Two\n---\n# Two"), 0o644))
+	require.NoError(t, os.Rename(next, path))
+	target, err = gnoweb.ResolveAlias(target)
+	require.NoError(t, err)
+	assert.Equal(t, "# Two\n", target.Value)
+	assert.Equal(t, "Two", target.Title)
+
+	// A file that disappears keeps the last page served, and is reported once.
+	require.NoError(t, os.Remove(path))
+	target, err = gnoweb.ResolveAlias(target)
+	assert.Error(t, err)
+	assert.Equal(t, "# Two\n", target.Value)
+	_, err = gnoweb.ResolveAlias(target)
+	assert.NoError(t, err)
+
+	_, err = gnoweb.NewStaticFileAlias(path)
+	assert.Error(t, err)
+}
+
+func TestNewStaticFileAliasRereadsSameSizeAndModTime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "home.md")
+	require.NoError(t, os.WriteFile(path, []byte("# One"), 0o644))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	target, err := gnoweb.NewStaticFileAlias(path)
+	require.NoError(t, err)
+
+	// Rewritten within the same timestamp tick: same size, same mtime.
+	require.NoError(t, os.WriteFile(path, []byte("# Two"), 0o644))
+	require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+	target, err = gnoweb.ResolveAlias(target)
+	require.NoError(t, err)
+	assert.Equal(t, "# Two", target.Value)
 }
