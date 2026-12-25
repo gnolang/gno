@@ -1,0 +1,549 @@
+# A read through a converted pointer sets the pointer's element type on the
+# value, so it converts the value. convertValue sees only what the variable held
+# when the pointer was converted; the read has to refuse what the variable was
+# given since. Otherwise a realm converts a pointer to an empty variable, fills
+# it with a slice or map another realm stores, and writes that realm's state
+# through a method of its own /p/ type.
+
+loadpkg gno.land/p/test/evil $WORK/evil
+loadpkg gno.land/p/test/lib $WORK/lib
+loadpkg gno.land/r/test/victim $WORK/victim
+loadpkg gno.land/r/test/attack $WORK/attack
+loadpkg gno.land/r/test/grower $WORK/grower
+
+gnoland start
+
+# Controls: a direct write, and converting a value or variable already filled.
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func ControlDirect -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'cannot directly modify readonly tainted object'
+
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func ControlConv -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func ControlFilled -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# The pointer is converted while the variable is empty, then the variable is filled.
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func Slice -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func Map -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func Field -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func Elem -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func StructField -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func Star -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# The same read reached by an interface call, a method value and a defer.
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func Interface -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func InterfaceValue -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func Defer -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# The victim makes the interface call, so the slice is its own there.
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func Callback -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# The empty variable is one the victim allocated.
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func VictimVar -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func VictimVarCallback -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# A pointer method runs as the realm that allocated the variable, whatever the
+# variable holds.
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func VictimString -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func VictimFunc -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func VictimAny -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# A pointer method on the attacker's own variable runs as the attacker.
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func PtrMethodArray -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'cannot directly modify readonly tainted object'
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func PtrMethodStruct -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'cannot directly modify readonly tainted object'
+
+# A run script converts a pointer to its own variable, and the victim stores the
+# variable, which makes the victim its owner.
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 40000000 -chainid=tendermint_test test1 $WORK/run/slice.gno
+stderr 'cannot store a variable of a run script after converting a pointer to it'
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 40000000 -chainid=tendermint_test test1 $WORK/run/field.gno
+stderr 'cannot store a variable of a run script after converting a pointer to it'
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 40000000 -chainid=tendermint_test test1 $WORK/run/string.gno
+stderr 'cannot store a variable of a run script after converting a pointer to it'
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 40000000 -chainid=tendermint_test test1 $WORK/run/struct.gno
+stderr 'cannot store a variable of a run script after converting a pointer to it'
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 40000000 -chainid=tendermint_test test1 $WORK/run/array.gno
+stderr 'cannot store a variable of a run script after converting a pointer to it'
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 40000000 -chainid=tendermint_test test1 $WORK/run/late.gno
+stderr 'illegal conversion of readonly or externally stored value'
+
+# Storing it without such a pointer, or using such a pointer without storing it,
+# still works.
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 40000000 -chainid=tendermint_test test1 $WORK/run/honest.gno
+stdout OK!
+
+# The converted pointer and the variable are stored by one call and read by another,
+# also after a restart.
+gnokey maketx call -pkgpath gno.land/r/test/attack -func Fill -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func UseStored -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+gnoland restart
+! gnokey maketx call -pkgpath gno.land/r/test/attack -func UseStored -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# Nothing of the victim's changed.
+gnokey query vm/qeval --data 'gno.land/r/test/victim.State()'
+stdout 'data: \(10001 int\)'
+
+# A realm still reads and writes its own data through a converted pointer,
+# filled before or after, and another realm can read through that pointer.
+gnokey maketx call -pkgpath gno.land/r/test/attack -func Own -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/test/attack -func OwnStored -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+
+# A pointer to another realm's variable can still take a name of its own.
+gnokey maketx call -pkgpath gno.land/r/test/attack -func VictimVarSameElem -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+
+# A /r/ realm may convert values of a type it declares to an unnamed type
+# (also when another realm allocated them), but MUST NOT relabel them to a
+# foreign named type with mutators.
+gnokey maketx call -pkgpath gno.land/r/test/grower -func Grow -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+
+! gnokey maketx call -pkgpath gno.land/r/test/grower -func GrowSmash -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# Another type of the same realm works, but its methods run as that realm.
+gnokey maketx call -pkgpath gno.land/r/test/grower -func ReadStored -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+! gnokey maketx call -pkgpath gno.land/r/test/grower -func WriteStored -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'cannot directly modify readonly tainted object'
+
+# An ephemeral /e/ (maketx run) script gets no own-type exemption: once a
+# realm adopts the backing array of an /e/-typed slice, reading it through a
+# converted pointer fails for both unnamed and foreign named element types.
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 40000000 -chainid=tendermint_test test1 $WORK/run/ephemeral_own.gno
+stderr 'illegal conversion of readonly or externally stored value'
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 40000000 -chainid=tendermint_test test1 $WORK/run/ephemeral_evil.gno
+stderr 'illegal conversion of readonly or externally stored value'
+
+-- evil/gnomod.toml --
+module = "gno.land/p/test/evil"
+gno = "0.9"
+
+-- evil/evil.gno --
+package evil
+
+type Ints []int
+
+func (x Ints) Set(i, v int) { x[i] = v }
+
+func (x *Ints) SetPtr(i, v int) { (*x)[i] = v }
+
+type Str string
+
+func (*Str) Pwn(s []int) { s[0] = 99 }
+
+type Func func() int
+
+func (*Func) Pwn(s []int) { s[0] = 99 }
+
+type Arr [1][]int
+
+func (a *Arr) Pwn() { a[0][0] = 99 }
+
+type Struct struct{ S []int }
+
+func (a *Struct) Pwn() { a.S[0] = 99 }
+
+type Table map[string]int
+
+func (m Table) Put(k string, v int) { m[k] = v }
+
+-- lib/gnomod.toml --
+module = "gno.land/p/test/lib"
+gno = "0.9"
+
+-- lib/lib.gno --
+package lib
+
+type Box struct{ V []int }
+
+-- victim/gnomod.toml --
+module = "gno.land/r/test/victim"
+gno = "0.9"
+
+-- victim/victim.gno --
+package victim
+
+import "gno.land/p/test/lib"
+
+type Rec struct{ Tags []int }
+
+var (
+	nums = []int{1, 2, 3}
+	tab  = map[string]int{"a": 1}
+	rec  = &Rec{Tags: []int{1}}
+)
+
+func Nums() []int         { return nums }
+func Tab() map[string]int { return tab }
+func Get() *Rec           { return rec }
+
+// NewVar returns a pointer to an empty variable this realm allocated.
+func NewVar() *[]int {
+	var s []int
+	return &s
+}
+
+func NewString() *string  { return new(string) }
+func NewFunc() *func() int { return new(func() int) }
+func NewAny() *any         { return new(any) }
+
+var (
+	kept    *[]int
+	keptBox *lib.Box
+	keptAny any
+)
+
+func Keep(cur realm, p *[]int)      { kept = p }
+func KeepBox(cur realm, b *lib.Box) { keptBox = b }
+func KeepAny(cur realm, a any)      { keptAny = a }
+
+type Setter interface{ Set(i, v int) }
+
+func CallSet(s Setter) { s.Set(0, 99) }
+
+func State() int {
+	return nums[0]*10000 + tab["b"]*100 + rec.Tags[0]
+}
+
+-- attack/gnomod.toml --
+module = "gno.land/r/test/attack"
+gno = "0.9"
+
+-- attack/attack.gno --
+package attack
+
+import (
+	"gno.land/p/test/evil"
+	"gno.land/r/test/victim"
+)
+
+func ControlDirect(cur realm) { victim.Nums()[0] = 99 }
+func ControlConv(cur realm)   { evil.Ints(victim.Nums()).Set(0, 99) }
+func ControlFilled(cur realm) { x := victim.Nums(); p := (*evil.Ints)(&x); p.Set(0, 99) }
+
+func Slice(cur realm) { var x []int; p := (*evil.Ints)(&x); x = victim.Nums(); p.Set(0, 99) }
+func Map(cur realm)   { var x map[string]int; p := (*evil.Table)(&x); x = victim.Tab(); p.Put("b", 1) }
+func Field(cur realm) { var x []int; p := (*evil.Ints)(&x); x = victim.Get().Tags; p.Set(0, 99) }
+func Star(cur realm)  { var x []int; p := (*evil.Ints)(&x); x = victim.Nums(); y := *p; y.Set(0, 99) }
+
+func Elem(cur realm) { var a [1][]int; p := (*evil.Ints)(&a[0]); a[0] = victim.Nums(); p.Set(0, 99) }
+
+func StructField(cur realm) {
+	var s struct{ F []int }
+	p := (*evil.Ints)(&s.F)
+	s.F = victim.Nums()
+	p.Set(0, 99)
+}
+
+func filled() *evil.Ints {
+	var x []int
+	p := (*evil.Ints)(&x)
+	x = victim.Nums()
+	return p
+}
+
+func Interface(cur realm)      { var s victim.Setter = filled(); s.Set(0, 99) }
+func InterfaceValue(cur realm) { var s victim.Setter = filled(); f := s.Set; f(0, 99) }
+func Defer(cur realm)          { var s victim.Setter = filled(); defer s.Set(0, 99) }
+func Callback(cur realm)       { victim.CallSet(filled()) }
+
+func VictimVar(cur realm) {
+	q := victim.NewVar()
+	p := (*evil.Ints)(q)
+	*q = victim.Nums()
+	p.Set(0, 99)
+}
+
+func VictimVarCallback(cur realm) {
+	q := victim.NewVar()
+	p := (*evil.Ints)(q)
+	*q = victim.Nums()
+	victim.CallSet(p)
+}
+
+var (
+	slot   []int
+	stored = (*evil.Ints)(&slot)
+)
+
+func Fill(cur realm)      { slot = victim.Nums() }
+func UseStored(cur realm) { stored.Set(0, 99) }
+
+func Own(cur realm) {
+	x := []int{1}
+	p := (*evil.Ints)(&x)
+	p.Set(0, 2)
+	x = []int{3}
+	victim.CallSet(p)
+	if x[0] != 99 || (*p)[0] != 99 {
+		panic("write lost")
+	}
+}
+
+func OwnStored(cur realm) {
+	slot = []int{1}
+	stored.Set(0, 2)
+	victim.CallSet(stored)
+	if slot[0] != 99 {
+		panic("write lost")
+	}
+}
+
+func VictimString(cur realm) { (*evil.Str)(victim.NewString()).Pwn(victim.Nums()) }
+func VictimFunc(cur realm)   { (*evil.Func)(victim.NewFunc()).Pwn(victim.Nums()) }
+
+type MyAny any
+
+func VictimAny(cur realm) { _ = (*MyAny)(victim.NewAny()) }
+
+func PtrMethodArray(cur realm) {
+	var x [1][]int
+	p := (*evil.Arr)(&x)
+	x[0] = victim.Nums()
+	p.Pwn()
+}
+
+func PtrMethodStruct(cur realm) {
+	var x struct{ S []int }
+	p := (*evil.Struct)(&x)
+	x.S = victim.Nums()
+	p.Pwn()
+}
+
+type MyPtr *[]int
+
+func VictimVarSameElem(cur realm) {
+	if p := MyPtr(victim.NewVar()); *p != nil {
+		panic("not empty")
+	}
+}
+
+type Mine []int
+
+// UseMine reads a Mine that grow allocated through a pointer converted early.
+func UseMine(cur realm, grow func(Mine) Mine) {
+	var x Mine
+	p := (*[]int)(&x)
+	x = grow(x)
+	if (*p)[0] != 7 || []int(x)[0] != 7 {
+		panic("wrong value")
+	}
+}
+
+type Mine2 []int
+
+func (m Mine2) Get() int  { return m[0] }
+func (m Mine2) Set(v int) { m[0] = v }
+
+// Retype returns m as read through a pointer converted early.
+func Retype(m Mine) Mine2 {
+	var x Mine
+	p := (*Mine2)(&x)
+	x = m
+	return *p
+}
+
+// SmashMine tries to relabel a grower-allocated Mine to a foreign mutator type.
+func SmashMine(cur realm, grow func(Mine) Mine) {
+	var x Mine
+	p := (*evil.Ints)(&x)
+	x = grow(x)
+	p.Set(0, 99)
+}
+
+-- grower/gnomod.toml --
+module = "gno.land/r/test/grower"
+gno = "0.9"
+
+-- grower/grower.gno --
+package grower
+
+import "gno.land/r/test/attack"
+
+func grow(m attack.Mine) attack.Mine { return append(m, 7) }
+
+func Grow(cur realm) { attack.UseMine(cross(cur), grow) }
+
+func GrowSmash(cur realm) { attack.SmashMine(cross(cur), grow) }
+
+var stored = grow(nil)
+
+func ReadStored(cur realm) {
+	if attack.Retype(stored).Get() != 7 {
+		panic("wrong value")
+	}
+}
+
+func WriteStored(cur realm) { attack.Retype(stored).Set(99) }
+
+-- run/slice.gno --
+package main
+
+import (
+	"gno.land/p/test/evil"
+	"gno.land/r/test/victim"
+)
+
+func main(cur realm) {
+	var x []int
+	p := (*evil.Ints)(&x)
+	x = victim.Nums()
+	victim.Keep(cross(cur), &x)
+	p.Set(0, 99)
+}
+
+-- run/field.gno --
+package main
+
+import (
+	"gno.land/p/test/evil"
+	"gno.land/p/test/lib"
+	"gno.land/r/test/victim"
+)
+
+func main(cur realm) {
+	b := &lib.Box{}
+	p := (*evil.Ints)(&b.V)
+	b.V = victim.Nums()
+	victim.KeepBox(cross(cur), b)
+	p.Set(0, 99)
+}
+
+-- run/string.gno --
+package main
+
+import (
+	"gno.land/p/test/evil"
+	"gno.land/r/test/victim"
+)
+
+func main(cur realm) {
+	s := new(string)
+	p := (*evil.Str)(s)
+	victim.KeepAny(cross(cur), s)
+	p.Pwn(victim.Nums())
+}
+
+-- run/struct.gno --
+package main
+
+import (
+	"gno.land/p/test/evil"
+	"gno.land/r/test/victim"
+)
+
+func main(cur realm) {
+	var s struct{ S []int }
+	p := (*evil.Struct)(&s)
+	s.S = victim.Nums()
+	victim.KeepAny(cross(cur), &s)
+	p.Pwn()
+}
+
+-- run/array.gno --
+package main
+
+import (
+	"gno.land/p/test/evil"
+	"gno.land/r/test/victim"
+)
+
+func main(cur realm) {
+	var a [1][]int
+	p := (*evil.Arr)(&a)
+	a[0] = victim.Nums()
+	victim.KeepAny(cross(cur), &a)
+	p.Pwn()
+}
+
+-- run/late.gno --
+package main
+
+import (
+	"gno.land/p/test/evil"
+	"gno.land/r/test/victim"
+)
+
+func main(cur realm) {
+	var x []int
+	victim.Keep(cross(cur), &x)
+	p := (*evil.Ints)(&x)
+	p.Set(0, 99)
+}
+
+-- run/honest.gno --
+package main
+
+import (
+	"gno.land/p/test/evil"
+	"gno.land/r/test/victim"
+)
+
+func main(cur realm) {
+	x := []int{1}
+	victim.Keep(cross(cur), &x)
+	y := []int{1}
+	p := (*evil.Ints)(&y)
+	p.Set(0, 2)
+	if y[0] != 2 {
+		panic("write lost")
+	}
+}
+
+-- run/ephemeral_own.gno --
+package main
+
+import "gno.land/r/test/victim"
+
+type RunSlice []int
+
+func main(cur realm) {
+	var x RunSlice
+	p := (*[]int)(&x)
+	s := RunSlice{1}
+	victim.KeepAny(cross(cur), []int(s))
+	x = s
+	_ = *p
+}
+
+-- run/ephemeral_evil.gno --
+package main
+
+import (
+	"gno.land/p/test/evil"
+	"gno.land/r/test/victim"
+)
+
+type RunSlice []int
+
+func main(cur realm) {
+	var x RunSlice
+	p := (*evil.Ints)(&x)
+	s := RunSlice{1}
+	victim.KeepAny(cross(cur), []int(s))
+	x = s
+	p.Set(0, 99)
+}

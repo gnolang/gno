@@ -1,0 +1,195 @@
+# Writing through a converted pointer into a variable of another realm's type is
+# the conversion Names(x), and must be refused as that is: a realm may not build
+# a value of a type another realm declares.
+
+loadpkg gno.land/p/test/mut $WORK/mut
+loadpkg gno.land/r/test/owner $WORK/owner
+loadpkg gno.land/r/test/forger $WORK/forger
+
+gnoland start
+
+! gnokey maketx call -pkgpath gno.land/r/test/forger -func Direct -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion to external realm type'
+
+! gnokey maketx call -pkgpath gno.land/r/test/forger -func Write -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion to external realm type'
+
+# Single-LHS write to a readonly converted pointer checks readonly before converting.
+! gnokey maketx call -pkgpath gno.land/r/test/forger -func WriteReadonly -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'cannot directly modify readonly tainted object'
+
+# So does a write of several values.
+! gnokey maketx call -pkgpath gno.land/r/test/forger -func WriteReadonlyMulti -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'cannot directly modify readonly tainted object'
+
+# The owner writing its own stored slice through a converted pointer must not turn
+# a variable of the caller into a type that can change that slice. An unconverted
+# pointer still works.
+! gnokey maketx call -pkgpath gno.land/r/test/forger -func Launder -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+! gnokey maketx call -pkgpath gno.land/r/test/forger -func LaunderNoCross -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+! gnokey maketx call -pkgpath gno.land/r/test/forger -func LaunderRange -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+! gnokey maketx call -pkgpath gno.land/r/test/forger -func LaunderRangeMap -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+! gnokey maketx call -pkgpath gno.land/r/test/forger -func LaunderRangeKey -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# The owner may still write a function value.
+gnokey maketx call -pkgpath gno.land/r/test/forger -func Func -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout '\(7 int\)'
+
+# A realm may convert a value of its own type that another realm stores, so it may
+# also write one to a variable of its own.
+gnokey maketx call -pkgpath gno.land/r/test/forger -func OwnersType -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout '\(2 int\)'
+
+gnokey maketx call -pkgpath gno.land/r/test/forger -func Honest -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout '"original"'
+
+-- mut/gnomod.toml --
+module = "gno.land/p/test/mut"
+gno = "0.9"
+
+-- mut/mut.gno --
+package mut
+
+type Strings []string
+
+func (s Strings) Set(v string) { s[0] = v }
+
+type Array *[1]string
+
+-- owner/gnomod.toml --
+module = "gno.land/r/test/owner"
+gno = "0.9"
+
+-- owner/owner.gno --
+package owner
+
+type Names []string
+
+type Titles []string
+
+var (
+	stored      = []string{"original"}
+	storedNames = Names{"original"}
+	array       = [1]string{"original"}
+	names       Names
+)
+
+func StoredNamesPtr() *[]string { return (*[]string)(&storedNames) }
+
+func CopyTo(cur realm, dst *[]string) { *dst = stored }
+func CopyToNoCross(dst *[]string)     { *dst = stored }
+
+func RangeTo(cur realm, dst *[]string) {
+	for _, *dst = range [][]string{stored} {
+	}
+}
+
+func RangeMapTo(cur realm, dst *[]string) {
+	for _, *dst = range map[int][]string{1: stored} {
+	}
+}
+
+func RangeKeyTo(cur realm, dst **[1]string) {
+	for *dst = range map[*[1]string]int{&array: 1} {
+	}
+}
+
+func FuncTo(cur realm, dst *func() int) { *dst = func() int { return 7 } }
+
+func SetNames(cur realm, titles Titles) int {
+	*(*Titles)(&names) = titles
+	return len(names)
+}
+
+-- forger/gnomod.toml --
+module = "gno.land/r/test/forger"
+gno = "0.9"
+
+-- forger/forger.gno --
+package forger
+
+import (
+	"gno.land/p/test/mut"
+	"gno.land/r/test/owner"
+)
+
+type Mine []string
+
+func Direct(cur realm) int {
+	return len(owner.Names(Mine{"forged"}))
+}
+
+func Write(cur realm) int {
+	var n owner.Names
+	*(*Mine)(&n) = Mine{"forged"}
+	return len(n)
+}
+
+func WriteReadonly(cur realm) {
+	p := owner.StoredNamesPtr()
+	*p = []string{"forged"}
+}
+
+func WriteReadonlyMulti(cur realm) {
+	n, p := 0, owner.StoredNamesPtr()
+	n, *p = 1, []string{"forged"}
+	_ = n
+}
+
+func Launder(cur realm) {
+	var s mut.Strings
+	owner.CopyTo(cross(cur), (*[]string)(&s))
+	s.Set("changed")
+}
+
+func LaunderNoCross(cur realm) {
+	var s mut.Strings
+	owner.CopyToNoCross((*[]string)(&s))
+	s.Set("changed")
+}
+
+func LaunderRange(cur realm) {
+	var s mut.Strings
+	owner.RangeTo(cross(cur), (*[]string)(&s))
+	s.Set("changed")
+}
+
+func LaunderRangeMap(cur realm) {
+	var s mut.Strings
+	owner.RangeMapTo(cross(cur), (*[]string)(&s))
+	s.Set("changed")
+}
+
+func LaunderRangeKey(cur realm) {
+	var a mut.Array
+	owner.RangeKeyTo(cross(cur), (**[1]string)(&a))
+}
+
+type Getter func() int
+
+func Func(cur realm) int {
+	var g Getter
+	owner.FuncTo(cross(cur), (*func() int)(&g))
+	return g()
+}
+
+var titles owner.Titles
+
+func init() { titles = append(titles, "a", "b") }
+
+func OwnersType(cur realm) int { return owner.SetNames(cross(cur), titles) }
+
+func Honest(cur realm) string {
+	var s []string
+	owner.CopyTo(cross(cur), &s)
+	return s[0]
+}

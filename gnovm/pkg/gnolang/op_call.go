@@ -808,7 +808,7 @@ func (m *Machine) copyAndConvert(tv *TypedValue, targetType Type) {
 type rangeSource int
 
 const (
-	listElement rangeSource = iota // a slice or an array
+	listElement rangeSource = iota // a slice, an array or a string
 	mapEntry                       // a map
 )
 
@@ -819,8 +819,21 @@ const (
 func (m *Machine) assignRangeIteration(bs *bodyStmt, hasKey, hasValue, converts bool, key, value TypedValue, source rangeSource) {
 	// Only `=` can need a conversion: `:=` makes variables of the right type.
 	var convertKeyTo, convertValueTo Type
+	// Needed when the target is `*p` and p was converted.
+	var keySlot, valueSlot slotConversion
 	keyCanOverwriteValue := false
 	if bs.Op == ASSIGN {
+		// The key's operands are on top of the stack, the value's below.
+		if _, ok := bs.Key.(*StarExpr); ok && hasKey {
+			keySlot = slotConversionFor(m.PeekValue(1))
+		}
+		if _, ok := bs.Value.(*StarExpr); ok && hasValue {
+			depth := 1
+			if bs.Key != nil {
+				depth += numStackValuesForPointer(bs.Key)
+			}
+			valueSlot = slotConversionFor(m.PeekValue(depth))
+		}
 		if hasKey && converts {
 			convertKeyTo = conversionRecordedOn(bs.Key)
 		}
@@ -837,31 +850,32 @@ func (m *Machine) assignRangeIteration(bs *bodyStmt, hasKey, hasValue, converts 
 	// can't see, and so is a map value whose entry the key write replaces:
 	// anchor them until the loop variables hold them.
 	var anchored []TypedValue
-	if convertKeyTo != nil || convertValueTo != nil || keyCanOverwriteValue {
+	if convertKeyTo != nil || convertValueTo != nil || keySlot.needed() || valueSlot.needed() || keyCanOverwriteValue {
 		switch source {
-		case listElement: // the key is an int, which never converts
+		case listElement:
+			// The key is an int, which only a converted pointer converts. It
+			// allocates nothing, so it needs no anchor.
+			if keySlot.needed() {
+				k := key // &key would move key to the heap on every iteration.
+				m.convertForSlot(&k, keySlot)
+				key = k
+			}
 			anchored = make([]TypedValue, 1)
 			m.Alloc.PushAnchor(anchored)
 			// copyAndConvert copies too, so copy here only when nothing converts.
-			if convertValueTo == nil && keyCanOverwriteValue {
+			if convertValueTo == nil && !valueSlot.needed() && keyCanOverwriteValue {
 				value = value.Copy(m.Alloc, m.Store)
 			}
 			anchored[0] = value
-			if convertValueTo != nil {
-				m.copyAndConvert(&anchored[0], convertValueTo)
-			}
+			m.convertRangeValue(&anchored[0], convertValueTo, valueSlot)
 			value = anchored[0]
 		case mapEntry:
 			anchored = make([]TypedValue, 2)
 			m.Alloc.PushAnchor(anchored)
 			anchored[0] = key
-			if convertKeyTo != nil {
-				m.copyAndConvert(&anchored[0], convertKeyTo)
-			}
+			m.convertRangeValue(&anchored[0], convertKeyTo, keySlot)
 			anchored[1] = value
-			if convertValueTo != nil {
-				m.copyAndConvert(&anchored[1], convertValueTo)
-			}
+			m.convertRangeValue(&anchored[1], convertValueTo, valueSlot)
 			key, value = anchored[0], anchored[1]
 		}
 	}
@@ -878,6 +892,17 @@ func (m *Machine) assignRangeIteration(bs *bodyStmt, hasKey, hasValue, converts 
 	}
 	if anchored != nil {
 		m.Alloc.PopAnchor()
+	}
+}
+
+// convertRangeValue converts *tv to the type preprocess recorded for its target,
+// if any, and then as the variable behind a converted pointer needs.
+func (m *Machine) convertRangeValue(tv *TypedValue, to Type, sc slotConversion) {
+	if to != nil {
+		m.copyAndConvert(tv, to)
+	}
+	if sc.needed() {
+		m.convertForSlot(tv, sc)
 	}
 }
 

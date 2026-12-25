@@ -29,7 +29,14 @@ func (m *Machine) doOpAssign() {
 	// committed (`m[k], *p = 42, 2`). See golang/go#23017.
 	m.incrCPU(OpCPUSlopeAssign * int64(len(s.Lhs)))
 
-	if len(s.Lhs) == 1 {
+	// A write through a converted pointer takes the loop below even with one
+	// value: it refuses a readonly target before it converts the value.
+	converts := false
+	if _, ok := s.Lhs[0].(*StarExpr); ok && len(s.Lhs) == 1 {
+		converts = slotConversionFor(m.PeekValue(2)).needed()
+	}
+
+	if len(s.Lhs) == 1 && !converts {
 		// Fast path: one RHS value, resolve the LHS pointer off the stack top.
 		rv := m.PopValue()
 		lv := m.PopAsPointer(s.Lhs[0])
@@ -78,15 +85,91 @@ func (m *Machine) doOpAssign() {
 		if ro {
 			m.Panic(typedString(readonlyAccessPanic(lx)))
 		}
-		offset += sz
 		if m.Stage != StagePre && isUntyped(rvs[i].T) && rvs[i].T.Kind() != BoolKind {
 			panic("untyped conversion should not happen at runtime")
 		}
+		if _, ok := lx.(*StarExpr); ok {
+			if sc := slotConversionFor(&lhsOperands[offset]); sc.needed() {
+				m.convertForSlot(&rvs[i], sc)
+			}
+		}
+		offset += sz
 		lv.Assign2(m, m.Alloc, m.Store, m.Realm, rvs[i], true)
 		if debug && len(m.Values) != stackLen {
 			panic("doOpAssign: value stack changed mid-loop")
 		}
 	}
+}
+
+// slotConversion is what a value needs before it is written through a converted
+// pointer. The zero slotConversion means nothing.
+type slotConversion struct {
+	slotType Type  // declared type of the variable written to.
+	owner    PkgID // realm that owns the variable.
+}
+
+func (sc slotConversion) needed() bool { return sc.slotType != nil }
+
+// slotConversionFor returns the conversion a value needs before a write through
+// ptr. It needs one when ptr was converted from a pointer to a different type, as
+// in (*Evil)(&a): a write stores the value's type along with the value, so the
+// variable would take ptr's element type and run that type's methods.
+func slotConversionFor(ptr *TypedValue) slotConversion {
+	pv, ok := ptr.V.(PointerValue)
+	if !ok {
+		return slotConversion{} // nil pointer: the write itself panics.
+	}
+	elt := baseOf(ptr.T).(*PointerType).Elt
+	if elt.Kind() == InterfaceKind {
+		return slotConversion{} // an interface variable takes the type of what it holds.
+	}
+	slotType := pv.TV.T
+	if slotType == nil || slotType == elt || slotType == DataByteType {
+		return slotConversion{} // a DataByteType write stores the byte and no type.
+	}
+	if _, ok := slotType.(RefType); ok {
+		// Loading an object fills its types. A RefType would pass for an
+		// undeclared type below, and the write would skip the conversion.
+		panic("should not happen: variable written through a pointer has an unloaded type")
+	}
+	// A pointer conversion needs identical underlying types, struct tags aside,
+	// so two undeclared types need no conversion. Don't compute their IDs, which
+	// can be long and aren't always cached.
+	dtElt, eltDeclared := elt.(*DeclaredType)
+	dtSlot, slotDeclared := slotType.(*DeclaredType)
+	if !eltDeclared && !slotDeclared {
+		return slotConversion{}
+	}
+	// One type can be two objects, one of them loaded from the store. Compare what
+	// makes up a declared type's ID, since TypeID formats a string on every call.
+	if eltDeclared && slotDeclared && dtElt.Name == dtSlot.Name &&
+		dtElt.PkgPath == dtSlot.PkgPath && dtElt.ParentLoc == dtSlot.ParentLoc {
+		return slotConversion{}
+	}
+	sc := slotConversion{slotType: slotType}
+	if base, ok := pv.Base.(ObjectIDer); ok {
+		sc.owner = base.GetObjectID().PkgID
+	}
+	return sc
+}
+
+// convertForSlot converts *tv as sc asks. Writing a T1 into a T2 is the conversion
+// T2(x), so it goes through convertValue and its inter-realm checks.
+//
+// Those checks ask whether the running realm may convert x. The realm that owns
+// the variable is the one that gets to use the T2, and it can be another one: a
+// realm that writes its own slice through a pointer it was handed. So x must also
+// not be stored in, or made by, a realm other than the owner. This relies on the
+// owner staying the realm that converted the pointer, see converted_pointer_read.md.
+func (m *Machine) convertForSlot(tv *TypedValue, sc slotConversion) {
+	// On chain every variable has an owner. A variable of an external _test package
+	// has none, and counts as another realm's.
+	if m.Realm != nil && sc.owner != m.Realm.ID &&
+		!tv.IsUndefined() && !tv.T.IsImmutable() &&
+		tv.IsReadonlyBy(m.Store, m.GasMeter, sc.owner, PkgID{}) {
+		m.PanicString("illegal conversion of readonly or externally stored value")
+	}
+	m.copyAndConvert(tv, sc.slotType)
 }
 
 func (m *Machine) doOpAddAssign() {

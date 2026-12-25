@@ -840,14 +840,14 @@ func (bmv *BoundMethodValue) IsLazy() bool {
 // receivers pass nil through), and a value receiver is a fresh snapshot of the
 // current pointee. A nested interface step yields another lazy bind, which
 // resolveLazyBound unwraps.
-func resolveInterfaceTrail(gm types.GasMeter, alloc *Allocator, store Store, boxed TypedValue, tr []ValuePath, callerPath string) PointerValue {
+func resolveInterfaceTrail(m *Machine, boxed TypedValue, tr []ValuePath, callerPath string) PointerValue {
 	btv := boxed
 	for i, path := range tr {
-		ptr := btv.getPointerToFromTV(gm, alloc, store, path, callerPath)
+		ptr := m.selectFrom(&btv, path, callerPath)
 		if i == len(tr)-1 {
 			return ptr
 		}
-		btv = ptr.Deref(store)
+		btv = ptr.Deref(m.Store)
 	}
 	panic("should not happen")
 }
@@ -925,7 +925,7 @@ func resolveLazyBound(m *Machine, bmv *BoundMethodValue) (*FuncValue, TypedValue
 			panic(fmt.Sprintf("method %s not found in type %s",
 				name, operand.T.String()))
 		}
-		next := resolveInterfaceTrail(m.GasMeter, m.Alloc, m.Store, operand, tr, callerPath).Deref(m.Store).V.(*BoundMethodValue)
+		next := resolveInterfaceTrail(m, operand, tr, callerPath).Deref(m.Store).V.(*BoundMethodValue)
 		if !next.IsLazy() {
 			return next.Func, next.Receiver
 		}
@@ -2092,6 +2092,7 @@ func (tv *TypedValue) AssignToBlock(other TypedValue) {
 // resolution needs it to pick the right same-spelled unexported method
 // (identity is package-qualified). Empty falls back to the dynamic type's
 // package, which is only correct when no such collision exists (debugger).
+// Running code goes through Machine.selectFrom, which adds a realm check.
 // gm meters the embedding walk of the VPInterface branch (lazy interface
 // method value); nil only for callers that never reach it.
 func (tv *TypedValue) getPointerToFromTV(gm types.GasMeter, alloc *Allocator, store Store, path ValuePath, callerPath string) PointerValue {

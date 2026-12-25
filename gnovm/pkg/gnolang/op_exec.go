@@ -331,33 +331,8 @@ func (m *Machine) doOpExec(op Op) {
 			bs.NextBodyIndex++
 			fallthrough
 		case -1: // assign list element.
-			if bs.Key != nil {
-				iv := TypedValue{T: IntType}
-				iv.SetInt(int64(bs.ListIndex))
-				switch bs.Op {
-				case ASSIGN:
-					m.PopAsPointer(bs.Key).Assign2(m, m.Alloc, m.Store, m.Realm, iv, false)
-				case DEFINE:
-					knx := bs.Key.(*NameExpr)
-					ptr := m.LastBlock().GetPointerToMaybeHeapDefine(m.Store, knx)
-					ptr.TV.Assign(m.Alloc, m.Store, iv, false)
-				default:
-					panic("should not happen")
-				}
-			}
-			if bs.Value != nil {
-				ev := typedRune(bs.NextRune)
-				switch bs.Op {
-				case ASSIGN:
-					m.PopAsPointer(bs.Value).Assign2(m, m.Alloc, m.Store, m.Realm, ev, false)
-				case DEFINE:
-					vnx := bs.Value.(*NameExpr)
-					ptr := m.LastBlock().GetPointerToMaybeHeapDefine(m.Store, vnx)
-					ptr.TV.Assign(m.Alloc, m.Store, ev, false)
-				default:
-					panic("should not happen")
-				}
-			}
+			m.assignRangeIteration(bs, bs.Key != nil, bs.Value != nil, rangeConverts(fr),
+				typedInt(bs.ListIndex), typedRune(bs.NextRune), listElement)
 			bs.NextBodyIndex++
 			fallthrough
 		default:

@@ -195,8 +195,13 @@ type ObjectInfo struct {
 
 	// Object is marked for deletion in current transaction
 	isNewDeleted bool
-	lastGCCycle  int64
-	owner        Object // mem reference to owner.
+
+	// A pointer into the object was converted while the object was new, see
+	// markRetyped. Not copied: the pointer does not lead to a copy.
+	isRetyped bool
+
+	lastGCCycle int64
+	owner       Object // mem reference to owner.
 }
 
 // Copy used for serialization of objects.
