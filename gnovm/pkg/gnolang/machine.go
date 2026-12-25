@@ -3177,11 +3177,16 @@ func readonlyAccessPanic(x Expr) string {
 // trigger it; and NOT granted to /p/ — a /p/ package writing its own
 // immutable global must still be blocked.
 func (m *Machine) IsReadonly(tv *TypedValue) bool {
-	var ownPkgID PkgID
+	return m.isReadonly(tv, m.ownStdlibPkgID())
+}
+
+// ownStdlibPkgID returns the executing package's PkgID if it is a stdlib
+// package, and a zero PkgID otherwise. See IsReadonly.
+func (m *Machine) ownStdlibPkgID() PkgID {
 	if m.Package != nil && m.Package.PkgID.IsStdlibPkg() {
-		ownPkgID = m.Package.PkgID
+		return m.Package.PkgID
 	}
-	return m.isReadonly(tv, ownPkgID)
+	return PkgID{}
 }
 
 func (m *Machine) isReadonly(tv *TypedValue, ownPkgID PkgID) bool {
@@ -3287,7 +3292,7 @@ func (m *Machine) resolvePointer(lx Expr, lhsOperands []TypedValue) (pv PointerV
 		}
 	case *SelectorExpr:
 		xv := &lhsOperands[0]
-		pv = xv.getPointerToFromTV(m.GasMeter, m.Alloc, m.Store, lx.Path, m.Package.PkgPath)
+		pv = m.selectFrom(xv, lx.Path, m.Package.PkgPath)
 		ro = m.IsReadonly(xv)
 	case *StarExpr:
 		xv := &lhsOperands[0]

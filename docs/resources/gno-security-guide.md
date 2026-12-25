@@ -493,6 +493,14 @@ refused conversion has written nothing. Only a refusal in a
 package-level `var` initializer, with no call on the stack, is one
 nothing recovers, and the transaction aborts.
 
+Reading through a converted pointer is checked the same way, since the
+variable can be filled after `p := (*T)(&x)`. `*p` and a value method
+called through `p` panic with the Case 1 message if the variable then
+holds a slice, map, pointer or unnamed struct that another realm
+allocated, stored or not, or a `/p/` package's own data. Converting a
+pointer to a variable that another realm allocated panics the same way,
+even if the variable is empty.
+
 ### 7.3 Storage-construction-time check (Phase 2)
 
 Allocating a foreign `/r/`-declared type with a composite literal,

@@ -557,15 +557,21 @@ storage-context (which don't cross a boundary).
 The VM's conversions (`op_expressions.go convertValue`) enforce two
 cross-realm invariants. `T(x)` reaches them, and so do the implicit
 conversions of `a, b = f()`, `var a, b T = f()`, `return f()`,
-`g(f())`, comma-ok and range assignments:
+`g(f())`, comma-ok and range assignments. So does a write `*p = x`
+where `p` was converted from a pointer to a different type: it converts
+`x` to the variable's type. It also refuses an `x` that is readonly for
+the realm that owns the variable, which can differ from the running one.
 
 ### 8.1 Case 1 — Refuse foreign-readonly source
 
 ```go
 if xv.T != nil && !xv.T.IsImmutable() && m.IsReadonly(&xv) {
     if xvdt, ok := xv.T.(*DeclaredType); ok &&
-        xvdt.PkgPath == m.Realm.Path {
-        // allow: converting m.Realm's own declared type
+        xvdt.PkgPath == m.Realm.Path &&
+        IsRealmPath(xvdt.PkgPath) &&
+        !relabelsToForeignNamed(t, m.Realm.Path) {
+        // allow: converting m.Realm's own /r/-declared type to an
+        // unnamed, interface, immutable, or same-realm type
     } else {
         m.PanicString("illegal conversion of readonly or externally stored value")
     }
@@ -581,7 +587,16 @@ succeed under victim authority. Case 1 blocks the conversion at the
 source.
 
 The carve-out for `xv.T.PkgPath == m.Realm.Path` allows legitimate
-conversion of m.Realm's own declared types.
+conversion of `m.Realm`'s own `/r/`-declared types to unnamed types
+(such as `[]string(l)`), interfaces, or another type declared in
+`m.Realm`. It excludes `/p/`-declared (and `/e/` ephemeral) types: any
+realm can give a `/p/` type to a value it stores, and `m.Realm` is the
+`/p/` package itself while borrowed to one of its package-level
+receivers (rule #2) or closures (rule #3), so a matching path says
+nothing about who owns the value. It also rejects foreign non-immutable
+named target types (`relabelsToForeignNamed`), so a realm cannot relabel
+another realm's `append`-grown slice of its `/r/` type directly to a
+foreign `/p/` or stdlib type with mutator methods.
 
 **Implementation note**: both cases panic with `m.PanicString`,
 like the write-time readonly panic, so Gno `defer { recover() }`
@@ -589,6 +604,17 @@ catches it inside a call. In a package-level `var` initializer no
 call is on the stack, so nothing recovers it and the transaction
 aborts. See `zrealm_launder_rdata_conv_recover.gno` and
 `zrealm_launder_rdata_conv_recover_pkg.gno`.
+
+**Pointers**: `T(x)` sees only what the variable holds at that moment, so
+the check runs again when a converted pointer is read, by `*p` or a
+value method called through `p`. It asks whether the realm that
+allocated the variable could convert the value it holds now. Here the
+carve-out for a realm's own types covers only `/r/` realms, and only
+conversions to an unnamed type or another type of that realm. Converting
+a pointer to a variable another realm allocated is refused even while
+the variable is empty (Case 1b). A `maketx run` script that converted a
+pointer to its own variable cannot have a realm store that variable or
+the struct or array around it.
 
 ### 8.2 Case 2 — Refuse conversion to foreign `/r/`-declared type
 

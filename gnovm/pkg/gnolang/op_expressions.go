@@ -80,7 +80,7 @@ func (m *Machine) doOpSelector() {
 	default:
 		m.incrCPU(OpCPUSelectorField)
 	}
-	res := xv.getPointerToFromTV(m.GasMeter, m.Alloc, m.Store, sx.Path, m.Package.PkgPath).Deref(m.Store)
+	res := m.selectFrom(xv, sx.Path, m.Package.PkgPath).Deref(m.Store)
 	if debug {
 		m.Printf("-v[S] %v\n", xv)
 		m.Printf("+v[S] %v\n", res)
@@ -157,6 +157,7 @@ func (m *Machine) doOpStar() {
 			return
 		}
 
+		m.checkDerefRelabel(xv)
 		pvtv := xv.V.(PointerValue).Deref(m.Store)
 		// Converted pointers use their element type; interfaces retain the concrete type.
 		if bt.Elt.Kind() != InterfaceKind {
@@ -816,12 +817,31 @@ func (m *Machine) convertValue(xv *TypedValue, t Type) {
 	// victim authority. Blocking the conversion here (m.IsReadonly is
 	// the cross-realm ownership check) stops the launder before any
 	// method dispatch. See zrealm_launder_g_typepun.gno.
+	//
+	// For a pointer this sees only what the variable holds now, so
+	// checkDerefRelabel checks again when the pointer is read.
 	if xv.T != nil && !xv.T.IsImmutable() && m.IsReadonly(xv) {
 		if xvdt, ok := xv.T.(*DeclaredType); ok &&
-			xvdt.PkgPath == m.Realm.Path {
+			xvdt.PkgPath == m.Realm.Path &&
+			IsRealmPath(xvdt.PkgPath) &&
+			!relabelsToForeignNamed(t, m.Realm.Path) {
 			// Except allow conversion when xv.T is m.Realm's own
-			// declared type — the converting realm already has
-			// write authority over its own values.
+			// /r/-declared type and t does not attach a foreign
+			// non-immutable named type. Another realm cannot convert
+			// its own value to xv.T (Case 2), though it can still own
+			// one, e.g. by growing a slice of it with append. Limiting
+			// t to unnamed or same-realm types keeps conversions like
+			// []string(l) working while preventing m.Realm from
+			// relabeling another realm's slice/map to a foreign type
+			// with mutator methods that would borrow the owner's realm.
+			//
+			// A /p/-declared type (or /e/ ephemeral type) gets no
+			// exemption: any realm can give a /p/ type to a value it
+			// stores, and m.Realm is that /p/ package while borrowed
+			// to one of its package-level receivers or closures, so
+			// the paths would match whoever owns the value; an /e/
+			// script can likewise have its own-typed value adopted by
+			// another realm.
 		} else {
 			sliceType, ok := baseOf(xv.T).(*SliceType)
 			isBytesArray := ok && (sliceType.Elem().Kind() == Uint8Kind || sliceType.Elem().Kind() == Int32Kind)
@@ -829,9 +849,16 @@ func (m *Machine) convertValue(xv *TypedValue, t Type) {
 				// Allow conversion from []byte to string
 				// As it does not modify the value stored in the slice.
 			} else {
-				m.PanicString("illegal conversion of readonly or externally stored value")
+				m.panicForeignConversion()
 			}
 		}
+	}
+
+	// Case 1b. Refuse to retype a pointer to a variable another realm
+	// allocated, even one still empty and not yet stored, which m.IsReadonly
+	// lets through. checkDerefRelabel relies on this.
+	if m.retypesForeignVariable(xv, t) {
+		m.panicForeignConversion()
 	}
 
 	// Case 2. Refuse conversion to a foreign /r/-declared type — the
@@ -865,5 +892,125 @@ func (m *Machine) convertValue(xv *TypedValue, t Type) {
 		}
 	}
 
+	markRetyped(xv, t)
 	ConvertTo(m.Alloc, m.Store, xv, t, false)
+}
+
+// retypesForeignVariable reports whether converting the pointer xv to t changes
+// the element type of a pointer to a variable that a realm other than m.Realm
+// allocated. The element type does not matter: a pointer method runs as the
+// variable's owner (borrow rule #2) even if the variable holds a string.
+func (m *Machine) retypesForeignVariable(xv *TypedValue, t Type) bool {
+	pv, ok := xv.V.(PointerValue)
+	if !ok || m.Realm == nil {
+		return false
+	}
+	base, ok := pv.Base.(ObjectIDer)
+	if !ok {
+		return false
+	}
+	pid := base.GetObjectID().PkgID
+	if pid.IsZero() || pid == m.Realm.ID || pid == m.ownStdlibPkgID() {
+		return false
+	}
+	return retypesPointer(xv.T, t)
+}
+
+// retypesPointer reports whether converting a pointer of type from to t changes
+// its element type.
+func retypesPointer(from, t Type) bool {
+	pt, ok := baseOf(t).(*PointerType)
+	return ok && !sameTypeID(from.Elem(), pt.Elt)
+}
+
+// markRetyped records on a new object that a pointer into it was converted, so
+// that assignNewObjectID refuses to give the object another owner, which
+// checkDerefRelabel or borrow rule #2 (for a pointer method on any element
+// kind) would take for the realm that converted the pointer.
+func markRetyped(xv *TypedValue, t Type) {
+	pv, ok := xv.V.(PointerValue)
+	if !ok {
+		return
+	}
+	base, ok := pv.Base.(Object)
+	if !ok || base.GetIsReal() || !retypesPointer(xv.T, t) {
+		return
+	}
+	base.GetObjectInfo().isRetyped = true
+}
+
+// checkDerefRelabel panics if reading the value that the pointer xv points to
+// would give another realm's object a new type.
+//
+// A read through a converted pointer sets the pointer's element type on the
+// value, so it converts the value. convertValue checked only what the variable
+// held when the pointer was converted:
+//
+//	var x []int
+//	p := (*evil.Ints)(&x) // x is nil, nothing to refuse
+//	x = victim.Nums()
+//	p.Set(0, 99)          // would run under victim's authority
+//
+// So the check runs again here, on the current value. It asks whether the realm
+// that owns the variable could convert the value, not whether m.Realm could.
+// Case 1b of convertValue makes the owner the realm that converted the pointer,
+// and markRetyped keeps it so. A realm can still hand out a converted pointer to
+// its own data, and passing the pointer to the victim for it to read gains
+// nothing.
+func (m *Machine) checkDerefRelabel(xv *TypedValue) {
+	pv, ok := xv.V.(PointerValue)
+	if !ok || m.Realm == nil {
+		return
+	}
+	tv := pv.Deref(m.Store)
+	elt := baseOf(xv.T).(*PointerType).Elt
+	// The type ids are compared before the owners: the owner walk charges gas,
+	// and whether equal types are one Go pointer depends on the node's caches.
+	if tv.V == nil || tv.T == elt || tv.T.IsImmutable() ||
+		elt.Kind() == InterfaceKind || sameTypeID(tv.T, elt) {
+		return
+	}
+	var owner PkgID
+	if base, ok := pv.Base.(ObjectIDer); ok {
+		owner = base.GetObjectID().PkgID
+	}
+	// As in convertValue, a /r/ realm may convert values of a type it declares
+	// to an unnamed, interface, immutable, or same-realm type, but not to a
+	// foreign non-immutable named type. /p/ and /e/ get no exemption.
+	if !owner.IsZero() {
+		if dt, ok := tv.T.(*DeclaredType); ok &&
+			IsRealmPath(dt.PkgPath) &&
+			dt.GetPkgID() == owner &&
+			!relabelsToForeignNamed(elt, dt.PkgPath) {
+			return
+		}
+	}
+	// No exemption for the executing stdlib package: it is not the owner.
+	// If owner is zero (an unstamped base), any owned mutable value is refused.
+	if tv.IsReadonlyBy(m.Store, m.GasMeter, owner, PkgID{}) {
+		m.panicForeignConversion()
+	}
+}
+
+func (m *Machine) panicForeignConversion() {
+	m.PanicString("illegal conversion of readonly or externally stored value")
+}
+
+// selectFrom is getPointerToFromTV for running code. A value method selected
+// through a pointer reads the pointee as the pointer's element type, so it
+// needs checkDerefRelabel first.
+func (m *Machine) selectFrom(tv *TypedValue, path ValuePath, callerPath string) PointerValue {
+	if path.Type == VPDerefValMethod {
+		m.checkDerefRelabel(tv)
+	}
+	return tv.getPointerToFromTV(m.GasMeter, m.Alloc, m.Store, path, callerPath)
+}
+
+// relabelsToForeignNamed reports whether converting to t attaches a
+// non-immutable named type declared outside realmPath (which could carry
+// mutator methods that borrow the underlying object's owner under borrow
+// rule #2). Interface targets do not change the dynamic concrete type.
+func relabelsToForeignNamed(t Type, realmPath string) bool {
+	dt, ok := unwrapPointerType(t).(*DeclaredType)
+	return ok && !dt.IsImmutable() && dt.Kind() != InterfaceKind && dt.PkgPath != realmPath
 }

@@ -1,0 +1,349 @@
+# A /p/ type says nothing about who owns a value: a realm can hand out its own
+# stored slice as a /p/-declared view. So code running with the authority of
+# that /p/ package (a method on one of its package-level values, or a closure
+# it built at init) must not convert the view to a type with a mutator, whose
+# method would then write the stored slice with the owner's authority.
+# A realm may still convert a value of a /r/ type it declares itself to an
+# unnamed, interface, or same-realm type, but not to a foreign named type.
+
+loadpkg gno.land/p/test/view $WORK/view
+loadpkg gno.land/r/test/holder $WORK/holder
+
+gnoland start
+
+gnokey maketx addpkg -pkgdir $WORK/pun -pkgpath gno.land/p/test/pun -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+
+gnokey maketx addpkg -pkgdir $WORK/caller -pkgpath gno.land/r/test/caller -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+
+# Refused with the caller's own authority.
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func Direct -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# Refused with the view package's authority, through a method on its value.
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func Slice -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func Map -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func NamedPtr -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# The same through implicit conversions (multi-return, assign, arg, struct field, map value).
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func Implicit -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func ImplicitAssign -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func ImplicitArg -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func ImplicitField -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func ImplicitMapVal -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# The same through a closure the view package built at init.
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func Closure -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+gnokey query vm/qeval --data 'gno.land/r/test/holder.State()'
+stdout 'data: \("orig\|guest\|box" string\)'
+
+# Under the same authority, reading the view still works.
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func Read -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'read orig guest'
+
+# caller may convert a view it built itself, with its own authority. The view
+# package does not own that value either, so its authority is not enough.
+gnokey maketx call -pkgpath gno.land/r/test/caller -func Fresh -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout '\("set" string\)'
+
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func FreshBorrowed -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+# caller stores a list of holder's own /r/ type, which it grew itself. holder
+# may convert it to []string, a same-realm type, or an interface, but MUST NOT
+# relabel it directly to a foreign /p/ or stdlib named type.
+gnokey maketx call -pkgpath gno.land/r/test/caller -func OwnType -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout '\(2 int\)'
+
+gnokey maketx call -pkgpath gno.land/r/test/caller -func OwnTypeSameRealm -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout '\(2 int\)'
+
+gnokey maketx call -pkgpath gno.land/r/test/caller -func OwnTypeIface -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout '\(2 int\)'
+
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func OwnTypeRelabelP -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+! gnokey maketx call -pkgpath gno.land/r/test/caller -func OwnTypeRelabelStdlib -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stderr 'illegal conversion of readonly or externally stored value'
+
+gnokey query vm/qeval --data 'gno.land/r/test/caller.ListState()'
+stdout 'data: \("a\|b" string\)'
+
+# An ephemeral /e/ (maketx run) script also has no own-type exemption: once a
+# realm adopts the backing array of an /e/-typed slice (via []string(s)),
+# converting the /e/-typed alias under /e/ authority is refused.
+! gnokey maketx run -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1 $WORK/run_ephemeral_adopt.gno
+stderr 'illegal conversion of readonly or externally stored value'
+
+-- view/gnomod.toml --
+module = "gno.land/p/test/view"
+gno = "0.9"
+
+-- view/view.gno --
+package view
+
+type Slice []string
+type Map map[string]string
+
+type MutSlice []string
+
+func (s MutSlice) Set(i int, v string) { s[i] = v }
+
+type Counter interface {
+	Len() int
+}
+
+type Box struct{ V string }
+type BoxPtr *Box
+
+type Runner struct{ id int }
+
+func (r *Runner) Do(fn func(Slice, Map), s Slice, m Map) { fn(s, m) }
+func (r *Runner) DoPtr(fn func(BoxPtr), p BoxPtr)        { fn(p) }
+
+var Default = &Runner{id: 1}
+
+var Hook = func(fn func(Slice, Map), s Slice, m Map) { fn(s, m) }
+
+-- pun/gnomod.toml --
+module = "gno.land/p/test/pun"
+gno = "0.9"
+
+-- pun/pun.gno --
+package pun
+
+import "gno.land/p/test/view"
+
+type Slice []string
+
+func (s Slice) Set(i int, v string) { s[i] = v }
+
+type Map map[string]string
+
+func (m Map) Put(k, v string) { m[k] = v }
+
+type Box struct{ V string }
+
+func (b *Box) Set(v string) { b.V = v }
+
+func WriteSlice(s view.Slice, m view.Map) { Slice(s).Set(0, "set") }
+
+func WriteMap(s view.Slice, m view.Map) { Map(m).Put("role", "admin") }
+
+func WriteBoxPtr(p view.BoxPtr) {
+	raw := (*view.Box)(p)
+	(*Box)(raw).Set("set")
+}
+
+// The return converts s to []string.
+func pair(s view.Slice) ([]string, error) { return s, nil }
+
+func WriteImplicit(s view.Slice, m view.Map) {
+	_, _ = pair(s)
+}
+
+func WriteImplicitAssign(s view.Slice, m view.Map) {
+	var raw []string
+	raw = s
+	_ = raw
+}
+
+func takeRaw(raw []string) {}
+
+func WriteImplicitArg(s view.Slice, m view.Map) {
+	takeRaw(s)
+}
+
+type holderStruct struct{ raw []string }
+
+func WriteImplicitField(s view.Slice, m view.Map) {
+	_ = holderStruct{raw: s}
+}
+
+func WriteImplicitMapVal(s view.Slice, m view.Map) {
+	_ = map[int][]string{0: s}
+}
+
+// Read panics with what it read: it has no other way to report it, since
+// writing a variable of the caller would switch to the caller's authority.
+func Read(s view.Slice, m view.Map) { panic("read " + s[0] + " " + m["role"]) }
+
+-- holder/gnomod.toml --
+module = "gno.land/r/test/holder"
+gno = "0.9"
+
+-- holder/holder.gno --
+package holder
+
+import (
+	"sort"
+
+	"gno.land/p/test/view"
+)
+
+type List []string
+type OtherList []string
+
+func (l List) Len() int { return len(l) }
+
+var (
+	items   = view.Slice{"orig"}
+	roles   = view.Map{"role": "guest"}
+	box     = view.Box{V: "box"}
+	adopted any
+)
+
+func Views() (view.Slice, view.Map) { return items, roles }
+
+func BoxView() view.BoxPtr { return view.BoxPtr(&box) }
+
+func State() string { return items[0] + "|" + roles["role"] + "|" + box.V }
+
+func NewList() List { return List{"a"} }
+
+func Count(l List) int { return len([]string(l)) }
+
+func CountSameRealm(l List) int { return len(OtherList(l)) }
+
+func CountIface(l List) int {
+	c := view.Counter(l)
+	return c.Len()
+}
+
+func SmashP(l List) {
+	view.MutSlice(l).Set(0, "pwned")
+}
+
+func SmashStdlib(l List) {
+	sort.Sort(sort.StringSlice(l))
+}
+
+func Adopt(cur realm, v any) {
+	adopted = v
+}
+
+-- caller/gnomod.toml --
+module = "gno.land/r/test/caller"
+gno = "0.9"
+
+-- caller/caller.gno --
+package caller
+
+import (
+	"gno.land/p/test/pun"
+	"gno.land/p/test/view"
+	"gno.land/r/test/holder"
+)
+
+var list holder.List
+
+func init() { list = append(holder.NewList(), "b") }
+
+func Direct(cur realm) {
+	s, m := holder.Views()
+	pun.WriteSlice(s, m)
+}
+
+func Slice(cur realm) {
+	s, m := holder.Views()
+	view.Default.Do(pun.WriteSlice, s, m)
+}
+
+func Map(cur realm) {
+	s, m := holder.Views()
+	view.Default.Do(pun.WriteMap, s, m)
+}
+
+func NamedPtr(cur realm) {
+	view.Default.DoPtr(pun.WriteBoxPtr, holder.BoxView())
+}
+
+func Implicit(cur realm) {
+	s, m := holder.Views()
+	view.Default.Do(pun.WriteImplicit, s, m)
+}
+
+func ImplicitAssign(cur realm) {
+	s, m := holder.Views()
+	view.Default.Do(pun.WriteImplicitAssign, s, m)
+}
+
+func ImplicitArg(cur realm) {
+	s, m := holder.Views()
+	view.Default.Do(pun.WriteImplicitArg, s, m)
+}
+
+func ImplicitField(cur realm) {
+	s, m := holder.Views()
+	view.Default.Do(pun.WriteImplicitField, s, m)
+}
+
+func ImplicitMapVal(cur realm) {
+	s, m := holder.Views()
+	view.Default.Do(pun.WriteImplicitMapVal, s, m)
+}
+
+func Closure(cur realm) {
+	s, m := holder.Views()
+	view.Hook(pun.WriteSlice, s, m)
+}
+
+func Read(cur realm) {
+	s, m := holder.Views()
+	view.Default.Do(pun.Read, s, m)
+}
+
+func Fresh(cur realm) string {
+	s := view.Slice{"new"}
+	r := &view.Runner{}
+	r.Do(pun.WriteSlice, s, nil)
+	return s[0]
+}
+
+func FreshBorrowed(cur realm) {
+	view.Default.Do(pun.WriteSlice, view.Slice{"new"}, nil)
+}
+
+func OwnType(cur realm) int { return holder.Count(list) }
+
+func OwnTypeSameRealm(cur realm) int { return holder.CountSameRealm(list) }
+
+func OwnTypeIface(cur realm) int { return holder.CountIface(list) }
+
+func OwnTypeRelabelP(cur realm) { holder.SmashP(list) }
+
+func OwnTypeRelabelStdlib(cur realm) { holder.SmashStdlib(list) }
+
+func ListState() string { return list[0] + "|" + list[1] }
+
+-- run_ephemeral_adopt.gno --
+package main
+
+import "gno.land/r/test/holder"
+
+type RunSlice []string
+
+func main(cur realm) {
+	s := RunSlice{"orig"}
+	holder.Adopt(cross(cur), []string(s))
+	// Target is unnamed []string, so only IsRealmPath refuses this /e/ conversion.
+	_ = []string(s)
+}

@@ -2006,6 +2006,18 @@ func DeclaredTypeID(pkgPath string, loc Location, name Name) TypeID {
 	}
 }
 
+// sameTypeID reports whether a and b have the same TypeID. It does not build
+// the id of a declared type, which DeclaredType.TypeID does on every call.
+func sameTypeID(a, b Type) bool {
+	adt, aok := a.(*DeclaredType)
+	bdt, bok := b.(*DeclaredType)
+	if aok && bok {
+		return adt == bdt || adt.Name == bdt.Name &&
+			adt.PkgPath == bdt.PkgPath && adt.ParentLoc == bdt.ParentLoc
+	}
+	return a.TypeID() == b.TypeID()
+}
+
 func (dt *DeclaredType) String() string {
 	return typeString(dt)
 }

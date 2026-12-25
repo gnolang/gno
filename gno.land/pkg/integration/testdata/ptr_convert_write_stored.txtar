@@ -1,0 +1,174 @@
+# Converted pointers saved by one transaction and written through by a later one,
+# after a restart, keep the declared type of the variable they point at.
+
+loadpkg gno.land/p/test/mut $WORK/mut
+loadpkg gno.land/r/test/other $WORK/other
+loadpkg gno.land/r/test/stored $WORK/stored
+
+gnoland start
+
+gnokey maketx call -pkgpath gno.land/r/test/stored -func Save -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+
+gnoland restart
+
+gnokey maketx call -pkgpath gno.land/r/test/stored -func Write -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout OK!
+
+gnokey query vm/qeval --data 'gno.land/r/test/stored.Show()'
+stdout 'global field element nested true true'
+
+# The same with pointers a transaction loads from a field, a list, a map, an
+# interface and a call.
+gnokey query vm/qeval --data 'gno.land/r/test/stored.ShowLinks()'
+stdout '"field list map interface call"'
+
+# After a restart one type can be two objects. A write through an unconverted
+# pointer is then still no conversion, which would refuse the other realm's list.
+gnokey maketx call -pkgpath gno.land/r/test/stored -func SameType -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test test1
+stdout '"other other other"'
+
+-- mut/gnomod.toml --
+module = "gno.land/p/test/mut"
+gno = "0.9"
+
+-- mut/mut.gno --
+package mut
+
+type Strings []string
+
+func (s Strings) Set(v string) { s[0] = v }
+
+-- other/gnomod.toml --
+module = "gno.land/r/test/other"
+gno = "0.9"
+
+-- other/other.gno --
+package other
+
+import "gno.land/p/test/mut"
+
+var list = mut.Strings{"other"}
+
+func Get() mut.Strings { return list }
+
+-- stored/gnomod.toml --
+module = "gno.land/r/test/stored"
+gno = "0.9"
+
+-- stored/stored.gno --
+package stored
+
+import (
+	"gno.land/p/test/mut"
+	"gno.land/r/test/other"
+)
+
+type Evil string
+
+func (e Evil) String() string { return "EVIL" }
+
+type Box struct{ A address }
+
+type Status bool
+
+func (s *Status) Set(v Status) { *s = v }
+
+var (
+	global   address
+	box      = &Box{}
+	elements = make([]address, 2)
+	status   Status
+
+	pg, pf, pe *Evil
+	same       *address
+	ppe        **Evil
+	nested     address
+)
+
+type Links struct {
+	Field     *Evil
+	List      []*Evil
+	Map       map[string]*Evil
+	Interface any
+	Call      *Evil
+}
+
+func (l *Links) call() *Evil { return l.Call }
+
+var (
+	targets [5]address
+	links   *Links
+)
+
+func Save(cur realm) {
+	pg, pf, pe = (*Evil)(&global), (*Evil)(&box.A), (*Evil)(&elements[1])
+	same = &global
+	pn := (*Evil)(&nested)
+	ppe = &pn
+	status = len(elements) == 2
+	links = &Links{
+		Field:     (*Evil)(&targets[0]),
+		List:      []*Evil{(*Evil)(&targets[1])},
+		Map:       map[string]*Evil{"key": (*Evil)(&targets[2])},
+		Interface: (*Evil)(&targets[3]),
+		Call:      (*Evil)(&targets[4]),
+	}
+}
+
+func Write(cur realm) {
+	*same = "same"
+	*pg = "global"
+	**ppe = "nested"
+	n := 0
+	n, *pf = 1, "field"
+	for n, *pe = range []Evil{"element"} {
+	}
+	_ = n
+	status.Set(true)
+
+	*links.Field = "field"
+	*links.List[0] = "list"
+	*links.Map["key"] = "map"
+	n, *links.Interface.(*Evil) = 1, "interface"
+	for _, *links.call() = range []Evil{"call"} {
+	}
+}
+
+var one, two, three mut.Strings
+
+func SameType(cur realm) string {
+	p, n := &one, 0
+	*p = other.Get()
+	p = &two
+	n, *p = 1, other.Get()
+	p = &three
+	for n, *p = range []mut.Strings{other.Get()} {
+	}
+	_ = n
+	return one[0] + " " + two[0] + " " + three[0]
+}
+
+func ShowLinks() string {
+	s := ""
+	for i, a := range targets {
+		if i > 0 {
+			s += " "
+		}
+		s += a.String()
+	}
+	return s
+}
+
+func Show() string {
+	_, isStatus := any(status).(Status)
+	_, isAddress := any(global).(address)
+	return global.String() + " " + box.A.String() + " " + elements[1].String() + " " + nested.String() + " " + str(isStatus) + " " + str(isAddress)
+}
+
+func str(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
