@@ -59,7 +59,7 @@ func Errorf(format string, args ...any) error
 | `%c` | Unicode character from rune/int code point.                            |
 | `%t` | Boolean: `true` or `false`.                                            |
 | `%q` | Double-quoted, escaped string.                                         |
-| `%x` | Hexadecimal (uint8 only).                                              |
+| `%x` | Hexadecimal (`uint8`, `[]byte`, `[32]byte`).                           |
 | `%f` / `%F` | Decimal float; default precision 6.                             |
 | `%e` / `%E` | Scientific notation float; default precision 2.                 |
 | `%g` / `%G` | Float, compact representation.                                  |

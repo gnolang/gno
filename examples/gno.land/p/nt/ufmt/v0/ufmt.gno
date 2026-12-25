@@ -6,6 +6,7 @@
 package ufmt
 
 import (
+	"encoding/hex"
 	"errors"
 	"io"
 	"strconv"
@@ -389,6 +390,10 @@ func writeHex(p *printer, verb rune, arg any) {
 	switch v := arg.(type) {
 	case uint8:
 		p.buf.writeString(strconv.FormatUint(uint64(v), 16))
+	case []uint8:
+		p.buf.writeString(hex.EncodeToString(v))
+	case [32]uint8:
+		p.buf.writeString(hex.EncodeToString(v[:]))
 	default:
 		p.buf.writeString("(unhandled)")
 	}
