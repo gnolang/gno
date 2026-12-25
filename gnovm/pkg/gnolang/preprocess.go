@@ -2544,40 +2544,27 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				// If variadic array lit, measure.
 				if at, ok := clt.(*ArrayType); ok {
 					if at.Vrd {
-						idx := int64(0)
+						var idx, length int64
 						for _, elt := range n.Elts {
-							// The implied length is the largest index + 1; an index of
-							// MaxInt64 overflows that to MaxInt64+1. Reject it as out of
-							// bounds (matching Go, whose largest valid index here is
-							// MaxInt64-1) so idx can't wrap negative past
-							// checkArrayAllocFits below.
-							if elt.Key == nil {
-								if idx == math.MaxInt64 {
-									panic(fmt.Sprintf("array index %d out of bounds [0:0]", idx))
-								}
-								idx++
-							} else {
-								k := evalConst(store, last, elt.Key).ConvertGetInt()
-								if idx > k {
-									panic("array lit key out of order")
-								}
-								if k == math.MaxInt64 {
-									panic(fmt.Sprintf("array index %d out of bounds [0:0]", k))
-								}
-								idx = k + 1
+							if elt.Key != nil {
+								idx = evalConst(store, last, elt.Key).ConvertGetInt()
 							}
+							// Reject an index whose implied length would overflow.
+							if idx < 0 || idx == math.MaxInt64 {
+								panic(fmt.Sprintf("array index %d out of bounds [0:0]", idx))
+							}
+							idx++
+							// A later key can move idx back without shrinking the array.
+							length = max(length, idx)
 						}
-						// update type
-						// (dontcare)
-						// at.Vrd = false
 						// Reject an oversized [...]T{idx: v} array, whose length
 						// is only known here, at compile time (see checkArrayAllocFits).
-						checkArrayAllocFits(at.Elt, idx)
-						at.Len = int(idx)
+						checkArrayAllocFits(at.Elt, length)
+						at.Len = int(length)
 						// Mutating Len invalidates the cached typeid.
 						at.typeid = ""
 						// update node
-						cx := constInt(n, idx)
+						cx := constInt(n, length)
 						unconst(n.Type).(*ArrayTypeExpr).Len = cx
 					}
 				}
