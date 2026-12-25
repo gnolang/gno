@@ -1,0 +1,375 @@
+# go test -run='^$' -bench='BenchmarkShallowReadonlyStep|BenchmarkOp(Add_Int$|Eql_Float64$|IfCond|SwitchClause)' -benchtime=200ms -benchmem -count=10 -timeout=30m ./gnovm/pkg/gnolang/
+# Apple M5, darwin/arm64, go1.26.2. Run from the repository root.
+# Calibration uses one gas per reference ns on the Xeon 8168 reference box.
+# Flat ops marked ok in op_bench_analysis.txt, medians of 10 ns/op(pure) samples:
+# Op                          table    pure ns    measured-ns/reference-ns
+# Add_Int                        81     44.260    0.546420
+# Eql_Float64                    93     49.975    0.537366
+# IfCond_TrueBranch              87     39.495    0.453966
+# IfCond_FalseBranch             87     39.655    0.455805
+# SwitchClause_DefaultMatch      87     42.660    0.490345
+# SwitchClauseCase_Match        109     56.960    0.522569
+# SwitchClauseCase_Miss         109     54.955    0.504174
+# Median measured-ns/reference-ns = 0.504174, spread 0.453966 to 0.546420.
+# Reciprocal median = 1.983441 reference-ns/measured-ns, spread 1.830095 to 2.202810.
+# Per-case upper = mean + t(0.975,9) * sample_sd / sqrt(10), t = 2.262157.
+# This is the upper endpoint of a two-sided 95% confidence interval for the mean.
+# CPU-only normalization of the worst upper gives 380.288 reference ns.
+# Large shuffled and strided chains show memory-latency sensitivity, not flat CPU cost.
+# CPU ratios do not establish the reference box's DRAM latency. Use an explicit
+# conservative allowance of ceil(max reciprocal flat-op ratio) = 3 times the
+# measured worst upper, rather than claiming the CPU ratio predicts DRAM cost.
+# Price = ceil(191.731393 * 3) = 576 gas per executed step after the first.
+# Setting case: real=false/strided/1524389, mean 178.710, upper 191.731393 ns/step.
+# The 3x allowance is a policy margin. Reference-box memory measurements remain needed.
+# Max size = (maxAllocTx - allocArray - allocSlice) /
+#            (allocHeapItem + allocPointer + allocArrayItem)
+#          = (500000000 - 232 - 72) / (224 + 64 + 40) = 1524389.
+# This construction-layout upper bound omits interpreter and temporary build costs,
+# deliberately testing beyond the roughly 1.4M items observed during transaction builds.
+# Allocate heap items and boxed pointers in physical order, then permute links.
+# Stride = 7919, random = math/rand.NewSource(1). Both wrappers use identical graphs.
+# Construction and one warm-up walk are outside timing. Every case has zero timed allocs.
+# Samples use the old 20-gas charge. The price change preserves graph sizes, loop counts,
+# owner checks and the gas-meter call at each step. Only the charged amount changes.
+# Summary: real/layout/items, mean ns/step, 95% upper ns/step.
+# real=false/sequential/10000                     4.3254    4.4628
+# real=false/sequential/100000                    4.7371    4.9366
+# real=false/sequential/1000000                   4.8194    4.8378
+# real=false/sequential/1524389                   5.5386    6.5297
+# real=false/strided/10000                       13.4230   13.9095
+# real=false/strided/100000                      34.5660   36.2671
+# real=false/strided/1000000                     99.8710  104.9029
+# real=false/strided/1524389                    178.7100  191.7314
+# real=false/random/10000                        12.9390   14.0850
+# real=false/random/100000                       28.4170   29.5792
+# real=false/random/1000000                     163.4900  175.2256
+# real=false/random/1524389                     164.3300  168.3045
+# real=true/sequential/10000                      4.9010    4.9159
+# real=true/sequential/100000                     5.2171    5.2358
+# real=true/sequential/1000000                    5.4527    5.4693
+# real=true/sequential/1524389                    6.1527    7.3892
+# real=true/strided/10000                        13.1220   13.2832
+# real=true/strided/100000                       48.8770   68.7351
+# real=true/strided/1000000                     106.2300  108.3766
+# real=true/strided/1524389                     155.5800  158.8665
+# real=true/random/10000                         12.5070   12.5727
+# real=true/random/100000                        30.1510   33.9774
+# real=true/random/1000000                      157.2900  162.4914
+# real=true/random/1524389                      162.8100  166.0363
+goos: darwin
+goarch: arm64
+pkg: github.com/gnolang/gno/gnovm/pkg/gnolang
+cpu: Apple M5
+BenchmarkOpAdd_Int-10                      	 3064965	        78.56 ns/op	         0 alloc-gas/op	        46.56 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpAdd_Int-10                      	 3255634	        73.90 ns/op	         0 alloc-gas/op	        43.26 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpAdd_Int-10                      	 3246312	        74.89 ns/op	         0 alloc-gas/op	        44.46 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpAdd_Int-10                      	 3245841	        74.13 ns/op	         0 alloc-gas/op	        44.06 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpAdd_Int-10                      	 3233752	        79.03 ns/op	         0 alloc-gas/op	        46.59 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpAdd_Int-10                      	 3186141	        74.37 ns/op	         0 alloc-gas/op	        44.03 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpAdd_Int-10                      	 3217051	        74.18 ns/op	         0 alloc-gas/op	        43.63 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpAdd_Int-10                      	 3229008	        74.51 ns/op	         0 alloc-gas/op	        43.88 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpAdd_Int-10                      	 3262856	        74.93 ns/op	         0 alloc-gas/op	        44.52 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpAdd_Int-10                      	 3241515	        83.12 ns/op	         0 alloc-gas/op	        49.37 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpEql_Float64-10                  	 3245338	        74.77 ns/op	         0 alloc-gas/op	        49.81 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpEql_Float64-10                  	 3205411	        74.38 ns/op	         0 alloc-gas/op	        49.09 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpEql_Float64-10                  	 3223713	        75.32 ns/op	         0 alloc-gas/op	        50.50 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpEql_Float64-10                  	 2915601	        77.96 ns/op	         0 alloc-gas/op	        51.67 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpEql_Float64-10                  	 3193609	        74.59 ns/op	         0 alloc-gas/op	        50.14 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpEql_Float64-10                  	 3178689	        74.61 ns/op	         0 alloc-gas/op	        50.30 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpEql_Float64-10                  	 3210147	        74.66 ns/op	         0 alloc-gas/op	        50.55 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpEql_Float64-10                  	 3176332	        74.56 ns/op	         0 alloc-gas/op	        48.93 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpEql_Float64-10                  	 3274791	        74.00 ns/op	         0 alloc-gas/op	        48.95 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpEql_Float64-10                  	 3264476	        73.91 ns/op	         0 alloc-gas/op	        49.01 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_TrueBranch-10            	 3407664	        74.55 ns/op	         0 alloc-gas/op	        40.66 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_TrueBranch-10            	 3366414	        70.04 ns/op	         0 alloc-gas/op	        38.69 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_TrueBranch-10            	 3432620	        70.22 ns/op	         0 alloc-gas/op	        38.84 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_TrueBranch-10            	 3441009	        69.85 ns/op	         0 alloc-gas/op	        38.56 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_TrueBranch-10            	 3447794	        73.88 ns/op	         0 alloc-gas/op	        41.20 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_TrueBranch-10            	 3410638	        70.25 ns/op	         0 alloc-gas/op	        38.79 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_TrueBranch-10            	 3387501	        70.77 ns/op	         0 alloc-gas/op	        39.32 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_TrueBranch-10            	 3369963	        71.13 ns/op	         0 alloc-gas/op	        39.67 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_TrueBranch-10            	 3374431	        74.08 ns/op	         0 alloc-gas/op	        41.36 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_TrueBranch-10            	 3417452	        71.83 ns/op	         0 alloc-gas/op	        41.50 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_FalseBranch-10           	 3416114	        69.66 ns/op	         0 alloc-gas/op	        39.51 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_FalseBranch-10           	 3450646	        70.20 ns/op	         0 alloc-gas/op	        39.80 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_FalseBranch-10           	 3420609	        69.83 ns/op	         0 alloc-gas/op	        39.37 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_FalseBranch-10           	 3435270	        70.38 ns/op	         0 alloc-gas/op	        39.83 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_FalseBranch-10           	 3402903	        70.68 ns/op	         0 alloc-gas/op	        40.50 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_FalseBranch-10           	 3439165	        70.19 ns/op	         0 alloc-gas/op	        40.00 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_FalseBranch-10           	 3359929	        69.98 ns/op	         0 alloc-gas/op	        39.10 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_FalseBranch-10           	 3453855	        70.03 ns/op	         0 alloc-gas/op	        39.13 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_FalseBranch-10           	 3426117	        69.93 ns/op	         0 alloc-gas/op	        38.99 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpIfCond_FalseBranch-10           	 3329875	        73.08 ns/op	         0 alloc-gas/op	        41.62 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClause_DefaultMatch-10    	 3307791	        75.07 ns/op	         0 alloc-gas/op	        42.25 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClause_DefaultMatch-10    	 3190674	        73.07 ns/op	         0 alloc-gas/op	        41.18 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClause_DefaultMatch-10    	 3309271	        73.00 ns/op	         0 alloc-gas/op	        41.55 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClause_DefaultMatch-10    	 3248106	        76.52 ns/op	         0 alloc-gas/op	        43.53 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClause_DefaultMatch-10    	 3070885	        78.70 ns/op	         0 alloc-gas/op	        44.98 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClause_DefaultMatch-10    	 3171520	        75.82 ns/op	         0 alloc-gas/op	        43.66 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClause_DefaultMatch-10    	 3234723	        75.18 ns/op	         0 alloc-gas/op	        42.91 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClause_DefaultMatch-10    	 3264896	        77.12 ns/op	         0 alloc-gas/op	        44.15 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClause_DefaultMatch-10    	 3202274	        74.12 ns/op	         0 alloc-gas/op	        42.18 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClause_DefaultMatch-10    	 3314029	        75.24 ns/op	         0 alloc-gas/op	        42.41 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Match-10       	 2858424	        84.60 ns/op	         0 alloc-gas/op	        56.87 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Match-10       	 2857004	        86.90 ns/op	         0 alloc-gas/op	        56.26 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Match-10       	 1000000	       204.6 ns/op	         0 alloc-gas/op	       138.8 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Match-10       	 2282577	        96.59 ns/op	         0 alloc-gas/op	        60.81 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Match-10       	 2766474	        86.22 ns/op	         0 alloc-gas/op	        57.05 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Match-10       	 2758111	        84.70 ns/op	         0 alloc-gas/op	        55.94 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Match-10       	 2705401	        84.16 ns/op	         0 alloc-gas/op	        56.01 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Match-10       	 2869296	        83.74 ns/op	         0 alloc-gas/op	        56.38 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Match-10       	 2825397	        88.85 ns/op	         0 alloc-gas/op	        59.46 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Match-10       	 2835782	        84.50 ns/op	         0 alloc-gas/op	        57.06 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Miss-10        	 2887965	        83.15 ns/op	         0 alloc-gas/op	        54.85 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Miss-10        	 2886880	        83.42 ns/op	         0 alloc-gas/op	        55.06 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Miss-10        	 2883945	        83.51 ns/op	         0 alloc-gas/op	        54.72 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Miss-10        	 2885673	        86.75 ns/op	         0 alloc-gas/op	        55.63 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Miss-10        	 2828826	        84.46 ns/op	         0 alloc-gas/op	        55.20 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Miss-10        	 2865038	        83.59 ns/op	         0 alloc-gas/op	        54.53 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Miss-10        	 2875688	        83.70 ns/op	         0 alloc-gas/op	        54.34 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Miss-10        	 2867397	        84.04 ns/op	         0 alloc-gas/op	        54.58 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Miss-10        	 2867349	       103.4 ns/op	         0 alloc-gas/op	        63.95 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkOpSwitchClauseCase_Miss-10        	 2437718	        92.21 ns/op	         0 alloc-gas/op	        57.00 ns/op(pure)	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/10000-10         	    5258	     47238 ns/op	         4.724 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/10000-10         	    5270	     43009 ns/op	         4.301 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/10000-10         	    5587	     42099 ns/op	         4.210 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/10000-10         	    5629	     42345 ns/op	         4.235 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/10000-10         	    5743	     42394 ns/op	         4.239 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/10000-10         	    5628	     42806 ns/op	         4.281 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/10000-10         	    5409	     42789 ns/op	         4.279 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/10000-10         	    5580	     41475 ns/op	         4.147 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/10000-10         	    5230	     42068 ns/op	         4.207 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/10000-10         	    5631	     46307 ns/op	         4.631 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/100000-10        	     526	    456476 ns/op	         4.565 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/100000-10        	     526	    491281 ns/op	         4.913 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/100000-10        	     522	    448493 ns/op	         4.485 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/100000-10        	     528	    451661 ns/op	         4.517 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/100000-10        	     526	    468810 ns/op	         4.688 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/100000-10        	     520	    539682 ns/op	         5.397 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/100000-10        	     513	    488064 ns/op	         4.881 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/100000-10        	     464	    480140 ns/op	         4.801 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/100000-10        	     508	    460420 ns/op	         4.604 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/100000-10        	     517	    452028 ns/op	         4.520 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1000000-10       	      46	   4818946 ns/op	         4.819 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1000000-10       	      45	   4768781 ns/op	         4.769 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1000000-10       	      46	   4823049 ns/op	         4.823 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1000000-10       	      49	   4816265 ns/op	         4.816 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1000000-10       	      46	   4840696 ns/op	         4.841 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1000000-10       	      43	   4818690 ns/op	         4.819 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1000000-10       	      48	   4869359 ns/op	         4.869 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1000000-10       	      50	   4823265 ns/op	         4.823 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1000000-10       	      48	   4815936 ns/op	         4.816 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1000000-10       	      48	   4799234 ns/op	         4.799 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1524389-10       	      30	   7593092 ns/op	         4.981 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1524389-10       	      31	   8067622 ns/op	         5.292 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1524389-10       	      32	   7528773 ns/op	         4.939 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1524389-10       	      31	   7472387 ns/op	         4.902 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1524389-10       	      32	   7582492 ns/op	         4.974 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1524389-10       	      30	   7898651 ns/op	         5.182 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1524389-10       	      31	  14401790 ns/op	         9.447 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1524389-10       	      30	   8055650 ns/op	         5.285 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1524389-10       	      32	   8275475 ns/op	         5.429 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/sequential/1524389-10       	      31	   7552671 ns/op	         4.955 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/10000-10            	    1942	    129582 ns/op	        12.96 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/10000-10            	    1657	    151475 ns/op	        15.15 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/10000-10            	    1876	    130009 ns/op	        13.00 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/10000-10            	    1939	    136712 ns/op	        13.67 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/10000-10            	    1768	    130325 ns/op	        13.03 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/10000-10            	    1816	    136525 ns/op	        13.65 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/10000-10            	    1798	    136747 ns/op	        13.67 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/10000-10            	    1819	    130313 ns/op	        13.03 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/10000-10            	    1957	    130030 ns/op	        13.00 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/10000-10            	    1768	    130661 ns/op	        13.07 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/100000-10           	      68	   3592039 ns/op	        35.92 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/100000-10           	      74	   3332793 ns/op	        33.33 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/100000-10           	      75	   3059241 ns/op	        30.59 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/100000-10           	      63	   3232631 ns/op	        32.33 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/100000-10           	      70	   3377783 ns/op	        33.78 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/100000-10           	      62	   3882364 ns/op	        38.82 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/100000-10           	      57	   3560237 ns/op	        35.60 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/100000-10           	      67	   3372435 ns/op	        33.72 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/100000-10           	      69	   3451359 ns/op	        34.51 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/100000-10           	      76	   3706436 ns/op	        37.06 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1000000-10          	       2	 105544208 ns/op	       105.5 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1000000-10          	       3	  99822750 ns/op	        99.82 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1000000-10          	       3	  91570028 ns/op	        91.57 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1000000-10          	       2	 104478583 ns/op	       104.5 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1000000-10          	       3	  90263805 ns/op	        90.26 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1000000-10          	       3	  95034583 ns/op	        95.03 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1000000-10          	       2	 106362688 ns/op	       106.4 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1000000-10          	       3	  94955903 ns/op	        94.96 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1000000-10          	       3	 111651139 ns/op	       111.7 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1000000-10          	       3	  98966444 ns/op	        98.97 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1524389-10          	       1	 250821333 ns/op	       164.5 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1524389-10          	       1	 254679916 ns/op	       167.1 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1524389-10          	       1	 243976500 ns/op	       160.0 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1524389-10          	       1	 262115000 ns/op	       171.9 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1524389-10          	       1	 279061833 ns/op	       183.1 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1524389-10          	       1	 286858000 ns/op	       188.2 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1524389-10          	       1	 341960666 ns/op	       224.3 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1524389-10          	       1	 275631834 ns/op	       180.8 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1524389-10          	       1	 266939917 ns/op	       175.1 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/strided/1524389-10          	       1	 262387042 ns/op	       172.1 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/10000-10             	    1917	    124547 ns/op	        12.45 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/10000-10             	    1921	    124002 ns/op	        12.40 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/10000-10             	    1965	    126760 ns/op	        12.68 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/10000-10             	    2018	    123218 ns/op	        12.32 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/10000-10             	    1806	    123748 ns/op	        12.37 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/10000-10             	    1854	    174857 ns/op	        17.49 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/10000-10             	    2002	    124825 ns/op	        12.48 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/10000-10             	    1798	    123791 ns/op	        12.38 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/10000-10             	    1887	    123911 ns/op	        12.39 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/10000-10             	    2004	    124296 ns/op	        12.43 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/100000-10            	      82	   2701304 ns/op	        27.01 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/100000-10            	      82	   3222479 ns/op	        32.22 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/100000-10            	      81	   2710346 ns/op	        27.10 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/100000-10            	      85	   2889678 ns/op	        28.90 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/100000-10            	      80	   2828171 ns/op	        28.28 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/100000-10            	      82	   2995614 ns/op	        29.96 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/100000-10            	      85	   2832693 ns/op	        28.33 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/100000-10            	      86	   2768527 ns/op	        27.69 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/100000-10            	      78	   2712614 ns/op	        27.13 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/100000-10            	      79	   2754572 ns/op	        27.55 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1000000-10           	       2	 149848604 ns/op	       149.8 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1000000-10           	       2	 206872188 ns/op	       206.9 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1000000-10           	       2	 167324271 ns/op	       167.3 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1000000-10           	       2	 167583958 ns/op	       167.6 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1000000-10           	       2	 161771166 ns/op	       161.8 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1000000-10           	       2	 162632270 ns/op	       162.6 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1000000-10           	       2	 153653104 ns/op	       153.7 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1000000-10           	       2	 154818396 ns/op	       154.8 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1000000-10           	       2	 153431438 ns/op	       153.4 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1000000-10           	       2	 157019812 ns/op	       157.0 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1524389-10           	       1	 242732250 ns/op	       159.2 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1524389-10           	       1	 252038709 ns/op	       165.3 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1524389-10           	       1	 272512250 ns/op	       178.8 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1524389-10           	       1	 246266208 ns/op	       161.5 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1524389-10           	       1	 248902542 ns/op	       163.3 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1524389-10           	       1	 254210958 ns/op	       166.8 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1524389-10           	       1	 245413750 ns/op	       161.0 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1524389-10           	       1	 246369500 ns/op	       161.6 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1524389-10           	       1	 250249417 ns/op	       164.2 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=false/random/1524389-10           	       1	 246409583 ns/op	       161.6 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/10000-10          	    4854	     49215 ns/op	         4.921 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/10000-10          	    4875	     49142 ns/op	         4.914 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/10000-10          	    4785	     49198 ns/op	         4.920 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/10000-10          	    4952	     49041 ns/op	         4.904 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/10000-10          	    4842	     48843 ns/op	         4.884 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/10000-10          	    4969	     49097 ns/op	         4.910 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/10000-10          	    4795	     48767 ns/op	         4.877 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/10000-10          	    4872	     49276 ns/op	         4.928 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/10000-10          	    4959	     48720 ns/op	         4.872 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/10000-10          	    4840	     48799 ns/op	         4.880 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/100000-10         	     452	    521106 ns/op	         5.211 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/100000-10         	     454	    525699 ns/op	         5.257 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/100000-10         	     445	    522800 ns/op	         5.228 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/100000-10         	     458	    521393 ns/op	         5.214 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/100000-10         	     458	    519968 ns/op	         5.200 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/100000-10         	     458	    519012 ns/op	         5.190 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/100000-10         	     459	    521190 ns/op	         5.212 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/100000-10         	     459	    520253 ns/op	         5.203 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/100000-10         	     459	    519049 ns/op	         5.190 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/100000-10         	     452	    526628 ns/op	         5.266 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1000000-10        	      43	   5413639 ns/op	         5.414 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1000000-10        	      42	   5417060 ns/op	         5.417 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1000000-10        	      43	   5456679 ns/op	         5.457 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1000000-10        	      42	   5462833 ns/op	         5.463 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1000000-10        	      42	   5464916 ns/op	         5.465 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1000000-10        	      42	   5487146 ns/op	         5.487 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1000000-10        	      42	   5474198 ns/op	         5.474 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1000000-10        	      42	   5445907 ns/op	         5.446 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1000000-10        	      43	   5460078 ns/op	         5.460 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1000000-10        	      42	   5443938 ns/op	         5.444 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1524389-10        	      27	   8360370 ns/op	         5.484 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1524389-10        	      27	   8378772 ns/op	         5.496 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1524389-10        	      28	   8369969 ns/op	         5.491 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1524389-10        	      27	   8352182 ns/op	         5.479 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1524389-10        	      28	   8377424 ns/op	         5.496 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1524389-10        	      27	   8611795 ns/op	         5.649 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1524389-10        	      27	  16840660 ns/op	        11.05 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1524389-10        	      24	   8804057 ns/op	         5.775 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1524389-10        	      27	   9121985 ns/op	         5.984 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/sequential/1524389-10        	      27	   8571508 ns/op	         5.623 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/10000-10             	    1788	    133705 ns/op	        13.37 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/10000-10             	    1912	    130874 ns/op	        13.09 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/10000-10             	    1863	    136654 ns/op	        13.67 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/10000-10             	    1809	    130663 ns/op	        13.07 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/10000-10             	    1874	    130495 ns/op	        13.05 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/10000-10             	    1732	    129827 ns/op	        12.98 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/10000-10             	    1921	    129474 ns/op	        12.95 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/10000-10             	    1879	    129915 ns/op	        12.99 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/10000-10             	    1867	    130314 ns/op	        13.03 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/10000-10             	    1765	    130230 ns/op	        13.02 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/100000-10            	      61	   3300708 ns/op	        33.01 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/100000-10            	      70	   6935359 ns/op	        69.35 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/100000-10            	      44	  12101489 ns/op	       121.0 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/100000-10            	      63	   4505161 ns/op	        45.05 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/100000-10            	      70	   3485538 ns/op	        34.86 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/100000-10            	      67	   3636749 ns/op	        36.37 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/100000-10            	      76	   3172573 ns/op	        31.73 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/100000-10            	      79	   4714274 ns/op	        47.14 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/100000-10            	      75	   3831007 ns/op	        38.31 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/100000-10            	      70	   3195264 ns/op	        31.95 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1000000-10           	       3	 108544486 ns/op	       108.5 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1000000-10           	       2	 104148562 ns/op	       104.1 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1000000-10           	       2	 106654104 ns/op	       106.7 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1000000-10           	       2	 113024750 ns/op	       113.0 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1000000-10           	       2	 106284042 ns/op	       106.3 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1000000-10           	       2	 101702208 ns/op	       101.7 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1000000-10           	       2	 106350312 ns/op	       106.3 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1000000-10           	       2	 104528458 ns/op	       104.5 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1000000-10           	       2	 106315479 ns/op	       106.3 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1000000-10           	       2	 104922542 ns/op	       104.9 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1524389-10           	       1	 232907292 ns/op	       152.8 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1524389-10           	       1	 230542375 ns/op	       151.2 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1524389-10           	       1	 239746750 ns/op	       157.3 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1524389-10           	       1	 231652667 ns/op	       152.0 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1524389-10           	       1	 233027958 ns/op	       152.9 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1524389-10           	       1	 240872667 ns/op	       158.0 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1524389-10           	       1	 249465333 ns/op	       163.6 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1524389-10           	       1	 248108458 ns/op	       162.8 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1524389-10           	       1	 232710375 ns/op	       152.7 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/strided/1524389-10           	       1	 232528958 ns/op	       152.5 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/10000-10              	    1947	    126945 ns/op	        12.69 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/10000-10              	    1928	    124782 ns/op	        12.48 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/10000-10              	    2000	    124737 ns/op	        12.47 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/10000-10              	    1965	    124441 ns/op	        12.44 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/10000-10              	    1806	    124281 ns/op	        12.43 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/10000-10              	    2007	    124659 ns/op	        12.47 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/10000-10              	    1963	    125550 ns/op	        12.55 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/10000-10              	    1969	    125062 ns/op	        12.51 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/10000-10              	    1873	    126342 ns/op	        12.63 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/10000-10              	    1851	    123998 ns/op	        12.40 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/100000-10             	      75	   2901506 ns/op	        29.01 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/100000-10             	      85	   2729475 ns/op	        27.29 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/100000-10             	      86	   4469075 ns/op	        44.69 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/100000-10             	      86	   3205859 ns/op	        32.06 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/100000-10             	      76	   2765285 ns/op	        27.65 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/100000-10             	      76	   3043044 ns/op	        30.43 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/100000-10             	      80	   2766682 ns/op	        27.67 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/100000-10             	      76	   2735548 ns/op	        27.36 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/100000-10             	      78	   2815471 ns/op	        28.15 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/100000-10             	      75	   2720433 ns/op	        27.20 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1000000-10            	       2	 160112625 ns/op	       160.1 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1000000-10            	       2	 164659125 ns/op	       164.7 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1000000-10            	       2	 173845250 ns/op	       173.8 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1000000-10            	       2	 151190396 ns/op	       151.2 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1000000-10            	       2	 155444271 ns/op	       155.4 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1000000-10            	       2	 150481646 ns/op	       150.5 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1000000-10            	       2	 157607542 ns/op	       157.6 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1000000-10            	       2	 154719729 ns/op	       154.7 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1000000-10            	       2	 152432104 ns/op	       152.4 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1000000-10            	       2	 152496916 ns/op	       152.5 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1524389-10            	       1	 263775167 ns/op	       173.0 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1524389-10            	       1	 247477041 ns/op	       162.3 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1524389-10            	       1	 242045875 ns/op	       158.8 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1524389-10            	       1	 243645166 ns/op	       159.8 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1524389-10            	       1	 245348833 ns/op	       160.9 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1524389-10            	       1	 247778750 ns/op	       162.5 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1524389-10            	       1	 243575875 ns/op	       159.8 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1524389-10            	       1	 254030041 ns/op	       166.6 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1524389-10            	       1	 241814666 ns/op	       158.6 ns/step	       0 B/op	       0 allocs/op
+BenchmarkShallowReadonlyStep/real=true/random/1524389-10            	       1	 252716041 ns/op	       165.8 ns/step	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/gnolang/gno/gnovm/pkg/gnolang	135.035s

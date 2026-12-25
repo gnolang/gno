@@ -305,3 +305,67 @@ func main() {
 			"object %s: stored hash should equal HashBytes(stored bytes)", oid)
 	}
 }
+
+// loadedClosureCharge persists a realm whose init stores a closure in f,
+// loads that closure in a fresh store and returns what the load charged
+// and the RefValue slot size the charge includes.
+func loadedClosureCharge(t *testing.T, body string) (int64, int64) {
+	t.Helper()
+	baseStore := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{})
+	iavlStore := dbadapter.StoreConstructor(memdb.NewMemDB(), storetypes.StoreOptions{})
+	st := NewStore(NewAllocator(math.MaxInt64), baseStore, iavlStore)
+	pkgPath := "gno.land/r/test_closure_load"
+	txSt := st.BeginTransaction(nil, nil, nil, nil)
+	m := NewMachineWithOptions(MachineOptions{PkgPath: pkgPath, Store: txSt, Output: io.Discard})
+	m.RunMemPackage(&std.MemPackage{
+		Type: MPUserProd, Name: "test_closure_load", Path: pkgPath,
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: GenGnoModLatest(pkgPath)},
+			{Name: "a.gno", Body: "package test_closure_load\n\nvar f func() int\n\nfunc init() {\n" + body + "\n}\n"},
+		},
+	}, true)
+	txSt.Write()
+
+	pkgOID := ObjectIDFromPkgPath(pkgPath)
+	for nt := uint64(1); nt < 64; nt++ {
+		oid := ObjectID{PkgID: pkgOID.PkgID, NewTime: nt}
+		if fv, ok := loadObjectFromDB(baseStore, oid).(*FuncValue); !ok || !fv.IsClosure {
+			continue
+		}
+		alloc := NewAllocator(math.MaxInt64)
+		fresh := NewStore(alloc, baseStore, iavlStore)
+		_, before := alloc.Status()
+		obj := fresh.GetObject(oid)
+		_, after := alloc.Status()
+		return after - before, internalRefSize(obj)
+	}
+	t.Fatal("no closure persisted")
+	return 0, 0
+}
+
+func TestClosureLoadChargesCaptures(t *testing.T) {
+	none, noneRefs := loadedClosureCharge(t, "\tf = func() int { return 0 }")
+	eight, eightRefs := loadedClosureCharge(t, "\ta, b, c, d, e, g, h, i := 1, 2, 3, 4, 5, 6, 7, 8\n\tf = func() int { return a + b + c + d + e + g + h + i }")
+	require.Equal(t, int64(8*allocTypedValue), (eight-eightRefs)-(none-noneRefs),
+		"a loaded closure must be charged one TypedValue per capture")
+}
+
+func TestShallowOriginRealmReload(t *testing.T) {
+	st := newShallowStore()
+	origin := NewOriginRealmTV(nil)
+	hiv := realmHIV(&origin)
+	sv := hiv.Value.V.(*StructValue)
+	pid := NewRealm("gno.land/r/test/origin").ID
+	sv.ID = ObjectID{PkgID: pid, NewTime: 1}
+	hiv.ID = ObjectID{PkgID: pid, NewTime: 2}
+	st.SetObject(sv)
+	st.SetObject(hiv)
+	st.ClearObjectCache()
+	reloaded := st.GetObject(hiv.ID).(*HeapItemValue)
+	require.IsType(t, RefValue{}, reloaded.Value.V)
+	reloadedOrigin := TypedValue{T: origin.T, V: PointerValue{Base: reloaded, TV: &reloaded.Value}}
+	copied := detachedRealmCopy(nil, st, reloadedOrigin)
+	require.NotSame(t, reloaded, realmHIV(&copied))
+	require.True(t, isOriginRealmHIV(st, realmHIV(&copied)))
+	require.True(t, isOriginRealmHIV(st, reloaded))
+}

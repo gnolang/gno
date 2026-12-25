@@ -88,6 +88,24 @@ func newOperandStackTestMachine(t *testing.T, maxBytes int64, withGasMeter bool)
 	return m
 }
 
+func TestGarbageCollect_BoundMethodReceiverStop(t *testing.T) {
+	const maxBytes = 1 << 20
+	m := newOperandStackTestMachine(t, maxBytes, false)
+	fv := &FuncValue{PkgPath: "test/gcstack"}
+	receiver := &ArrayValue{Data: make([]byte, maxBytes+1)}
+	m.Frames = append(m.Frames, Frame{
+		Func: fv,
+		Defers: []Defer{{Callable: &BoundMethodValue{
+			Func:     fv,
+			Receiver: TypedValue{T: &ArrayType{Len: maxBytes + 1, Elt: Uint8Type}, V: receiver},
+		}}},
+	})
+
+	left, ok := m.GarbageCollect()
+	require.False(t, ok)
+	require.Equal(t, int64(-1), left)
+}
+
 // TestGarbageCollect_VisitsAnchoredBuffer is the regression test for the
 // second root: a buffer an op has allocated and is still filling. It is
 // referenced by no machine root — only by Allocator.anchors — so before the

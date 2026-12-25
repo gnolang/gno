@@ -28,6 +28,9 @@ func (h *HTTPHandler) SitemapLocs(ctx context.Context) []string {
 	return locs
 }
 
+// ResolveAlias returns t with a static page's file as it is on disk now.
+func ResolveAlias(t AliasTarget) (AliasTarget, error) { return t.resolve() }
+
 // SetOverviewRenderBudget sets how long h's overview pages spend rendering
 // signatures and doc comments.
 func (h *HTTPHandler) SetOverviewRenderBudget(d time.Duration) { h.overviewRenderBudget = d }

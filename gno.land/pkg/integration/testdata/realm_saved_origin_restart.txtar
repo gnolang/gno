@@ -1,0 +1,42 @@
+# Saved origin realm methods must work after transaction and store reloads.
+adduser dev
+gnoland start
+
+gnokey maketx addpkg -pkgdir $WORK/savedorigin -pkgpath gno.land/r/demo/savedorigin -gas-fee 10000000ugnot -gas-wanted 20000000 -chainid=tendermint_test dev
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/demo/savedorigin -func Save -gas-fee 1000001ugnot -gas-wanted 10000000 -chainid=tendermint_test dev
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/demo/savedorigin -func Check -args ${dev_user_addr} -gas-fee 1000001ugnot -gas-wanted 10000000 -chainid=tendermint_test dev
+stdout OK!
+gnokey query vm/qeval --data 'gno.land/r/demo/savedorigin.Describe()'
+stdout '"g1[a-z0-9]+ true" string'
+gnoland restart
+gnokey maketx call -pkgpath gno.land/r/demo/savedorigin -func Check -args ${dev_user_addr} -gas-fee 1000001ugnot -gas-wanted 10000000 -chainid=tendermint_test dev
+stdout OK!
+gnokey query vm/qeval --data 'gno.land/r/demo/savedorigin.Describe()'
+stdout '"g1[a-z0-9]+ true" string'
+
+-- savedorigin/gnomod.toml --
+module = "gno.land/r/demo/savedorigin"
+gno = "0.9"
+
+-- savedorigin/savedorigin.gno --
+package savedorigin
+
+import "strconv"
+
+var saved realm
+
+func Save(cur realm) {
+	saved = cur.Previous()
+}
+
+func Check(cur realm, want address) {
+	if saved.Address() != want || !saved.IsUserCall() {
+		panic("saved origin mismatch")
+	}
+}
+
+func Describe() string {
+	return string(saved.Address()) + " " + strconv.FormatBool(saved.IsUserCall())
+}
