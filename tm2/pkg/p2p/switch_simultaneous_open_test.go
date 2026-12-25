@@ -13,13 +13,13 @@ import (
 )
 
 // newLoopbackSwitch starts a switch on a real transport listening on the
-// loopback address. Every node shares that address, so the duplicate-IP guard
-// is lifted
+// loopback address. Every node shares that address, so the switch's and the
+// transport's duplicate-IP guards are lifted
 func newLoopbackSwitch(t *testing.T, moniker string) *MultiplexSwitch {
 	t.Helper()
 
 	sw := NewMultiplexSwitch(
-		newLoopbackTransport(t, "dev", moniker),
+		newLoopbackTransport(t, "dev", moniker, WithTransportAllowDuplicateIP(true)),
 		WithAllowDuplicateIP(true),
 	)
 	sw.SetLogger(log.NewNoopLogger())

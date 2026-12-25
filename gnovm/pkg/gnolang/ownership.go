@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gnolang/gno/tm2/pkg/errors"
+	"github.com/gnolang/gno/tm2/pkg/store/types"
 )
 
 /*
@@ -448,108 +449,99 @@ func (tv *TypedValue) GetFirstObject(store Store) Object {
 // realm (those callables don't borrow, so m.Realm is the caller's, not the
 // library's). Pass a zero PkgID to disable this exemption.
 //
-// This is different from GetFirstObject in two significant ways:
-//  1. IsReadonlyBy does not go through RefValues; for this reason, it
-//     also doesn't need a store to fetch the nested object.
-//  2. If a pointer's HeapItemValue is unreal, only the object id of
-//     its underlying Value is considered.
-//  3. If a pointer's HeapItemValue is real, both the object id of
-//     the heap item value AND its internal value is considered.
-//
-// This function controls heavily the behaviour of
-// [Machine.IsReadonly], and thus cross-realm write authority.
-func (tv *TypedValue) IsReadonlyBy(rid, ownPkgID PkgID) bool {
-	return tv.isReadonlyBy(rid, ownPkgID, nil)
-}
-
-// isReadonlyBy is IsReadonlyBy carrying seen, the heap items it has already
-// descended into. A pointer stored in the slot it names makes hiv.Value name
-// hiv again, which would otherwise recurse until the stack overflows. The
-// descent below is the only one in this function, so a heap item is the only
-// key it needs; every other arm reads an ObjectID and stops.
-func (tv *TypedValue) isReadonlyBy(rid, ownPkgID PkgID, seen map[*HeapItemValue]struct{}) bool {
-	var tvoid ObjectID
-	switch cv := tv.V.(type) {
-	case PointerValue:
-		if cv.Base == nil {
-			return false // free floating
-		}
-		if hiv, ok := cv.Base.(*HeapItemValue); ok {
-			// Also need to check the heap item value.
-			// NOTE: It is possible for the value to be
-			// external while the heap item itself is
-			// not.
-			// See test/files/zrealm_crossrealm25a.gno.
-			if _, dup := seen[hiv]; !dup {
-				if seen == nil {
-					seen = make(map[*HeapItemValue]struct{})
-				}
-				seen[hiv] = struct{}{}
-				if hiv.Value.isReadonlyBy(rid, ownPkgID, seen) {
-					return true
-				}
+// Heap-item pointers check both the wrapper (when real) and its value.
+// Stored references are resolved so loading state cannot change authority.
+func (tv *TypedValue) IsReadonlyBy(store Store, gm types.GasMeter, rid, ownPkgID PkgID) bool {
+	var checkpoint *HeapItemValue
+	power, steps := uint64(1), uint64(0)
+	first := true
+	for {
+		var tvoid ObjectID
+		switch cv := tv.V.(type) {
+		case PointerValue:
+			if cv.Base == nil {
+				return false // free floating
 			}
-			// An unreal HIV is a transient heap-promotion wrapper
-			// for an escaping local (closure capture, new(T), &T{},
-			// etc.) — not a realm-owned slot. The alloc-site PkgID
-			// stamp is incidental, so skip the PkgID gate while
-			// the HIV is unreal. Once persisted (NewTime>0) the
-			// standard gate applies: cross-realm writes to a
-			// persisted captured slot are rejected so callers must
-			// use an explicit crossing function in the owning
-			// realm, keeping all cross-realm side effects
-			// syntactically visible via `cross`.
-			if !hiv.GetIsReal() {
-				return false
+			// The first pointer step costs no extra gas.
+			if !first {
+				chargeCPUGas(gm, OpCPUSlopeReadonlyStep)
 			}
-			tvoid = hiv.GetObjectID()
-		} else {
+			first = false
+			// Loaded heap items already identify the next value without relinking.
+			if _, ok := cv.Base.(*HeapItemValue); !ok {
+				cv = fillValueTV(store, tv).V.(PointerValue)
+			}
+			if hiv, ok := cv.Base.(*HeapItemValue); ok {
+				if hiv.GetIsReal() {
+					id := hiv.GetObjectID()
+					if id.PkgID != rid && id.PkgID != ownPkgID {
+						return true
+					}
+				}
+				// Brent's cycle detection uses constant space. Every cycle owner was checked
+				// before the first revisit. Repeating those unchanged checks cannot
+				// introduce a readonly verdict, so later detection is equivalent.
+				if checkpoint == hiv {
+					return false
+				}
+				if steps == power {
+					checkpoint = hiv
+					power *= 2
+					steps = 0
+				}
+				if checkpoint == nil {
+					checkpoint = hiv
+				}
+				steps++
+				tv = &hiv.Value
+				continue
+			}
 			tvoid = cv.Base.(ObjectIDer).GetObjectID()
+		case *ArrayValue:
+			tvoid = cv.GetObjectID()
+		case *SliceValue:
+			tvoid = cv.Base.(ObjectIDer).GetObjectID()
+		case *StructValue:
+			tvoid = cv.GetObjectID()
+		case *FuncValue:
+			tvoid = cv.GetObjectID()
+		case *MapValue:
+			tvoid = cv.GetObjectID()
+		case *BoundMethodValue:
+			tvoid = cv.GetObjectID()
+		case *PackageValue:
+			tvoid = cv.GetObjectID()
+		case *Block:
+			tvoid = cv.GetObjectID()
+		case RefValue:
+			if cv.PkgPath != "" {
+				// Constructed by preprocessor from package name exprs
+				// (or derived implicitly for local package names).
+				// These may refer to package values not yet
+				// real/persisted; this function should not handle it.
+				// It is should be handled by Machine.IsReadonly().
+				panic("IsReadonlyBy() cannot handle RefValue{PkgPath}")
+			}
+			tvoid = cv.GetObjectID()
+		case *HeapItemValue:
+			// should only appear in PointerValue.Base or
+			// closure capture; if you need to implement
+			// this, probably doing it wrong.
+			panic("invalid usage of IsReadonly() on heap item")
+		default:
+			// tv is not an object ("first object" ID is zero)
+			return false // e.g. primitive
 		}
-	case *ArrayValue:
-		tvoid = cv.GetObjectID()
-	case *SliceValue:
-		tvoid = cv.Base.(ObjectIDer).GetObjectID()
-	case *StructValue:
-		tvoid = cv.GetObjectID()
-	case *FuncValue:
-		tvoid = cv.GetObjectID()
-	case *MapValue:
-		tvoid = cv.GetObjectID()
-	case *BoundMethodValue:
-		tvoid = cv.GetObjectID()
-	case *PackageValue:
-		tvoid = cv.GetObjectID()
-	case *Block:
-		tvoid = cv.GetObjectID()
-	case RefValue:
-		if cv.PkgPath != "" {
-			// Constructed by preprocessor from package name exprs
-			// (or derived implicitly for local package names).
-			// These may refer to package values not yet
-			// real/persisted; this function should not handle it.
-			// It is should be handled by Machine.IsReadonly().
-			panic("IsReadonlyBy() cannot handle RefValue{PkgPath}")
+		// tv is an unreal object (no object id)
+		if tvoid.IsZero() {
+			return false
 		}
-		tvoid = cv.GetObjectID()
-	case *HeapItemValue:
-		// should only appear in PointerValue.Base or
-		// closure capture; if you need to implement
-		// this, probably doing it wrong.
-		panic("invalid usage of IsReadonly() on heap item")
-	default:
-		// tv is not an object ("first object" ID is zero)
-		return false // e.g. primitive
-	}
-	// tv is an unreal object (no object id)
-	if tvoid.IsZero() {
+		// tv is an object residing in external realm — unless it is the
+		// executing package's own package-level data (stamped ownPkgID),
+		// which the package may always read/copy regardless of m.Realm.
+		if tvoid.PkgID != rid && tvoid.PkgID != ownPkgID {
+			return true
+		}
 		return false
 	}
-	// tv is an object residing in external realm — unless it is the
-	// executing package's own package-level data (stamped ownPkgID),
-	// which the package may always read/copy regardless of m.Realm.
-	if tvoid.PkgID != rid && tvoid.PkgID != ownPkgID {
-		return true
-	}
-	return false
 }

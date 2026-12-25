@@ -57,11 +57,17 @@ jobs:
     container: ${{ matrix.container }}
     permissions:
       contents: read
+    # A fixed module cache, for every step: gnark-crypto's assembly keeps the
+    # cache's path in gnoland, so a rebuild must use the same one (see the
+    # build step), and the smoke check's go run reuses what the build fetched.
+    env:
+      GOMODCACHE: /tmp/gomod
     steps:
       # The image has no compiler, and Go turns cgo off by itself when it finds
       # none, which would drop lmdb, mdbx and Ledger support without failing
       # anything: the build requires cgo instead. git lets actions/checkout
-      # clone, and perl provides shasum. The job runs as root in a workspace
+      # clone, perl provides shasum, and curl and jq let the release check
+      # read the height of the node it starts. The job runs as root in a workspace
       # the runner's user owns, which git refuses, and go build then fails on
       # its VCS stamping: the system config, which every later step in the
       # container reads, marks the workspace safe.
@@ -71,7 +77,7 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates gcc git libc6-dev perl
+          apt-get install -y --no-install-recommends ca-certificates curl gcc git jq libc6-dev perl
           git config --system --add safe.directory "${GITHUB_WORKSPACE}"
           echo "CGO_ENABLED=1" >> "${GITHUB_ENV}"
 
@@ -89,11 +95,19 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          # Deliberately no -trimpath. gnoenv.guessRootDir falls back to the
-          # caller's absolute source path to locate GNOROOT, so a trimmed
-          # gnoland or gno panics on every subcommand unless the user sets
-          # GNOROOT by hand; goreleaser does not trim these either, and the
-          # only build that does (gnodev) replaces the path with an ldflag.
+          # gnoland is built with -trimpath: it embeds its stdlibs and needs no
+          # checkout, so it can be rebuilt from the tag and compared with the
+          # checksums. The others still locate a tree, and gnoenv's last
+          # resort is the path they were built at, so they keep it.
+          # -trimpath leaves three things that vary between builds of a tag,
+          # all pinned: libmdbx compiles __DATE__ and __TIME__ into the
+          # binary, which gcc takes from SOURCE_DATE_EPOCH; gnark-crypto's
+          # assembly keeps the module cache's path, fixed by the job's
+          # GOMODCACHE; and the Go build ID hashes cgo objects that carry Go's
+          # install path, which -buildid= empties. RELEASING.md gives the
+          # rebuild.
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           LDFLAGS="-w -s -X github.com/gnolang/gno/tm2/pkg/version.Version=${TAG}"
           SUFFIX="${GOOS}_${GOARCH}"
           mkdir -p dist
@@ -106,7 +120,11 @@ jobs:
             name="${target%%:*}"
             pkg="${target#*:}"
             echo "Building ${name}..."
-            go build -ldflags "$LDFLAGS" -o "dist/${name}_${SUFFIX}" "$pkg"
+            if [ "$name" = gnoland ]; then
+              go build -trimpath -ldflags "-buildid= $LDFLAGS" -o "dist/${name}_${SUFFIX}" "$pkg"
+            else
+              go build -ldflags "$LDFLAGS" -o "dist/${name}_${SUFFIX}" "$pkg"
+            fi
           done
           # gnodev is its own module, so it is built from its own directory,
           # and -o is relative to that directory.
@@ -146,6 +164,50 @@ jobs:
             fi
             echo "${name}: ${got}"
           done
+
+      # A downloaded gnoland must run a validator with nothing next to it: no
+      # checkout, no GNOROOT. It starts from a genesis it did not derive, as a
+      # validator does, and must reach height 1, which proves the stdlibs it
+      # writes at InitChain come from the binary. gnogenesis, built from the
+      # checkout, only writes that genesis; gnoland is the binary under test.
+      - name: Assert a trimmed gnoland starts without GNOROOT
+        if: matrix.native
+        env:
+          SUFFIX: ${{ matrix.goos }}_${{ matrix.goarch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset GNOROOT
+          gnoland="${GITHUB_WORKSPACE}/dist/gnoland_${SUFFIX}"
+          work="$(mktemp -d)"
+          trap 'kill "${pid:-}" 2>/dev/null || true' EXIT
+          cd "$work"
+          "$gnoland" secrets init -data-dir gnoland-data/secrets >/dev/null
+          "$gnoland" config init -config-path gnoland-data/config/config.toml >/dev/null
+          "$gnoland" config set rpc.laddr tcp://127.0.0.1:36657 -config-path gnoland-data/config/config.toml >/dev/null
+          "$gnoland" config set p2p.laddr tcp://127.0.0.1:36656 -config-path gnoland-data/config/config.toml >/dev/null
+          addr="$("$gnoland" secrets get validator_key.address -raw -data-dir gnoland-data/secrets)"
+          pubkey="$("$gnoland" secrets get validator_key.pub_key -raw -data-dir gnoland-data/secrets)"
+          (cd "${GITHUB_WORKSPACE}/contribs/gnogenesis" &&
+            go run -trimpath . generate -chain-id release-check -output-path "${work}/genesis.json" >/dev/null &&
+            go run -trimpath . validator add -genesis-path "${work}/genesis.json" -address "$addr" -pub-key "$pubkey" -name v -power 10 >/dev/null)
+          "$gnoland" start -genesis genesis.json -data-dir gnoland-data >node.log 2>&1 &
+          pid=$!
+          for _ in $(seq 60); do
+            height="$(curl -fs http://127.0.0.1:36657/status 2>/dev/null |
+              jq -r '.result.sync_info.latest_block_height' 2>/dev/null || true)"
+            if [ "${height:-0}" -ge 1 ]; then
+              echo "gnoland reached height ${height} without GNOROOT"
+              exit 0
+            fi
+            if ! kill -0 "$pid" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          echo "::error::a trimmed gnoland did not reach height 1 without GNOROOT:"
+          cat node.log
+          exit 1
 
       # A Linux binary built with cgo needs at most the glibc of the system
       # that built it, and may need exactly that: v1.7.0's, built on Ubuntu
@@ -214,6 +276,19 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # The binaries job runs gno inside its own build checkout, where
+      # gnoenv's last resort, the path gno was built at, holds a tree. This
+      # job runs on another machine, where the linux/amd64 build path does not
+      # exist, as on a downloader's: a gno or gnodev that needs a root to
+      # start panics here on every command, as #6508's did.
+      - name: Assert gno and gnodev start where they were not built
+        run: |
+          cd "$(mktemp -d)"
+          install -m 0755 "${GITHUB_WORKSPACE}/dist/gno_linux_amd64" gno
+          install -m 0755 "${GITHUB_WORKSPACE}/dist/gnodev_linux_amd64" gnodev
+          env -i PATH=/usr/bin:/bin HOME="${PWD}" ./gno version
+          env -i PATH=/usr/bin:/bin HOME="${PWD}" ./gnodev --help >/dev/null
+
       - name: Generate combined checksums
         run: |
           cd dist
@@ -256,9 +331,8 @@ jobs:
       # Provenance: which workflow built every asset, from which commit and
       # tag. Attested here, once CHECKSUMS.txt exists, so the checksum file is
       # covered along with the binaries, and before the release is created, so
-      # nothing is published unattested. The release binaries are not
-      # reproducible from the tag (no -trimpath, see the build step), so this
-      # attestation is the operator's anchor besides the checksums; the verify
+      # nothing is published unattested. gnoland is built with -trimpath, so
+      # its checksum can also be checked by rebuilding the tag; the verify
       # command is in RELEASING.md, "Signing and provenance".
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -335,7 +409,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # Every release starts as a pre-release, the final one included: it
-          # is published days before the chain switches to it, and until then
+          # is published before the chain switches to it, and until then
           # the release the chain runs keeps "Latest" and misc/install.sh's
           # default. misc/release/promote-release.sh makes a final a full
           # release and Latest (RELEASING.md, "Publishing early, promoting once

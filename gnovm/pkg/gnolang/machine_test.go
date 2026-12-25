@@ -194,6 +194,39 @@ func TestRunMemPackageOverRealmRefusesAForeignRecord(t *testing.T) {
 	}
 }
 
+// A restarting node re-preprocesses packages the chain already admitted, so
+// the store allocator's cap must not refuse them, one package or the sum of
+// all; and the store must get its allocator back unchanged, since every
+// transaction's allocator inherits its cap.
+func TestPreprocessAllFilesIgnoresAllocCap(t *testing.T) {
+	t.Parallel()
+
+	const maxBytes = 1 << 10
+	alloc := NewAllocator(maxBytes)
+	tm2Store := dbadapter.StoreConstructor(memdb.NewMemDB(), stypes.StoreOptions{})
+	st := NewStore(alloc, tm2Store, tm2Store)
+	// Preprocess copies each const func callee (here `new`) onto the store
+	// allocator: each package's 1000 call sites charge far more than the cap.
+	sites := strings.Repeat("new(i),", 1000)
+	for _, name := range []string{"p0", "p1"} {
+		st.AddMemPackage(&std.MemPackage{
+			Type: MPUserProd, Name: name, Path: "gno.land/r/demo/" + name,
+			Files: []*std.MemFile{{Name: "a.gno", Body: "package " + name +
+				"\n\ntype i int\n\nfunc F() { _ = []*i{" + sites + "} }\n"}},
+		}, MPUserProd)
+	}
+	_, before := alloc.Status()
+
+	m := NewMachineWithOptions(MachineOptions{Store: st, Output: io.Discard})
+	defer m.Release()
+	require.NotPanics(t, m.PreprocessAllFilesAndSaveBlockNodes)
+
+	require.Same(t, alloc, st.GetAllocator())
+	gotMax, after := alloc.Status()
+	assert.Equal(t, int64(maxBytes), gotMax)
+	assert.Equal(t, before, after)
+}
+
 func TestMachineString(t *testing.T) {
 	cases := []struct {
 		name string

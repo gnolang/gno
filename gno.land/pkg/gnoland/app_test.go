@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoland/ugnot"
 	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
+	"github.com/gnolang/gno/gnovm"
 	"github.com/gnolang/gno/gnovm/pkg/gnolang"
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
@@ -467,7 +469,6 @@ func testInitChainerLoadStdlib(t *testing.T, cached bool) { //nolint:thelper
 
 	type gsContextType string
 	const (
-		stdlibDir                   = "test-stdlib-dir"
 		gnoStoreKey   gsContextType = "gno-store-key"
 		gnoStoreValue gsContextType = "gno-store-value"
 	)
@@ -492,9 +493,9 @@ func testInitChainerLoadStdlib(t *testing.T, cached bool) { //nolint:thelper
 		return ctx.Context().Value(gnoStoreKey) == gnoStoreValue
 	}
 	// ptr is pointer to either loadStdlibCalls or loadStdlibCachedCalls
-	loadStdlib := func(ptr *int) func(ctx sdk.Context, dir string) {
-		return func(ctx sdk.Context, dir string) {
-			assert.Equal(t, stdlibDir, dir, "stdlibDir should match provided dir")
+	loadStdlib := func(ptr *int) func(ctx sdk.Context, fsys fs.FS) {
+		return func(ctx sdk.Context, fsys fs.FS) {
+			assert.Equal(t, gnovm.Stdlibs(), fsys, "should load the embedded stdlibs")
 			assert.True(t, containsGnoStore(ctx), "should contain gno store")
 			*ptr++
 		}
@@ -515,7 +516,6 @@ func testInitChainerLoadStdlib(t *testing.T, cached bool) { //nolint:thelper
 
 	// call initchainer
 	cfg := InitChainerConfig{
-		StdlibDir:       stdlibDir,
 		vmk:             mock,
 		acck:            &mockAuthKeeper{},
 		bankk:           &mockBankKeeper{},
@@ -3780,6 +3780,31 @@ func TestCheckNodeStartupParams(t *testing.T) {
 		// Even though binary meets version before halt, skip_upgrade_height=100 bypasses
 		require.NoError(t, checkNodeStartupParams(prmk, ms, 50, 100))
 	})
+}
+
+func TestAtUpgradeHalt(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		haltHeight int64
+		minVersion string
+		lastHeight int64
+		want       bool
+	}{
+		{"no halt", 0, "", 100, false},
+		{"no halt height, version set", 0, "v1.2.0", 0, false},
+		{"halt without a version", 100, "", 100, false},
+		{"before the halt", 100, "v1.2.0", 99, false},
+		{"after the halt", 100, "v1.2.0", 101, false},
+		{"at a halt that names a version", 100, "v1.2.0", 100, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			prmk, ms := newTestParamsKeeper(t, tc.haltHeight, tc.minVersion)
+			assert.Equal(t, tc.want, atUpgradeHalt(prmk, ms, tc.lastHeight))
+		})
+	}
 }
 
 func TestEndBlockerHalt(t *testing.T) {

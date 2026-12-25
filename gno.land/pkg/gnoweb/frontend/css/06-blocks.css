@@ -1551,6 +1551,117 @@
 	}
 }
 
+/* ===== PACKAGE CARDS ===== */
+/* A listing's packages, one card each. Narrow screens stack the actions under
+   the path, full width; wider ones put them beside it. */
+.b-pkg-cards {
+	display: flex;
+	flex-direction: column;
+	gap: var(--g-space-4);
+	margin-block-end: var(--g-space-10);
+}
+
+.b-pkg-card {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--g-space-3);
+	padding: var(--g-space-5);
+	border: var(--s-border);
+	border-radius: var(--s-rounded);
+	background-color: var(--s-color-bg-base);
+
+	@media (--md) {
+		grid-template-columns: minmax(0, 1fr) auto;
+		column-gap: var(--g-space-6);
+	}
+}
+
+/* The card's heading, for heading navigation: sized by the link inside it. */
+.b-pkg-card__title {
+	min-width: 0;
+	font-size: var(--g-font-size-200);
+	font-weight: var(--g-font-medium);
+}
+
+/* The link's hover colour, as the user page's package titles: in dark theme
+   the link colour is under 4.5:1 on a card. A long path breaks after a slash
+   past its namespace first (<wbr>), anywhere only when a segment does not
+   fit. */
+.b-pkg-card__name {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--g-space-2);
+	color: var(--s-color-text-link-hover);
+	overflow-wrap: anywhere;
+
+	&:hover {
+		text-decoration: underline;
+	}
+}
+
+/* Last on narrow screens, where they span the card; top right otherwise. */
+.b-pkg-card__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--g-space-2);
+	order: 1;
+
+	@media (--md) {
+		order: 0;
+		align-self: start;
+		justify-self: end;
+	}
+}
+
+/* A .b-btn that fills its row and meets the touch size on narrow screens. */
+.b-pkg-card__btn {
+	flex: 1;
+	justify-content: center;
+	align-items: center;
+	min-height: var(--g-space-11);
+	padding-inline: var(--g-space-3);
+	font-size: var(--g-font-size-90);
+	white-space: nowrap;
+
+	&:focus-visible {
+		outline: var(--s-focus-ring);
+		outline-offset: 2px;
+	}
+
+	@media (--md) {
+		flex: none;
+		min-height: auto;
+	}
+}
+
+.b-pkg-card__desc,
+.b-pkg-card__meta {
+	grid-column: 1 / -1;
+}
+
+.b-pkg-card__desc {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	color: var(--s-color-text-secondary);
+	font-size: var(--g-font-size-100);
+}
+
+.b-pkg-card__meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--g-space-1) var(--g-space-4);
+	color: var(--s-color-text-tertiary);
+	font-size: var(--g-font-size-90);
+
+	& > li {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--g-space-1);
+	}
+}
+
 /* ===== USER COMPONENT ===== */
 .b-user-sidebar {
 	margin-block-start: var(--g-space-4);
@@ -2162,7 +2273,7 @@ main.is-dev-mode .b-toc a {
 		background-color: var(--s-color-bg-warning-weak);
 		color: var(--s-color-text-warning);
 
-		& > :is(h1, h2, h3):first-child {
+		& > :is(h1, h2, h3, h4):first-child {
 			font-size: var(--g-font-size-200);
 			font-weight: var(--g-font-semibold);
 			margin-block-end: var(--g-space-2);
@@ -2178,6 +2289,20 @@ main.is-dev-mode .b-toc a {
 
 		.b-btn {
 			margin-block-start: var(--g-space-4);
+		}
+
+		/* A call's transaction result (ui/tx_result): the same alert, in its
+		   outcome's colours. */
+		&.b-alert-success {
+			border-inline-start-color: var(--s-color-border-success);
+			background-color: var(--s-color-bg-success-weak);
+			color: var(--s-color-text-success);
+		}
+
+		&.b-alert-caution {
+			border-inline-start-color: var(--s-color-border-error);
+			background-color: var(--s-color-bg-caution-weak);
+			color: var(--s-color-text-caution);
 		}
 	}
 }
@@ -2312,10 +2437,12 @@ main.is-dev-mode .b-toc a {
 	flex: 1;
 }
 
-/* The Eval buttons and the evaluator's form, result and history are served
-   hidden until their controller shows them: they need JS. */
+/* The Eval buttons, the evaluator's form, result and history, and the
+   transaction block's states are served hidden until their controller shows
+   them: they need JS. */
 .b-action-function .b-btn[hidden],
-.b-action-eval > [hidden] {
+.b-action-eval > [hidden],
+.b-tx-result [hidden] {
 	display: none;
 }
 
@@ -2364,6 +2491,63 @@ main.is-dev-mode .b-toc a {
 	font-size: var(--g-font-size-80);
 	color: var(--s-color-text-secondary);
 	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* ===== TRANSACTION RESULT =====
+   A call card's transaction (ui/tx_result): while it is on its way, a .b-code
+   box with the alert's padding, holding the evaluator's form; once in a
+   block, the card's alert. Both sit under the section title like the card's
+   other boxes. */
+.b-tx-result {
+	.b-alert {
+		margin-block: 0;
+	}
+
+	.b-pkg-meta {
+		margin: 0;
+	}
+
+	/* The address field shrinks to leave Check room on a narrow card. */
+	.b-input {
+		min-width: 0;
+	}
+
+	/* The hash link takes its alert's colour: the link green is too dark on
+	   a dark alert. */
+	.b-alert-success .b-pkg-meta dd.value a {
+		color: var(--s-color-text-success);
+	}
+
+	.b-alert-caution .b-pkg-meta dd.value a {
+		color: var(--s-color-text-caution);
+	}
+}
+
+.b-tx-result-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--g-space-3);
+	padding: var(--g-space-3) var(--g-space-4);
+	color: var(--s-color-text-secondary);
+
+	/* A state's words take the line and share the button's baseline; on a
+	   narrow card the button goes under them, at the end. */
+	& > p {
+		flex-wrap: wrap;
+		align-items: baseline;
+		row-gap: var(--g-space-2);
+
+		/* Never wider than the line beside the icon, which stays with it. */
+		& > span {
+			flex: 1 1 min(15rem, 100% - 3rem);
+			margin-inline-end: var(--g-space-3);
+		}
+
+		& > .b-btn {
+			margin-inline-start: auto;
+		}
+	}
 }
 
 /* ===== PACKAGES LIST COMPONENT ===== */
@@ -3016,6 +3200,255 @@ main.is-dev-mode .b-toc a {
 		&:last-child {
 			margin-block-end: 0;
 		}
+	}
+
+	/* ===== MERMAID COMPONENT ===== */
+	/* A diagram drawn by the server (markdown/mermaid). The SVG carries its
+	   geometry and font sizes as attributes and only class names for the
+	   rest, since the Content-Security-Policy drops inline styles: colors
+	   come from the tokens below, so both themes apply. A diagram wider than
+	   the column scrolls sideways rather than shrinking its text. */
+	.gno-mermaid {
+		--mermaid-ink: var(--s-color-text-primary);
+		--mermaid-muted: var(--s-color-text-secondary);
+		--mermaid-stroke: var(--s-color-border-quaternary);
+		--mermaid-box: var(--s-color-bg-surface-primary);
+		--mermaid-box-stroke: var(--s-color-border-tertiary);
+		--mermaid-ground: var(--s-color-bg-base);
+
+		/* The containment keeps a diagram's width from stretching a
+		   <gno-columns> column, or the page on a phone. */
+		overflow-x: auto;
+		contain: inline-size;
+		margin-block: var(--g-space-6);
+
+		/* A diagram that scrolls is a Tab stop in Chromium and Firefox. */
+		&:focus-visible {
+			outline: var(--s-focus-ring);
+			outline-offset: 2px;
+		}
+
+		/* The source after the drawing is visually hidden (.u-sr-only), but
+		   the view's pre rule outranks the utility: its padding and scroller
+		   would make an invisible keyboard stop. White space stays pre, so a
+		   screen reader reads the source line by line. */
+		& > .u-sr-only {
+			padding: 0;
+			margin: -1px;
+			overflow: hidden;
+			white-space: pre;
+		}
+	}
+
+	/* Text classes are nested here so they outrank the default text fill. */
+	.gno-mermaid__svg {
+		display: block;
+		max-width: none;
+		height: auto;
+		margin-inline: auto;
+		font-family: var(--g-font-family-inter-var);
+
+		& text {
+			fill: var(--mermaid-ink);
+		}
+
+		& .gno-mermaid__title {
+			font-weight: var(--g-font-semibold);
+		}
+
+		& .gno-mermaid__muted {
+			fill: var(--mermaid-muted);
+		}
+
+		& .gno-mermaid__on-badge {
+			fill: var(--mermaid-ground);
+			font-weight: var(--g-font-semibold);
+		}
+
+		/* The series colors are light in both themes, so text on them stays
+		   dark. */
+		& .gno-mermaid__on-color {
+			fill: var(--g-color-gray-900);
+		}
+	}
+
+	/* In a column, a diagram wider than the column shrinks to it, down to
+	   three quarters of its size (its 12 px labels are 9 px there, its 11 px
+	   autonumber badges about 8 px), then scrolls. The floor, an empty <svg>
+	   three quarters as wide as the drawing, holds the scale box at least
+	   that wide, and the drawing takes the box's width; outside a column,
+	   and with an explicit width, the floor is not drawn. */
+	.gno-mermaid__floor {
+		display: none;
+		max-width: none;
+	}
+
+	.gno-columns .gno-mermaid:not(.gno-mermaid--fit, .gno-mermaid--full) {
+		& .gno-mermaid__scale {
+			min-width: min-content;
+		}
+
+		& .gno-mermaid__svg {
+			max-width: 100%;
+		}
+
+		& .gno-mermaid__floor {
+			display: block;
+		}
+	}
+
+	/* <gno-mermaid width="fit"> shrinks a diagram wider than its container,
+	   never enlarges it; width="full" gives it the container's width. */
+	.gno-mermaid--fit .gno-mermaid__svg {
+		max-width: 100%;
+	}
+
+	.gno-mermaid--full .gno-mermaid__svg {
+		width: 100%;
+	}
+
+	.gno-mermaid__box {
+		fill: var(--mermaid-box);
+		stroke: var(--mermaid-box-stroke);
+	}
+
+	.gno-mermaid__stroke {
+		fill: none;
+		stroke: var(--mermaid-stroke);
+	}
+
+	.gno-mermaid__dashed {
+		stroke-dasharray: 4 3;
+	}
+
+	.gno-mermaid__edge {
+		fill: none;
+		stroke: var(--mermaid-ink);
+		stroke-width: 1.5;
+	}
+
+	.gno-mermaid__head {
+		fill: var(--mermaid-ink);
+	}
+
+	.gno-mermaid__fill {
+		fill: var(--mermaid-c);
+	}
+
+	/* Series colors, in order: the server writes one of these classes on a
+	   shape that takes a series color (a slice, a bar, a line, a period, a
+	   card, a priority stripe), which sets --mermaid-c for it. All carry
+	   dark text at 4.5:1 or more; the last five are lighter tints of the
+	   first ones. */
+	.gno-mermaid__c0 {
+		--mermaid-c: var(--g-color-green-400);
+	}
+
+	.gno-mermaid__c1 {
+		--mermaid-c: var(--g-color-blue-400);
+	}
+
+	.gno-mermaid__c2 {
+		--mermaid-c: var(--g-color-orange-400);
+	}
+
+	.gno-mermaid__c3 {
+		--mermaid-c: var(--g-color-purple-300);
+	}
+
+	.gno-mermaid__c4 {
+		--mermaid-c: var(--g-color-red-400);
+	}
+
+	.gno-mermaid__c5 {
+		--mermaid-c: var(--g-color-yellow-400);
+	}
+
+	.gno-mermaid__c6 {
+		--mermaid-c: var(--g-color-gray-300);
+	}
+
+	.gno-mermaid__c7 {
+		--mermaid-c: color-mix(
+			in oklab,
+			var(--g-color-green-400) 55%,
+			var(--g-color-light)
+		);
+	}
+
+	.gno-mermaid__c8 {
+		--mermaid-c: color-mix(
+			in oklab,
+			var(--g-color-blue-400) 55%,
+			var(--g-color-light)
+		);
+	}
+
+	.gno-mermaid__c9 {
+		--mermaid-c: color-mix(
+			in oklab,
+			var(--g-color-orange-400) 55%,
+			var(--g-color-light)
+		);
+	}
+
+	.gno-mermaid__c10 {
+		--mermaid-c: color-mix(
+			in oklab,
+			var(--g-color-purple-300) 55%,
+			var(--g-color-light)
+		);
+	}
+
+	.gno-mermaid__c11 {
+		--mermaid-c: color-mix(
+			in oklab,
+			var(--g-color-red-400) 55%,
+			var(--g-color-light)
+		);
+	}
+
+	/* Sequence diagrams: notes and frames. */
+	.gno-mermaid__note {
+		fill: var(--s-color-bg-warning-weak);
+		stroke: var(--s-color-border-warning);
+	}
+
+	.gno-mermaid__frame {
+		fill: none;
+		stroke: var(--mermaid-box-stroke);
+	}
+
+	/* Pie charts: slices parted by a hairline of page. */
+	.gno-mermaid__slice {
+		fill: var(--mermaid-c);
+		stroke: var(--mermaid-ground);
+		stroke-width: 2;
+	}
+
+	/* XY charts: grid and lines. */
+	.gno-mermaid__grid {
+		stroke: var(--s-color-border-secondary);
+	}
+
+	.gno-mermaid__plot {
+		fill: none;
+		stroke: var(--mermaid-c);
+		stroke-width: 2.5;
+		stroke-linejoin: round;
+	}
+
+	/* Timelines: events as cards edged in a series color. */
+	.gno-mermaid__card {
+		fill: var(--mermaid-box);
+		stroke: var(--mermaid-c);
+		stroke-width: 1.5;
+	}
+
+	/* Kanban boards: cards on the page color, in lanes drawn as boxes. */
+	.gno-mermaid__ticket {
+		fill: var(--mermaid-ground);
+		stroke: var(--mermaid-box-stroke);
 	}
 }
 
@@ -4130,12 +4563,22 @@ main.is-dev-mode > section:has(:is(.c-overview-view, .c-listing-view)) {
 	}
 }
 
-/* Anchor jumps clear the sticky subheader: one rule for EVERY anchor target
-   (sections, symbol cards, rendered headings), scoped to the overview view. */
+/* Anchor jumps clear the sticky chrome: one rule for EVERY anchor target
+   (sections, symbol cards, rendered headings), scoped to the overview view.
+   Below --md that is the header alone, up to two rows tall; from --md the
+   header and the section bar under it, whose seven tabs wrap to three rows
+   (115px) up to --xl and to two (85px) from it. The root's scroll-padding
+   adds the realm notice row. */
 .c-overview-view [id] {
-	/* The overview bar (tabs + search field) makes the sticky chrome tall, so
-	   anchors need extra clearance. */
 	scroll-margin-block-start: var(--g-space-32);
+
+	@media (--md) {
+		scroll-margin-block-start: calc(var(--s-header-size) + var(--g-space-32));
+	}
+
+	@media (--xl) {
+		scroll-margin-block-start: calc(var(--s-header-size) + var(--g-space-24));
+	}
 }
 
 /* --- Section wrapper --- */
@@ -4181,16 +4624,6 @@ main.is-dev-mode > section:has(:is(.c-overview-view, .c-listing-view)) {
 	.b-inline-btn {
 		font-size: var(--g-font-size-100);
 		font-weight: var(--g-font-normal);
-	}
-
-	/* The reset strips link styling from the one label that navigates. */
-	.b-pkg-section__link {
-		color: var(--s-color-text-link);
-		text-decoration: none;
-
-		&:hover {
-			text-decoration: underline;
-		}
 	}
 }
 
@@ -4377,7 +4810,84 @@ main.is-dev-mode > section:has(:is(.c-overview-view, .c-listing-view)) {
 
 .b-pkg-list__tags {
 	display: inline-flex;
+	flex-shrink: 0;
 	gap: var(--g-space-1-5);
+}
+
+/* A file list (ui/file_list) adds a column between the name and the tags:
+   what the file declares. The name is what a reader scans for, so it is never
+   cut: below --lg the column is left out and the tags wrap under a name they
+   would squeeze; from --lg the rows share one grid, whose name column is as
+   wide as the longest name, up to half the row and short of 22rem kept for
+   the description and tags, but never below 16rem, which holds a name of
+   about 23 characters on one line. A name longer than its room wraps, after an underscore first. */
+.b-pkg-list--files {
+	& .b-pkg-list__link {
+		flex-wrap: wrap;
+		row-gap: var(--g-space-1);
+	}
+
+	& .b-pkg-list__tags {
+		margin-inline-start: auto;
+	}
+
+	& .b-pkg-list__link > .c-with-icon {
+		min-inline-size: 0;
+
+		& > span {
+			overflow-wrap: anywhere;
+		}
+	}
+
+	@media (--lg) {
+		display: grid;
+		--name-max: min(50%, max(16rem, 100% - 22rem));
+		grid-template-columns: fit-content(var(--name-max)) minmax(0, 1fr) auto;
+		/* Not what the rows show (they keep their own 12px), but the subgrid
+		   sizes its columns with it: without it the name column narrows. */
+		column-gap: var(--g-space-6);
+
+		& > .b-pkg-list__item,
+		& .b-pkg-list__link {
+			display: grid;
+			grid-column: 1 / -1;
+			grid-template-columns: subgrid;
+		}
+
+		/* A row without tags lends their column to its description. */
+		& .b-pkg-list__desc:last-child {
+			grid-column: span 2;
+		}
+
+		/* A file that declares nothing to show lends the name its column. */
+		& .b-pkg-list__link > .c-with-icon:has(+ .b-pkg-list__desc:empty) {
+			grid-column: span 2;
+
+			& + .b-pkg-list__desc {
+				display: none;
+			}
+		}
+	}
+}
+
+.b-pkg-list__desc {
+	display: none;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--g-font-size-90);
+	color: var(--s-color-text-tertiary);
+
+	@media (--lg) {
+		display: block;
+	}
+}
+
+.b-pkg-list__stat {
+	font-size: var(--g-font-size-90);
+	color: var(--s-color-text-secondary);
+	white-space: nowrap;
 }
 
 /* --- Tag variants --- */
