@@ -3,6 +3,7 @@ package gnolang
 import (
 	"errors"
 	"fmt"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -11,7 +12,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	r "github.com/gnolang/gno/tm2/pkg/regx"
 	"github.com/gnolang/gno/tm2/pkg/std"
@@ -753,54 +756,22 @@ func (mptype MemPackageType) ExcludeGno(fname string, pname Name) bool {
 	}
 }
 
-// ReadMemPackage initializes a new MemPackage by reading the OS directory at
-// dir, and saving it with the given pkgPath (import path).  The resulting
-// MemPackage will contain the names and content of all *.gno files, and
-// additionally LICENSE, *.md and *.toml .
-// All *_filetest.gno files are added from subdirectory filetests.
+// MemPackageFilePaths lists the files ReadMemPackage would read from dir, in
+// the order it would read them: the eligible files in dir itself, followed by
+// the _filetest.gno files in a "filetests" subdirectory, which the package
+// flattens into itself.
 //
-// ReadMemPackage only reads good file extensions or whitelisted good files,
-// and ignores bad file extensions. Validation will fail if any bad extensions
-// are found, but otherwise new files may be added by various logic. It also
-// ignores and does not include files that wouldn't pass validation before any
-// any filters applied. Unless MPFiletests, the package name declared in each
-// file must be consistent with others, or nil and an error is returned.
-//
-// Filtering, parsing, and validation is performed separately.
-func ReadMemPackage(dir string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
-	return readMemPackage(osFiles{}, dir, pkgPath, mptype)
+// Exported so a caller that must act on a package before it is read -- `gno
+// lint` refuses directives before anything parses the source -- works from the
+// same list rather than re-deriving it. Re-derivation drifted twice: once
+// missing filetests/ entirely, once including plain .gno files there that are
+// never part of the package.
+func MemPackageFilePaths(dir string, pkgPath string, mptype MemPackageType) ([]string, error) {
+	return memPackageFilePaths(osFiles{}, dir, pkgPath, mptype.Decide(pkgPath))
 }
 
-// ReadMemPackageFS is [ReadMemPackage] reading the directory dir of fsys, a
-// slash-separated path as [io/fs] requires.
-func ReadMemPackageFS(fsys fs.FS, dir string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
-	return readMemPackage(fsFiles{fsys}, dir, pkgPath, mptype)
-}
-
-// memPackageFiles is where ReadMemPackage and ReadMemPackageFromList read
-// directories and files: the operating system, or an fs.FS. Not os.DirFS:
-// ReadMemPackageFromList takes absolute paths, which an fs.FS cannot name,
-// and diagnostics must keep the real "path/file.gno:line:" form.
-type memPackageFiles interface {
-	readDir(dir string) ([]fs.DirEntry, error)
-	readFile(name string) ([]byte, error)
-	join(elem ...string) string
-}
-
-type osFiles struct{}
-
-func (osFiles) readDir(dir string) ([]fs.DirEntry, error) { return os.ReadDir(dir) }
-func (osFiles) readFile(name string) ([]byte, error)      { return os.ReadFile(name) }
-func (osFiles) join(elem ...string) string                { return filepath.Join(elem...) }
-
-type fsFiles struct{ fsys fs.FS }
-
-func (f fsFiles) readDir(dir string) ([]fs.DirEntry, error) { return fs.ReadDir(f.fsys, dir) }
-func (f fsFiles) readFile(name string) ([]byte, error)      { return fs.ReadFile(f.fsys, name) }
-func (fsFiles) join(elem ...string) string                  { return path.Join(elem...) }
-
-func readMemPackage(files memPackageFiles, dir string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
-	mptype = mptype.Decide(pkgPath)
+// memPackageFilePaths takes a decided mptype.
+func memPackageFilePaths(files memPackageFiles, dir string, pkgPath string, mptype MemPackageType) ([]string, error) {
 	entries, err := files.readDir(dir)
 	if err != nil {
 		return nil, err
@@ -857,6 +828,61 @@ func readMemPackage(files memPackageFiles, dir string, pkgPath string, mptype Me
 				list = append(list, files.join(filetestsDir, file.Name()))
 			}
 		}
+	}
+	return list, nil
+}
+
+// ReadMemPackage initializes a new MemPackage by reading the OS directory at
+// dir, and saving it with the given pkgPath (import path).  The resulting
+// MemPackage will contain the names and content of all *.gno files, and
+// additionally LICENSE, *.md and *.toml .
+// All *_filetest.gno files are added from subdirectory filetests.
+//
+// ReadMemPackage only reads good file extensions or whitelisted good files,
+// and ignores bad file extensions. Validation will fail if any bad extensions
+// are found, but otherwise new files may be added by various logic. It also
+// ignores and does not include files that wouldn't pass validation before any
+// any filters applied. Unless MPFiletests, the package name declared in each
+// file must be consistent with others, or nil and an error is returned.
+//
+// Filtering, parsing, and validation is performed separately.
+func ReadMemPackage(dir string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
+	return readMemPackage(osFiles{}, dir, pkgPath, mptype)
+}
+
+// ReadMemPackageFS is [ReadMemPackage] reading the directory dir of fsys, a
+// slash-separated path as [io/fs] requires.
+func ReadMemPackageFS(fsys fs.FS, dir string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
+	return readMemPackage(fsFiles{fsys}, dir, pkgPath, mptype)
+}
+
+// memPackageFiles is where ReadMemPackage and ReadMemPackageFromList read
+// directories and files: the operating system, or an fs.FS. Not os.DirFS:
+// ReadMemPackageFromList takes absolute paths, which an fs.FS cannot name,
+// and diagnostics must keep the real "path/file.gno:line:" form.
+type memPackageFiles interface {
+	readDir(dir string) ([]fs.DirEntry, error)
+	readFile(name string) ([]byte, error)
+	join(elem ...string) string
+}
+
+type osFiles struct{}
+
+func (osFiles) readDir(dir string) ([]fs.DirEntry, error) { return os.ReadDir(dir) }
+func (osFiles) readFile(name string) ([]byte, error)      { return os.ReadFile(name) }
+func (osFiles) join(elem ...string) string                { return filepath.Join(elem...) }
+
+type fsFiles struct{ fsys fs.FS }
+
+func (f fsFiles) readDir(dir string) ([]fs.DirEntry, error) { return fs.ReadDir(f.fsys, dir) }
+func (f fsFiles) readFile(name string) ([]byte, error)      { return fs.ReadFile(f.fsys, name) }
+func (fsFiles) join(elem ...string) string                  { return path.Join(elem...) }
+
+func readMemPackage(files memPackageFiles, dir string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
+	mptype = mptype.Decide(pkgPath)
+	list, err := memPackageFilePaths(files, dir, pkgPath, mptype)
+	if err != nil {
+		return nil, err
 	}
 	return readMemPackageFromList(files, list, pkgPath, mptype)
 }
@@ -936,8 +962,7 @@ func ReadMemPackageFromList(list []string, pkgPath string, mptype MemPackageType
 }
 
 func readMemPackageFromList(files memPackageFiles, list []string, pkgPath string, mptype MemPackageType) (*std.MemPackage, error) {
-	mptype.Validate(pkgPath)
-	mptype = mptype.Decide(pkgPath)
+	mptype.Validate(pkgPath) // also panics on MPAny*, so mptype is decided.
 	mpkg := &std.MemPackage{
 		Type: mptype,
 		Path: pkgPath,
@@ -1182,6 +1207,27 @@ func (m *Machine) ParseMemPackageTests(mpkg *std.MemPackage) (tset, itset *FileS
 
 // Validates a non-stdlib production mempackage with no tests.
 func ValidateMemPackage(mpkg *std.MemPackage) error {
+	return ValidateMemPackageWith(mpkg, ValidateOptions{})
+}
+
+// ValidateOptions adjusts ValidateMemPackageAnyWith. The zero value applies
+// every rule.
+type ValidateOptions struct {
+	// AlreadyOnChain marks a package the chain already admitted, re-delivered
+	// by a genesis replay (gnoland-1's history included). Rules that gate
+	// ADMISSION and were added after that history are skipped, as
+	// TypeCheckOptions.AlreadyOnChain skips them in the type-check: refusing
+	// a deploy the chain once accepted would stop the node at InitChain, or
+	// under -skip-failing-genesis-txs bring it up diverged. Today that is the
+	// directive rule (adr/pr6078_forbid_directives.md). Everything that
+	// decides what the package is still runs.
+	//
+	// AddPackage, Run and EnablePackage set it from auth.IsGenesisReplay.
+	AlreadyOnChain bool
+}
+
+// ValidateMemPackageWith is ValidateMemPackage with options.
+func ValidateMemPackageWith(mpkg *std.MemPackage, opts ValidateOptions) error {
 	mptype := mpkg.Type.(MemPackageType)
 	mptype.Validate(mpkg.Path)
 	if mptype.IsAny() {
@@ -1193,7 +1239,7 @@ func ValidateMemPackage(mpkg *std.MemPackage) error {
 	if mptype.IsStdlib() {
 		return errors.New("unexpected stdlib")
 	}
-	return ValidateMemPackageAny(mpkg)
+	return ValidateMemPackageAnyWith(mpkg, opts)
 }
 
 // ErrMemPackageInfo reports a std.MemPackage that arrived with its Info field
@@ -1204,7 +1250,12 @@ var ErrMemPackageInfo = errors.New("info field is not accepted")
 // Validates everything about mpkg, including that all files are within the
 // scope of its type.  It does not validate whether mpkg is runnable or
 // storable.
-func ValidateMemPackageAny(mpkg *std.MemPackage) (errs error) {
+func ValidateMemPackageAny(mpkg *std.MemPackage) error {
+	return ValidateMemPackageAnyWith(mpkg, ValidateOptions{})
+}
+
+// ValidateMemPackageAnyWith is ValidateMemPackageAny with options.
+func ValidateMemPackageAnyWith(mpkg *std.MemPackage, opts ValidateOptions) (errs error) {
 	// '#' is reserved for sub-realm pkgpath synthesis (realm.Sub); no
 	// real package path may contain it. The path checks below already
 	// exclude it implicitly — this check makes the reservation an
@@ -1256,6 +1307,7 @@ func ValidateMemPackageAny(mpkg *std.MemPackage) (errs error) {
 	}
 	numGnoFiles := 0
 	pkgNameFound := false
+	skippedUnparsed := false // a file refused before it was parsed (see below)
 	for _, mfile := range mpkg.Files {
 		// Validate file name.
 		fname := mfile.Name
@@ -1280,6 +1332,32 @@ func ValidateMemPackageAny(mpkg *std.MemPackage) (errs error) {
 		// Validate .gno package names.
 		if strings.HasSuffix(fname, ".gno") {
 			numGnoFiles += 1
+			// Directives mean nothing in Gno, yet several are honoured by
+			// consumers of the stored source and all of them misread as
+			// significant to whoever audits it. Submitted packages only:
+			// stdlibs ship with the node and inherit Go's own directives, and
+			// the VM suite pins that constraints are inert
+			// (gnovm/tests/files/build0.gno). See
+			// adr/pr6078_forbid_directives.md.
+			//
+			// Checked before the file is parsed, and `continue` on a hit: a
+			// line directive rewrites the positions go/parser reports, so
+			// parsing first would let a rejected file choose the filename and
+			// line printed in its own error. The directive name is quoted
+			// because it is submitted text and may hold control bytes, and
+			// ASCII-quoted (%+q) so the text does not follow the toolchain's
+			// unicode.IsPrint tables, which %q consults.
+			if mptype.IsUserlib() && !opts.AlreadyOnChain {
+				d, ok, rerr := FindDirectiveComment(mfile.Body)
+				if rerr == nil && ok {
+					rerr = fmt.Errorf("directives are not supported: %+q", d)
+				}
+				if rerr != nil {
+					errs = multierr.Append(errs, fmt.Errorf("invalid file %q: %w", fname, rerr))
+					skippedUnparsed = true
+					continue
+				}
+			}
 			pkgName, err := PackageNameFromFileBody(path.Join(mpkg.Path, fname), mfile.Body)
 			if err != nil {
 				errs = multierr.Append(errs, err)
@@ -1323,10 +1401,303 @@ func ValidateMemPackageAny(mpkg *std.MemPackage) (errs error) {
 	if numGnoFiles == 0 { // something else is probably wrong.
 		errs = multierr.Append(errs, fmt.Errorf("package has no .gno files"))
 	}
-	if !mptype.IsFiletests() && !pkgNameFound { // strange.
+	// A file skipped before parsing never declared its name, so the miss is
+	// already explained by that file's own error; errs is non-nil either way.
+	if !mptype.IsFiletests() && !pkgNameFound && !skippedUnparsed { // strange.
 		errs = multierr.Append(errs, fmt.Errorf("package name %q not found in files", mpkg.Name))
 	}
 	return errs
+}
+
+// hasRawGoGenerate reports whether any line begins with a go:generate
+// directive, matching cmd/go's isGoGenerate: the prefix must start the line and
+// be followed by a space or a tab. Line-based on purpose -- this mirrors a
+// consumer that never parses the file, so the token scan cannot stand in for it.
+//
+// CRs are dropped first. cmd/go reads the transpiled .go, and go/scanner
+// strips CR from a raw string (and from comments), which go/printer then
+// prints without it, so "`\n\r//go:generate x\n`" lands at column 1 there.
+// Dropping every CR over-approximates safely: interpreted strings cannot span
+// lines, and nothing else carries one into a line start.
+func hasRawGoGenerate(body string) bool {
+	body = strings.ReplaceAll(body, "\r", "") // no copy when there is no CR
+	if !strings.Contains(body, "//go:generate") {
+		return false
+	}
+	for line := range strings.SplitSeq(body, "\n") {
+		if isGoGenerateLine(line) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasIndentedGoGenerate reports whether a line of a block comment would start
+// with a go:generate directive once its prefix is gone. cmd/go reads the
+// transpiled .go, not the .gno, and go/printer strips the common prefix of a
+// multi-line block comment's lines, so "/*\n\t//go:generate x\n\t*/" lands at
+// column 1 there. The set trimmed is the one go/printer's commonPrefix strips:
+// every byte <= ' ', control bytes included, and '*'. Unicode spaces are left
+// in place, as it leaves them. Trimming each line fully over-approximates the
+// common prefix, so this may refuse a line go/printer would keep indented.
+//
+// comment is the text after the "/*" opener, so the first line is checked as
+// well: in doc position go/printer's formatDocComment re-emits a multi-line
+// block as "/*\n" + text + "*/", unindented, which puts the first line's text
+// at column 1 of its own line.
+func hasIndentedGoGenerate(comment string) bool {
+	for line := range strings.SplitSeq(comment, "\n") {
+		if isGoGenerateLine(strings.TrimLeftFunc(line, isPrinterPrefixByte)) {
+			return true
+		}
+	}
+	return false
+}
+
+// isPrinterPrefixByte mirrors go/printer's commonPrefix byte test. It is
+// called per rune; every rune it accepts is a single byte.
+func isPrinterPrefixByte(r rune) bool { return r <= ' ' || r == '*' }
+
+func isGoGenerateLine(s string) bool {
+	return strings.HasPrefix(s, "//go:generate ") ||
+		strings.HasPrefix(s, "//go:generate\t")
+}
+
+// errCannotScan reports a file FindDirectiveComment gives up on: one with a
+// comment or literal that never ends, so that what follows is neither code nor
+// comment for sure, with an invalid escape, or with a byte no Go release accepts
+// (see hasBadByte).
+// Positionless on purpose: the file may hold a line directive, and a rejected
+// file does not get to choose the location printed in its own rejection.
+var errCannotScan = errors.New("file cannot be scanned")
+
+// hasBadByte reports whether body holds what go/scanner refuses anywhere in a
+// file, comments and literals included, on every Go release: invalid UTF-8, a
+// NUL, or a byte order mark that is not at the start.
+func hasBadByte(body string) bool {
+	const bom = "\ufeff"
+	return !utf8.ValidString(body) || strings.IndexByte(body, 0) >= 0 ||
+		strings.Contains(strings.TrimPrefix(body, bom), bom)
+}
+
+// nextComment returns the first comment of body at or after offset i, which
+// must not be inside a token, and the offset just past it. The comment has its
+// "//" or "/*" and is stripped of all CRs (go/scanner keeps the one in "*\r/");
+// it is "" at the end of the file. A block comment that never ends is returned
+// along with the error.
+//
+// It finds the comments go/scanner finds, but is not go/scanner, because the
+// verdict of a consensus rule must not depend on the toolchain: whether
+// go/scanner takes a non-ASCII rune for a letter or for an error follows the
+// Unicode tables of the Go release. Only the bytes that open and close
+// comments and literals matter here, and all of them are ASCII; so are escapes,
+// and an invalid one is an error. Any other malformed input is skipped.
+func nextComment(body string, i int) (lit string, end int, err error) {
+	for ; i < len(body); i++ {
+		switch c := body[i]; c {
+		case '"', '\'':
+			for i++; i < len(body) && body[i] != c && body[i] != '\n'; i++ {
+				if body[i] == '\\' {
+					_, _, tail, uerr := strconv.UnquoteChar(body[i:], c)
+					if uerr != nil {
+						return "", i, errCannotScan
+					}
+					i = len(body) - len(tail) - 1 // last byte of the escape
+				}
+			}
+			if i >= len(body) || body[i] != c {
+				return "", i, errCannotScan
+			}
+		case '`':
+			n := strings.IndexByte(body[i+1:], '`')
+			if n < 0 {
+				return "", len(body), errCannotScan
+			}
+			i += 1 + n
+		case '/':
+			rest := body[i:]
+			n := len(rest)
+			if strings.HasPrefix(rest, "//") {
+				if j := strings.IndexByte(rest, '\n'); j >= 0 {
+					n = j
+				}
+			} else if strings.HasPrefix(rest, "/*") {
+				if j := strings.Index(rest[2:], "*/"); j >= 0 {
+					n = 2 + j + 2
+				} else {
+					err = errCannotScan
+				}
+			} else {
+				continue
+			}
+			return strings.ReplaceAll(rest[:n], "\r", ""), i + n, err
+		}
+	}
+	return "", len(body), nil
+}
+
+// FindDirectiveComment returns the first compiler or tooling directive in the
+// file body, if any: a build constraint ("//go:build", legacy "// +build"), a
+// line directive, or a pragma such as "//go:noinline".
+//
+// None of them means anything in Gno — there is a single target, no conditional
+// compilation, and gnomod.toml carries the language version — but several are
+// honoured by consumers of the stored source, and all of them misread as
+// significant to whoever audits it. See adr/pr6078_forbid_directives.md.
+//
+// The whole file is scanned, not just the header: build constraints must
+// precede the package clause, but pragmas attach to declarations anywhere.
+//
+// Scanning tokens rather than raw lines keeps that exact: it agrees with
+// go/parser on a leading BOM and on a "package" line inside a block comment,
+// both of which slip past a line scan; and a string literal that merely spells
+// a directive is never a comment token, so it is not rejected.
+//
+// Exported so `gno lint` flags the same files ValidateMemPackageAny rejects.
+func FindDirectiveComment(body string) (string, bool, error) {
+	// `go generate` does not parse: it scans raw lines for a "//go:generate"
+	// prefix at column 1 followed by a space or tab (cmd/go isGoGenerate). A
+	// command can therefore hide from the token scan below inside a raw string
+	// or a block comment, survive transpilation verbatim, and still run. Checked
+	// end to end: such a package validated, `gno tool transpile` kept the line
+	// at column 1, and `go generate -tags gno -n` printed its command.
+	if hasRawGoGenerate(body) {
+		return "//go:generate", true, nil
+	}
+	for i := 0; ; {
+		lit, end, err := nextComment(body, i)
+		// The comment is examined before the error, so a directive in a comment
+		// that never ends is still found.
+		if name, ok := directiveName(lit); ok {
+			return name, true, nil
+		}
+		// nextComment strips CR, so this substring gate is exact for the line
+		// check behind it.
+		if strings.HasPrefix(lit, "/*") && strings.Contains(lit, "//go:generate") &&
+			hasIndentedGoGenerate(lit[2:]) {
+			return "//go:generate", true, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if lit == "" {
+			// Last, so that a directive in the same file is what gets reported.
+			// Such a file can never compile, and refusing it here is cheap.
+			if hasBadByte(body) {
+				return "", false, errCannotScan
+			}
+			return "", false, nil
+		}
+		i = end
+	}
+}
+
+// directiveName reports whether a comment token is a directive, and names it
+// for the error message. The name is the directive itself, without arguments
+// and length-capped, so an error stays short and quotes back only a fixed
+// vocabulary of the submitted bytes.
+func directiveName(lit string) (string, bool) {
+	// The legacy "// +build" form carries a space, so Go does not count it as a
+	// directive comment even though it is still honoured as a constraint.
+	if constraint.IsPlusBuild(lit) {
+		return "// +build", true
+	}
+	// Go recognises the block form of a line directive anywhere in a file, not
+	// only at the start of a line: go/scanner accepts a comment when
+	// `lit[1] == '*' || offs == s.lineOffset` and the text after the opener
+	// begins with "line ". Missing this form leaves the position-forging
+	// vector open, so match it explicitly. Only "line" has a block form; the
+	// //tool:name directives are line comments to Go.
+	if strings.HasPrefix(lit, "/*") {
+		if strings.HasPrefix(lit[2:], "line ") {
+			return "/*line", true
+		}
+		return "", false
+	}
+	if !strings.HasPrefix(lit, "//") || !isDirectiveText(lit[2:]) {
+		return "", false
+	}
+	if isAllowedDirective(lit[2:]) {
+		return "", false
+	}
+	name := lit[2:]
+	if i := strings.IndexAny(name, " \t"); i >= 0 {
+		name = name[:i]
+	}
+	if len(name) > 32 {
+		name = name[:32]
+	}
+	return "//" + name, true
+}
+
+// allowedDirectives names the directives a submitted package may carry despite
+// the rule. Adding an entry is backward-compatible, removing one is a consensus
+// break, so the list is short by construction. See
+// adr/pr6078_forbid_directives.md.
+//
+// It is policy and deliberately sits above isDirectiveText, which stays a
+// faithful mirror of go/ast: whether something *is* a directive is Go's
+// question, whether Gno accepts it is ours.
+var allowedDirectives = []string{
+	// Not inert downstream, despite meaning nothing to the VM: transpile
+	// preserves "//nolint:gosec", and where the transpiled package is valid Go
+	// (a pure /p/ helper, not anything importing a gno stdlib) golangci-lint
+	// honours it. The entry is kept anyway, for a reason that survives that.
+	//
+	// A directive needs a colon (see isDirectiveText), so bare "//nolint" is
+	// not one and is accepted whatever this list says. Removing the entry would
+	// therefore ban only the *targeted* form and keep the *blanket* form, while
+	// the error pushed authors from "//nolint:gosec" to "//nolint" -- trading a
+	// narrow suppression for a wider one. Banning both would mean diverging
+	// from go/ast, which this rule deliberately does not do.
+	"nolint",
+}
+
+// isAllowedDirective reports whether a directive is permitted, taking the text
+// of a "//" comment with the slashes removed.
+func isAllowedDirective(c string) bool {
+	for _, name := range allowedDirectives {
+		rest, ok := strings.CutPrefix(c, name)
+		if !ok {
+			continue
+		}
+		// The name must end at a boundary, so "//nolint", "//nolint:a,b" and
+		// "//nolint:a // why" are allowed but "//nolintfoo:x" is not.
+		if rest == "" || rest[0] == ':' || rest[0] == ' ' || rest[0] == '\t' {
+			return true
+		}
+	}
+	return false
+}
+
+// isDirectiveText reports whether the text of a "//" comment (with the slashes
+// removed) is a directive: "line ", "extern ", "export ", or the "//tool:name"
+// form. A leading space disqualifies it, which is what keeps an ordinary
+// "// see: below" comment from counting.
+//
+// This mirrors the unexported go/ast.isDirective. It is copied rather than
+// called because the rule decides whether a package is accepted on chain, and
+// must therefore not shift when the toolchain's own copy evolves.
+func isDirectiveText(c string) bool {
+	if strings.HasPrefix(c, "line ") ||
+		strings.HasPrefix(c, "extern ") ||
+		strings.HasPrefix(c, "export ") {
+		return true
+	}
+	// "//[a-z0-9]+:[a-z0-9]"
+	colon := strings.Index(c, ":")
+	if colon <= 0 || colon+1 >= len(c) {
+		return false
+	}
+	for i := 0; i <= colon+1; i++ {
+		if i == colon {
+			continue
+		}
+		if b := c[i]; !('a' <= b && b <= 'z' || '0' <= b && b <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // PackageNameFromFileBody extracts the package name from the given Gno code body.

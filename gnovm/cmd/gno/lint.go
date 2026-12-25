@@ -9,6 +9,7 @@ import (
 	"go/types"
 	goio "io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -58,6 +59,42 @@ func (c *lintCmd) RegisterFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&c.verbose, "v", false, "verbose output when lintning")
 	fs.StringVar(&c.rootDir, "root-dir", rootdir, "clone location of github.com/gnolang/gno (gno tries to guess it)")
 	fs.BoolVar(&c.autoGnomod, "auto-gnomod", true, "auto-generate gnomod.toml file if not already present")
+}
+
+// isStdlibDir reports whether dir holds standard library source, which carries
+// Go's own directives and is not submitted to a chain.
+//
+// Decided by location: the package path cannot be trusted for this, because a
+// locally developed package may use a short module path that IsStdlib matches.
+// Symlinks are resolved on both sides, so what counts is where dir really is: a
+// checkout reached through a link is exempt, a link out of the stdlibs is not.
+func isStdlibDir(rootDir, dir string) bool {
+	abs, err := realPath(dir)
+	if err != nil {
+		return false
+	}
+	for _, parts := range [][]string{
+		{"gnovm", "stdlibs"},
+		{"gnovm", "tests", "stdlibs"},
+	} {
+		root, err := realPath(filepath.Join(rootDir, filepath.Join(parts...)))
+		if err != nil {
+			continue
+		}
+		if abs == root || strings.HasPrefix(abs, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// realPath returns the absolute path of an existing file, symlinks resolved.
+func realPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
 }
 
 func execLint(cmd *lintCmd, args []string, io commands.IO) error {
@@ -181,6 +218,59 @@ func execLint(cmd *lintCmd, args []string, io commands.IO) error {
 		// LINT STEP 1: ReadMemPackage()
 		// Read MemPackage with pkgPath.
 		pkgPath, _ := determinePkgPath(mod, dir, cmd.rootDir)
+
+		// Directives are rejected for user packages in ValidateMemPackageAny;
+		// report them here too, so the rule surfaces at lint time instead of at
+		// the AddPackage that comes much later.
+		//
+		// Scanned from disk before ReadMemPackage, and the package is skipped
+		// on a hit, mirroring the validator: a line directive rewrites the
+		// positions the parser reports, so reading first would let a file that
+		// is about to be rejected choose the path printed in its own error.
+		// The directive is quoted because it is user text and reaches a
+		// terminal.
+		//
+		// Stdlibs are exempt by location rather than by path shape. A package
+		// developed locally may carry a short module path (module = "tagged")
+		// and be deployed with -pkgpath gno.land/r/.../tagged; IsStdlib reads
+		// that short path as a stdlib, so gating on it would let lint pass a
+		// package the chain rejects.
+		if !isStdlibDir(cmd.rootDir, dir) {
+			hasDirective := false
+			// The same list ReadMemPackage will read, from the same function,
+			// so lint cannot disagree with the package about which files are
+			// in it. An error here is left to ReadMemPackage to report.
+			gnofiles, _ := gno.MemPackageFilePaths(dir, pkgPath, gno.MPAnyAll)
+			for _, gnofile := range gnofiles {
+				if !strings.HasSuffix(gnofile, ".gno") {
+					continue
+				}
+				body, rerr := os.ReadFile(gnofile)
+				if rerr != nil {
+					continue // ReadMemPackage below reports the read error.
+				}
+				directive, ok, serr := gno.FindDirectiveComment(string(body))
+				if serr != nil {
+					// The parse below reports it, with a position.
+					continue
+				}
+				if !ok {
+					continue
+				}
+				io.ErrPrintln(gnoIssue{
+					Code:       gnoDirectiveError,
+					Confidence: 1,
+					Location:   gnofile,
+					Msg:        fmt.Sprintf("directives are not supported: %+q", directive),
+				})
+				hasError = true
+				hasDirective = true
+			}
+			if hasDirective {
+				continue
+			}
+		}
+
 		mpkg, err := gno.ReadMemPackage(dir, pkgPath, gno.MPAnyAll)
 		if err != nil {
 			printError(io.Err(), dir, pkgPath, err)
