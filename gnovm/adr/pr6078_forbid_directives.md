@@ -140,24 +140,33 @@ verdict would then follow `go/printer`'s behaviour in whichever toolchain built
 the validator, which is a consensus input. The byte sets above are pinned in
 this repository and checked against the toolchain by the test instead.
 
-Everything else scans **tokens**, via `go/scanner`, not raw lines. That is the mechanism
-`go/parser` itself uses, so the two agree on inputs where a line scan does not:
+Everything else scans **comments**, not raw lines, which is how `go/parser` sees
+a file, so the two agree on inputs where a line scan does not:
 a leading BOM, and a `package` line sitting inside a block comment ahead of the
 real clause — `go/parser` honours a constraint in both (verified against
-go1.25.9). Token scanning also gives the converse for free: a string literal
-that merely spells a directive is not a comment token, so a linter or formatter
+go1.25.9). It also gives the converse for free: a string literal
+that merely spells a directive is not a comment, so a linter or formatter
 written in Gno stays valid.
+
+The comments are found by a small lexer of our own, `nextComment`, not by
+`go/scanner`. An earlier version used `go/scanner` and refused a file at its
+first error, which made the verdict depend on the toolchain: whether a non-ASCII
+rune is a letter or an error there follows the Unicode tables of the Go release,
+so two validators could disagree on a file, or on whether a directive after the
+rune was reached. Only ASCII bytes open and close comments and literals, so
+`nextComment` needs no table. A seeded random test checks it against
+`go/scanner`, malformed files included: same comments, up to a comment or literal
+that never ends or an invalid escape, and no refusal of a file `go/scanner` accepts.
 
 The directive rule mirrors the unexported `go/ast.isDirective`, **copied rather
 than called**: this decides whether a package is accepted on chain, so it must
 not shift when the toolchain's own copy evolves. A test pins the copy against
 Go's own behaviour (observable through `CommentGroup.Text()`, which drops
 directives), so a future toolchain change surfaces as a failure to be decided on
-rather than as silent drift. The copy pins the *classification*; tokenizing still
-uses the toolchain's `go/scanner`, and legacy constraints its
-`go/build/constraint.IsPlusBuild`. Consensus already depends on `go/scanner`
-through `go/parser`, so this adds no new toolchain input, but "copied rather
-than called" covers the rule, not every byte of the path. Requiring no space after `//`
+rather than as silent drift. Two toolchain calls that decide something
+are left: `strconv.UnquoteChar`, for escapes, whose rules the Go spec fixes, and
+`go/build/constraint.IsPlusBuild`, for legacy constraints, which trims Unicode
+spaces, a set Go 1.25 and 1.27 agree on. Requiring no space after `//`
 is what keeps an ordinary `// see: below` comment from counting. The predicate
 is a pure function of the file bytes, as a consensus check must be.
 
@@ -228,23 +237,21 @@ Scope is deliberate:
 
 Validation now reads every `.gno` file end to end — `FindDirectiveComment` must,
 since a pragma can sit on any declaration — where the checks before it stopped at
-the package clause. Measured on a 1 MB source: **9.8 ms** for the scan against
-**0.09 ms** for `PackageNameFromFileBody`. This rule, not the older checks, sets
-the cost of validating a package.
+the package clause. Measured on 1 MB of ordinary source: **1.5 ms** for the scan
+(~6 ms when it used `go/scanner`). For such source this rule, not the older
+checks, sets the cost of validating a package.
 
 Those bytes are already priced. The ante handler charges
 `TxSizeCostPerByte` (10 gas/byte) on every transaction, in `CheckTx` as well as
 `DeliverTx`, and `PreprocessGasPerByte`'s calibration note records that 1 gas is
 1 ns on the reference machine. The existing charge therefore budgets ~10 ns/byte
-and the scan spends ~9.4 ns/byte, so it fits inside a charge that already
+and the scan spends ~1.5 ns/byte, so it fits inside a charge that already
 applies — it is not unmetered work.
 
-That figure is for ordinary source. Review measured adversarial shapes at about
-1 MB: ~62 ms for a file of newlines (of which ~30 ms is `PackageNameFromFileBody`
-on master already), ~44 ms for 340k `//` lines, ~15 ms for 262k `/**/`. The
-worst adds ~30 ns/byte over the ante rate. It stays bounded by
-`MaxBlockTxBytes` and runs once per transaction, so it is not a DoS, but the
-prefilter below is the lever if it ever matters.
+That figure is for ordinary source. The worst shapes tried at 1 MB are made of
+tiny comments or of CRs: ~8 ms for `//` lines, ~16 ms for `//` lines ending in
+CRLF or for one comment full of CRs, up to about twice the ante rate. The cost is
+linear in every shape tried, and bounded by `MaxBlockTxBytes`.
 
 Moving the preprocess charge (1250 gas/byte) ahead of validation was considered
 and rejected. It would price the scan 125× over the ante rate and, because it
@@ -252,30 +259,23 @@ lands before the reason for rejection is known, would turn a clean
 `invalid package path` on a large package into an out-of-gas panic for any
 submitter whose budget assumed early rejection.
 
-One input needed handling: bytes `go/scanner` cannot lex. It formats a message
-per bad byte — `scanner.errorf` calls `fmt.Sprintf` before consulting the error
-handler, so a nil handler does not avoid the cost — which turned a megabyte of
-them into ~330 ms and three million allocations, against ~13 ms for ordinary
-source of the same size. Since this scan runs *before* `chargePreprocessGas`,
-that time was unmetered: measured end to end, a rejected 1 MB package of illegal
-bytes bought roughly 240× more validator CPU per gas than a valid one. The scan
-now stops at the first scanner error and reports it, which costs ~0.3 ms
-instead.
+The scan runs *before* `chargePreprocessGas`, so bytes that cannot be lexed must
+not make it expensive. That is the second reason not to use `go/scanner`: it
+formats a message per byte or rune it cannot lex, even without an error handler,
+and a verdict independent of Unicode tables has to continue past such errors.
+`nextComment` reports nothing per byte: a megabyte of any of them costs about as
+much to scan as ordinary source, or less.
 
-Reporting it, rather than treating it as "no directive found", keeps the rule
-self-contained. A file that cannot be lexed cannot compile, so refusing it here
-costs nothing real — and the alternative leans on a later gate: `go/types` and
-the VM's own parser both reject such a file, but `ValidateMemPackageAny` alone
-would not, because `PackageNameFromFileBody` parses with `PackageClauseOnly` and
-never reaches bytes deep in the file. The error carries no position, since the
-file may hold a line directive ahead of the bad bytes.
-
-What remains is headroom, not exposure: the scan consumes most of a per-byte
-budget that validation previously barely touched, and the 9.8 ms figure comes
-from an Apple-silicon machine, so a slower validator has less margin. If that
-margin ever needs buying back, the cheap move is a prefilter — a directive
-requires `//` or `/*` followed immediately by `[a-z0-9]`, and ordinary comments
-start `// ` with a space, so honest files would skip tokenizing entirely.
+Three kinds of malformed file are still refused here, with
+`file cannot be scanned`, because the answer needs no Unicode table: one with a
+comment or literal that never ends, since what follows is neither code nor
+comment for sure; one with an invalid escape in a string or rune literal; and
+one with invalid UTF-8, a NUL, or a byte order mark that is not at the start,
+which no Go release accepts anywhere in a file. The check of those bytes runs
+after the scan, so a directive in the same file is what gets reported. The error
+carries no position, since the file may hold a line directive. Any other
+malformed file is scanned to its end, so no directive hides in it, and is left
+to the later steps.
 
 ## Consequences
 
@@ -286,7 +286,8 @@ start `// ` with a space, so honest files would skip tokenizing entirely.
   (`errInvalidMemPackage`); that type is hashed into `ABCIResult.Error`, so
   giving file errors their own type is a separate, consensus-visible change.
 - The verdict and its error text are functions of the submitted bytes alone. The
-  predicate consults no version information, so unlike the bug in #5978 — whose
+  predicate consults no version information and no Unicode letter table, so
+  unlike the bug in #5978 — whose
   message embedded the builder's Go release — it cannot differ between two
   validators built with different toolchains. Rejection also happens before the
   type-check, so a bad package is refused at the cheap end of AddPackage.

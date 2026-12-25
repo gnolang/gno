@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"go/build/constraint"
 	"go/parser"
-	goscanner "go/scanner"
 	"go/token"
 	"io/fs"
 	"os"
@@ -13,7 +12,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	r "github.com/gnolang/gno/tm2/pkg/regx"
 	"github.com/gnolang/gno/tm2/pkg/std"
@@ -1462,9 +1463,78 @@ func isGoGenerateLine(s string) bool {
 		strings.HasPrefix(s, "//go:generate\t")
 }
 
-// errCannotScan reports a file go/scanner cannot lex. Positionless on purpose;
-// see FindDirectiveComment.
+// errCannotScan reports a file FindDirectiveComment gives up on: one with a
+// comment or literal that never ends, so that what follows is neither code nor
+// comment for sure, with an invalid escape, or with a byte no Go release accepts
+// (see hasBadByte).
+// Positionless on purpose: the file may hold a line directive, and a rejected
+// file does not get to choose the location printed in its own rejection.
 var errCannotScan = errors.New("file cannot be scanned")
+
+// hasBadByte reports whether body holds what go/scanner refuses anywhere in a
+// file, comments and literals included, on every Go release: invalid UTF-8, a
+// NUL, or a byte order mark that is not at the start.
+func hasBadByte(body string) bool {
+	const bom = "\ufeff"
+	return !utf8.ValidString(body) || strings.IndexByte(body, 0) >= 0 ||
+		strings.Contains(strings.TrimPrefix(body, bom), bom)
+}
+
+// nextComment returns the first comment of body at or after offset i, which
+// must not be inside a token, and the offset just past it. The comment has its
+// "//" or "/*" and is stripped of all CRs (go/scanner keeps the one in "*\r/");
+// it is "" at the end of the file. A block comment that never ends is returned
+// along with the error.
+//
+// It finds the comments go/scanner finds, but is not go/scanner, because the
+// verdict of a consensus rule must not depend on the toolchain: whether
+// go/scanner takes a non-ASCII rune for a letter or for an error follows the
+// Unicode tables of the Go release. Only the bytes that open and close
+// comments and literals matter here, and all of them are ASCII; so are escapes,
+// and an invalid one is an error. Any other malformed input is skipped.
+func nextComment(body string, i int) (lit string, end int, err error) {
+	for ; i < len(body); i++ {
+		switch c := body[i]; c {
+		case '"', '\'':
+			for i++; i < len(body) && body[i] != c && body[i] != '\n'; i++ {
+				if body[i] == '\\' {
+					_, _, tail, uerr := strconv.UnquoteChar(body[i:], c)
+					if uerr != nil {
+						return "", i, errCannotScan
+					}
+					i = len(body) - len(tail) - 1 // last byte of the escape
+				}
+			}
+			if i >= len(body) || body[i] != c {
+				return "", i, errCannotScan
+			}
+		case '`':
+			n := strings.IndexByte(body[i+1:], '`')
+			if n < 0 {
+				return "", len(body), errCannotScan
+			}
+			i += 1 + n
+		case '/':
+			rest := body[i:]
+			n := len(rest)
+			if strings.HasPrefix(rest, "//") {
+				if j := strings.IndexByte(rest, '\n'); j >= 0 {
+					n = j
+				}
+			} else if strings.HasPrefix(rest, "/*") {
+				if j := strings.Index(rest[2:], "*/"); j >= 0 {
+					n = 2 + j + 2
+				} else {
+					err = errCannotScan
+				}
+			} else {
+				continue
+			}
+			return strings.ReplaceAll(rest[:n], "\r", ""), i + n, err
+		}
+	}
+	return "", len(body), nil
+}
 
 // FindDirectiveComment returns the first compiler or tooling directive in the
 // file body, if any: a build constraint ("//go:build", legacy "// +build"), a
@@ -1478,11 +1548,10 @@ var errCannotScan = errors.New("file cannot be scanned")
 // The whole file is scanned, not just the header: build constraints must
 // precede the package clause, but pragmas attach to declarations anywhere.
 //
-// Scanning tokens rather than raw lines keeps that exact. It is the mechanism
-// go/parser itself uses, so this agrees with it on a leading BOM and on a
-// "package" line inside a block comment, both of which slip past a line scan;
-// and a string literal that merely spells a directive is never a comment token,
-// so it is not rejected.
+// Scanning tokens rather than raw lines keeps that exact: it agrees with
+// go/parser on a leading BOM and on a "package" line inside a block comment,
+// both of which slip past a line scan; and a string literal that merely spells
+// a directive is never a comment token, so it is not rejected.
 //
 // Exported so `gno lint` flags the same files ValidateMemPackageAny rejects.
 func FindDirectiveComment(body string) (string, bool, error) {
@@ -1495,49 +1564,31 @@ func FindDirectiveComment(body string) (string, bool, error) {
 	if hasRawGoGenerate(body) {
 		return "//go:generate", true, nil
 	}
-	var sc goscanner.Scanner
-	fset := token.NewFileSet()
-	sc.Init(fset.AddFile("", fset.Base(), len(body)), []byte(body), nil, goscanner.ScanComments)
-	for {
-		_, tok, lit := sc.Scan()
-		// The token is examined before the error check below, so a directive
-		// in a comment that also holds a bad byte is still found, as is any
-		// directive earlier in the file.
-		switch tok {
-		case token.EOF:
+	for i := 0; ; {
+		lit, end, err := nextComment(body, i)
+		// The comment is examined before the error, so a directive in a comment
+		// that never ends is still found.
+		if name, ok := directiveName(lit); ok {
+			return name, true, nil
+		}
+		// nextComment strips CR, so this substring gate is exact for the line
+		// check behind it.
+		if strings.HasPrefix(lit, "/*") && strings.Contains(lit, "//go:generate") &&
+			hasIndentedGoGenerate(lit[2:]) {
+			return "//go:generate", true, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if lit == "" {
+			// Last, so that a directive in the same file is what gets reported.
+			// Such a file can never compile, and refusing it here is cheap.
+			if hasBadByte(body) {
+				return "", false, errCannotScan
+			}
 			return "", false, nil
-		case token.COMMENT:
-			if name, ok := directiveName(lit); ok {
-				return name, true, nil
-			}
-			// go/scanner strips CR from a comment's lit, so this substring gate
-			// is exact for the line check behind it.
-			if strings.HasPrefix(lit, "/*") && strings.Contains(lit, "//go:generate") &&
-				hasIndentedGoGenerate(lit[2:]) {
-				return "//go:generate", true, nil
-			}
 		}
-		if sc.ErrorCount > 0 {
-			// A byte go/scanner cannot lex. Stopping is sound: the same bytes
-			// fail PackageNameFromFileBody a few lines below, so the file is
-			// refused either way -- for being unparseable rather than for a
-			// directive. It cannot be stored, so nothing hides behind this.
-			//
-			// Worth stopping for. go/scanner formats a message per bad byte:
-			// scanner.errorf calls fmt.Sprintf before consulting the handler,
-			// so a nil handler does not avoid the cost. A megabyte of them
-			// takes ~220ms and three million allocations, against ~13ms for
-			// ordinary source of the same size -- and this scan runs before
-			// chargePreprocessGas, so that time is unmetered.
-			//
-			// Reported rather than swallowed. Such a file cannot compile, so
-			// refusing it here costs nothing real, and it keeps this rule from
-			// depending on a later gate catching what the scan gave up on. The
-			// error carries no position: the file may hold a line directive
-			// before the bad bytes, and a rejected file does not get to choose
-			// the location printed in its own rejection.
-			return "", false, errCannotScan
-		}
+		i = end
 	}
 }
 

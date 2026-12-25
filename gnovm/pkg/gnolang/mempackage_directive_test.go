@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/format"
 	"go/parser"
+	goscanner "go/scanner"
 	"go/token"
 	"math/rand"
 	"slices"
@@ -492,45 +493,155 @@ func TestValidateMemPackage_Directives(t *testing.T) {
 	})
 }
 
-// A file go/scanner cannot lex stops the scan early. That is sound because the
-// same bytes fail PackageNameFromFileBody, so the package is refused either
-// way -- and it matters because this scan runs before chargePreprocessGas, so
-// what it spends is unmetered: go/scanner formats a message per bad byte, which
-// turned a megabyte of them into ~220ms and three million allocations.
-func TestScannerErrorStopsTheScan(t *testing.T) {
+// The verdict must not depend on the Go release that built the node, and
+// go/scanner's does for a non-ASCII rune outside comments and literals: a letter
+// for one release can be an error for another. No release so far takes
+// U+0378 (unassigned) or U+00D7 (a sign) for a letter, and every one takes
+// U+00E9 for one, so the rule treating them alike shows on one release that it
+// asks none.
+func TestDirectiveRuleIgnoresUnicodeTables(t *testing.T) {
 	t.Parallel()
 
-	junk := strings.Repeat("\x80", 64)
+	for _, r := range []string{"\u0378", "\u00d7", "\u00e9"} {
+		t.Run(fmt.Sprintf("%+q", r), func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("a directive before the bad bytes is still found", func(t *testing.T) {
-		t.Parallel()
-		d, ok, _ := FindDirectiveComment("//go:build ignore\npackage zz\n" + junk)
-		assert.True(t, ok)
-		assert.Equal(t, "//go:build", d)
-	})
+			clean := "package zz\n\nvar x" + r + " = 1\n"
+			require.NoError(t, validateBody(t, MPUserProd, "gno.land/p/demo/zz", clean),
+				"the rune is no reason for the directive rule to refuse the file")
 
-	t.Run("a directive in a comment holding a bad byte is still found", func(t *testing.T) {
-		t.Parallel()
-		_, ok, _ := FindDirectiveComment("//go:build ignore\x80\npackage zz\n")
-		assert.True(t, ok, "the token is examined before the error check")
-	})
-
-	t.Run("an unparseable file is still refused", func(t *testing.T) {
-		t.Parallel()
-		// The scan gives up, so this package is refused for being unparseable
-		// rather than for the directive it hides -- but refused either way,
-		// which is what makes stopping sound.
-		body := "package zz\n" + strings.Repeat("var _ = 1\n", 50) + junk +
-			"\n//go:noinline\nfunc F() {}\n"
-		_, ok, serr := FindDirectiveComment(body)
-		assert.False(t, ok, "the scan stops at the bad bytes")
-		require.Error(t, serr, "and reports that it could not scan")
-
-		err := ValidateMemPackageAny(&std.MemPackage{
-			Type: MPUserProd, Name: "zz", Path: "gno.land/p/demo/zz",
-			Files: []*std.MemFile{{Name: "zz.gno", Body: body}},
+			for _, directive := range []string{"//go:noinline\n", "/*line f.gno:9:1*/\n", "// +build x\n"} {
+				d, ok, err := FindDirectiveComment(clean + directive)
+				require.NoError(t, err)
+				assert.True(t, ok, "%q after the rune must be found", directive)
+				assert.True(t, strings.HasPrefix(directive, d), "got %q", d)
+			}
 		})
-		require.Error(t, err, "an unscannable package must not validate")
-		assert.Contains(t, fmt.Sprint(err), "cannot be scanned")
-	})
+	}
+}
+
+// A byte no Go release accepts is refused by the rule itself, wherever it is,
+// but a directive in the same file is what gets reported.
+func TestBadByteIsRefused(t *testing.T) {
+	t.Parallel()
+
+	for _, bad := range []string{"\x80", "\x00", "\ufeff"} {
+		for _, format := range []string{
+			"// %s\npackage zz\n",
+			"/* %s */\npackage zz\n",
+			"package zz\n\n// %s\nvar x = 1\n",
+			"package zz\n\nvar s = `%s`\n",
+			"package zz\n\nvar x = 1 %s\n",
+		} {
+			body := fmt.Sprintf(format, bad)
+			_, ok, err := FindDirectiveComment(body)
+			assert.False(t, ok, "%q", body)
+			require.ErrorIs(t, err, errCannotScan, "%q", body)
+			assert.ErrorIs(t, validateBody(t, MPUserProd, "gno.land/p/demo/zz", body), errCannotScan, "%q", body)
+
+			d, ok, err := FindDirectiveComment(body + "//go:noinline\n")
+			require.NoError(t, err, "%q", body)
+			assert.True(t, ok, "%q", body)
+			assert.Equal(t, "//go:noinline", d)
+		}
+	}
+
+	_, ok, err := FindDirectiveComment("\ufeffpackage zz\n")
+	assert.False(t, ok)
+	assert.NoError(t, err, "a leading byte order mark is valid")
+}
+
+func TestInvalidEscapeIsRefused(t *testing.T) {
+	t.Parallel()
+
+	const pkgPath = "gno.land/p/demo/zz"
+	for _, lit := range []string{`"\q"`, `"\x!"`, `"\'"`, `'\"'`, `"\400"`, `"\ud800"`} {
+		body := "package zz\n\nvar x = " + lit + "\n"
+		_, ok, err := FindDirectiveComment(body)
+		assert.False(t, ok, "%q", body)
+		require.ErrorIs(t, err, errCannotScan, "%q", body)
+		assert.ErrorIs(t, validateBody(t, MPUserProd, pkgPath, body), errCannotScan, "%q", body)
+	}
+	for _, lit := range []string{`"\a\\\"\x41\101\u00e9\U0001fae8"`, `'\''`, `'\\'`} {
+		body := "package zz\n\nvar x = " + lit + "\n"
+		assert.NoError(t, validateBody(t, MPUserProd, pkgPath, body), "%q", body)
+
+		_, ok, err := FindDirectiveComment(body + "//go:noinline\n")
+		require.NoError(t, err, "%q", body)
+		assert.True(t, ok, "the scan must find the end of %s", lit)
+	}
+}
+
+func TestUnterminatedFileIsRefused(t *testing.T) {
+	t.Parallel()
+
+	for _, tail := range []string{"var s = \"a\n", "var s = \"a", "var s = \"a\\\n\"", "var r = 'a\n", "var s = `a\n", "/* a\n"} {
+		// What follows an open token may be code or not, so the file is refused.
+		body := "package zz\n" + tail
+		_, ok, err := FindDirectiveComment(body)
+		assert.False(t, ok, "%q", body)
+		require.ErrorIs(t, err, errCannotScan, "%q", body)
+		assert.ErrorIs(t, validateBody(t, MPUserProd, "gno.land/p/demo/zz", body), errCannotScan, "%q", body)
+	}
+
+	d, ok, _ := FindDirectiveComment("package zz\n/*line f.gno:9:1")
+	assert.True(t, ok, "a directive in a comment that never ends is still found")
+	assert.Equal(t, "/*line", d)
+}
+
+// nextComment must find the comments go/scanner finds, malformed files
+// included, and refuse no file go/scanner accepts. Random, like the transpiler's
+// differential test: the seed is fixed so that a failure reproduces.
+func TestNextCommentMirrorsScanner(t *testing.T) {
+	t.Parallel()
+
+	pieces := []string{
+		"//", "/*", "*/", "/", "*", "\"", "\"", "'", "'", "`", "`", "\\", "\\n", "\\x41", "\n", "\n", "\r", " ",
+		"a", "1", "0x", "+", "#", "\x00", "\x80", "\ufeff", "\u00e9", "\u0378", "\u00d7", "go:x", "line f:1:1",
+	}
+	scan := func(body string) (lits []string, errs int) {
+		var sc goscanner.Scanner
+		fset := token.NewFileSet()
+		sc.Init(fset.AddFile("", fset.Base(), len(body)), []byte(body), nil, goscanner.ScanComments)
+		for {
+			_, tok, lit := sc.Scan()
+			switch tok {
+			case token.EOF:
+				return lits, sc.ErrorCount
+			case token.COMMENT:
+				// go/scanner keeps the CR of a "*\r/", which would close the comment.
+				lits = append(lits, strings.ReplaceAll(lit, "\r", ""))
+			}
+		}
+	}
+
+	r := rand.New(rand.NewSource(6078))
+	withComments := 0
+	for range 200000 {
+		var b strings.Builder
+		for n := r.Intn(14); n >= 0; n-- {
+			b.WriteString(pieces[r.Intn(len(pieces))])
+		}
+		body := b.String()
+
+		want, errs := scan(body)
+		var got []string
+		lit, end, err := nextComment(body, 0)
+		for err == nil && lit != "" {
+			got = append(got, lit)
+			lit, end, err = nextComment(body, end)
+		}
+		if err != nil {
+			require.NotZero(t, errs, "%q is refused, but go/scanner accepts it", body)
+			// go/scanner may resume on the next line, nextComment does not.
+			require.True(t, len(got) <= len(want) && slices.Equal(want[:len(got)], got),
+				"%q: go/scanner finds %q, nextComment %q", body, want, got)
+			continue
+		}
+		require.Equal(t, want, got, "%q", body)
+		if len(got) > 0 {
+			withComments++
+		}
+	}
+	require.Greater(t, withComments, 10000, "the generator no longer exercises comments")
 }
