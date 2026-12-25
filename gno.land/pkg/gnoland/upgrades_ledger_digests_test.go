@@ -89,9 +89,10 @@ func requireGitHubAPI(t *testing.T) {
 	}
 }
 
-// An entry is written once its chain runs the release, after the cut, so the
-// commit check cut-release.sh makes at the cut does not see it. The daily job
-// checks every entry's commit against the commit its version's tag points to.
+// An entry is written after the cut (RELEASING.md, "Release pages and the
+// upgrade ledger"), so the commit check cut-release.sh makes at the cut does
+// not see it. The daily job checks every entry's commit against the commit its
+// version's tag points to.
 func TestLedgerDigestsJobChecksCommits(t *testing.T) {
 	t.Parallel()
 	requireGitHubAPI(t)

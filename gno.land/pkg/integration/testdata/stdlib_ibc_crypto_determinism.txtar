@@ -34,13 +34,15 @@ env CALL_GAS=10_000_000
 #                                           opcodes, not a native charge
 #   1854905 - 1850271           =    4634   the call's 331-byte result,
 #                                           charged at 14 gas per byte
+#   1855344 - 1854905           =     439   what the GC counts for every realm
+#                                           value, now charged at its mint
 #
 # Since then a master-key signature leaves its zero SessionAddr off the wire
 # (amino:"skip_zero"), 43 bytes of this tx, so 430 gas: 1850271 - 430.
 #
 # Re-derived after merging develop; unrelated gas changes on the base branch
 # move the absolute number, so re-derive again rather than assuming it holds.
-env EXACT_GAS=1852203
+env EXACT_GAS=1852642
 
 gnoland start
 

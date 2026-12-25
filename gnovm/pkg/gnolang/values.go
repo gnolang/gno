@@ -347,10 +347,12 @@ func (pv PointerValue) Assign2(m *Machine, alloc *Allocator, store Store, rlm *R
 	}
 }
 
-func (pv PointerValue) Deref() (tv TypedValue) {
+// Deref reads one target slot. The pointer address must already be linked.
+func (pv PointerValue) Deref(store Store) (tv TypedValue) {
 	if debugAssert {
 		pv.assertBaseNotPoisoned()
 	}
+	fillValueTV(store, pv.TV)
 	if pv.TV.T == DataByteType {
 		dbv := pv.TV.V.(DataByteValue)
 		tv.T = dbv.ElemType
@@ -412,12 +414,13 @@ func (av *ArrayValue) GetLength() int {
 
 // et is only required for .List byte-arrays.
 func (av *ArrayValue) GetElementPointer(store Store, ii int, et Type) PointerValue {
-	return av.getElementPointer(store, ii, et, nil, 0)
+	pv := av.selectElement(ii, et)
+	fillValueTV(store, pv.TV)
+	return pv
 }
 
-// getElementPointer is GetElementPointer carrying fillValueTV's visited set, so
-// that filling an element of a base reached mid-walk cannot restart the walk.
-func (av *ArrayValue) getElementPointer(store Store, ii int, et Type, seen map[*TypedValue]struct{}, depth int) PointerValue {
+// selectElement selects an address without reading its value.
+func (av *ArrayValue) selectElement(ii int, et Type) PointerValue {
 	if ii < 0 {
 		panic(&Exception{Value: typedRuntimeError(fmt.Sprintf("runtime error: index out of range [%d]", ii))})
 	}
@@ -425,7 +428,7 @@ func (av *ArrayValue) getElementPointer(store Store, ii int, et Type, seen map[*
 		if ii >= len(av.List) {
 			panic(&Exception{Value: typedRuntimeError(fmt.Sprintf("runtime error: index out of range [%d] with length %d", ii, len(av.List)))})
 		}
-		ev := fillValueTVGuarded(store, &av.List[ii], seen, depth) // by reference
+		ev := &av.List[ii]
 		return PointerValue{
 			TV:    ev,
 			Base:  av,
@@ -570,18 +573,13 @@ func (sv *StructValue) GetPointerTo(store Store, path ValuePath) PointerValue {
 }
 
 func (sv *StructValue) GetPointerToInt(store Store, index int) PointerValue {
-	return sv.getPointerToInt(store, index, nil, 0)
+	pv := sv.selectField(index)
+	fillValueTV(store, pv.TV)
+	return pv
 }
 
-// getPointerToInt is GetPointerToInt carrying fillValueTV's visited set; see
-// (*ArrayValue).getElementPointer.
-func (sv *StructValue) getPointerToInt(store Store, index int, seen map[*TypedValue]struct{}, depth int) PointerValue {
-	fv := fillValueTVGuarded(store, &sv.Fields[index], seen, depth)
-	return PointerValue{
-		TV:    fv,
-		Base:  sv,
-		Index: index,
-	}
+func (sv *StructValue) selectField(index int) PointerValue {
+	return PointerValue{TV: &sv.Fields[index], Base: sv, Index: index}
 }
 
 // Like GetPointerTo*, but returns (a pointer of) a reference to field.
@@ -594,7 +592,7 @@ func (sv *StructValue) GetSubrefPointerTo(store Store, st *StructType, path Valu
 			))
 		}
 	}
-	fv := fillValueTV(store, &sv.Fields[path.Index])
+	fv := &sv.Fields[path.Index]
 	ft := st.GetStaticTypeOfAt(path)
 	return PointerValue{
 		TV: &TypedValue{ // TODO: optimize
@@ -849,7 +847,7 @@ func resolveInterfaceTrail(gm types.GasMeter, alloc *Allocator, store Store, box
 		if i == len(tr)-1 {
 			return ptr
 		}
-		btv = ptr.Deref()
+		btv = ptr.Deref(store)
 	}
 	panic("should not happen")
 }
@@ -927,7 +925,7 @@ func resolveLazyBound(m *Machine, bmv *BoundMethodValue) (*FuncValue, TypedValue
 			panic(fmt.Sprintf("method %s not found in type %s",
 				name, operand.T.String()))
 		}
-		next := resolveInterfaceTrail(m.GasMeter, m.Alloc, m.Store, operand, tr, callerPath).Deref().V.(*BoundMethodValue)
+		next := resolveInterfaceTrail(m.GasMeter, m.Alloc, m.Store, operand, tr, callerPath).Deref(m.Store).V.(*BoundMethodValue)
 		if !next.IsLazy() {
 			return next.Func, next.Receiver
 		}
@@ -2188,7 +2186,7 @@ func (tv *TypedValue) getPointerToFromTV(gm types.GasMeter, alloc *Allocator, st
 			}
 			panic(&Exception{Value: typedRuntimeError(msg)})
 		}
-		dtv2 := tv.V.(PointerValue).TV
+		dtv2 := tv.V.(PointerValue).Deref(store)
 		dtv = &TypedValue{ // In case method is called on converted type, like ((*othertype)x).Method().
 			T: tv.T.Elem(),
 			V: dtv2.V,
@@ -2630,8 +2628,8 @@ func (tv *TypedValue) GetLength() int {
 	case *MapValue:
 		return cv.GetLength()
 	case PointerValue:
-		if av, ok := cv.TV.V.(*ArrayValue); ok {
-			return av.GetLength()
+		if at, ok := arrayOrPtrToArray(tv.T); ok {
+			return at.Len
 		}
 		panic(fmt.Sprintf("unexpected type for len(): %s", tv.T.String()))
 	default:
@@ -2664,8 +2662,8 @@ func (tv *TypedValue) GetCapacity() int {
 	case *SliceValue:
 		return cv.GetCapacity()
 	case PointerValue:
-		if av, ok := cv.TV.V.(*ArrayValue); ok {
-			return av.GetCapacity()
+		if at, ok := arrayOrPtrToArray(tv.T); ok {
+			return at.Len
 		}
 		panic(fmt.Sprintf("unexpected type for cap(): %s", tv.T.String()))
 	default:
@@ -3029,29 +3027,29 @@ func (b *Block) GetParent(store Store) *Block {
 }
 
 func (b *Block) GetPointerToInt(store Store, index int) PointerValue {
-	return b.getPointerToInt(store, index, nil, 0)
+	pv := b.pointerToSlot(store, index)
+	fillValueTV(store, pv.TV)
+	return pv
 }
 
-// getPointerToInt is GetPointerToInt carrying fillValueTV's visited set; see
-// (*ArrayValue).getElementPointer.
-func (b *Block) getPointerToInt(store Store, index int, seen map[*TypedValue]struct{}, depth int) PointerValue {
-	vv := fillValueTVGuarded(store, &b.Values[index], seen, depth)
-	if hiv, ok := vv.V.(*HeapItemValue); ok {
-		// hiv.Value is the slot the returned pointer names, which filling vv
-		// does not reach.
-		fillValueTVGuarded(store, &hiv.Value, seen, depth)
-		return PointerValue{
-			TV:    &hiv.Value,
-			Base:  vv.V,
-			Index: 0,
-		}
-	} else {
-		return PointerValue{
-			TV:    vv,
-			Base:  b,
-			Index: index,
+// pointerToSlot loads only a heap wrapper needed to select the address.
+func (b *Block) pointerToSlot(store Store, index int) PointerValue {
+	slot := &b.Values[index]
+	if _, ok := slot.T.(heapItemType); ok {
+		if ref, ok := slot.V.(RefValue); ok {
+			slot.V = loadRefObject(store, ref)
 		}
 	}
+	return b.selectSlot(index)
+}
+
+// selectSlot selects an address after any heap wrapper has been loaded.
+func (b *Block) selectSlot(index int) PointerValue {
+	vv := &b.Values[index]
+	if hiv, ok := vv.V.(*HeapItemValue); ok {
+		return PointerValue{TV: &hiv.Value, Base: hiv, Index: 0}
+	}
+	return PointerValue{TV: vv, Base: b, Index: index}
 }
 
 func (b *Block) GetPointerToIntDirect(store Store, index int) PointerValue {
@@ -3195,6 +3193,10 @@ func (b *Block) ExpandWith(alloc *Allocator, source BlockNode) {
 			len(b.Values), numNames,
 		))
 	}
+	// Update Source even when there is nothing to grow: otherwise new (or,
+	// after a fallthrough truncation, stale) variables would show in print
+	// or debugger.
+	b.Source = source
 	if numNames == len(b.Values) {
 		return // nothing to do
 	}
@@ -3218,7 +3220,6 @@ func (b *Block) ExpandWith(alloc *Allocator, source BlockNode) {
 		}
 	}
 	b.Values = bvalues
-	b.Source = source // otherwise new variables won't show in print or debugger.
 }
 
 // RefValue.PkgPath is set if the RefValue refers to a local package or an
@@ -3446,136 +3447,63 @@ func typedRuntimeError(msg string) TypedValue {
 	}
 }
 
-// returns the same tv instance for convenience.
+// fillValueTV materializes this slot and links pointer addresses without
+// reading their target values or unwrapping heap items.
 func fillValueTV(store Store, tv *TypedValue) *TypedValue {
-	return fillValueTVGuarded(store, tv, nil, 0)
-}
-
-// fillGuardDepth is how deep the walk descends before it starts recording the
-// slots it has seen. Every fill the VM evaluates on the hot path is shallower
-// than this and pays a compare, not a map; a cycle keeps recursing until the
-// walk reaches this depth and is then caught within one more turn around it.
-const fillGuardDepth = 32
-
-// fillValueTVGuarded is fillValueTV threading seen, the slots it has already
-// started filling. The walk goes from a pointer to the slot it points at and
-// back into that slot's value, so a value that refers to the slot holding it
-// (`var x any; x = &x`, `s.a = &s.a`, `arr[0] = &arr[0]`) would otherwise
-// recurse until the stack overflows. Reaching a slot again means the walk has
-// come full circle: everything on that circle is in memory already, so there is
-// no RefValue left to resolve and nothing left to fill.
-//
-// Keying on the slot address holds only while one ObjectID yields one Go
-// instance for the walk, which defaultStore guarantees by caching objects.
-func fillValueTVGuarded(store Store, tv *TypedValue, seen map[*TypedValue]struct{}, depth int) *TypedValue {
-	if seen == nil {
-		depth++
-		if depth > fillGuardDepth && canRefillTV(tv) {
-			seen = map[*TypedValue]struct{}{tv: {}}
-		}
-	} else if canRefillTV(tv) {
-		if _, dup := seen[tv]; dup {
-			return tv
-		}
-		seen[tv] = struct{}{}
-	}
-	// Every arm below that descends needs its shape in canRefillTV.
 	switch cv := tv.V.(type) {
-	case *HeapItemValue:
-		fillValueTVGuarded(store, &cv.Value, seen, depth)
 	case RefValue:
-		if cv.PkgPath != "" { // load package
+		if cv.PkgPath != "" {
 			tv.V = store.GetPackage(cv.PkgPath, false)
-		} else { // load object
-			obj := store.GetObject(cv.ObjectID)
-			if debugAssert {
-				// Verify hash chain: parent's claimed child hash
-				// must match child's actual stored hash.
-				// Escaped objects carry zero RefValue hash (resolved via IAVL).
-				if childHash := obj.GetHash(); !cv.Hash.IsZero() && cv.Hash != childHash {
-					panic(fmt.Sprintf(
-						"hash chain broken at %s: parent claims child hash %X, but child has %X",
-						cv.ObjectID, cv.Hash.Bytes(), childHash.Bytes(),
-					))
-				}
-			}
-			tv.V = obj
+		} else {
+			tv.V = loadRefObject(store, cv)
 		}
 	case PointerValue:
-		// As a special case, cv.Base is filled
-		// and cv.TV set appropriately.
-		// XXX but why, isn't lazy better?
-		// Alternatively, could implement
-		// `PointerValue.Deref(store) *TypedValue`,
-		// but for execution speed traded off for
-		// loading speed, we do the following for now:
-		switch cbv := cv.Base.(type) {
+		ref, fromStore := cv.Base.(RefValue)
+		if fromStore {
+			cv.Base = loadRefObject(store, ref).(Value)
+		}
+		switch base := cv.Base.(type) {
 		case *HeapItemValue:
-			fillValueTVGuarded(store, &cbv.Value, seen, depth)
-			cv.TV = &cbv.Value
-		case RefValue:
-			base := store.GetObject(cbv.ObjectID).(Value)
-			cv.Base = base
-			switch cbv := base.(type) {
-			case *ArrayValue:
+			cv.TV = &base.Value
+		case *ArrayValue:
+			if cv.TV == nil {
 				et := baseOf(tv.T).(*PointerType).Elt
-				epv := cbv.getElementPointer(store, cv.Index, et, seen, depth)
-				cv.TV = epv.TV // TODO optimize? (epv.* ignored)
-			case *StructValue:
-				fpv := cbv.getPointerToInt(store, cv.Index, seen, depth)
-				cv.TV = fpv.TV // TODO optimize?
-			case *BoundMethodValue:
-				panic("should not happen")
-			case *MapValue:
-				panic("should not happen")
-			case *Block:
-				vpv := cbv.getPointerToInt(store, cv.Index, seen, depth)
-				cv.TV = vpv.TV // TODO optimize?
-			case *HeapItemValue:
-				/* Structs and blocks don't need explicit
-				filling here because GetPointerToInt already
-				does it — it calls fillValueTV on the specific
-				element before returning the pointer.
-				HeapItemValue is the odd one out because it
-				wraps a single value (no index), so there's no
-				GetPointerToInt call — it just takes &cbv.Value
-				directly, skipping the fill step. */
-				fillValueTVGuarded(store, &cbv.Value, seen, depth)
-				cv.TV = &cbv.Value
-			default:
+				cv.TV = base.selectElement(cv.Index, et).TV
+			}
+		case *StructValue:
+			cv.TV = base.selectField(cv.Index).TV
+		case *Block:
+			if cv.Index == PointerIndexBlockBlank {
+				cv.TV = base.GetBlankRef()
+			} else {
+				pv := base.pointerToSlot(store, cv.Index)
+				cv.TV, cv.Base, cv.Index = pv.TV, pv.Base, pv.Index
+			}
+		default:
+			// A free floating pointer (nil base) and a map element pointer
+			// live only in memory. A stored base is one of the above.
+			if fromStore {
 				panic("should not happen")
 			}
+		}
+		// Store only a changed pointer: boxing it into tv.V allocates.
+		if old, ok := tv.V.(PointerValue); !ok || old != cv {
 			tv.V = cv
 		}
-	default:
-		// do nothing
 	}
 	return tv
 }
 
-// canRefillTV reports whether filling tv can reach tv again, which is the only
-// case worth the visited set's bookkeeping. A pointer descends only into a heap
-// item or into the store, and a heap item only into a value of those same two
-// shapes; anything else ends the descent. Most fills are of the latter kind —
-// an escaped local holding an int, a string, a struct — and stay allocation-free.
-//
-// Keep this in step with the recursion in fillValueTVGuarded: every arm there
-// that descends must appear here, or the visited set stays unarmed for that
-// shape and a cycle through it overflows the stack.
-func canRefillTV(tv *TypedValue) bool {
-	switch cv := tv.V.(type) {
-	case PointerValue:
-		switch cv.Base.(type) {
-		case *HeapItemValue, RefValue:
-			return true
-		}
-	case *HeapItemValue:
-		switch cv.Value.V.(type) {
-		case PointerValue, *HeapItemValue:
-			return true
+func loadRefObject(store Store, ref RefValue) Object {
+	obj := store.GetObject(ref.ObjectID)
+	if debugAssert {
+		// A parent's child hash must match the stored object; escaped refs have no hash.
+		if childHash := obj.GetHash(); !ref.Hash.IsZero() && ref.Hash != childHash {
+			panic(fmt.Sprintf("hash chain broken at %s: parent claims child hash %X, but child has %X",
+				ref.ObjectID, ref.Hash.Bytes(), childHash.Bytes()))
 		}
 	}
-	return false
+	return obj
 }
 
 // ----------------------------------------

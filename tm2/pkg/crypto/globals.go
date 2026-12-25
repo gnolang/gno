@@ -1,6 +1,9 @@
 package crypto
 
-import "sync"
+import (
+	"fmt"
+	"sync"
+)
 
 var (
 	// bech32AddrPrefix defines the Bech32 prefix of an address
@@ -20,6 +23,9 @@ const (
 	// BIP44Prefix is the parts of the BIP44 HD path that are fixed by
 	// what we used during the fundraiser.
 	Bip44DefaultPath = "44'/118'/0'/0/0"
+
+	// MaxBech32AddrPrefixLen is the longest bech32 prefix, per BIP 173
+	MaxBech32AddrPrefixLen = 83
 )
 
 func setBech32Defaults() {
@@ -45,6 +51,11 @@ func Bech32PubKeyPrefix() string {
 func SetBech32Prefixes(addressPrefix, pubkeyPrefix string) {
 	if addressPrefix == "" || pubkeyPrefix == "" {
 		panic("bech32 prefixes cannot be empty")
+	}
+
+	// p2p discovery sizes its channel for an ID under a prefix this long
+	if len(addressPrefix) > MaxBech32AddrPrefixLen {
+		panic(fmt.Sprintf("bech32 address prefix cannot exceed %d characters", MaxBech32AddrPrefixLen))
 	}
 
 	var executed bool

@@ -79,6 +79,9 @@ type HelpData struct {
 	Community bool
 	// Truncated is set when Functions stops short of the package's functions.
 	Truncated bool
+	// TxResult is set when gnoweb can tell a signer what became of a call
+	// (it has an indexer): each call card then follows its transaction.
+	TxResult bool
 }
 
 type HelpTocData struct {

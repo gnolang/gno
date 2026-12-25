@@ -79,6 +79,7 @@ constants; SECTION 2b of the report reads their three slopes from
 `BenchmarkOpEmbedWalk`. `closurescan_bench_m5_arm64.txt` is the same kind of
 run behind `OpCPUSlopePreprocessClosureScan`; its header gives the rule that
 turns `BenchmarkFindFirstClosure` ns/frame into the slope.
+`readonlystep_bench_m5_arm64.txt` calibrates `OpCPUSlopeReadonlyStep` from the worst buildable in-memory layout.
 `closurecapture_bench_7840u_amd64.txt` does the same for
 `OpCPUSlopePreprocessCaptureGrowCopy` from `BenchmarkGrowBlockValues`, and
 for `OpCPUSlopePreprocessClosureCapture` from `BenchmarkClosureCapture`.
