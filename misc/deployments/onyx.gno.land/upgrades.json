@@ -172,6 +172,27 @@
       },
       "ran_as": null,
       "release": "https://github.com/gnolang/gno/releases/tag/v1.9.0-rc.2"
+    },
+    {
+      "kind": "upgrade",
+      "version": "v1.10.0-rc.1",
+      "commit": "0b32dcfaf72d7bd000599e5d4461e1c4c082ccde",
+      "halt_height": 2118000,
+      "halt_time": "2026-12-25T16:49:42Z",
+      "halt_min_version": "v1.10.0-rc.1",
+      "proposal": 57,
+      "image": {
+        "ref": "ghcr.io/gnolang/gno/gnoland:v1.10.0-rc.1",
+        "digest": "sha256:81585069edbadbcb83f716c7b726e5f19b2b148216f508638e6f2fa9099e7126"
+      },
+      "binaries": {
+        "darwin/amd64": "https://github.com/gnolang/gno/releases/download/v1.10.0-rc.1/gnoland_darwin_amd64?checksum=sha256:5693583211f64c5540342312608b9f946ebfb0efb8bc3038df4644a059524796",
+        "darwin/arm64": "https://github.com/gnolang/gno/releases/download/v1.10.0-rc.1/gnoland_darwin_arm64?checksum=sha256:b9bd67d502d571271ca8ef685a3d9e8b6dbf84d4a6b414bd7441b809e8a35351",
+        "linux/amd64": "https://github.com/gnolang/gno/releases/download/v1.10.0-rc.1/gnoland_linux_amd64?checksum=sha256:de78da574fe59dd24e54f5795e16cb7d3503c523a5c86b44942627babe6e4dc3",
+        "linux/arm64": "https://github.com/gnolang/gno/releases/download/v1.10.0-rc.1/gnoland_linux_arm64?checksum=sha256:a7d3c21af89909efbc519de37f86f4d96774c9eb04f02a980f3a2f2cdfd901cd"
+      },
+      "ran_as": null,
+      "release": "https://github.com/gnolang/gno/releases/tag/v1.10.0-rc.1"
     }
   ]
 }
