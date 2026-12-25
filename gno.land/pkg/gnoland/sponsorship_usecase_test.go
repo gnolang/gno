@@ -3,7 +3,8 @@ package gnoland
 // Does the REAL sponsorship use case fit in a conservative credit window?
 //
 // The motivating pattern is a paymaster: the realm collects payment in a token,
-// then calls PayGas so the user needs no gnot. That is the whole point of
+// then calls PayGas so the user does not pay for gas (they still need an
+// account, see TestSponsorshipNeedsSignerAccount). That is the whole point of
 // "the realm decides during execution". If it does not fit under a small
 // window, the recommendation to activate at a small window is wrong and the
 // off-chain co-signer model is the better trust boundary.
@@ -179,10 +180,11 @@ func Sponsor(cur realm, _ string) string {
 }
 `
 
-// grc20ApproveInTxRealm is the FIRST-INTERACTION case: a user with zero gnot
-// cannot send a separate approve tx, because that would itself need gas. So the
-// approval has to happen inside the sponsored tx, before the transfer. This is
-// the true cost of onboarding a user who holds no gnot at all.
+// grc20ApproveInTxRealm is the FIRST-INTERACTION case: a user who cannot pay
+// for gas cannot send a separate approve tx, so the approval has to happen
+// inside the sponsored tx, before the transfer. The realm also pays the storage
+// deposit, which the user could not. The user still needs an account, so the
+// test gives them 1ugnot (see TestSponsorshipNeedsSignerAccount).
 const grc20ApproveInTxRealm = `package paymaster
 
 import (
@@ -217,6 +219,7 @@ func Sponsor(cur realm, _ string) string {
 		panic(err)
 	}
 	runtime.PayGas(5000000, cur)
+	runtime.PayStorage(1000000, cur)
 	return "sponsored"
 }
 `
@@ -232,12 +235,13 @@ func TestSponsorshipUseCaseFitsWindow(t *testing.T) {
 		withAVL bool
 		withGRC bool
 		window  int64 // measured cost rounded up to the next million
+		balance int64 // the signer's ugnot; it pays the storage deposit unless the realm does
 	}{
-		{"paygas-only (floor)", paygasOnlyRealm, false, false, 1_000_000},
-		{"map ledger + paygas", mapLedgerRealm, false, false, 2_000_000},
-		{"avl ledger + paygas", paymasterRealm, true, false, 7_000_000},
-		{"REAL grc20 transferFrom + paygas (approval pre-existing)", grc20Realm, true, true, 6_000_000},
-		{"REAL grc20 approve + transferFrom + paygas (first interaction)", grc20ApproveInTxRealm, true, true, 6_000_000},
+		{"paygas-only (floor)", paygasOnlyRealm, false, false, 1_000_000, 1e12},
+		{"map ledger + paygas", mapLedgerRealm, false, false, 2_000_000, 1e12},
+		{"avl ledger + paygas", paymasterRealm, true, false, 6_000_000, 1e12},
+		{"REAL grc20 transferFrom + paygas (approval pre-existing)", grc20Realm, true, true, 6_000_000, 1e12},
+		{"REAL grc20 approve + transferFrom + paygas + paystorage (first interaction)", grc20ApproveInTxRealm, true, true, 6_000_000, 1},
 	}
 
 	for _, tc := range cases {
@@ -259,7 +263,7 @@ func TestSponsorshipUseCaseFitsWindow(t *testing.T) {
 			st := DefaultGenState()
 			st.Balances = []Balance{
 				{Address: deployer, Amount: []std.Coin{{Amount: 1e15, Denom: "ugnot"}}},
-				{Address: addr, Amount: []std.Coin{{Amount: 1e12, Denom: "ugnot"}}},
+				{Address: addr, Amount: []std.Coin{{Amount: tc.balance, Denom: "ugnot"}}},
 				{Address: gnolang.DerivePkgCryptoAddr("gno.land/r/uc/paymaster"), Amount: []std.Coin{{Amount: 1e14, Denom: "ugnot"}}},
 			}
 			ex := filepath.Join(gnoenv.RootDir(), "examples", "gno.land", "p", "nt")

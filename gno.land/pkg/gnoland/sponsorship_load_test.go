@@ -32,7 +32,8 @@ import (
 
 // sponsorRealm is a VALID sponsor: Do() calls PayGas then does bounded VM work,
 // so a first-time CheckExecute is meaningfully more expensive than an ante-only
-// recheck. That gap is the point of the recheck measurement.
+// recheck. That gap is the point of the recheck measurement. Idle() only calls
+// PayGas, so it uses little of the window it reserves.
 const sponsorRealm = `package sponsor
 
 import "chain/runtime"
@@ -44,6 +45,10 @@ func Do(cur realm) string {
 		x += i
 	}
 	return "ok"
+}
+
+func Idle(cur realm) {
+	runtime.PayGas(1000000, cur)
 }
 `
 
@@ -114,26 +119,37 @@ func setupLoadEnv(tb testing.TB, window int64, nSigners int) *loadEnv {
 
 	// Genesis assigns account numbers in creation order, which is not the signer
 	// index: query them rather than assuming.
-	accNums := make([]uint64, nSigners)
+	env := &loadEnv{app: bapp, chainID: chainID, signers: signers, accNums: make([]uint64, nSigners)}
 	for i := range signers {
-		q := bapp.Query(abci.RequestQuery{Path: "auth/accounts/" + signers[i].PubKey().Address().String()})
-		require.True(tb, q.IsOK(), "account query: %v", q)
-		var acc GnoAccount
-		require.NoError(tb, amino.UnmarshalJSON(q.Data, &acc))
-		accNums[i] = acc.GetAccountNumber()
+		env.accNums[i] = env.accountNumber(tb, signers[i].PubKey().Address())
 	}
+	return env
+}
 
-	return &loadEnv{app: bapp, chainID: chainID, signers: signers, accNums: accNums}
+func (e *loadEnv) accountNumber(tb testing.TB, addr crypto.Address) uint64 {
+	tb.Helper()
+	q := e.app.Query(abci.RequestQuery{Path: "auth/accounts/" + addr.String()})
+	require.True(tb, q.IsOK(), "account query: %v", q)
+	var acc GnoAccount
+	require.NoError(tb, amino.UnmarshalJSON(q.Data, &acc))
+	return acc.GetAccountNumber()
 }
 
 func (e *loadEnv) signedCall(tb testing.TB, signer int, pkgPath, fn string, gasWanted int64) []byte {
 	tb.Helper()
 	priv := e.signers[signer]
+	msg := vm.NewMsgCall(priv.PubKey().Address(), nil, pkgPath, fn, nil)
+	return e.signedTx(tb, priv, e.accNums[signer], msg, gasWanted, 0)
+}
+
+// signedTx signs msg at sequence 0, offering feeAmount ugnot.
+func (e *loadEnv) signedTx(tb testing.TB, priv ed25519.PrivKeyEd25519, accNum uint64, msg std.Msg, gasWanted, feeAmount int64) []byte {
+	tb.Helper()
 	tx := std.Tx{
-		Msgs: []std.Msg{vm.NewMsgCall(priv.PubKey().Address(), nil, pkgPath, fn, nil)},
-		Fee:  std.Fee{GasWanted: gasWanted, GasFee: std.Coin{Denom: "ugnot", Amount: 0}},
+		Msgs: []std.Msg{msg},
+		Fee:  std.Fee{GasWanted: gasWanted, GasFee: std.Coin{Denom: "ugnot", Amount: feeAmount}},
 	}
-	sb, err := tx.GetSignBytes(e.chainID, e.accNums[signer], 0)
+	sb, err := tx.GetSignBytes(e.chainID, accNum, 0)
 	require.NoError(tb, err)
 	sig, err := priv.Sign(sb)
 	require.NoError(tb, err)
