@@ -259,7 +259,14 @@ import (
 //
 // Re-derived on the merge of master into the IBC branch, which carries both
 // sets of stdlib source changes.
-const expectedCrossrealm38Hash = "8d9b82ae7890652909960db234a93e1b49bf05c650d0e6e459bc984dad1c83d8"
+//
+// Bumped by realm transaction sponsorship (#5382): the PayGas and PayStorage
+// declarations (and their doc comments) are stdlib .gno source bytes committed
+// into genesis, so the root moves. crossrealm38 calls neither. Re-derived on
+// each merge of master, whose own stdlib changes move the root too. Without
+// paygas.gno and paystorage.gno the value is master's,
+// 8d9b82ae7890652909960db234a93e1b49bf05c650d0e6e459bc984dad1c83d8.
+const expectedCrossrealm38Hash = "9fa80f8c2806f0b396d5f81f697633099c8fa6d329d445cd3066424a9a6fd040"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()
