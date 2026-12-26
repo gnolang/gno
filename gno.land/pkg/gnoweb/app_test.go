@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sync"
 	"testing"
@@ -214,6 +215,29 @@ func TestStaticMarkdownDevLinks(t *testing.T) {
 			assert.NotContains(t, body, `link-label">Actions<`, "static markdown pages should not have Actions link")
 		})
 	}
+}
+
+// A file-backed alias is re-read by the handler, not only by resolve.
+func TestStaticFileAliasServesReloadedPage(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "home.md")
+	require.NoError(t, os.WriteFile(path, []byte("# Old Home"), 0o644))
+	home, err := NewStaticFileAlias(path)
+	require.NoError(t, err)
+
+	cfg := NewDefaultAppConfig()
+	cfg.NodeRemote = sharedNodeRemote(t)
+	cfg.Aliases["/"] = home
+	router, err := NewRouter(log.NewTestingLogger(t), cfg)
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(path, []byte("# New Home"), 0o644))
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	assert.Equal(t, http.StatusOK, response.Code)
+	assert.Contains(t, response.Body.String(), "New Home")
 }
 
 func TestAnalytics(t *testing.T) {
