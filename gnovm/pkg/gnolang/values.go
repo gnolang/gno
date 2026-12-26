@@ -2142,32 +2142,16 @@ func (tv *TypedValue) getPointerToFromTV(gm types.GasMeter, alloc *Allocator, st
 			panic("should not happen")
 		}
 	case VPDerefField:
-		switch path.Depth {
-		case 0:
-			dtv = tv.V.(PointerValue).TV
-			isPtr = true
-			path.Type = VPField
-		case 1:
-			dtv = tv.V.(PointerValue).TV
-			isPtr = true
-			path.Type = VPField
-			path.SetDepth(0)
-		case 2:
-			if tv.V == nil {
-				panic(&Exception{Value: typedRuntimeError("runtime error: nil pointer dereference")})
-			}
-			dtv = tv.V.(PointerValue).TV
-			isPtr = true
-			path.Type = VPField
-			path.SetDepth(0)
-		case 3:
-			dtv = tv.V.(PointerValue).TV
-			isPtr = true
-			path.Type = VPField
-			path.SetDepth(0)
-		default:
+		if path.Depth > 3 {
 			panic("should not happen")
 		}
+		if tv.V == nil {
+			panic(&Exception{Value: typedRuntimeError("runtime error: nil pointer dereference")})
+		}
+		dtv = tv.V.(PointerValue).TV
+		isPtr = true
+		path.Type = VPField
+		path.SetDepth(0)
 	case VPDerefValMethod:
 		// Concrete `pt.M`: Go snapshots the value receiver when the method
 		// value is formed, so a nil pointer derefs (panics) eagerly here.
