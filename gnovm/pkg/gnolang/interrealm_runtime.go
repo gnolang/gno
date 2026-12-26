@@ -277,8 +277,9 @@ func checkMutAssertOwnerErr(m *Machine, xv *TypedValue) string {
 		// Fresh object: always mutable in the active writable frame.
 		return ""
 	}
-	// Immutable packages (/p/ or stdlib) are never writable post-init.
-	if owner.IsImmutablePkg() && m.Stage == StageRun {
+	// Immutable packages (/p/ or stdlib) are never writable post-init
+	// (StageRun, or another package's StageAdd).
+	if owner.IsImmutablePkg() && (m.Stage == StageRun || (m.Stage == StageAdd && owner != m.addPkgID)) {
 		return v3ErrMutAssertImmutable
 	}
 	// Owned by a realm: must match the active writable realm R_act.

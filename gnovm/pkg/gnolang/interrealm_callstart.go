@@ -130,8 +130,11 @@ func (m *Machine) decideCallStart(f *callFacts) callStart {
 	// realm on the objects it made, so library code is judged against it too.
 	kind, realm, view := startKeep, m.Realm, m.viewOnly
 	actor := m.actingRealm()
-	// Rule #2 prelude (see "A method value" above).
-	if f.bindPID.IsRealmPkg() && !f.pOwned {
+	// Rule #2 prelude (see "A method value" above). Skipping calledBy on a
+	// pOwned receiver is only sound when the pOwned branch below will borrow
+	// away from the caller's realm; in 0.10 (v3Checked) a writable realm keeps
+	// its authority on pOwned calls, so keep the calledBy guard active there.
+	if f.bindPID.IsRealmPkg() && (!f.pOwned || (f.v3Checked && realm != nil && realm.ID.IsRealmPkg())) {
 		if !f.haveCalledBy {
 			return callStart{kind: startAskCalledBy}
 		}
