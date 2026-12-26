@@ -82,7 +82,7 @@ none, and counts as another realm's.
 
 **Merge order:** this relies on the variable's owner staying the realm that
 converted the pointer. The change for reads through a converted pointer
-(`converted_pointer_read.md`) ensures that, with Case 1b of `convertValue` and with
+(`pr6659_converted_pointer_read.md`) ensures that, with Case 1b of `convertValue` and with
 `assertNotRetyped` when a realm stores the variable. It must be merged before this
 one or together with it.
 

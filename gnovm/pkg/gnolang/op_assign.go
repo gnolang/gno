@@ -160,7 +160,7 @@ func slotConversionFor(ptr *TypedValue) slotConversion {
 // the variable is the one that gets to use the T2, and it can be another one: a
 // realm that writes its own slice through a pointer it was handed. So x must also
 // not be stored in, or made by, a realm other than the owner. This relies on the
-// owner staying the realm that converted the pointer, see converted_pointer_read.md.
+// owner staying the realm that converted the pointer, see pr6659_converted_pointer_read.md.
 func (m *Machine) convertForSlot(tv *TypedValue, sc slotConversion) {
 	// On chain every variable has an owner. A variable of an external _test package
 	// has none, and counts as another realm's.

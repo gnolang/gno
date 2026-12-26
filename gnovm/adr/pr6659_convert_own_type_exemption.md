@@ -74,7 +74,7 @@ In the Case 1 exemption, require both:
 - **Coordinated dependencies:** Retyping a pointer to an empty local variable
   before assigning a foreign slice (`var s view.Slice; p := (*pun.Slice)(&s);
   s = foreign; p.Set(...)`) is refused by the pointer-deref relabel check,
-  `checkDerefRelabel` (`converted_pointer_read.md`), which ships in the same
+  `checkDerefRelabel` (`pr6659_converted_pointer_read.md`), which ships in the same
   release.
 - It changes whether a transaction aborts, so it needs a coordinated upgrade.
   Replaying a past transaction that used the exemption this way would give a
