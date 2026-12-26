@@ -283,3 +283,199 @@ func Sum(cur realm) {
 	warnPN := e.store.GetBlockNode(PackageNodeLocation("gno.land/r/fplint10/warnapp")).(*PackageNode)
 	require.NotEmpty(t, LentCallbackWarnings(e.store, warnPN), "same-package /p/ global must still warn")
 }
+
+// In gno 0.10, a method value bound on a /p/-owned global (`cb := trusted.Default.Set`)
+// retains the caller's realm on line 172 when called in a writable 0.10 realm,
+// so line 134 must keep the calledBy guard active (not skip it via !f.pOwned).
+func TestV3POwnedBoundMethodValueLine134(t *testing.T) {
+	const r25Msg = "an object written by read-only code would be stored"
+
+	setup := func(t *testing.T, cold bool) *r2Env {
+		t.Helper()
+		e := newR2Env(t)
+		deployWithVer(e, "gno.land/p/bmv10/trusted", "trusted", "0.10", `
+type T struct{ tag int }
+var Default = &T{tag: 1}
+func (t *T) Set(p mut *int) { *p = 42 }
+`)
+		deployWithVer(e, "gno.land/r/bmv10/bank", "bank", "0.10", `
+import "gno.land/p/bmv10/trusted"
+
+var first = 100
+var Limit = &first
+var saved func(p mut *int)
+
+func BindAndUse(cur realm) {
+	cb := trusted.Default.Set
+	saved = cb
+	v := 1
+	cb(&v)
+	Limit = &v
+}
+
+func BindOnly(cur realm) any {
+	cb := trusted.Default.Set
+	saved = cb
+	return cb
+}
+
+func UseSavedRO() int {
+	v := 1
+	saved(&v)
+	return v
+}
+`)
+		deployWithVer(e, "gno.land/r/bmv10/other", "other", "0.10", `
+var first = 7
+var Out = &first
+
+func RunFn(cur realm, a any) {
+	fn := a.(func(p mut *int))
+	v := 7
+	fn(&v)
+	Out = &v
+}
+`)
+		if cold {
+			e.coldReload()
+		}
+		return e
+	}
+
+	for _, cold := range []bool{false, true} {
+		mode := "warm"
+		if cold {
+			mode = "cold"
+		}
+		t.Run(mode, func(t *testing.T) {
+			t.Run("same_realm_runs_calledBy_and_succeeds", func(t *testing.T) {
+				e := setup(t, cold)
+				sawCalledBy := false
+				prevHook := callStartHook
+				callStartHook = func(_ *Machine, f *callFacts, _ callStart) {
+					if f.pOwned && f.bindPID.IsRealmPkg() && f.v3Checked && f.haveCalledBy {
+						sawCalledBy = true
+					}
+				}
+				defer func() { callStartHook = prevHook }()
+
+				p := driveV3(e, []string{"gno.land/r/bmv10/bank"},
+					`bank.BindAndUse(cross(cur)); if *bank.Limit != 42 { panic("bad") }`)
+				require.Nil(t, p, "0.10 same-realm pOwned method value must succeed")
+				require.True(t, sawCalledBy, "line 134 must evaluate calledBy for 0.10 pOwned method values")
+			})
+
+			t.Run("other_realm_calling_bound_pOwned_method_value_refused", func(t *testing.T) {
+				e := setup(t, cold)
+				p := driveV3(e, []string{"gno.land/r/bmv10/bank", "gno.land/r/bmv10/other"},
+					`fn := bank.BindOnly(cross(cur)); other.RunFn(cross(cur), fn)`)
+				require.NotNil(t, p, "other realm calling bank-bound pOwned method value must be refused")
+				require.Contains(t, fmt.Sprint(p), r25Msg)
+			})
+
+			t.Run("same_realm_noncrossing_ro_refuses_stored_write_via_pOwned_bmv", func(t *testing.T) {
+				e := setup(t, cold)
+				p := driveV3(e, []string{"gno.land/r/bmv10/bank"},
+					`bank.BindOnly(cross(cur)); if bank.UseSavedRO() != 42 { panic("bad") }`)
+				require.Nil(t, p, "copy-out of fresh value in RO stretch succeeds without persisting")
+			})
+		})
+	}
+}
+
+// During StageAdd (var decls or init()), a newly deployed 0.10 /p/ or /r/
+// package must not mut-assert an already-deployed /p/ package's global, while
+// a /p/ package's own init() may still mut-assert its own global.
+func TestV3StageAddMutAssertDeployedPRefused(t *testing.T) {
+	const immutAssertSubstr = "object belongs to an immutable package"
+
+	attackCases := []struct {
+		name    string
+		pkgPath string
+		pkgName string
+		body    string
+	}{
+		{
+			name:    "p_init_mut_assert_deployed_p",
+			pkgPath: "gno.land/p/sa10/evil1",
+			pkgName: "evil1",
+			body: `import ("gno.land/p/sa10/victim"; "gno.land/p/sa10/bridge")
+func init() { bridge.Bounce(victim.Default) }
+`,
+		},
+		{
+			name:    "p_vardecl_mut_assert_deployed_p",
+			pkgPath: "gno.land/p/sa10/evil2",
+			pkgName: "evil2",
+			body: `import ("gno.land/p/sa10/victim"; "gno.land/p/sa10/bridge")
+var _ = func() int { bridge.Bounce(victim.Default); return 0 }()
+`,
+		},
+		{
+			name:    "r_init_mut_assert_deployed_p",
+			pkgPath: "gno.land/r/sa10/evil3",
+			pkgName: "evil3",
+			body: `import ("gno.land/p/sa10/victim"; "gno.land/p/sa10/bridge")
+func init() { bridge.Bounce(victim.Default) }
+`,
+		},
+		{
+			name:    "r_vardecl_mut_assert_deployed_p",
+			pkgPath: "gno.land/r/sa10/evil4",
+			pkgName: "evil4",
+			body: `import ("gno.land/p/sa10/victim"; "gno.land/p/sa10/bridge")
+var _ = func() int { bridge.Bounce(victim.Default); return 0 }()
+`,
+		},
+	}
+
+	for _, cold := range []bool{false, true} {
+		mode := "warm"
+		if cold {
+			mode = "cold"
+		}
+		t.Run(mode, func(t *testing.T) {
+			for _, tc := range attackCases {
+				t.Run(tc.name, func(t *testing.T) {
+					e := newR2Env(t)
+					deployWithVer(e, "gno.land/p/sa10/victim", "victim", "0.10", `
+type Box struct { Secret string }
+var Default = &Box{Secret: "good"}
+func AssertMut(x mut any) mut *Box { return x.(mut *Box) }
+`)
+					deployWithVer(e, "gno.land/p/sa10/bridge", "bridge", "0.9", `
+import "gno.land/p/sa10/victim"
+func Bounce(x any) { _ = victim.AssertMut(x) }
+`)
+					if cold {
+						e.coldReload()
+					}
+					var deployPanic any
+					func() {
+						defer func() { deployPanic = recover() }()
+						deployWithVer(e, tc.pkgPath, tc.pkgName, "0.10", tc.body)
+					}()
+					require.NotNil(t, deployPanic, "%s must be refused", tc.name)
+					require.Contains(t, fmt.Sprint(deployPanic), immutAssertSubstr)
+				})
+			}
+
+			t.Run("p_own_init_mut_assert_still_allowed", func(t *testing.T) {
+				e := newR2Env(t)
+				deployWithVer(e, "gno.land/p/sa10/ownok", "ownok", "0.10", `
+type Box struct { Secret string }
+var Default = &Box{Secret: "init0"}
+func init() {
+	var a mut any = Default
+	a.(mut *Box).Secret = "init1"
+}
+`)
+				if cold {
+					e.coldReload()
+				}
+				p := driveV3(e, []string{"gno.land/p/sa10/ownok"}, `if ownok.Default.Secret != "init1" { panic("bad: " + ownok.Default.Secret) }`)
+				require.Nil(t, p)
+			})
+		})
+	}
+}
