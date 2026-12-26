@@ -117,3 +117,58 @@ func TestDoOpAssign_PanicPopsFrames(t *testing.T) {
 		t.Errorf("value stack: got %d values left, want 0", got)
 	}
 }
+
+// TestDoOpAssign_ConvertedPointerPopsFrames: `*p = v` where p was converted from
+// a pointer to a different type. The operands must leave m.Values whether the
+// write succeeds, its target is readonly, or the conversion is refused.
+func TestDoOpAssign_ConvertedPointerPopsFrames(t *testing.T) {
+	const mine = "gno.land/r/test/mine"
+	other := ObjectID{PkgID: PkgIDFromPkgPath("gno.land/r/test/other"), NewTime: 1}
+	for _, tc := range []struct {
+		name            string
+		targetID, valID ObjectID
+		wantPanic       string
+	}{
+		{name: "written"},
+		{name: "readonly target", targetID: other, wantPanic: "readonly tainted object"},
+		{name: "refused conversion", valID: other, wantPanic: "illegal conversion"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := benchMachine()
+			defer m.Release()
+			m.Realm = NewRealm(mine)
+			m.Package = &PackageValue{PkgPath: mine, PkgID: PkgIDFromPkgPath(mine)}
+
+			ints := &SliceType{Elt: IntType}
+			named := &DeclaredType{PkgPath: mine, Name: "Ints", Base: ints, sealed: true}
+			target := &HeapItemValue{Value: TypedValue{T: named}}
+			target.SetObjectID(tc.targetID)
+			list := m.Alloc.NewListArray(nil, 1)
+			list.SetObjectID(tc.valID)
+
+			m.PushValue(TypedValue{T: &PointerType{Elt: ints}, V: PointerValue{TV: &target.Value, Base: target}})
+			m.PushValue(TypedValue{T: ints, V: m.Alloc.NewSlice(list, 0, 1, 1)})
+			m.PushStmt(&AssignStmt{Lhs: []Expr{&StarExpr{X: Nx("p")}}, Op: ASSIGN})
+
+			got := ""
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						got = r.(*Exception).Sprint(m)
+					}
+				}()
+				m.doOpAssign()
+			}()
+
+			if tc.wantPanic == "" && got != "" || !strings.Contains(got, tc.wantPanic) {
+				t.Fatalf("panic %q, want %q", got, tc.wantPanic)
+			}
+			if target.Value.T != named {
+				t.Errorf("the variable holds a %v, want %v", target.Value.T, named)
+			}
+			if got := len(m.Values); got != 0 {
+				t.Errorf("value stack: got %d values left, want 0", got)
+			}
+		})
+	}
+}

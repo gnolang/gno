@@ -2119,6 +2119,7 @@ func (rlm *Realm) assignNewObjectID(store Store, oo Object) ObjectID {
 		// finalizing realm — by definition they're part of its state,
 		// not someone else's. No authority leak: stdlib code can't
 		// forge /r/-declared types, only anonymous Blocks/HeapItems.
+		assertNotRetyped(oo)
 		oo.SetPkgID(rlm.ID)
 		oid = oo.GetObjectID()
 	} else if oid.PkgID != rlm.ID && isPkgEphemeralFromPkgID(store, oid.PkgID) {
@@ -2127,6 +2128,7 @@ func (rlm *Realm) assignNewObjectID(store Store, oo Object) ObjectID {
 		// exist after the tx. When such an object is being persisted
 		// into a real realm, adopt it: re-stamp PkgID to the persisting
 		// realm so storage rent + future reads route consistently.
+		assertNotRetyped(oo)
 		oo.SetPkgID(rlm.ID)
 		oid = oo.GetObjectID()
 	} else if oid.PkgID != rlm.ID && oid.PkgID.IsStdlibPkg() {
@@ -2143,6 +2145,7 @@ func (rlm *Realm) assignNewObjectID(store Store, oo Object) ObjectID {
 		// authority. /p/ APIs that produce new state must do so via
 		// top-level functions (where m.Realm stays the caller's) or
 		// take pre-allocated targets as out-parameters.
+		assertNotRetyped(oo)
 		oo.SetPkgID(rlm.ID)
 		oid = oo.GetObjectID()
 	}
@@ -2160,6 +2163,15 @@ func (rlm *Realm) assignNewObjectID(store Store, oo Object) ObjectID {
 	targetRlm.Time++
 	oo.SetNewTime(targetRlm.Time)
 	return oo.GetObjectID()
+}
+
+// assertNotRetyped panics if a pointer into oo, which is about to get another
+// owner, was converted. The realm that converted it could then read the new
+// owner's objects through it as its own type, see checkDerefRelabel.
+func assertNotRetyped(oo Object) {
+	if oo.GetObjectInfo().isRetyped {
+		panic("cannot store a variable of a run script after converting a pointer to it")
+	}
 }
 
 //----------------------------------------

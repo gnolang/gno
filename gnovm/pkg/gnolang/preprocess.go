@@ -4262,6 +4262,10 @@ func codaPackageSelectors(bn BlockNode) {
 						Sel:  n.Name,
 					}
 					setPreprocessed(sx)
+					// The key or value of a range carries its conversion.
+					if convertTo := n.GetAttribute(ATTR_ASSIGN_CONVERT); convertTo != nil {
+						sx.SetAttribute(ATTR_ASSIGN_CONVERT, convertTo)
+					}
 					return sx, TRANS_CONTINUE
 				}
 			}
@@ -5359,7 +5363,17 @@ func checkOrConvertType(store Store, last BlockNode, n Node, x *Expr, t Type) {
 					}
 					return
 				case EQL, LSS, GTR, NEQ, LEQ, GEQ:
-					t = BoolType
+					// A comparison takes the type it is assigned to, such as a
+					// named bool, or a variable would hold a value of another type.
+					// As an operand of && or || it stays a plain bool: the result has
+					// its type, so a named one would make the expression around it a
+					// mismatch, and refusing an expression in a stored package would
+					// stop a node from booting. t is untyped for `switch n == 1`.
+					parent, ok := n.(*BinaryExpr)
+					inLogicalExpr := ok && (parent.Op == LAND || parent.Op == LOR)
+					if inLogicalExpr || t == nil || isUntyped(t) || t.Kind() != BoolKind {
+						t = BoolType
+					}
 				default:
 					// do nothing
 				}

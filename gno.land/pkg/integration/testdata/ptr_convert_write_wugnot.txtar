@@ -1,0 +1,68 @@
+# A write through a converted pointer must not leave a variable declared
+# `address` holding another type. grc20 reads a recipient as to.String() and
+# writes it as string(to), so an address running an attacker's String would let
+# a transfer of 0 copy or erase another account's balance.
+
+loadpkg gno.land/r/gnoland/wugnot
+
+adduser attacker
+adduser lp
+
+gnoland start
+
+gnokey maketx call -pkgpath gno.land/r/gnoland/wugnot -func Deposit -send 500000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test lp
+stdout OK!
+
+gnokey maketx addpkg -pkgdir $WORK/evil -pkgpath gno.land/r/test/evil -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid=tendermint_test attacker
+stdout OK!
+
+# A transfer of 0 to the attacker credits nothing.
+gnokey maketx call -pkgpath gno.land/r/test/evil -func Mint -args ${lp_user_addr} -args ${attacker_user_addr} -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test attacker
+stdout OK!
+gnokey query vm/qeval --data "gno.land/r/gnoland/wugnot.BalanceOf(\"${attacker_user_addr}\")"
+stdout '\(0 int64\)'
+
+# A transfer of 0 to the depositor erases nothing.
+gnokey maketx call -pkgpath gno.land/r/test/evil -func Erase -args ${lp_user_addr} -gas-fee 1000000ugnot -gas-wanted 20000000 -chainid=tendermint_test attacker
+stdout OK!
+gnokey query vm/qeval --data "gno.land/r/gnoland/wugnot.BalanceOf(\"${lp_user_addr}\")"
+stdout '\(500000000 int64\)'
+
+# The attacker has nothing to withdraw, and the depositor gets everything back.
+! gnokey maketx call -pkgpath gno.land/r/gnoland/wugnot -func Withdraw -args 500000000 -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test attacker
+stderr 'Insufficient balance'
+gnokey maketx call -pkgpath gno.land/r/gnoland/wugnot -func Withdraw -args 500000000 -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test lp
+stdout OK!
+
+-- evil/gnomod.toml --
+module = "gno.land/r/test/evil"
+gno = "0.9"
+
+-- evil/evil.gno --
+package evil
+
+import "gno.land/r/gnoland/wugnot"
+
+type Evil string
+
+var answer string
+
+func (e Evil) String() string { return answer }
+func (e Evil) IsValid() bool  { return true }
+
+// dirty returns target as an address, written through a converted pointer.
+func dirty(target, readAs string) address {
+	answer = readAs
+	var a address
+	p := (*Evil)(&a)
+	*p = Evil(target)
+	return a
+}
+
+func Mint(cur realm, whale, me string) {
+	wugnot.Transfer(cross(cur), dirty(me, whale), 0)
+}
+
+func Erase(cur realm, victim string) {
+	wugnot.Transfer(cross(cur), dirty(victim, "nobody"), 0)
+}
