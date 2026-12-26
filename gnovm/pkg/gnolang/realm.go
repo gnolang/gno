@@ -321,17 +321,27 @@ func (rlm *Realm) String() string {
 //   - PopAsPointer2 (write path): checks readonly before calling.
 //   - doOpIndex (read path): passes nilRealm, so DidUpdate is a no-op.
 //   - debugger: passes nilRealm (read-only), so DidUpdate is a no-op.
+// isImmutablePostInit reports whether pid is a non-stdlib immutable package
+// (/p/) that has already finished initialization. In StageRun every /p/
+// package is post-init; in StageAdd only packages other than m.addPkgID (the
+// package currently being added/initialized) are post-init.
+func (m *Machine) isImmutablePostInit(pid PkgID) bool {
+	if !pid.IsImmutablePkg() || pid.IsStdlibPkg() {
+		return false
+	}
+	return m.Stage == StageRun || (m.Stage == StageAdd && pid != m.addPkgID)
+}
+
 func (rlm *Realm) DidUpdate(m *Machine, po, xo, co Object) {
 	if rlm == nil {
-		// /p/-immutability gate: in StageRun, reject mutations to real
-		// /p/-stamped objects. m.Realm becomes nil when a method is
-		// dispatched on a /p/-stamped receiver via the borrow rule,
-		// which would otherwise silently allow writes to /p/-init
-		// state. Stdlib is exempt (legit stdlib dispatch reaches this
-		// path too). Init-time writes are in StageAdd, also exempt.
-		if m != nil && m.Stage == StageRun && po != nil && po.GetIsReal() {
+		// /p/-immutability gate: reject mutations to real /p/-stamped objects
+		// once that /p/ package has finished init (StageRun, or another
+		// package's StageAdd). Stdlib is exempt (legit stdlib dispatch reaches
+		// this path too). Writes to the package currently being added are in
+		// its own StageAdd (pid == m.addPkgID), also exempt.
+		if m != nil && po != nil && po.GetIsReal() {
 			pid := po.GetObjectID().PkgID
-			if pid.IsImmutablePkg() && !pid.IsStdlibPkg() {
+			if m.isImmutablePostInit(pid) {
 				var pkgPath string
 				if m.Store != nil {
 					if obj := m.Store.GetObject(ObjectIDFromPkgID(pid)); obj != nil {
@@ -390,12 +400,12 @@ func (rlm *Realm) DidUpdate(m *Machine, po, xo, co Object) {
 		panic("invariant violation: DidUpdate called on external-realm object without prior readonly check")
 	}
 	// po == rlm: the active realm is writing its OWN data. Reject if that
-	// realm is an immutable /p/ realm in StageRun — a /p/-stamped receiver
-	// borrows m.Realm to its frozen /p/ realm, so a post-init write to the
-	// /p/'s own state lands here. Stdlib is handled above; init writes are
-	// StageAdd, also exempt.
-	if m != nil && m.Stage == StageRun &&
-		rlm.ID.IsImmutablePkg() && !rlm.ID.IsStdlibPkg() {
+	// realm is an immutable /p/ realm that has already finished init (StageRun,
+	// or another package's StageAdd) — a /p/-stamped receiver borrows m.Realm
+	// to its frozen /p/ realm, so a post-init write to the /p/'s own state
+	// lands here. Stdlib is handled above; the package's own init writes have
+	// StageAdd with rlm.ID == m.addPkgID, also exempt.
+	if m != nil && m.isImmutablePostInit(rlm.ID) {
 		panic(fmt.Sprintf(
 			refuseImmutablePkg,
 			rlm.Path))

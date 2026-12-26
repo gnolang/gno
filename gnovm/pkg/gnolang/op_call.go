@@ -673,7 +673,7 @@ func (m *Machine) isPanicBoundary(cfr *Frame) bool {
 	}
 	// isRealmBoundary holds without cross only when m.Realm != nil.
 	return cfr.WithCross || m.Realm == cfr.LastRealm ||
-		!(m.Realm.ID.IsImmutablePkg() && m.Stage == StageRun)
+		!(m.Realm.ID.IsImmutablePkg() && (m.Stage == StageRun || (m.Stage == StageAdd && m.Realm.ID != m.addPkgID)))
 }
 
 // Finalize realm updates if realm boundary.

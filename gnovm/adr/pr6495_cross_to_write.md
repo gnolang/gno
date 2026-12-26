@@ -86,7 +86,7 @@ realm from library code (call a crossing function of the owning realm)`.
 - A callee not reached by name lends nothing: a reassigned local, a package variable, a method expression copied to a local, or a function literal kept in a variable (`var Apply = func(f func()) { f() }`) runs `f` read-only (`zrealm_ctw_owncb`, `zrealm_lend_alias_refused`).
 - Another realm's function gets no loan, even a plain one (`zrealm_lend_other_plain`): give it a crossing callback.
 - A method value never writes (`zrealm_lend_lib_shapes`); call the method directly.
-- `lib.Default.Each(func(int){ count++ })`, a method of `lib` on a variable owned by `lib` itself, is refused (`zrealm_lend_reg_plibeach`).
+- `lib.Default.Each(func(int){ count++ })` and caller-owned out-param buffers like `page.Default.Render(&sb)` on a variable owned by the library itself are refused in 0.9 (`zrealm_lend_reg_plibeach`): the method borrows the library's frozen `/p/` realm (fail-closed in 0.9; lifted for `0.10` packages).
 - Swift and Rust put the same line in the function's type; the guide compares the limits above (`gno-interrealm.md`, "The same line in Swift and Rust").
 - A local helper used inside a literal that is lent in place is refused; call the helper outside the literal, or write its body in the literal.
 - A lent literal captured, at any depth, by a function value that escapes (stored, returned, or handed to a parameter that keeps it) loses its loan at once, also when that wrapper was itself lent (`zrealm_lend_nested_two`, `zrealm_lend_captures`); following captures below the first level, and walking a `xs...` slice while a loan is live, is paid in gas.

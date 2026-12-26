@@ -55,6 +55,7 @@ type Machine struct {
 	Cycles        int64      // number of "cpu" cycles
 	GCCycle       int64      // number of "gc" cycles
 	Stage         Stage      // pre for static eval, add for package init, run otherwise
+	addPkgID      PkgID      // package currently being added/initialized in StageAdd
 	ReviveEnabled bool       // true if revive() enabled (only in testing mode for now)
 	TestMode      bool       // true under the test runner; enables test-file import trust
 	Lastline      int        // the line the VM is currently executing
@@ -604,6 +605,9 @@ func (m *Machine) runMemPackage(mpkg *std.MemPackage, save, overrides bool, prio
 		m.Store.SetCachePackage(pv)
 	}
 	m.SetActivePackage(pv)
+	prevAddPkgID := m.addPkgID
+	m.addPkgID = pv.PkgID
+	defer func() { m.addPkgID = prevAddPkgID }()
 	// run files.
 	updates := m.runFileDecls(overrides, files.Files...)
 	// populate pv.fBlocksMap.
@@ -777,6 +781,9 @@ func (m *Machine) RunFiles(fns ...*FileNode) {
 	if pv == nil {
 		panic("RunFiles requires Machine.Package")
 	}
+	prevAddPkgID := m.addPkgID
+	m.addPkgID = pv.PkgID
+	defer func() { m.addPkgID = prevAddPkgID }()
 	rlm := pv.GetRealm()
 	if rlm == nil && pv.IsRealm() {
 		rlm = NewRealm(pv.PkgPath) // throwaway
@@ -1343,6 +1350,11 @@ func (m *Machine) RunDeclaration(d Decl) {
 	d = Preprocess(m.Store, pn, d).(Decl)
 	// do not SaveBlockNodes(m.Store, d).
 	pn.PrepareNewValues(m.Alloc, m.Package)
+	prevAddPkgID := m.addPkgID
+	if m.Package != nil {
+		m.addPkgID = m.Package.PkgID
+	}
+	defer func() { m.addPkgID = prevAddPkgID }()
 	m.runDeclaration(d)
 	if debug {
 		if pn != m.Package.GetBlock(m.Store).GetSource(m.Store) {
