@@ -19,7 +19,7 @@ type dataIO struct {
 	error bool
 }
 
-func (d *dataIO) read(n int) []byte {
+func (d mut *dataIO) read(n int) []byte {
 	if len(d.p) < n {
 		d.p = nil
 		d.error = true
@@ -30,7 +30,7 @@ func (d *dataIO) read(n int) []byte {
 	return p
 }
 
-func (d *dataIO) big4() (n uint32, ok bool) {
+func (d mut *dataIO) big4() (n uint32, ok bool) {
 	p := d.read(4)
 	if len(p) < 4 {
 		d.error = true
@@ -39,7 +39,7 @@ func (d *dataIO) big4() (n uint32, ok bool) {
 	return uint32(p[3]) | uint32(p[2])<<8 | uint32(p[1])<<16 | uint32(p[0])<<24, true
 }
 
-func (d *dataIO) big8() (n uint64, ok bool) {
+func (d mut *dataIO) big8() (n uint64, ok bool) {
 	n1, ok1 := d.big4()
 	n2, ok2 := d.big4()
 	if !ok1 || !ok2 {
@@ -49,7 +49,7 @@ func (d *dataIO) big8() (n uint64, ok bool) {
 	return (uint64(n1) << 32) | uint64(n2), true
 }
 
-func (d *dataIO) byte() (n byte, ok bool) {
+func (d mut *dataIO) byte() (n byte, ok bool) {
 	p := d.read(1)
 	if len(p) < 1 {
 		d.error = true
@@ -59,7 +59,7 @@ func (d *dataIO) byte() (n byte, ok bool) {
 }
 
 // rest returns the rest of the data in the buffer.
-func (d *dataIO) rest() []byte {
+func (d mut *dataIO) rest() []byte {
 	r := d.p
 	d.p = nil
 	return r
@@ -91,8 +91,8 @@ func LoadLocationFromTZData(name string, data []byte) (*Location, error) {
 
 	// 1-byte version, then 15 bytes of padding
 	var version int
-	var p []byte
-	if p = d.read(16); len(p) != 16 {
+	p := d.read(16)
+	if len(p) != 16 {
 		return nil, errBadData
 	} else {
 		switch p[0] {

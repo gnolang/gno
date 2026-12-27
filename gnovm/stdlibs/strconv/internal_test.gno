@@ -6,7 +6,7 @@
 
 package strconv
 
-func NewDecimal(i uint64) *decimal {
+func NewDecimal(i uint64) mut *decimal {
 	d := new(decimal)
 	d.Assign(i)
 	return d

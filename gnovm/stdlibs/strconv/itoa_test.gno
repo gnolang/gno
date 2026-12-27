@@ -211,10 +211,12 @@ func BenchmarkFormatIntSmall(b *testing.B) {
 	smallInts := []int64{7, 42}
 	for _, smallInt := range smallInts {
 		b.Run(strconv.Itoa(int(smallInt)), func(b *testing.B) {
+			var sink int
 			for i := 0; i < b.N; i++ {
 				s := strconv.FormatInt(smallInt, 10)
-				BenchSink += len(s)
+				sink += len(s)
 			}
+			_ = sink
 		})
 	}
 }
@@ -232,10 +234,12 @@ func BenchmarkAppendUintVarlen(b *testing.B) {
 	for _, test := range varlenUints {
 		b.Run(test.out, func(b *testing.B) {
 			dst := make([]byte, 0, 30)
+			var sink int
 			for j := 0; j < b.N; j++ {
 				dst = strconv.AppendUint(dst[:0], test.in, 10)
-				BenchSink += len(dst)
+				sink += len(dst)
 			}
+			_ = sink
 		})
 	}
 }

@@ -47,10 +47,11 @@ func mkState(w, p int, flags string) testState {
 		s.prec = p
 		s.precOK = true
 	}
-	s.flag = make(map[int]bool)
+	m := make(map[int]bool)
 	for _, c := range flags {
-		s.flag[int(c)] = true
+		m[int(c)] = true
 	}
+	s.flag = m
 	return s
 }
 

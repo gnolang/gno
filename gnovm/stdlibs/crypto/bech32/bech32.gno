@@ -19,7 +19,7 @@ var gen = []int{0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3}
 
 // toBytes converts each character in the string 'chars' to the value of the
 // index of the corresponding character in 'charset'.
-func toBytes(chars string) ([]byte, error) {
+func toBytes(chars string) (mut []byte, error) {
 	decoded := make([]byte, 0, len(chars))
 	for i := 0; i < len(chars); i++ {
 		index := strings.IndexByte(charset, chars[i])
@@ -123,7 +123,7 @@ func bech32Polymod(hrp string, values, checksum []byte) int {
 // and 126), otherwise the results are undefined.
 //
 // For more details on the checksum calculation, please refer to BIP 173.
-func writeBech32Checksum(hrp string, data []byte, bldr *strings.Builder,
+func writeBech32Checksum(hrp string, data []byte, bldr mut *strings.Builder,
 	version Version) {
 
 	bech32Const := int(VersionToConsts[version])
@@ -172,7 +172,7 @@ func bech32VerifyChecksum(hrp string, data []byte) (Version, bool) {
 //
 // Note that the returned data is 5-bit (base32) encoded and the human-readable
 // part will be lowercase.
-func DecodeNoLimitWithVersion(bech string) (string, []byte, Version, error) {
+func DecodeNoLimitWithVersion(bech string) (string, mut []byte, Version, error) {
 	// The minimum allowed size of a bech32 string is 8 characters, since it
 	// needs a non-empty HRP, a separator, and a 6 character checksum.
 	if len(bech) < 8 {
@@ -253,7 +253,7 @@ func DecodeNoLimitWithVersion(bech string) (string, []byte, Version, error) {
 	}
 
 	// We exclude the last 6 bytes, which is the checksum.
-	return hrp, decoded[:len(decoded)-6], bech32Version, nil
+	return hrp, decoded[: len(decoded)-6 : len(decoded)-6], bech32Version, nil
 }
 
 // DecodeNoLimit decodes a bech32 encoded string, returning the human-readable
@@ -264,7 +264,7 @@ func DecodeNoLimitWithVersion(bech string) (string, []byte, Version, error) {
 //
 // Note that the returned data is 5-bit (base32) encoded and the human-readable
 // part will be lowercase.
-func DecodeNoLimit(bech string) (string, []byte, error) {
+func DecodeNoLimit(bech string) (string, mut []byte, error) {
 	hrp, data, _, err := DecodeNoLimitWithVersion(bech)
 	return hrp, data, err
 }
@@ -274,7 +274,7 @@ func DecodeNoLimit(bech string) (string, []byte, error) {
 //
 // Note that the returned data is 5-bit (base32) encoded and the human-readable
 // part will be lowercase.
-func Decode(bech string) (string, []byte, error) {
+func Decode(bech string) (string, mut []byte, error) {
 	// The maximum allowed length for a bech32 string is 90.
 	if len(bech) > 90 {
 		return "", nil, ErrInvalidLength(len(bech))
@@ -288,7 +288,7 @@ func Decode(bech string) (string, []byte, error) {
 // return bech32 version that matches the decoded checksum. This method should
 // be used when decoding segwit addresses, as it enables additional
 // verification to ensure the proper checksum is used.
-func DecodeGeneric(bech string) (string, []byte, Version, error) {
+func DecodeGeneric(bech string) (string, mut []byte, Version, error) {
 	// The maximum allowed length for a bech32 string is 90.
 	if len(bech) > 90 {
 		return "", nil, VersionUnknown, ErrInvalidLength(len(bech))
@@ -342,7 +342,7 @@ func EncodeM(hrp string, data []byte) (string, error) {
 
 // ConvertBits converts a byte slice where each byte is encoding fromBits bits,
 // to a byte slice where each byte is encoding toBits bits.
-func ConvertBits(data []byte, fromBits, toBits uint8, pad bool) ([]byte, error) {
+func ConvertBits(data []byte, fromBits, toBits uint8, pad bool) (mut []byte, error) {
 	if fromBits < 1 || fromBits > 8 || toBits < 1 || toBits > 8 {
 		return nil, ErrInvalidBitGroups{}
 	}
@@ -432,7 +432,7 @@ func EncodeFromBase256(hrp string, data []byte) (string, error) {
 // DecodeToBase256 decodes a bech32-encoded string into its associated
 // human-readable part (HRP) and base32-encoded data, converts that data to a
 // base256-encoded byte slice and returns it along with the lowercase HRP.
-func DecodeToBase256(bech string) (string, []byte, error) {
+func DecodeToBase256(bech string) (string, mut []byte, error) {
 	hrp, data, err := Decode(bech)
 	if err != nil {
 		return "", nil, err

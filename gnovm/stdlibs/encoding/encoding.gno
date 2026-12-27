@@ -32,7 +32,7 @@ type BinaryMarshaler interface {
 // UnmarshalBinary must copy the data if it wishes to retain the data
 // after returning.
 type BinaryUnmarshaler interface {
-	UnmarshalBinary(data []byte) error
+	mut UnmarshalBinary(data []byte) error
 }
 
 // TextMarshaler is the interface implemented by an object that can
@@ -50,5 +50,5 @@ type TextMarshaler interface {
 // UnmarshalText must copy the text if it wishes to retain the text
 // after returning.
 type TextUnmarshaler interface {
-	UnmarshalText(text []byte) error
+	mut UnmarshalText(text []byte) error
 }

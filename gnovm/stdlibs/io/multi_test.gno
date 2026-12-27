@@ -18,10 +18,10 @@ type Stringer interface {
 }
 
 func TestMultiReader(t *testing.T) {
-	var mr io.Reader
-	var buf []byte
+	var mr mut io.Reader
+	var buf mut []byte
 	nread := 0
-	withFooBar := func(tests func()) {
+	withFooBar := func(tests scoped func()) {
 		r1 := strings.NewReader("foo ")
 		r2 := strings.NewReader("")
 		r3 := strings.NewReader("bar")
@@ -68,8 +68,8 @@ func TestMultiWriter(t *testing.T) {
 	sink := new(bytes.Buffer)
 	// Hide bytes.Buffer's WriteString method:
 	testMultiWriter(t, struct {
-		io.Writer
-		Stringer
+		mut io.Writer
+		mut Stringer
 	}{sink, sink})
 }
 
@@ -97,12 +97,12 @@ func TestMultiWriter_WriteStringSingleAlloc(t *testing.T) {
 
 type writeStringChecker struct{ called bool }
 
-func (c *writeStringChecker) WriteString(s string) (n int, err error) {
+func (c mut *writeStringChecker) WriteString(s string) (n int, err error) {
 	c.called = true
 	return len(s), nil
 }
 
-func (c *writeStringChecker) Write(p []byte) (n int, err error) {
+func (c mut *writeStringChecker) Write(p []byte) (n int, err error) {
 	return len(p), nil
 }
 
@@ -115,7 +115,7 @@ func TestMultiWriter_StringCheckCall(t *testing.T) {
 	}
 }
 
-func testMultiWriter(t *testing.T, sink interface {
+func testMultiWriter(t *testing.T, sink mut interface {
 	io.Writer
 	Stringer
 },
@@ -198,7 +198,7 @@ func TestMultiWriterError(t *testing.T) {
 
 // Test that MultiReader copies the input slice and is insulated from future modification.
 func TestMultiReaderCopy(t *testing.T) {
-	slice := []io.Reader{strings.NewReader("hello world")}
+	slice := []mut io.Reader{strings.NewReader("hello world")}
 	r := io.MultiReader(slice...)
 	slice[0] = nil
 	data, err := io.ReadAll(r)
@@ -210,7 +210,7 @@ func TestMultiReaderCopy(t *testing.T) {
 // Test that MultiWriter copies the input slice and is insulated from future modification.
 func TestMultiWriterCopy(t *testing.T) {
 	var buf bytes.Buffer
-	slice := []io.Writer{&buf}
+	slice := []mut io.Writer{&buf}
 	w := io.MultiWriter(slice...)
 	slice[0] = nil
 	n, err := w.Write([]byte("hello world"))
@@ -223,9 +223,9 @@ func TestMultiWriterCopy(t *testing.T) {
 }
 
 // readerFunc is an Reader implemented by the underlying func.
-type readerFunc func(p []byte) (int, error)
+type readerFunc func(p mut []byte) (int, error)
 
-func (f readerFunc) Read(p []byte) (int, error) {
+func (f readerFunc) Read(p mut []byte) (int, error) {
 	return f(p)
 }
 
@@ -271,7 +271,7 @@ func TestMultiReaderFlatten(t *testing.T) {
 // byte) and EOF at once in its Read call.
 type byteAndEOFReader byte
 
-func (b byteAndEOFReader) Read(p []byte) (n int, err error) {
+func (b byteAndEOFReader) Read(p mut []byte) (n int, err error) {
 	if len(p) == 0 {
 		// Read(0 bytes) is useless. We expect no such useless
 		// calls in this test.

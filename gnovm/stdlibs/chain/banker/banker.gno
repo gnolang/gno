@@ -47,6 +47,24 @@ import (
 // NOTE: this Gno interface is satisfied by a native go
 // type, and those can't return non-primitive objects
 // (without confusion).
+//
+// Gno 0.10 (`mut` / `scoped`) design note:
+// Banker's coin-moving methods (SendCoins, IssueCoin, RemoveCoin) intentionally
+// do NOT carry `mut`, and Banker is NOT `scoped`. This is not a special-case
+// exception in the 0.10 checker: `mut` tracks mutation of Gno heap objects and
+// prohibits cross-realm transfer (Law B1), whereas the concrete `banker` is a
+// value struct with no mutable Gno heap fields that acts as a delegatable
+// capability token backed by native bank-keeper calls. Adding `mut` or `scoped`
+// would forbid cross-realm delegation (Laws B1/B2), breaking patterns such as
+// treasury/AllowanceSender wrappers and within-message OriginSend forwarding
+// (as well as banker_persistence.txtar for `scoped`).
+//
+// Consequence for 0.10 authors: the 0.10 static checker will NOT prevent a
+// realm from exposing a retained RealmSend/RealmIssue Banker or calling its
+// methods from a non-crossing function. Authorization relies on NewBanker
+// requiring a live `cur` realm (and on the persistence pin for OriginSend);
+// follow the SECURITY warning above and do not store or export a RealmSend or
+// RealmIssue Banker to untrusted callers.
 type Banker interface {
 	GetCoins(addr address) (dst chain.Coins)
 	GetCoin(addr address, denom string) int64
@@ -193,9 +211,9 @@ func IsCanonical(b Banker) bool {
 	return ok
 }
 
-func (b banker) GetCoins(addr address) (dst chain.Coins) {
+func (b banker) GetCoins(addr address) chain.Coins {
 	denoms, amounts := bankerGetCoins(uint8(b.bt), string(addr))
-	dst = make(chain.Coins, len(denoms))
+	dst := make(chain.Coins, len(denoms))
 	for i := range dst {
 		dst[i] = chain.Coin{denoms[i], amounts[i]}
 	}
@@ -283,9 +301,9 @@ func isValidBaseDenom(denom string) bool {
 }
 
 // expandNative expands coins for usage within natively bound functions.
-func expandNative(cz chain.Coins) (denoms []string, amounts []int64) {
-	denoms = make([]string, len(cz))
-	amounts = make([]int64, len(cz))
+func expandNative(cz chain.Coins) ([]string, []int64) {
+	denoms := make([]string, len(cz))
+	amounts := make([]int64, len(cz))
 	for i, coin := range cz {
 		denoms[i] = coin.Denom
 		amounts[i] = coin.Amount

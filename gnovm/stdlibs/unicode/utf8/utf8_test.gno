@@ -622,9 +622,11 @@ func BenchmarkFullRune(b *testing.B) {
 	}
 	for _, bm := range benchmarks {
 		b.Run(bm.name, func(b *testing.B) {
+			var sink bool
 			for i := 0; i < b.N; i++ {
-				boolSink = utf8.FullRune(bm.data)
+				sink = utf8.FullRune(bm.data)
 			}
+			_ = sink
 		})
 	}
 }

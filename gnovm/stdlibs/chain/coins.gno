@@ -126,7 +126,7 @@ func NewCoins(coins ...Coin) Coins {
 	return cz.sortAndJoin()
 }
 
-func (cz Coins) sortAndJoin() Coins {
+func (cz mut Coins) sortAndJoin() Coins {
 	sort.Sort(coinsSort(cz))
 
 	// Join each coin in cz[i] with cz[i+1] if possible.
@@ -231,7 +231,7 @@ func (coins coinsSort) Less(i, j int) bool {
 	return coins[i].Denom < coins[j].Denom
 }
 
-func (coins coinsSort) Swap(i, j int) {
+func (coins mut coinsSort) Swap(i, j int) {
 	coins[i], coins[j] = coins[j], coins[i]
 }
 

@@ -352,7 +352,7 @@ func TestShuffleSmall(t *testing.T) {
 // encodePerm converts from a permuted slice of length n, such as Perm generates, to an int in [0, n!).
 // See https://en.wikipedia.org/wiki/Lehmer_code.
 // encodePerm modifies the input slice.
-func encodePerm(s []int) int {
+func encodePerm(s mut []int) int {
 	// Convert to Lehmer code.
 	for i, x := range s {
 		r := s[i+1:]
@@ -376,7 +376,6 @@ func encodePerm(s []int) int {
 func TestUniformFactorial(t *testing.T) {
 	t.Skip("This test takes ~3 mins to run on Gno at time of writing, even in its short form")
 
-	r := rand.New(rand.NewPCG(1, 2))
 	top := 6
 	if testing.Short() {
 		top = 3
@@ -390,25 +389,26 @@ func TestUniformFactorial(t *testing.T) {
 			}
 
 			// Test a few different ways to generate a uniform distribution.
-			p := make([]int, n) // re-usable slice for Shuffle generator
-			tests := [...]struct {
-				name string
-				fn   func() int
-			}{
-				{name: "Int32N", fn: func() int { return int(r.Int32N(int32(nfact))) }},
-				{name: "Perm", fn: func() int { return encodePerm(r.Perm(n)) }},
-				{name: "Shuffle", fn: func() int {
-					// Generate permutation using Shuffle.
-					for i := range p {
-						p[i] = i
-					}
-					r.Shuffle(n, func(i, j int) { p[i], p[j] = p[j], p[i] })
-					return encodePerm(p)
-				}},
-			}
+			names := [...]string{"Int32N", "Perm", "Shuffle"}
 
-			for _, test := range tests {
-				t.Run(test.name, func(t *testing.T) {
+			for _, name := range names {
+				t.Run(name, func(t *testing.T) {
+					r := rand.New(rand.NewPCG(1, 2))
+					p := make([]int, n) // re-usable slice for Shuffle generator
+					next := func() int {
+						switch name {
+						case "Int32N":
+							return int(r.Int32N(int32(nfact)))
+						case "Perm":
+							return encodePerm(r.Perm(n))
+						default:
+							for i := range p {
+								p[i] = i
+							}
+							r.Shuffle(n, func(i, j int) { p[i], p[j] = p[j], p[i] })
+							return encodePerm(p)
+						}
+					}
 					// Gather chi-squared values and check that they follow
 					// the expected normal distribution given n!-1 degrees of freedom.
 					// See https://en.wikipedia.org/wiki/Pearson%27s_chi-squared_test and
@@ -423,7 +423,7 @@ func TestUniformFactorial(t *testing.T) {
 						const iters = 1000
 						counts := make([]int, nfact)
 						for i := 0; i < iters; i++ {
-							counts[test.fn()]++
+							counts[next()]++
 						}
 						// Calculate chi-squared and add to samples.
 						want := iters / float64(nfact)
@@ -453,7 +453,7 @@ func TestUniformFactorial(t *testing.T) {
 
 var Sink uint64
 
-func testRand() *rand.Rand {
+func testRand() mut *rand.Rand {
 	return rand.New(rand.NewPCG(1, 2))
 }
 

@@ -12,8 +12,8 @@ import (
 // A queue is a 'sparse array' holding pending threads of execution.
 // See https://research.swtch.com/2008/03/using-uninitialized-memory-for-fun-and.html
 type queue struct {
-	sparse []uint32
-	dense  []entry
+	sparse mut []uint32
+	dense  mut []entry
 }
 
 // An entry is an entry on a queue.
@@ -22,7 +22,7 @@ type queue struct {
 // knows it has considered that pc. Such entries have t == nil.
 type entry struct {
 	pc uint32
-	t  *thread
+	t  mut *thread
 }
 
 // A thread is the state of a single path through the machine:
@@ -30,17 +30,17 @@ type entry struct {
 // See https://swtch.com/~rsc/regexp/regexp2.html
 type thread struct {
 	inst *syntax.Inst
-	cap  []int
+	cap  mut []int
 }
 
 // A machine holds all the state during an NFA simulation for p.
 type machine struct {
-	re       *Regexp      // corresponding Regexp
-	p        *syntax.Prog // compiled program
-	q0, q1   queue        // two queues for runq, nextq
-	pool     []*thread    // pool of available threads
-	matched  bool         // whether a match was found
-	matchcap []int        // capture information for the match
+	re       *Regexp           // corresponding Regexp
+	p        *syntax.Prog      // compiled program
+	q0, q1   queue             // two queues for runq, nextq
+	pool     mut []mut *thread // pool of available threads
+	matched  bool              // whether a match was found
+	matchcap mut []int         // capture information for the match
 
 	inputs inputs
 }
@@ -52,24 +52,24 @@ type inputs struct {
 	reader inputReader
 }
 
-func (i *inputs) newBytes(b []byte) input {
+func (i mut *inputs) newBytes(b []byte) mut input {
 	i.bytes.str = b
 	return &i.bytes
 }
 
-func (i *inputs) newString(s string) input {
+func (i mut *inputs) newString(s string) mut input {
 	i.string.str = s
 	return &i.string
 }
 
-func (i *inputs) newReader(r io.RuneReader) input {
+func (i mut *inputs) newReader(r mut io.RuneReader) mut input {
 	i.reader.r = r
 	i.reader.atEOT = false
 	i.reader.pos = 0
 	return &i.reader
 }
 
-func (i *inputs) clear() {
+func (i mut *inputs) clear() {
 	// We need to clear 1 of these.
 	// Avoid the expense of clearing the others (pointer write barrier).
 	if i.bytes.str != nil {
@@ -81,7 +81,7 @@ func (i *inputs) clear() {
 	}
 }
 
-func (i *inputs) init(r io.RuneReader, b []byte, s string) (input, int) {
+func (i mut *inputs) init(r mut io.RuneReader, b []byte, s string) (mut input, int) {
 	if r != nil {
 		return i.newReader(r), 0
 	}
@@ -91,7 +91,7 @@ func (i *inputs) init(r io.RuneReader, b []byte, s string) (input, int) {
 	return i.newString(s), len(s)
 }
 
-func (m *machine) init(ncap int) {
+func (m mut *machine) init(ncap int) {
 	for _, t := range m.pool {
 		t.cap = t.cap[:ncap]
 	}
@@ -100,8 +100,8 @@ func (m *machine) init(ncap int) {
 
 // alloc allocates a new thread with the given instruction.
 // It uses the free pool if possible.
-func (m *machine) alloc(i *syntax.Inst) *thread {
-	var t *thread
+func (m mut *machine) alloc(i *syntax.Inst) mut *thread {
+	var t mut *thread
 	if n := len(m.pool); n > 0 {
 		t = m.pool[n-1]
 		m.pool = m.pool[:n-1]
@@ -171,7 +171,7 @@ func (f lazyFlag) match(op syntax.EmptyOp) bool {
 // match runs the machine over the input starting at pos.
 // It reports whether a match was found.
 // If so, m.matchcap holds the submatch information.
-func (m *machine) match(i input, pos int) bool {
+func (m mut *machine) match(i mut input, pos int) bool {
 	startCond := m.re.cond
 	if startCond == ^syntax.EmptyOp(0) { // impossible
 		return false
@@ -242,7 +242,7 @@ func (m *machine) match(i input, pos int) bool {
 }
 
 // clear frees all threads on the thread queue.
-func (m *machine) clear(q *queue) {
+func (m mut *machine) clear(q mut *queue) {
 	for _, d := range q.dense {
 		if d.t != nil {
 			m.pool = append(m.pool, d.t)
@@ -256,7 +256,7 @@ func (m *machine) clear(q *queue) {
 // The step processes the rune c (which may be endOfText),
 // which starts at position pos and ends at nextPos.
 // nextCond gives the setting for the empty-width flags after c.
-func (m *machine) step(runq, nextq *queue, pos, nextPos int, c rune, nextCond *lazyFlag) {
+func (m mut *machine) step(runq, nextq mut *queue, pos, nextPos int, c rune, nextCond *lazyFlag) {
 	longest := m.re.longest
 	for j := 0; j < len(runq.dense); j++ {
 		d := &runq.dense[j]
@@ -313,7 +313,7 @@ func (m *machine) step(runq, nextq *queue, pos, nextPos int, c rune, nextCond *l
 // It also recursively adds an entry for all instructions reachable from pc by following
 // empty-width conditions satisfied by cond.  pos gives the current position
 // in the input.
-func (m *machine) add(q *queue, pc uint32, pos int, cap_ []int, cond *lazyFlag, t *thread) *thread {
+func (m mut *machine) add(q mut *queue, pc uint32, pos int, cap_ mut []int, cond *lazyFlag, t mut *thread) mut *thread {
 Again:
 	if pc == 0 {
 		return t
@@ -374,13 +374,13 @@ Again:
 
 type onePassMachine struct {
 	inputs   inputs
-	matchcap []int
+	matchcap mut []int
 }
 
 // XXX sync not yet supported
 // var onePassPool sync.Pool
 
-func newOnePassMachine() *onePassMachine {
+func newOnePassMachine() mut *onePassMachine {
 	// m, ok := onePassPool.Get().(*onePassMachine)
 	// if !ok {
 	m := new(onePassMachine)
@@ -388,13 +388,13 @@ func newOnePassMachine() *onePassMachine {
 	return m
 }
 
-func freeOnePassMachine(m *onePassMachine) {
+func freeOnePassMachine(m mut *onePassMachine) {
 	m.inputs.clear()
 	// onePassPool.Put(m)
 }
 
 // doOnePass implements r.doExecute using the one-pass execution engine.
-func (re *Regexp) doOnePass(ir io.RuneReader, ib []byte, is string, pos, ncap int, dstCap []int) []int {
+func (re *Regexp) doOnePass(ir mut io.RuneReader, ib []byte, is string, pos, ncap int, dstCap mut []int) mut []int {
 	startCond := re.cond
 	if startCond == ^syntax.EmptyOp(0) { // impossible
 		return nil
@@ -510,7 +510,7 @@ Return:
 }
 
 // doMatch reports whether either r, b or s match the regexp.
-func (re *Regexp) doMatch(r io.RuneReader, b []byte, s string) bool {
+func (re *Regexp) doMatch(r mut io.RuneReader, b []byte, s string) bool {
 	return re.doExecute(r, b, s, 0, 0, nil) != nil
 }
 
@@ -518,7 +518,7 @@ func (re *Regexp) doMatch(r io.RuneReader, b []byte, s string) bool {
 // of its subexpressions to dstCap and returns dstCap.
 //
 // nil is returned if no matches are found and non-nil if matches are found.
-func (re *Regexp) doExecute(r io.RuneReader, b []byte, s string, pos int, ncap int, dstCap []int) []int {
+func (re *Regexp) doExecute(r mut io.RuneReader, b []byte, s string, pos int, ncap int, dstCap mut []int) mut []int {
 	if dstCap == nil {
 		// Make sure 'return dstCap' is non-nil.
 		dstCap = arrayNoInts[:0:0]

@@ -46,27 +46,39 @@ func TestInterrealmV3MigratedStdlibsAndExamples(t *testing.T) {
 		require.Empty(t, errMsg, "avl/v0 failed Interrealm v3 deploy: %s", errMsg)
 	})
 
-	t.Run("strings_builder_0p9", func(t *testing.T) {
+	t.Run("strings_builder_0p10", func(t *testing.T) {
+		builderModBytes, err := os.ReadFile(filepath.Join(repoRoot, "gnovm", "stdlibs", "strings", "gnomod.toml"))
+		require.NoError(t, err)
 		builderBytes, err := os.ReadFile(filepath.Join(repoRoot, "gnovm", "stdlibs", "strings", "builder.gno"))
+		require.NoError(t, err)
+		utf8ModBytes, err := os.ReadFile(filepath.Join(repoRoot, "gnovm", "stdlibs", "unicode", "utf8", "gnomod.toml"))
 		require.NoError(t, err)
 		utf8Bytes, err := os.ReadFile(filepath.Join(repoRoot, "gnovm", "stdlibs", "unicode", "utf8", "utf8.gno"))
 		require.NoError(t, err)
 
 		st := wgNewStore()
 		mpUtf8 := &std.MemPackage{
-			Type:  MPStdlibProd,
-			Name:  "utf8",
-			Path:  "unicode/utf8",
-			Files: []*std.MemFile{{Name: "utf8.gno", Body: string(utf8Bytes)}},
+			Type: MPStdlibProd,
+			Name: "utf8",
+			Path: "unicode/utf8",
+			Files: []*std.MemFile{
+				{Name: "gnomod.toml", Body: string(utf8ModBytes)},
+				{Name: "utf8.gno", Body: string(utf8Bytes)},
+			},
 		}
+		require.True(t, MemPackageIsInterrealmV3(mpUtf8), "unicode/utf8 must opt into gno 0.10")
 		require.Empty(t, wgDeploy(st, mpUtf8))
 
 		mpBuilder := &std.MemPackage{
-			Type:  MPStdlibProd,
-			Name:  "strings",
-			Path:  "strings",
-			Files: []*std.MemFile{{Name: "builder.gno", Body: string(builderBytes)}},
+			Type: MPStdlibProd,
+			Name: "strings",
+			Path: "strings",
+			Files: []*std.MemFile{
+				{Name: "gnomod.toml", Body: string(builderModBytes)},
+				{Name: "builder.gno", Body: string(builderBytes)},
+			},
 		}
+		require.True(t, MemPackageIsInterrealmV3(mpBuilder), "strings must opt into gno 0.10")
 		errMsg := wgDeploy(st, mpBuilder)
 		require.Empty(t, errMsg, "strings/builder.gno failed deploy: %s", errMsg)
 	})

@@ -120,7 +120,7 @@ func TestEncoderDecoder(t *testing.T) {
 
 			var buf bytes.Buffer
 			enc := NewEncoder(&buf)
-			r := struct{ io.Reader }{bytes.NewReader(input)} // io.Reader only; not io.WriterTo
+			r := struct{ mut io.Reader }{bytes.NewReader(input)} // io.Reader only; not io.WriterTo
 			if n, err := io.CopyBuffer(enc, r, make([]byte, 7)); n != int64(len(input)) || err != nil {
 				t.Errorf("encoder.Write(%q*%d) = (%d, %v), want (%d, nil)", test.dec, multiplier, n, err, len(input))
 				continue
@@ -133,7 +133,7 @@ func TestEncoderDecoder(t *testing.T) {
 
 			dec := NewDecoder(&buf)
 			var decBuf bytes.Buffer
-			w := struct{ io.Writer }{&decBuf} // io.Writer only; not io.ReaderFrom
+			w := struct{ mut io.Writer }{&decBuf} // io.Writer only; not io.ReaderFrom
 			if _, err := io.CopyBuffer(w, dec, make([]byte, 7)); err != nil || decBuf.Len() != len(input) {
 				t.Errorf("decoder.Read(%q*%d) = (%d, %v), want (%d, nil)", test.enc, multiplier, decBuf.Len(), err, len(input))
 			}
@@ -233,7 +233,7 @@ var expectedHexDump = []byte(`00000000  1e 1f 20 21 22 23 24 25  26 27 28 29 2a 
 00000020  3e 3f 40 41 42 43 44 45                           |>?@ABCDE|
 `)
 
-var sink []byte
+var sink mut []byte
 
 func BenchmarkEncode(b *testing.B) {
 	for _, size := range []int{256, 1024, 4096, 16384} {
@@ -241,9 +241,10 @@ func BenchmarkEncode(b *testing.B) {
 		sink = make([]byte, 2*size)
 
 		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			dst := make([]byte, 2*size)
 			b.SetBytes(int64(size))
 			for i := 0; i < b.N; i++ {
-				Encode(sink, src)
+				Encode(dst, src)
 			}
 		})
 	}
@@ -255,9 +256,10 @@ func BenchmarkDecode(b *testing.B) {
 		sink = make([]byte, size/2)
 
 		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			dst := make([]byte, size/2)
 			b.SetBytes(int64(size))
 			for i := 0; i < b.N; i++ {
-				Decode(sink, src)
+				Decode(dst, src)
 			}
 		})
 	}

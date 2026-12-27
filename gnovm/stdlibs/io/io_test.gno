@@ -93,7 +93,7 @@ type writeToChecker struct {
 	writeToCalled bool
 }
 
-func (wt *writeToChecker) WriteTo(w io.Writer) (int64, error) {
+func (wt mut *writeToChecker) WriteTo(w mut io.Writer) (int64, error) {
 	wt.writeToCalled = true
 	return wt.Buffer.WriteTo(w)
 }
@@ -117,7 +117,7 @@ type zeroErrReader struct {
 	err error
 }
 
-func (r zeroErrReader) Read(p []byte) (int, error) {
+func (r zeroErrReader) Read(p mut []byte) (int, error) {
 	return copy(p, []byte{0}), r.err
 }
 
@@ -196,16 +196,16 @@ func BenchmarkCopyNLarge(b *testing.B) {
 }
 
 type noReadFrom struct {
-	w io.Writer
+	w mut io.Writer
 }
 
-func (w *noReadFrom) Write(p []byte) (n int, err error) {
+func (w mut *noReadFrom) Write(p []byte) (n int, err error) {
 	return w.w.Write(p)
 }
 
 type wantedAndErrReader struct{}
 
-func (wantedAndErrReader) Read(p []byte) (int, error) {
+func (wantedAndErrReader) Read(p mut []byte) (int, error) {
 	return len(p), errors.New("wantedAndErrReader error")
 }
 
@@ -258,7 +258,7 @@ type dataAndErrorBuffer struct {
 	bytes.Buffer
 }
 
-func (r *dataAndErrorBuffer) Read(p []byte) (n int, err error) {
+func (r mut *dataAndErrorBuffer) Read(p mut []byte) (n int, err error) {
 	n, err = r.Buffer.Read(p)
 	if n > 0 && r.Buffer.Len() == 0 && err == nil {
 		err = r.err
@@ -278,7 +278,7 @@ func TestReadAtLeastWithDataAndError(t *testing.T) {
 	testReadAtLeast(t, &rb)
 }
 
-func testReadAtLeast(t *testing.T, rb io.ReadWriter) {
+func testReadAtLeast(t *testing.T, rb mut io.ReadWriter) {
 	rb.Write([]byte("0123"))
 	buf := make([]byte, 2)
 	n, err := io.ReadAtLeast(rb, buf, 2)
@@ -465,12 +465,12 @@ func TestCopyLargeWriter(t *testing.T) {
 func TestNopCloserWriterToForwarding(t *testing.T) {
 	for _, tc := range [...]struct {
 		Name string
-		r    io.Reader
+		r    mut io.Reader
 	}{
-		{"not a WriterTo", io.Reader(nil)},
+		{"not a WriterTo", nil},
 		{"a WriterTo", struct {
-			io.Reader
-			io.WriterTo
+			mut io.Reader
+			mut io.WriterTo
 		}{}},
 	} {
 		nc := io.NopCloser(tc.r)
@@ -548,11 +548,10 @@ func TestNopCloserWriterToForwarding(t *testing.T) {
 // When `os.CreateTemp` is available in the future, we should change the test
 // to use the original approach instead of this method. (just un-comment the test above)
 func TestOffsetWriter_Seek(t *testing.T) {
-	buf := new(bytes.Buffer)
-	w := io.NewOffsetWriter(testWriterAt{buf}, 0)
-
 	// Should throw error errWhence if whence is not valid
 	t.Run("errWhence", func(t *testing.T) {
+		buf := new(bytes.Buffer)
+		w := io.NewOffsetWriter(testWriterAt{buf}, 0)
 		for _, whence := range []int{-3, -2, -1, 3, 4, 5} {
 			var offset int64 = 0
 			gotOff, gotErr := w.Seek(offset, whence)
@@ -566,6 +565,8 @@ func TestOffsetWriter_Seek(t *testing.T) {
 
 	// Should throw error errOffset if offset is negative
 	t.Run("errOffset", func(t *testing.T) {
+		buf := new(bytes.Buffer)
+		w := io.NewOffsetWriter(testWriterAt{buf}, 0)
 		for _, whence := range []int{io.SeekStart, io.SeekCurrent} {
 			for offset := int64(-3); offset < 0; offset++ {
 				gotOff, gotErr := w.Seek(offset, whence)
@@ -579,6 +580,8 @@ func TestOffsetWriter_Seek(t *testing.T) {
 	})
 
 	t.Run("normal", func(t *testing.T) {
+		buf := new(bytes.Buffer)
+		w := io.NewOffsetWriter(testWriterAt{buf}, 0)
 		tests := []struct {
 			offset    int64
 			whence    int
@@ -602,12 +605,19 @@ func TestOffsetWriter_Seek(t *testing.T) {
 }
 
 type testWriterAt struct {
-	buf *bytes.Buffer
+	buf mut *bytes.Buffer
 }
 
 func (w testWriterAt) WriteAt(p []byte, off int64) (n int, err error) {
-	if int64(w.buf.Len()) < off+int64(len(p)) {
-		w.buf.Grow(int(off + int64(len(p)) - int64(w.buf.Len())))
+	cur := w.buf.Bytes()
+	end := int(off) + len(p)
+	if end < len(cur) {
+		end = len(cur)
 	}
-	return copy(w.buf.Bytes()[off:], p), nil
+	tmp := make([]byte, end)
+	copy(tmp, cur)
+	n = copy(tmp[off:], p)
+	w.buf.Reset()
+	w.buf.Write(tmp)
+	return n, nil
 }

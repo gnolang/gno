@@ -190,7 +190,7 @@ var onePassTests = []struct {
 func TestCompileOnePass(t *testing.T) {
 	var (
 		p   *syntax.Prog
-		re  *syntax.Regexp
+		re  mut *syntax.Regexp
 		err error
 	)
 	for _, test := range onePassTests {

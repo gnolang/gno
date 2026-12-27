@@ -20,12 +20,12 @@ type PCG struct {
 }
 
 // NewPCG returns a new PCG seeded with the given values.
-func NewPCG(seed1, seed2 uint64) *PCG {
+func NewPCG(seed1, seed2 uint64) mut *PCG {
 	return &PCG{seed1, seed2}
 }
 
 // Seed resets the PCG to behave the same way as NewPCG(seed1, seed2).
-func (p *PCG) Seed(seed1, seed2 uint64) {
+func (p mut *PCG) Seed(seed1, seed2 uint64) {
 	p.hi = seed1
 	p.lo = seed2
 }
@@ -38,7 +38,7 @@ func beUint64(b []byte) uint64 {
 }
 
 // binary.bigEndian.PutUint64, copied to avoid dependency
-func bePutUint64(b []byte, v uint64) {
+func bePutUint64(b mut []byte, v uint64) {
 	_ = b[7] // early bounds check to guarantee safety of writes below
 	b[0] = byte(v >> 56)
 	b[1] = byte(v >> 48)
@@ -62,7 +62,7 @@ func (p *PCG) MarshalBinary() ([]byte, error) {
 var errUnmarshalPCG = errors.New("invalid PCG encoding")
 
 // UnmarshalBinary implements the encoding.BinaryUnmarshaler interface.
-func (p *PCG) UnmarshalBinary(data []byte) error {
+func (p mut *PCG) UnmarshalBinary(data []byte) error {
 	if len(data) != 20 || string(data[:4]) != "pcg:" {
 		return errUnmarshalPCG
 	}
@@ -71,7 +71,7 @@ func (p *PCG) UnmarshalBinary(data []byte) error {
 	return nil
 }
 
-func (p *PCG) next() (hi, lo uint64) {
+func (p mut *PCG) next() (hi, lo uint64) {
 	// https://github.com/imneme/pcg-cpp/blob/428802d1a5/include/pcg_random.hpp#L161
 	//
 	// Numpy's PCG multiplies by the 64-bit value cheapMul
@@ -98,7 +98,7 @@ func (p *PCG) next() (hi, lo uint64) {
 }
 
 // Uint64 return a uniformly-distributed random uint64 value.
-func (p *PCG) Uint64() uint64 {
+func (p mut *PCG) Uint64() uint64 {
 	hi, lo := p.next()
 
 	// XSL-RR would be

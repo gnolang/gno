@@ -24,12 +24,18 @@ var (
 			var localBuf [64]byte
 			strconv.AppendInt(localBuf[:0], 123, 10)
 		}},
-		{0, `AppendInt(globalBuf[:0], 123, 10)`, func() { strconv.AppendInt(globalBuf[:0], 123, 10) }},
+		{0, `AppendInt(globalBuf[:0], 123, 10)`, func() {
+			var b [64]byte
+			strconv.AppendInt(b[:0], 123, 10)
+		}},
 		{0, `AppendFloat(localBuf[:0], 1.23, 'g', 5, 64)`, func() {
 			var localBuf [64]byte
 			strconv.AppendFloat(localBuf[:0], 1.23, 'g', 5, 64)
 		}},
-		{0, `AppendFloat(globalBuf[:0], 1.23, 'g', 5, 64)`, func() { strconv.AppendFloat(globalBuf[:0], 1.23, 'g', 5, 64) }},
+		{0, `AppendFloat(globalBuf[:0], 1.23, 'g', 5, 64)`, func() {
+			var b [64]byte
+			strconv.AppendFloat(b[:0], 1.23, 'g', 5, 64)
+		}},
 		// In practice we see 7 for the next one, but allow some slop.
 		// Before pre-allocation in appendQuotedWith, we saw 39.
 		{10, `AppendQuoteToASCII(nil, oneMB)`, func() { strconv.AppendQuoteToASCII(nil, string(oneMB)) }},

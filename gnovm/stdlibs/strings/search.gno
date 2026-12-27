@@ -42,7 +42,7 @@ type stringFinder struct {
 	// suffix "xxabc" is not found elsewhere in the pattern. However, its
 	// rightmost "abc" (at position 6) is a prefix of the whole pattern, so
 	// goodSuffixSkip[3] == shift+len(suffix) == 6+5 == 11.
-	goodSuffixSkip []int
+	goodSuffixSkip mut []int
 }
 
 func makeStringFinder(pattern string) *stringFinder {
