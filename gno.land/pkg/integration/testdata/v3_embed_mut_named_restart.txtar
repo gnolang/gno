@@ -1,0 +1,31 @@
+# A named struct keeps its embedded mut field across a restart, so the
+# promoted method still matches a mut interface in a later tx.
+loadpkg gno.land/r/zzq/embed $WORK/loc
+
+gnoland start
+
+gnokey maketx call -pkgpath gno.land/r/zzq/embed -func Poke -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout OK!
+
+-- loc/gnomod.toml --
+module = "gno.land/r/zzq/embed"
+gno = "0.10"
+-- loc/loc.gno --
+package embed
+
+type Base struct{ V int }
+
+func (b mut *Base) add(d int) { b.V += d }
+
+type adder interface{ mut add(int) }
+
+var x mut any
+
+type W struct{ mut *Base }
+
+func init() {
+	x = &W{&Base{}}
+	x.(mut adder).add(1)
+}
+
+func Poke(cur realm) { x.(mut adder).add(1) }

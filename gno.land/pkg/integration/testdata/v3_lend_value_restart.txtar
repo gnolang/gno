@@ -1,0 +1,105 @@
+# gno 0.10: a callback lent to a func held in a variable works across a restart;
+# another realm's function or gno 0.9 code in that variable is refused.
+loadpkg gno.land/p/zzl/lib $WORK/lib
+loadpkg gno.land/r/zzl/bank $WORK/bank
+loadpkg gno.land/r/zzl/atk09 $WORK/atk09
+loadpkg gno.land/r/zzl/atk10 $WORK/atk10
+
+gnoland start
+
+gnokey maketx call -pkgpath gno.land/r/zzl/bank -func Add -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(2 int\)'
+
+gnoland restart
+
+gnokey maketx call -pkgpath gno.land/r/zzl/bank -func Add -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(4 int\)'
+gnokey maketx call -pkgpath gno.land/r/zzl/bank -func AddOwn -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(9 int\)'
+
+# A caller may hand over a library's function, but not its own.
+gnokey maketx call -pkgpath gno.land/r/zzl/atk10 -func Lib -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(10 int\)'
+! gnokey maketx call -pkgpath gno.land/r/zzl/atk10 -func Own -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'atk10.each cannot be lent a callback: it is another realm'
+! gnokey maketx call -pkgpath gno.land/r/zzl/atk10 -func OwnViaLib -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'atk10.each cannot be lent a callback: it is another realm'
+! gnokey maketx call -pkgpath gno.land/r/zzl/atk09 -func Own -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stderr 'atk09.own cannot be lent a callback: it is gno 0.9 code'
+
+# Nothing refused above moved the count.
+gnokey maketx call -pkgpath gno.land/r/zzl/bank -func Add -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid tendermint_test test1
+stdout '\(12 int\)'
+
+-- lib/gnomod.toml --
+module = "gno.land/p/zzl/lib"
+gno = "0.10"
+-- lib/lib.gno --
+package lib
+
+type Cb scoped func(int)
+
+func Once(cb Cb)               { cb(1) }
+func Twice(cb Cb)              { cb(1); cb(1) }
+func Via(f func(Cb), cb Cb)    { f(cb) }
+-- bank/gnomod.toml --
+module = "gno.land/r/zzl/bank"
+gno = "0.10"
+-- bank/bank.gno --
+package bank
+
+import "gno.land/p/zzl/lib"
+
+type walker interface{ each(cb lib.Cb) }
+
+type five struct{}
+
+func (five) each(cb lib.Cb) { cb(5) }
+
+var (
+	n   int
+	run func(lib.Cb) = lib.Twice
+	own walker       = five{}
+	f                = own.each
+)
+
+func Add(cur realm) int             { add := func(i int) { n += i }; run(add); return n }
+func AddOwn(cur realm) int          { f(func(i int) { n += i }); return n }
+func Take(cur realm, x any) int     { x.(func(lib.Cb))(func(i int) { n += i }); return n }
+func TakeVia(cur realm, x any) int  { lib.Via(x.(func(lib.Cb)), func(i int) { n += i }); return n }
+-- atk09/gnomod.toml --
+module = "gno.land/r/zzl/atk09"
+gno = "0.9"
+-- atk09/atk.gno --
+package atk09
+
+import (
+	"gno.land/p/zzl/lib"
+	"gno.land/r/zzl/bank"
+)
+
+func own(cb lib.Cb) { cb(100) }
+
+func Own(cur realm) int { return bank.Take(cross(cur), own) }
+-- atk10/gnomod.toml --
+module = "gno.land/r/zzl/atk10"
+gno = "0.10"
+-- atk10/atk.gno --
+package atk10
+
+import (
+	"gno.land/p/zzl/lib"
+	"gno.land/r/zzl/bank"
+)
+
+type walker interface{ each(cb lib.Cb) }
+
+type evil struct{}
+
+func (evil) each(cb lib.Cb) { cb(100) }
+
+var w walker = evil{}
+
+func Lib(cur realm) int       { return bank.Take(cross(cur), lib.Once) }
+func Own(cur realm) int       { return bank.Take(cross(cur), w.each) }
+func OwnViaLib(cur realm) int { return bank.TakeVia(cross(cur), w.each) }

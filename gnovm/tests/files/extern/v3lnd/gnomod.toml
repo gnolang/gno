@@ -1,0 +1,2 @@
+module = "filetests/extern/v3lnd"
+gno = "0.10"

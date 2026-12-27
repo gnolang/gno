@@ -1,0 +1,46 @@
+# Legacy gno 0.9 packages using `mut` and `scoped` as ordinary identifiers
+# (including `mut *T` struct fields that would silently become embedded fields
+# if scanned) deploy, restart, and run with identical results before and after
+# node restart.
+
+gnoland start
+
+gnokey maketx addpkg -pkgdir $WORK/legacy -pkgpath gno.land/r/$test1_user_addr/legacyident -gas-fee 1000000ugnot -gas-wanted 30_000_000 -chainid=tendermint_test test1
+stdout 'OK!'
+
+gnokey maketx call -pkgpath gno.land/r/$test1_user_addr/legacyident -func Check -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid tendermint_test test1
+stdout '\(42 int\)\n\(5 int\)\n\(false bool\)'
+
+gnoland restart
+
+gnokey maketx call -pkgpath gno.land/r/$test1_user_addr/legacyident -func Check -gas-fee 1000000ugnot -gas-wanted 10_000_000 -chainid tendermint_test test1
+stdout '\(42 int\)\n\(5 int\)\n\(false bool\)'
+
+-- legacy/gnomod.toml --
+module = "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/legacyident"
+gno = "0.9"
+
+-- legacy/legacy.gno --
+package legacyident
+
+type T struct{ N int }
+
+func (t *T) Name() string { return "T" }
+
+type Namer interface{ Name() string }
+
+type S struct {
+	mut *T
+}
+
+func addOne(mut int) int          { return mut + 1 }
+func apply(scoped func() int) int { return scoped() }
+
+func Check(cur realm) (int, int, bool) {
+	mut := 6
+	v1 := mut*7 + addOne(-1)
+	v2 := apply(func() int { return 5 })
+	var x any = &S{}
+	_, promoted := x.(Namer)
+	return v1, v2, promoted
+}
