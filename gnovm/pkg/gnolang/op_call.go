@@ -18,7 +18,7 @@ func (m *Machine) doOpPrecall() {
 	switch fv := v.(type) {
 	case *FuncValue:
 		m.incrCPU(OpCPUPrecallFunc)
-		m.pushFrameCall(cx, fv, TypedValue{}, PkgID{}, 0, false, false)
+		m.pushFrameCall(cx, fv, TypedValue{}, PkgID{}, 0, false, false, "", v3RONone)
 		m.PushOp(OpCall)
 		isCrossing := fv.IsCrossing()
 		if isCrossing {
@@ -29,20 +29,20 @@ func (m *Machine) doOpPrecall() {
 		}
 	case *BoundMethodValue:
 		m.incrCPU(OpCPUPrecallBoundMethod)
-		fn, recv := fv.Func, fv.Receiver
+		fn, recv, plainEmbed := fv.Func, fv.Receiver, v3RONone
 		// A lazy interface bind resolves its concrete method + receiver at
 		// call time, walking the saved operand's current value (Go's call-time
 		// dispatch). A resolved bind is used as-is. nil derefs raise within the
 		// walk (caught by the Run loop).
 		if fv.IsLazy() {
-			fn, recv = resolveLazyBound(m, fv)
+			fn, recv, plainEmbed = resolveLazyBound(m, fv)
 		}
 		// The receiver of a lazy bind or of a direct x.M(...) call is copied
 		// now, under the callee's realm (see getPointerToForCall). A stored
 		// bound value's receiver is copied there too (see copyBoundReceiver).
 		uncopied := fv.IsLazy() || isDirectValMethodCall(cx)
 		bindPID, bindScratch := methodValueBinder(cx, fv)
-		m.pushFrameCall(cx, fn, recv, bindPID, bindScratch, false, uncopied)
+		m.pushFrameCall(cx, fn, recv, bindPID, bindScratch, false, uncopied, fv.plainIfaceBindPkg(), plainEmbed)
 		if fr := m.LastFrame(); uncopied {
 			fr.Receiver = copyCallRecv(m.Alloc, m.Store, fr.Receiver)
 		} else {
@@ -404,6 +404,11 @@ func (m *Machine) doOpCall() {
 		m.handOffLends(fr, args)
 		m.lendArgs(fr, fs, args)
 	}
+	// Interrealm v3 Crossing Stamp rule: any fresh (unreal) object leaving
+	// RW(A) (or /e/) via crossing call arguments is stamped owner = A.
+	if fr.WithCross && fr.LastRealm != nil && !fr.LastRealm.ID.IsImmutablePkg() {
+		m.stampCrossingValues(fr.LastRealm.ID, args...)
+	}
 	// Assign parameters in forward order.
 	for i, argtv := range args {
 		b.Values[i].AssignToBlock(argtv)
@@ -693,6 +698,8 @@ func (m *Machine) maybeFinalize(cfr *Frame) {
 func (m *Machine) doOpReturn() {
 	// Unwind stack.
 	cfr := m.PopUntilLastCallFrame()
+	// Interrealm v3 Crossing Stamp rule: stamp fresh objects leaving via crossing return.
+	m.stampCrossingReturn(cfr)
 	// Finalize if exiting realm boundary.
 	m.maybeFinalize(cfr)
 	// Reset to before frame.
@@ -730,6 +737,8 @@ func (m *Machine) doOpReturnAfterCopy() {
 
 	// Unwind stack.
 	cfr = m.PopUntilLastCallFrame()
+	// Interrealm v3 Crossing Stamp rule: stamp fresh objects leaving via crossing return.
+	m.stampCrossingReturn(cfr)
 	// Finalize if exiting realm boundary.
 	m.maybeFinalize(cfr)
 	// Reset to before frame.
@@ -752,6 +761,8 @@ func (m *Machine) doOpReturnFromBlock() {
 		m.PushValueFromBlock(rtv)
 	}
 
+	// Interrealm v3 Crossing Stamp rule: stamp fresh objects leaving via crossing return.
+	m.stampCrossingReturn(cfr)
 	// Finalize if exiting realm boundary.
 	m.maybeFinalize(cfr)
 	// Reset to before frame.
@@ -1016,6 +1027,7 @@ func (m *Machine) doOpReturnCallDefers() {
 	var recv TypedValue // receiver for PushFrameCall: the bound receiver, or zero for a plain func
 	var bindPID PkgID
 	var bindScratch uint32
+	var plainEmbed v3ROMode
 	switch cv := dfr.Callable.(type) {
 	case *FuncValue:
 		fv = cv // plain func: no receiver, recv stays zero
@@ -1026,7 +1038,7 @@ func (m *Machine) doOpReturnCallDefers() {
 		// value (nil derefs raise within the walk, caught by the Run loop). A
 		// resolved bind uses the receiver captured at the defer statement.
 		if cv.IsLazy() {
-			fv, recv = resolveLazyBound(m, cv)
+			fv, recv, plainEmbed = resolveLazyBound(m, cv)
 		} else {
 			fv, recv = cv.Func, dfr.Args[0]
 		}
@@ -1045,7 +1057,7 @@ func (m *Machine) doOpReturnCallDefers() {
 	// (copyRecvAsOwner), is copied again under the callee, as a direct call.
 	uncopied := lazy || bound && isDirectValMethodCall(&dfr.Source.Call) &&
 		m.Alloc.refusedCopy(recv.T) != nil
-	m.pushFrameCall(&dfr.Source.Call, fv, recv, bindPID, bindScratch, true, uncopied)
+	m.pushFrameCall(&dfr.Source.Call, fv, recv, bindPID, bindScratch, true, uncopied, bmv.plainIfaceBindPkg(), plainEmbed)
 	if bound { // copied under the callee's realm, as in doOpPrecall
 		if uncopied {
 			recv = copyCallRecv(m.Alloc, m.Store, recv)

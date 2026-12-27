@@ -165,6 +165,13 @@ func (c *testCmd) RegisterFlags(fs *flag.FlagSet) {
 	)
 
 	fs.BoolVar(
+		&gno.EnableInterrealmV3Check,
+		"v3-check",
+		false,
+		"force Interrealm v3 static checker on for all packages under test",
+	)
+
+	fs.BoolVar(
 		&c.printEvents,
 		"print-events",
 		false,
@@ -442,9 +449,10 @@ func (c *testCmd) testPkg(
 	startedAt := time.Now()
 	didPanic = catchPanic(pkg.Dir, pkgPath, io.Err(), func() {
 		if mod == nil || !mod.Ignore {
+			mpGetter := opts.MemPackageGetter()
 			_, errs := lintTypeCheck(io, pkg.Dir, mpkg, gno.TypeCheckOptions{
-				Getter:     opts.TestStore,
-				TestGetter: opts.TestStore,
+				Getter:     mpGetter,
+				TestGetter: mpGetter,
 				Mode:       gno.TCLatestRelaxed,
 				Cache:      cache,
 			})

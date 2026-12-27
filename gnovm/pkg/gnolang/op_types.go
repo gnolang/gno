@@ -14,9 +14,10 @@ func (m *Machine) doOpFieldType() {
 		tag = Tag(m.PopValue().GetString())
 	}
 	ft := FieldType{
-		Name: n,
-		Type: t,
-		Tag:  tag,
+		Name:    n,
+		Type:    t,
+		Tag:     tag,
+		MutRecv: x.mutRecv,
 	}
 	m.PushValue(TypedValue{
 		T: gTypeType,
@@ -63,6 +64,7 @@ func (m *Machine) doOpSliceType() {
 	t := &SliceType{
 		Elt: tv.GetType(),
 		Vrd: x.Vrd,
+		Mut: x.isMut,
 	}
 	*tv = TypedValue{
 		T: gTypeType,
@@ -88,6 +90,8 @@ func (m *Machine) doOpFuncType() {
 	ft := &FuncType{
 		Params:  params,
 		Results: results,
+		Scoped:  x.isScoped,
+		Mut:     x.isMut,
 	}
 	m.PushValue(TypedValue{
 		T: gTypeType,
@@ -95,12 +99,33 @@ func (m *Machine) doOpFuncType() {
 	})
 }
 
+// doOpMutType builds the 0.10 `mut` type forms that have no builder of
+// their own: `mut *T` and `mut Named`.
+func (m *Machine) doOpMutType() {
+	tv := m.PeekValue(1) // re-use as result.
+	var t Type
+	switch m.PopExpr().(type) {
+	case *StarExpr:
+		t = &PointerType{Elt: tv.GetType(), Mut: true}
+	case *MutTypeExpr:
+		t = WithMut(tv.GetType())
+	default:
+		panic("unexpected mut type expression")
+	}
+	*tv = TypedValue{
+		T: gTypeType,
+		V: toTypeValue(t),
+	}
+}
+
 func (m *Machine) doOpMapType() {
+	x := m.PopExpr().(*MapTypeExpr)
 	vtv := m.PopValue()
 	tv := m.PeekValue(1) // re-use as result.
 	mt := &MapType{
 		Key:   tv.GetType(),
 		Value: vtv.GetType(),
+		Mut:   x.isMut,
 	}
 	*tv = TypedValue{
 		T: gTypeType,
@@ -144,6 +169,7 @@ func (m *Machine) doOpInterfaceType() {
 		ft := m.PopValue().V.(TypeValue).Type.(FieldType)
 		methods[i] = ft
 	}
+	stampV3InterfaceMethods(methods, shouldCheckInterrealmV3(m.Package.GetPackageNode(m.Store), nil) || isPackageV3(m.Store, m.Package.PkgPath))
 	// flatten embedded interfaces so identity is the method set, not the
 	// embedded-interface (alias) spelling; see flattenInterfaceMethods.
 	methods = flattenInterfaceMethods(methods, m.Package.PkgPath)
@@ -152,6 +178,7 @@ func (m *Machine) doOpInterfaceType() {
 		PkgPath: m.Package.PkgPath,
 		Methods: methods,
 		Generic: x.Generic,
+		Mut:     x.isMut,
 	}
 	validateEmbedDepth(it, "<anonymous interface>")
 	validateInterfaceMethods(it, "<anonymous interface>")
@@ -242,6 +269,13 @@ func (m *Machine) doOpStaticTypeOf() {
 		// calls, and for plain function calls via the general case.
 		t := getTypeOf(x)
 		m.PushValue(asValue(t))
+	case *FuncHandleExpr:
+		if t := cachedStaticTypeOf(x); t != nil {
+			m.PushValue(asValue(t))
+			return
+		}
+		m.PushExpr(x.X)
+		m.PushOp(OpStaticTypeOf)
 	case *IndexExpr:
 		xt := m.staticTypeOfX(x.X)
 		m.PushValue(asValue(xt.Elem()))
@@ -326,8 +360,29 @@ func (m *Machine) doOpStaticTypeOf() {
 				m.PushOp(OpEval)
 				m.Run(StageRun)
 				xv := m.ReapValues(start)[0]
-				pv := xv.V.(*PackageValue)
-				t := pv.GetBlock(m.Store).GetSource(m.Store).GetStaticTypeOfAt(m.Store, x.Path)
+				var t Type
+				switch pv := xv.V.(type) {
+				case *PackageValue:
+					t = pv.GetBlock(m.Store).GetSource(m.Store).GetStaticTypeOfAt(m.Store, x.Path)
+				case RefValue:
+					if pv.PkgPath != "" {
+						if lb := m.LastBlock(); lb != nil {
+							if pn := packageOf(lb.GetSource(m.Store)); pn != nil && pn.PkgPath == pv.PkgPath {
+								t = pn.GetStaticTypeOfAt(m.Store, x.Path)
+							}
+						}
+						if t == nil && m.Store != nil {
+							if pn, ok := m.Store.GetBlockNodeSafe(PackageNodeLocation(pv.PkgPath)).(*PackageNode); ok && pn != nil {
+								t = pn.GetStaticTypeOfAt(m.Store, x.Path)
+							} else if pkgv := m.Store.GetPackage(pv.PkgPath, false); pkgv != nil {
+								t = pkgv.GetBlock(m.Store).GetSource(m.Store).GetStaticTypeOfAt(m.Store, x.Path)
+							}
+						}
+					}
+				}
+				if t == nil {
+					panic(fmt.Sprintf("unexpected package selector base %T", xv.V))
+				}
 				m.PushValue(asValue(t))
 				return
 			default:

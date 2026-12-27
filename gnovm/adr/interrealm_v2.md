@@ -357,7 +357,7 @@ because the runtime ensures that it is always true.__
 
 NOTE: this is fine for transient closures used in the same transaction, but if
 the closure is assigned to a persisted slot, finalize will fail when it tries to
-serialize the captured realm -- `refusePersistRealmHIV` panics with
+serialize the captured realm -- `refusePersistHIV` panics with
 `errPersistRealm`.
 
  * Many common functions can optionally take `cur realm` as the first parameter,

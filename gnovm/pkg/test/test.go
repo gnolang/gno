@@ -262,6 +262,31 @@ type TestOptions struct {
 	filetestBuffer bytes.Buffer
 	outWriter      proxyWriter
 	tcCache        gno.TypeCheckCache
+	pkgV3          bool
+	pkgs           packages.PkgList
+}
+
+type testMemPkgGetter struct {
+	opts *TestOptions
+}
+
+func (g testMemPkgGetter) GetMemPackage(pkgPath string) *std.MemPackage {
+	if !gno.IsStdlib(pkgPath) {
+		if pkg := g.opts.pkgs.Get(pkgPath); pkg != nil {
+			mpkg := gno.MustReadMemPackage(pkg.Dir, pkgPath, gno.MPUserAll)
+			if !mpkg.IsEmpty() {
+				return mpkg
+			}
+		}
+	}
+	return g.opts.TestStore.GetMemPackage(pkgPath)
+}
+
+// MemPackageGetter returns a MemPackageGetter that reads workspace packages
+// from disk without eagerly running Preprocess/init on imported realms during
+// type-checking, falling back to TestStore for stdlibs and pre-stored packages.
+func (opts *TestOptions) MemPackageGetter() gno.MemPackageGetter {
+	return testMemPkgGetter{opts: opts}
 }
 
 // WriterForStore is the writer that should be passed to [Store], so that
@@ -276,6 +301,7 @@ func NewTestOptions(rootDir string, stdout, stderr io.Writer, pkgs packages.PkgL
 		RootDir: rootDir,
 		Output:  stdout,
 		Error:   stderr,
+		pkgs:    pkgs,
 	}
 	opts.BaseStore, opts.TestStore = StoreWithOptions(
 		rootDir, opts.WriterForStore(), StoreOptions{
@@ -406,11 +432,15 @@ func Test(mpkg *std.MemPackage, fsDir string, opts *TestOptions) error {
 			} else {
 				mpkgType = gno.MPUserIntegration
 			}
+			itFilesWithMod := itfiles
+			if modFile := mpkg.GetFile("gnomod.toml"); modFile != nil {
+				itFilesWithMod = append([]*std.MemFile{modFile}, itfiles...)
+			}
 			itmpkg := &std.MemPackage{
 				Type:  mpkgType,
 				Name:  mpkg.Name + "_test",
 				Path:  mpkg.Path + "_test",
-				Files: itfiles,
+				Files: itFilesWithMod,
 			}
 
 			err := opts.runTestFiles(itmpkg, itset, tgs)
@@ -422,6 +452,9 @@ func Test(mpkg *std.MemPackage, fsDir string, opts *TestOptions) error {
 
 	// Testing with *_filetest.gno.
 	if len(ftfiles) > 0 {
+		prevPkgV3 := opts.pkgV3
+		opts.pkgV3 = gno.MemPackageIsInterrealmV3(mpkg)
+		defer func() { opts.pkgV3 = prevPkgV3 }()
 		filter := splitRegexp(opts.RunFlag)
 		for _, testFile := range ftfiles {
 			testFileName := testFile.Name
@@ -507,6 +540,10 @@ func (opts *TestOptions) runTestFiles(
 	var m *gno.Machine
 	defer func() {
 		if r := recover(); r != nil {
+			if pe, ok := r.(*gno.PreprocessError); ok && !isRuntimePreprocessErr(pe) {
+				errs = multierr.Append(pe.Unwrap(), errs)
+				return
+			}
 			if st := m.ExceptionStacktrace(); st != "" {
 				errs = multierr.Append(errors.New(st), errs)
 			}
@@ -846,12 +883,14 @@ func parseMemPackageTests(mpkg *std.MemPackage) (tset, itset *gno.FileSet, itfil
 	itset = &gno.FileSet{}
 	var errs error
 	var m *gno.Machine
+	pkgV3 := gno.MemPackageIsInterrealmV3(mpkg)
 	for _, mfile := range mpkg.Files {
 		if !strings.HasSuffix(mfile.Name, ".gno") {
 			continue // skip this file.
 		}
 
-		n, err := m.ParseFile(mfile.Name, mfile.Body)
+		fileV3 := pkgV3 || (strings.HasSuffix(mfile.Name, "_filetest.gno") && gno.HasInterrealmV3Directive(mfile.Body))
+		n, err := m.ParseFileVersion(mfile.Name, mfile.Body, fileV3)
 		if err != nil {
 			errs = multierr.Append(errs, err)
 			continue

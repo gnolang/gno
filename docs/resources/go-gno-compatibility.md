@@ -98,6 +98,28 @@ func Register(cur realm, name string) {} // ok
 func f(cur int) {}                       // error: `cur` is a contextual keyword
 ```
 
+`mut` and `scoped`. Keywords in a package whose `gnomod.toml` says
+`gno = "0.10"` (see the
+[interrealm v3 whitepaper](gno-interrealm-v3-whitepaper.md)): such a package
+cannot use either word as a name, its package name, an import name, a field,
+method or label included. In a `gno = "0.9"` package they are ordinary names:
+
+```go
+func f(p mut *T) {}            // ok: the qualifier
+mut := 1                       // error: `mut` is a gno 0.10 type qualifier
+type S struct{ scoped int }    // same error
+import m "gno.land/p/demo/mut" // ok; without m, the first use of mut is refused
+```
+
+Where the word stands before a type it reads as the qualifier, so code moved
+from `0.9` can change meaning without an error; rename such fields and
+parameters before moving a package to `0.10`:
+
+```go
+type S struct{ mut *T } // ok, but embeds *T: S gains T's methods, no field mut
+func f(mut int) {}      // ok, but the one parameter has no name
+```
+
 ## Builtin types
 
 | type                                          | usage                  | persistency                                                |

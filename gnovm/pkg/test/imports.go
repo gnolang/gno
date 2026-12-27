@@ -282,6 +282,8 @@ func loadStdlib(
 		mPkgType = gno.MPStdlibTest
 	}
 	files := make([]string, 0, 32) // pre-alloc 32 as a likely high number of files
+	// gnomod.toml sets the gno version, as the keeper reads it; an overlay's wins.
+	gnomod := ""
 	for _, path := range dirs {
 		dl, err := os.ReadDir(path)
 		if err != nil {
@@ -296,11 +298,16 @@ func loadStdlib(
 			// for on-chain packages (ie. include README and gno.mod).
 			if !f.IsDir() && strings.HasSuffix(f.Name(), ".gno") {
 				files = append(files, filepath.Join(path, f.Name()))
+			} else if !f.IsDir() && f.Name() == "gnomod.toml" {
+				gnomod = filepath.Join(path, f.Name())
 			}
 		}
 	}
 	if len(files) == 0 {
 		return nil, nil
+	}
+	if gnomod != "" {
+		files = append(files, gnomod)
 	}
 
 	mpkg := gno.MustReadMemPackageFromList(files, pkgPath, mPkgType)
@@ -351,7 +358,11 @@ func LoadImports(store gno.Store, mpkg *std.MemPackage, abortOnError bool) (err 
 				case *gno.TypedValue:
 					err = errors.New(v.String())
 				case *gno.PreprocessError:
-					err = &stackWrappedError{v.Unwrap(), debug.Stack()}
+					if isRuntimePreprocessErr(v) {
+						err = &stackWrappedError{v.Unwrap(), debug.Stack()}
+					} else {
+						err = v
+					}
 				case gno.UnhandledPanicError:
 					err = v
 				case error:

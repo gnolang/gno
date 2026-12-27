@@ -2,6 +2,7 @@ package doc
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -380,4 +381,83 @@ func TestJSONDocumentation_SharedValueDoc(t *testing.T) {
 	require.Len(t, values, 3)
 	require.Contains(t, values[0].Doc, "shared doc")
 	require.Same(t, unsafe.StringData(values[0].Doc), unsafe.StringData(values[2].Doc))
+}
+
+// A gno 0.10 package keeps its mut and scoped qualifiers in every signature.
+func TestJSONDocumentation_TypeQualifiers(t *testing.T) {
+	const src = `package foo
+
+type Inner struct{ X int }
+
+// Tree holds items.
+type Tree struct {
+	mut *Inner
+	F scoped func(mut *Inner)
+}
+
+type IterCbFn scoped func(key string, v mut any) bool
+
+func NewTree() mut *Tree { return &Tree{} }
+
+func (t *Tree) Get() int { return 0 }
+
+func (t mut *Tree) SetMut(xs mut ... /* items */ mut *Inner) {}
+
+func Each(cb IterCbFn, done scoped func()) {}
+`
+	mpkg := &std.MemPackage{
+		Name: "foo",
+		Path: "gno.land/p/demo/foo",
+		Files: []*std.MemFile{
+			{Name: "gnomod.toml", Body: gnolang.GenGnoModV3("gno.land/p/demo/foo")},
+			{Name: "a.gno", Body: src},
+		},
+	}
+	d, err := NewDocumentableFromMemPkg(mpkg, true, "", "")
+	require.NoError(t, err)
+	for range 2 { // a second run sees the same tree
+		jdoc, err := d.WriteJSONDocumentation(nil)
+		require.NoError(t, err)
+		sigs := map[string]string{}
+		for _, f := range jdoc.Funcs {
+			sigs[f.Type+"."+f.Name] = f.Signature
+		}
+		assert.Equal(t, map[string]string{
+			".Each":       "func Each(cb IterCbFn, done scoped func())",
+			".NewTree":    "func NewTree() mut *Tree",
+			"Tree.Get":    "func (t *Tree) Get() int",
+			"Tree.SetMut": "func (t mut *Tree) SetMut(xs mut ...mut *Inner)",
+		}, sigs)
+		types := map[string]*JSONType{}
+		for _, ty := range jdoc.Types {
+			types[ty.Name] = ty
+		}
+		require.Contains(t, types, "IterCbFn")
+		assert.Equal(t, "scoped func(key string, v mut any) bool", types["IterCbFn"].Type)
+		assert.Equal(t, funcKind, types["IterCbFn"].Kind)
+		require.Len(t, types["Tree"].Fields, 2)
+		assert.Equal(t, "mut *Inner", types["Tree"].Fields[0].Type)
+		assert.Equal(t, "scoped func(mut *Inner)", types["Tree"].Fields[1].Type)
+	}
+
+	for _, tc := range []struct {
+		symbol string
+		opts   *WriteDocumentationOptions
+		want   []string
+	}{
+		{"", nil, []string{"func Each(cb IterCbFn, done scoped func())", "type IterCbFn scoped func(key string, v mut any) bool"}},
+		{"Tree", nil, []string{"\tmut *Inner\n", "\tF scoped func(mut *Inner)\n", "\nfunc NewTree() mut *Tree\n", "func (t mut *Tree) SetMut(xs mut ...mut *Inner)"}},
+		{"Tree.SetMut", &WriteDocumentationOptions{Source: true}, []string{"func (t mut *Tree) SetMut(xs mut ... /* items */ mut *Inner) {}"}},
+	} {
+		d, err := NewDocumentableFromMemPkg(mpkg, true, tc.symbol, "")
+		require.NoError(t, err)
+		if sym, acc, ok := strings.Cut(tc.symbol, "."); ok {
+			d.symbol, d.accessible = sym, acc
+		}
+		var buf strings.Builder
+		require.NoError(t, d.WriteDocumentation(&buf, tc.opts))
+		for _, w := range tc.want {
+			assert.Contains(t, buf.String(), w, "symbol %q", tc.symbol)
+		}
+	}
 }

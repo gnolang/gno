@@ -13893,6 +13893,18 @@ func (goo *PrimitiveType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth
 
 func (goo PointerType) MarshalBinary2(cdc *amino.Codec, buf []byte, offset int) (int, error) {
 	var err error
+	if goo.Mut {
+		{
+			before := offset
+			offset = amino.PrependBool(buf, offset, bool(goo.Mut))
+			valueLen := before - offset
+			if valueLen > 1 || (valueLen == 1 && buf[offset] != 0x00) {
+				offset = amino.PrependFieldNumberAndTyp3(buf, offset, 2, amino.Typ3Varint)
+			} else {
+				offset = before
+			}
+		}
+	}
 	if goo.Elt != nil {
 		if goo.Elt != nil {
 			before := offset
@@ -13918,6 +13930,9 @@ func (goo PointerType) SizeBinary2(cdc *amino.Codec) (int, error) {
 			}
 			s += 1 + amino.UvarintSize(uint64(cs)) + cs
 		}
+	}
+	if goo.Mut {
+		s += 1 + 1
 	}
 	return s, nil
 }
@@ -13951,6 +13966,16 @@ func (goo *PointerType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth i
 					return err
 				}
 			}
+		case 2:
+			if typ3 != amino.Typ3Varint {
+				return fmt.Errorf("field 2: expected typ3 %v, got %v", amino.Typ3Varint, typ3)
+			}
+			v, n, err := amino.DecodeBool(bz)
+			if err != nil {
+				return err
+			}
+			bz = bz[n:]
+			goo.Mut = bool(v)
 		default:
 			return fmt.Errorf("unknown field number %d for PointerType", fnum)
 		}
@@ -14077,6 +14102,18 @@ func (goo *ArrayType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int
 
 func (goo SliceType) MarshalBinary2(cdc *amino.Codec, buf []byte, offset int) (int, error) {
 	var err error
+	if goo.Mut {
+		{
+			before := offset
+			offset = amino.PrependBool(buf, offset, bool(goo.Mut))
+			valueLen := before - offset
+			if valueLen > 1 || (valueLen == 1 && buf[offset] != 0x00) {
+				offset = amino.PrependFieldNumberAndTyp3(buf, offset, 3, amino.Typ3Varint)
+			} else {
+				offset = before
+			}
+		}
+	}
 	if goo.Vrd {
 		{
 			before := offset
@@ -14116,6 +14153,9 @@ func (goo SliceType) SizeBinary2(cdc *amino.Codec) (int, error) {
 		}
 	}
 	if goo.Vrd {
+		s += 1 + 1
+	}
+	if goo.Mut {
 		s += 1 + 1
 	}
 	return s, nil
@@ -14160,6 +14200,16 @@ func (goo *SliceType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int
 			}
 			bz = bz[n:]
 			goo.Vrd = bool(v)
+		case 3:
+			if typ3 != amino.Typ3Varint {
+				return fmt.Errorf("field 3: expected typ3 %v, got %v", amino.Typ3Varint, typ3)
+			}
+			v, n, err := amino.DecodeBool(bz)
+			if err != nil {
+				return err
+			}
+			bz = bz[n:]
+			goo.Mut = bool(v)
 		default:
 			return fmt.Errorf("unknown field number %d for SliceType", fnum)
 		}
@@ -14283,6 +14333,18 @@ func (goo *StructType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth in
 
 func (goo FieldType) MarshalBinary2(cdc *amino.Codec, buf []byte, offset int) (int, error) {
 	var err error
+	if goo.MutRecv != 0 {
+		{
+			before := offset
+			offset = amino.PrependUvarint(buf, offset, uint64(goo.MutRecv))
+			valueLen := before - offset
+			if valueLen > 1 || (valueLen == 1 && buf[offset] != 0x00) {
+				offset = amino.PrependFieldNumberAndTyp3(buf, offset, 6, amino.Typ3Varint)
+			} else {
+				offset = before
+			}
+		}
+	}
 	if goo.PkgPath != "" {
 		{
 			before := offset
@@ -14369,6 +14431,9 @@ func (goo FieldType) SizeBinary2(cdc *amino.Codec) (int, error) {
 	if goo.PkgPath != "" {
 		s += 1 + amino.UvarintSize(uint64(len(goo.PkgPath))) + len(goo.PkgPath)
 	}
+	if goo.MutRecv != 0 {
+		s += 1 + amino.UvarintSize(uint64(goo.MutRecv))
+	}
 	return s, nil
 }
 
@@ -14441,6 +14506,16 @@ func (goo *FieldType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int
 			}
 			bz = bz[n:]
 			goo.PkgPath = string(v)
+		case 6:
+			if typ3 != amino.Typ3Varint {
+				return fmt.Errorf("field 6: expected typ3 %v, got %v", amino.Typ3Varint, typ3)
+			}
+			v, n, err := amino.DecodeUvarint8(bz)
+			if err != nil {
+				return err
+			}
+			bz = bz[n:]
+			goo.MutRecv = IfaceMethodMode(v)
 		default:
 			return fmt.Errorf("unknown field number %d for FieldType", fnum)
 		}
@@ -14450,6 +14525,30 @@ func (goo *FieldType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int
 
 func (goo FuncType) MarshalBinary2(cdc *amino.Codec, buf []byte, offset int) (int, error) {
 	var err error
+	if goo.Mut {
+		{
+			before := offset
+			offset = amino.PrependBool(buf, offset, bool(goo.Mut))
+			valueLen := before - offset
+			if valueLen > 1 || (valueLen == 1 && buf[offset] != 0x00) {
+				offset = amino.PrependFieldNumberAndTyp3(buf, offset, 4, amino.Typ3Varint)
+			} else {
+				offset = before
+			}
+		}
+	}
+	if goo.Scoped {
+		{
+			before := offset
+			offset = amino.PrependBool(buf, offset, bool(goo.Scoped))
+			valueLen := before - offset
+			if valueLen > 1 || (valueLen == 1 && buf[offset] != 0x00) {
+				offset = amino.PrependFieldNumberAndTyp3(buf, offset, 3, amino.Typ3Varint)
+			} else {
+				offset = before
+			}
+		}
+	}
 	for i := len(goo.Results) - 1; i >= 0; i-- {
 		elem := goo.Results[i]
 		before := offset
@@ -14490,6 +14589,12 @@ func (goo FuncType) SizeBinary2(cdc *amino.Codec) (int, error) {
 			return 0, err
 		}
 		s += 1 + amino.UvarintSize(uint64(cs)) + cs
+	}
+	if goo.Scoped {
+		s += 1 + 1
+	}
+	if goo.Mut {
+		s += 1 + 1
 	}
 	return s, nil
 }
@@ -14587,6 +14692,26 @@ func (goo *FuncType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int)
 				}
 				goo.Results = append(goo.Results, ev)
 			}
+		case 3:
+			if typ3 != amino.Typ3Varint {
+				return fmt.Errorf("field 3: expected typ3 %v, got %v", amino.Typ3Varint, typ3)
+			}
+			v, n, err := amino.DecodeBool(bz)
+			if err != nil {
+				return err
+			}
+			bz = bz[n:]
+			goo.Scoped = bool(v)
+		case 4:
+			if typ3 != amino.Typ3Varint {
+				return fmt.Errorf("field 4: expected typ3 %v, got %v", amino.Typ3Varint, typ3)
+			}
+			v, n, err := amino.DecodeBool(bz)
+			if err != nil {
+				return err
+			}
+			bz = bz[n:]
+			goo.Mut = bool(v)
 		default:
 			return fmt.Errorf("unknown field number %d for FuncType", fnum)
 		}
@@ -14596,6 +14721,18 @@ func (goo *FuncType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int)
 
 func (goo MapType) MarshalBinary2(cdc *amino.Codec, buf []byte, offset int) (int, error) {
 	var err error
+	if goo.Mut {
+		{
+			before := offset
+			offset = amino.PrependBool(buf, offset, bool(goo.Mut))
+			valueLen := before - offset
+			if valueLen > 1 || (valueLen == 1 && buf[offset] != 0x00) {
+				offset = amino.PrependFieldNumberAndTyp3(buf, offset, 3, amino.Typ3Varint)
+			} else {
+				offset = before
+			}
+		}
+	}
 	if goo.Value != nil {
 		if goo.Value != nil {
 			before := offset
@@ -14643,6 +14780,9 @@ func (goo MapType) SizeBinary2(cdc *amino.Codec) (int, error) {
 			s += 1 + amino.UvarintSize(uint64(cs)) + cs
 		}
 	}
+	if goo.Mut {
+		s += 1 + 1
+	}
 	return s, nil
 }
 
@@ -14689,6 +14829,16 @@ func (goo *MapType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int) 
 					return err
 				}
 			}
+		case 3:
+			if typ3 != amino.Typ3Varint {
+				return fmt.Errorf("field 3: expected typ3 %v, got %v", amino.Typ3Varint, typ3)
+			}
+			v, n, err := amino.DecodeBool(bz)
+			if err != nil {
+				return err
+			}
+			bz = bz[n:]
+			goo.Mut = bool(v)
 		default:
 			return fmt.Errorf("unknown field number %d for MapType", fnum)
 		}
@@ -14698,6 +14848,18 @@ func (goo *MapType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int) 
 
 func (goo InterfaceType) MarshalBinary2(cdc *amino.Codec, buf []byte, offset int) (int, error) {
 	var err error
+	if goo.Mut {
+		{
+			before := offset
+			offset = amino.PrependBool(buf, offset, bool(goo.Mut))
+			valueLen := before - offset
+			if valueLen > 1 || (valueLen == 1 && buf[offset] != 0x00) {
+				offset = amino.PrependFieldNumberAndTyp3(buf, offset, 4, amino.Typ3Varint)
+			} else {
+				offset = before
+			}
+		}
+	}
 	if goo.Generic != "" {
 		{
 			before := offset
@@ -14750,6 +14912,9 @@ func (goo InterfaceType) SizeBinary2(cdc *amino.Codec) (int, error) {
 	}
 	if goo.Generic != "" {
 		s += 1 + amino.UvarintSize(uint64(len(goo.Generic))) + len(goo.Generic)
+	}
+	if goo.Mut {
+		s += 1 + 1
 	}
 	return s, nil
 }
@@ -14828,6 +14993,16 @@ func (goo *InterfaceType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth
 			}
 			bz = bz[n:]
 			goo.Generic = Name(v)
+		case 4:
+			if typ3 != amino.Typ3Varint {
+				return fmt.Errorf("field 4: expected typ3 %v, got %v", amino.Typ3Varint, typ3)
+			}
+			v, n, err := amino.DecodeBool(bz)
+			if err != nil {
+				return err
+			}
+			bz = bz[n:]
+			goo.Mut = bool(v)
 		default:
 			return fmt.Errorf("unknown field number %d for InterfaceType", fnum)
 		}
@@ -15339,6 +15514,18 @@ func (goo *tupleType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int
 
 func (goo RefType) MarshalBinary2(cdc *amino.Codec, buf []byte, offset int) (int, error) {
 	var err error
+	if goo.Mut {
+		{
+			before := offset
+			offset = amino.PrependBool(buf, offset, bool(goo.Mut))
+			valueLen := before - offset
+			if valueLen > 1 || (valueLen == 1 && buf[offset] != 0x00) {
+				offset = amino.PrependFieldNumberAndTyp3(buf, offset, 2, amino.Typ3Varint)
+			} else {
+				offset = before
+			}
+		}
+	}
 	if goo.ID != "" {
 		{
 			before := offset
@@ -15358,6 +15545,9 @@ func (goo RefType) SizeBinary2(cdc *amino.Codec) (int, error) {
 	var s int
 	if goo.ID != "" {
 		s += 1 + amino.UvarintSize(uint64(len(goo.ID))) + len(goo.ID)
+	}
+	if goo.Mut {
+		s += 1 + 1
 	}
 	return s, nil
 }
@@ -15387,6 +15577,16 @@ func (goo *RefType) UnmarshalBinary2(cdc *amino.Codec, bz []byte, anyDepth int) 
 			}
 			bz = bz[n:]
 			goo.ID = TypeID(v)
+		case 2:
+			if typ3 != amino.Typ3Varint {
+				return fmt.Errorf("field 2: expected typ3 %v, got %v", amino.Typ3Varint, typ3)
+			}
+			v, n, err := amino.DecodeBool(bz)
+			if err != nil {
+				return err
+			}
+			bz = bz[n:]
+			goo.Mut = bool(v)
 		default:
 			return fmt.Errorf("unknown field number %d for RefType", fnum)
 		}

@@ -386,6 +386,23 @@ func (pt PrimitiveType) IsNamed() bool {
 
 type Tag string
 
+// IfaceMethodMode records the receiver-mutability mark of an interface method
+// in Gno Interrealm v3 (0.10). Stored on FieldType (outside TypeID) so warm
+// and cold-reloaded types agree.
+type IfaceMethodMode uint8
+
+const (
+	// IfaceMethodUnknown marks an interface method from 0.9 / unchecked code
+	// (guarded at runtime by plainIfaceMutCall).
+	IfaceMethodUnknown IfaceMethodMode = iota
+	// IfaceMethodRead marks a 0.10 read-only interface method (callable on
+	// plain I and mut I; concrete 0.10 implementations cannot have a mut receiver).
+	IfaceMethodRead
+	// IfaceMethodMut marks a 0.10 `mut M(...)` interface method (callable only
+	// through `mut I`; concrete implementations may have a mut or read-only receiver).
+	IfaceMethodMut
+)
+
 type FieldType struct {
 	Name     Name
 	Type     Type
@@ -401,6 +418,10 @@ type FieldType struct {
 	// unexported selection and interface satisfaction (see
 	// FindEmbeddedFieldType, checkImplementedBy).
 	PkgPath string
+	// MutRecv records per-method receiver mutability on interface methods in
+	// gno 0.10 (zero for struct fields, params, results, and 0.9 interfaces).
+	// Omitted from TypeID so 0.9/0.10 TypeIDs stay identical.
+	MutRecv IfaceMethodMode `json:",omitempty"`
 }
 
 func (ft FieldType) Kind() Kind {
@@ -635,7 +656,11 @@ type SliceType struct {
 
 	typeid TypeID
 	stored bool // read back from the store, see typeIDWriter.
+	Mut    bool `json:",omitempty"` // 0.10 `mut` mark; stored, not part of TypeID.
 }
+
+func (st *SliceType) IsMut() bool   { return st.Mut }
+func (st *SliceType) SetMut(v bool) { st.Mut = v }
 
 func (st *SliceType) Kind() Kind {
 	return SliceKind
@@ -673,7 +698,11 @@ type PointerType struct {
 
 	typeid TypeID
 	stored bool // read back from the store, see typeIDWriter.
+	Mut    bool `json:",omitempty"` // 0.10 `mut` mark; stored, not part of TypeID.
 }
+
+func (pt *PointerType) IsMut() bool   { return pt.Mut }
+func (pt *PointerType) SetMut(v bool) { pt.Mut = v }
 
 func (pt *PointerType) Kind() Kind {
 	return PointerKind
@@ -916,14 +945,19 @@ type InterfaceType struct {
 	Methods []FieldType
 	Generic Name // for uverse "generics"
 
-	typeid TypeID
-	stored bool // read back from the store, see typeIDWriter.
+	typeid    TypeID
+	stored    bool // read back from the store, see typeIDWriter.
+	Mut       bool `json:",omitempty"` // 0.10 `mut` mark; stored, not part of TypeID.
+	roFromMut bool // Interrealm v3 ROProject of a non-empty mut interface.
 
 	// effectiveMethods caches the total method count counting through
 	// embedded interfaces. Same sentinel/caching semantics as
 	// StructType.effectiveFields. Not serialized.
 	effectiveMethods uint16
 }
+
+func (it *InterfaceType) IsMut() bool   { return it.Mut }
+func (it *InterfaceType) SetMut(v bool) { it.Mut = v }
 
 // General empty interface.
 
@@ -1183,12 +1217,23 @@ type FuncType struct {
 	typeid TypeID
 	stored bool // read back from the store, see typeIDWriter.
 	bound  *FuncType
+	Scoped bool `json:",omitempty"` // 0.10 `scoped` mark; stored, not part of TypeID.
+	Mut    bool `json:",omitempty"` // 0.10 `mut` mark: a call changes the func's own state; stored as Scoped is.
+
+	// roFromMut marks a read-only view of a mut func, which may not be called
+	// (static checking only, see ROProject).
+	roFromMut bool
 
 	// specified marks the func type Specify builds for a uverse generic such
 	// as append or copy. It repeats its operands' types, each already under
 	// the id cap, a fixed number of times, so its own id skips the cap.
 	specified bool
 }
+
+func (ft *FuncType) IsScoped() bool   { return ft.Scoped }
+func (ft *FuncType) SetScoped(v bool) { ft.Scoped = v }
+func (ft *FuncType) IsMut() bool      { return ft.Mut }
+func (ft *FuncType) SetMut(v bool)    { ft.Mut = v }
 
 // true for predefined func types that are not filled in yet.
 func (ft *FuncType) IsZero() bool {
@@ -1410,7 +1455,11 @@ type MapType struct {
 
 	typeid TypeID
 	stored bool // read back from the store, see typeIDWriter.
+	Mut    bool `json:",omitempty"` // 0.10 `mut` mark; stored, not part of TypeID.
 }
+
+func (mt *MapType) IsMut() bool   { return mt.Mut }
+func (mt *MapType) SetMut(v bool) { mt.Mut = v }
 
 func (mt *MapType) Kind() Kind {
 	return MapKind
@@ -1519,6 +1568,28 @@ type DeclaredType struct {
 	// after preprocess.
 	heldRealms heldRealmsCache
 	funcHold   funcHoldCache // see holdsFuncByValue
+
+	// Interrealm v3 mut form of a named type; saved as RefType.Mut.
+	// orig points to the canonical *DeclaredType when this instance is a
+	// `mut` or `ROProject` clone, so method tables always resolve against
+	// the canonical declaration.
+	isMut bool
+	orig  *DeclaredType
+	// declaring is set on the placeholder of a type whose declaration is
+	// still being filled in; mutClones are the mut clones taken meanwhile,
+	// refreshed once it is complete (see refreshMutClones).
+	declaring bool
+	mutClones []*DeclaredType
+}
+
+func (dt *DeclaredType) IsMut() bool { return dt.isMut }
+
+// Canonical returns the canonical *DeclaredType for method lookup and definition.
+func (dt *DeclaredType) Canonical() *DeclaredType {
+	if dt.orig != nil {
+		return dt.orig
+	}
+	return dt
 }
 
 // methodIndexThreshold gates the map build: most user types have ≤ a
@@ -1774,7 +1845,7 @@ func reachableSurface(t Type, visited map[Type]struct{}) (structSurface, bool) {
 	for {
 		switch ct := t.(type) {
 		case *DeclaredType:
-			methods += len(ct.Methods)
+			methods += len(ct.Canonical().Methods)
 			t = ct.Base
 		case *PointerType:
 			t = ct.Elt
@@ -2063,6 +2134,7 @@ func (dt *DeclaredType) DefineMethod(fv *FuncValue) {
 // methodIndexThreshold; builds the index lazily on first call past
 // threshold (e.g. after amino deserialization).
 func (dt *DeclaredType) lookupMethod(n Name) (uint16, bool) {
+	dt = dt.Canonical()
 	if dt.methodIndex == nil && len(dt.Methods) > methodIndexThreshold {
 		dt.buildMethodIndex()
 	}
@@ -2095,6 +2167,7 @@ func (dt *DeclaredType) buildMethodIndex() {
 // TryDefineMethod attempts to define the method fv on type dt.
 // It returns false if this does not succeeds, as a result of a re-declaration.
 func (dt *DeclaredType) TryDefineMethod(fv *FuncValue) bool {
+	dt = dt.Canonical()
 	name := fv.Name
 
 	// Handle redeclarations via O(1) name lookup.
@@ -2151,7 +2224,7 @@ func (dt *DeclaredType) TryDefineMethod(fv *FuncValue) bool {
 func (dt *DeclaredType) GetPathForName(n Name) ValuePath {
 	// May be a method.
 	if i, ok := dt.lookupMethod(n); ok {
-		fv := dt.Methods[i].V.(*FuncValue)
+		fv := dt.Canonical().Methods[i].V.(*FuncValue)
 		// NOTE: makes code simple but requires preprocessor's
 		// Store to pre-load method types.
 		if fv.GetType(nil).HasPointerReceiver() {
@@ -2188,6 +2261,7 @@ func (dt *DeclaredType) GetUnboundPathForName(n Name) ValuePath {
 // NOTE: You cannot use the result to modify the method value as they will be
 // copied.
 func (dt *DeclaredType) GetValueAt(alloc *Allocator, store Store, path ValuePath) TypedValue {
+	dt = dt.Canonical()
 	switch path.Type {
 	case VPInterface:
 		panic("should not happen")
@@ -2212,6 +2286,7 @@ func (dt *DeclaredType) GetValueAt(alloc *Allocator, store Store, path ValuePath
 
 // Like GetValueAt, but doesn't fill *FuncValue parent blocks.
 func (dt *DeclaredType) GetStaticValueAt(path ValuePath) TypedValue {
+	dt = dt.Canonical()
 	switch path.Type {
 	case VPInterface:
 		panic("should not happen")
@@ -2337,7 +2412,8 @@ func (tt *tupleType) IsNamed() bool {
 // RefType
 
 type RefType struct {
-	ID TypeID
+	ID  TypeID
+	Mut bool `json:",omitempty"` // refers to the `mut` form of a declared type.
 }
 
 func (RefType) Kind() Kind {
@@ -2523,6 +2599,9 @@ func fillEmbeddedName(ft *FieldType, nameSrc Expr) {
 		case *StarExpr:
 			x = e.X
 			continue
+		case *MutTypeExpr:
+			x = e.X
+			continue
 		case *NameExpr:
 			ft.Name = e.Name
 		case *SelectorExpr:
@@ -2534,6 +2613,21 @@ func fillEmbeddedName(ft *FieldType, nameSrc Expr) {
 		panic(fmt.Sprintf("cannot derive embedded name for field type %s", ft.Type.String()))
 	}
 	ft.Embedded = true
+}
+
+// stampV3InterfaceMethods marks directly declared methods of a 0.10 interface
+// as read-only (IfaceMethodRead) when not already marked IfaceMethodMut.
+// Embedded interfaces (ft.Name == "") are untouched and retain their own
+// methods' MutRecv marks through flattenInterfaceMethods.
+func stampV3InterfaceMethods(fts []FieldType, isV3 bool) {
+	if !isV3 {
+		return
+	}
+	for i := range fts {
+		if fts[i].Name != "" && fts[i].MutRecv == IfaceMethodUnknown {
+			fts[i].MutRecv = IfaceMethodRead
+		}
+	}
 }
 
 // flattenInterfaceMethods expands embedded interfaces into their methods so
@@ -2560,11 +2654,12 @@ func flattenInterfaceMethods(fts []FieldType, pkgPath string) []FieldType {
 		return fts
 	}
 	out := make([]FieldType, 0, len(fts))
+	seenModes := make([]uint8, 0, len(fts)) // bitmask of (1 << mutRecv) seen per method, order-independent
 	// keyed on the package-qualified identity name: two same-named unexported
 	// methods from different packages are distinct and must coexist.
-	seen := make(map[string]Type, len(fts))
-	add := func(name Name, typ Type, origin string) {
-		ft := FieldType{Name: name, Type: typ}
+	seen := make(map[string]int, len(fts))
+	add := func(name Name, typ Type, origin string, mutRecv IfaceMethodMode) {
+		ft := FieldType{Name: name, Type: typ, MutRecv: mutRecv}
 		// Stamp only cross-package unexported methods; same-package ones stay
 		// unstamped and rely on idName's fallback to the enclosing pkgPath,
 		// matching the fast path (so both construction routes agree).
@@ -2572,14 +2667,20 @@ func flattenInterfaceMethods(fts []FieldType, pkgPath string) []FieldType {
 			ft.PkgPath = origin
 		}
 		key := ft.idName(pkgPath)
-		if prev, ok := seen[key]; ok {
-			if prev.TypeID() != typ.TypeID() {
+		if idx, ok := seen[key]; ok {
+			prev := &out[idx]
+			if prev.Type.TypeID() != typ.TypeID() {
 				panic(fmt.Sprintf("duplicate method %s with conflicting types in interface", ft.stampedName()))
 			}
+			if !v3SameMarks(prev.Type, typ, nil) {
+				panic(fmt.Sprintf("duplicate method %s with conflicting mut/scoped qualifiers in interface", ft.stampedName()))
+			}
+			seenModes[idx] |= 1 << mutRecv
 			return
 		}
-		seen[key] = typ
+		seen[key] = len(out)
 		out = append(out, ft)
+		seenModes = append(seenModes, 1<<mutRecv)
 	}
 	for i := range fts {
 		if et := embeddedInterface(fts[i].Type); et != nil {
@@ -2591,11 +2692,34 @@ func flattenInterfaceMethods(fts []FieldType, pkgPath string) []FieldType {
 				if origin == "" {
 					origin = et.PkgPath
 				}
-				add(m.Name, m.Type, origin)
+				add(m.Name, m.Type, origin, m.MutRecv)
 			}
 			continue
 		}
-		add(fts[i].Name, fts[i].Type, pkgPath)
+		add(fts[i].Name, fts[i].Type, pkgPath, fts[i].MutRecv)
+	}
+	// Resolve diamond-embed MutRecv marks independent of embed order:
+	// - Read + Mut (even with Unknown also present) -> conflict, refuse.
+	// - Mut (+ optional Unknown) -> Mut.
+	// - Unknown (+ optional Read) -> Unknown (do not falsely promise read-only).
+	// - Read only -> Read.
+	const (
+		bitUnknown = 1 << IfaceMethodUnknown
+		bitRead    = 1 << IfaceMethodRead
+		bitMut     = 1 << IfaceMethodMut
+	)
+	for i, mask := range seenModes {
+		if mask&bitRead != 0 && mask&bitMut != 0 {
+			panic(fmt.Sprintf("duplicate method %s with conflicting mut qualifiers in interface", out[i].stampedName()))
+		}
+		switch {
+		case mask&bitMut != 0:
+			out[i].MutRecv = IfaceMethodMut
+		case mask&bitUnknown != 0:
+			out[i].MutRecv = IfaceMethodUnknown
+		case mask&bitRead != 0:
+			out[i].MutRecv = IfaceMethodRead
+		}
 	}
 	return out
 }
@@ -3251,7 +3375,7 @@ func buildEmbeddedTrail(callerPath string, t Type, n Name, hops []uint16) (
 			// base, mirroring resolveEmbedNode.
 			if i, ok := ct.lookupMethod(n); ok &&
 				!isRestrictedName(n, ct.PkgPath, callerPath) {
-				fv := ct.Methods[i].V.(*FuncValue)
+				fv := ct.Canonical().Methods[i].V.(*FuncValue)
 				// NOTE: makes code simple but requires preprocessor's
 				// Store to pre-load method types.
 				mt := fv.GetType(nil)

@@ -261,7 +261,13 @@ import (
 // sets of stdlib source changes.
 //
 // Re-derived on the merge of master into the explicit-entry branch (#6495).
-const expectedCrossrealm38Hash = "acf5c042f1f999bd27d06aac7e27af3045dfbe982e72a5d4c1c3f1a4550ff838"
+//
+// Bumped by the OriginSend banker pin (banker.gno: realm field → any, new
+// bankerPin native). Bisected: base banker.gno with the rest of the change
+// restores ce6f8886; the scenario builds no banker.
+//
+// Re-derived on the merge of port/6495-e into port/6580-e.
+const expectedCrossrealm38Hash = "dd6b01c1482752970cde39bca2c3dd1d04f7ec2cb82e2c2c54a9d542e8639f1e"
 
 func TestAppHashCrossrealm38(t *testing.T) {
 	env := setupTestEnv()

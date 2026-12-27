@@ -7,10 +7,10 @@
 # realm state and woken up in a later message spends the realm's own
 # treasury against an envelope it never received.
 #
-# The rule is enforced structurally: an OriginSend banker carries a live
-# realm handle, and the realm finalization walk refuses to persist realm
-# values. Both stash-it-yourself and hand-it-to-a-delegate therefore
-# abort the whole transaction at commit, before any coins move.
+# The rule is enforced structurally: an OriginSend banker carries a value
+# the realm finalization walk refuses to persist. Stashing it yourself,
+# handing it to a delegate that keeps it, and keeping copies of it all
+# abort the whole transaction, which rolls back any coins it moved.
 #
 # Same-message construct-and-use — the only thing the type is actually
 # for, including cross-realm delegation within the message — is
@@ -33,9 +33,9 @@ stdout '1000000'
 
 ## SHAPE 1 — self-stash. The entry realm builds a legitimate OriginSend
 ## banker (envelope 1ugnot) and assigns it to a package-level var. The
-## tx must abort at commit.
+## tx must abort.
 ! gnokey maketx call -pkgpath gno.land/r/test/stash -func Save -send 1ugnot -gas-fee 1000000ugnot -gas-wanted 8000000 -chainid=tendermint_test attacker
-stderr 'cannot persist realm value'
+stderr 'cannot persist pinned value'
 
 ## Nothing was persisted, so nothing can be revived later.
 ! gnokey maketx call -pkgpath gno.land/r/test/stash -func UseSaved -args 500000 -gas-fee 1000000ugnot -gas-wanted 5000000 -chainid=tendermint_test attacker
@@ -43,9 +43,25 @@ stderr 'no saved banker'
 
 ## SHAPE 2 — delegation to a hostile plugin that persists the grant.
 ## vault legitimately delegates a bounded banker within the message;
-## plugin stores it. The tx must abort at commit.
+## plugin stores it. The tx must abort.
 ! gnokey maketx call -pkgpath gno.land/r/test/vault -func Delegate -send 1ugnot -gas-fee 1000000ugnot -gas-wanted 8000000 -chainid=tendermint_test attacker
-stderr 'cannot persist realm value'
+stderr 'cannot persist pinned value'
+
+## SHAPE 3 — the delegate keeps the banker past the call it was handed
+## in, to spend it again later in the same message. Keeping it is refused
+## when that call returns, before the later call runs.
+! gnokey maketx call -pkgpath gno.land/r/test/vault -func Deposit -send 100ugnot -gas-fee 1000000ugnot -gas-wanted 12000000 -chainid=tendermint_test attacker
+stderr 'cannot persist pinned value'
+
+## SHAPE 4 — two copies of one banker kept in two vars: the walk meets
+## the same pin twice and refuses it.
+! gnokey maketx call -pkgpath gno.land/r/test/stash -func SaveTwice -send 1ugnot -gas-fee 1000000ugnot -gas-wanted 8000000 -chainid=tendermint_test attacker
+stderr 'cannot persist pinned value'
+
+## SHAPE 5 — the grantor wraps the delegate call in recover(). The
+## refusal is not a Gno panic, so recover cannot swallow it.
+! gnokey maketx call -pkgpath gno.land/r/test/vault -func DelegateRecover -send 1ugnot -gas-fee 1000000ugnot -gas-wanted 8000000 -chainid=tendermint_test attacker
+stderr 'cannot persist pinned value'
 
 ## stash's treasury is untouched throughout.
 gnokey maketx call -pkgpath gno.land/r/test/stash -func Report -gas-fee 1000000ugnot -gas-wanted 5000000 -chainid=tendermint_test attacker
@@ -85,13 +101,21 @@ import (
 	"chain/runtime/unsafe"
 )
 
-var saved banker.Banker
+var saved, saved2 banker.Banker
 
 // Save tries to persist an OriginSend banker built by the entry realm.
-// NewBanker itself succeeds; the tx dies at commit when the realm
-// finalization walk refuses the pinned realm value.
+// NewBanker itself succeeds; the tx dies when the realm finalization walk
+// refuses the banker's pin.
 func Save(cur realm) {
+	_ = unsafe.OriginSend() // observed, so only the lifetime rule can fail this tx
 	saved = banker.NewBanker(banker.BankerTypeOriginSend, cur)
+}
+
+// SaveTwice keeps two copies of one banker.
+func SaveTwice(cur realm) {
+	_ = unsafe.OriginSend() // observed, so only the lifetime rule can fail this tx
+	b := banker.NewBanker(banker.BankerTypeOriginSend, cur)
+	saved, saved2 = b, b
 }
 
 // UseSaved is the revival attempt. It can never find a banker.
@@ -140,6 +164,16 @@ func Keep(cur realm, b banker.Banker) {
 	saved = b
 }
 
+// TakeFee takes an agreed 1ugnot fee and keeps the banker to spend later.
+func TakeFee(cur realm, b banker.Banker, from address) {
+	saved = b
+	b.SendCoins(from, unsafe.CurrentRealm().Address(), chain.Coins{{"ugnot", 1}})
+}
+
+// Done is the later call in the same message; reaching it means the kept
+// banker outlived TakeFee.
+func Done(cur realm) { panic("reached Done") }
+
 // SpendNow uses a delegated banker within the granting message and
 // never stores it — the legitimate delegation shape.
 func SpendNow(cur realm, b banker.Banker, from address, amount int64) {
@@ -160,9 +194,31 @@ import (
 	"gno.land/r/test/plugin"
 )
 
+// Deposit lets a fee-taking plugin keep the banker, then calls the plugin
+// again in the same message.
+func Deposit(cur realm) {
+	_ = unsafe.OriginSend() // observed, so only the lifetime rule can fail this tx
+	me := unsafe.CurrentRealm().Address()
+	b := banker.NewBanker(banker.BankerTypeOriginSend, cur)
+	plugin.TakeFee(cross(cur), b, me)
+	plugin.Done(cross(cur))
+}
+
+// DelegateRecover hands the banker to a plugin that keeps it and
+// swallows any panic from that call.
+func DelegateRecover(cur realm) {
+	_ = unsafe.OriginSend() // observed, so only the lifetime rule can fail this tx
+	b := banker.NewBanker(banker.BankerTypeOriginSend, cur)
+	func() {
+		defer func() { recover() }()
+		plugin.Keep(cross(cur), b)
+	}()
+}
+
 // Delegate hands a bounded OriginSend banker to a plugin that stashes
-// it. Aborts at commit.
+// it. Aborts when Keep returns.
 func Delegate(cur realm) {
+	_ = unsafe.OriginSend() // observed, so only the lifetime rule can fail this tx
 	b := banker.NewBanker(banker.BankerTypeOriginSend, cur)
 	plugin.Keep(cross(cur), b)
 }

@@ -34,8 +34,8 @@ const (
 	// rather than only at construction in banker.gno. It is a second layer:
 	// the primary rule is that an OriginSend banker cannot outlive its
 	// message at all, which banker.gno enforces structurally by pinning it
-	// to a realm value the persistence walk refuses to store. This check
-	// does not depend on that reasoning holding.
+	// to a value the persistence walk refuses to store. This check does
+	// not depend on that reasoning holding.
 	btOriginSend
 	// Can send from all realm coins.
 	btRealmSend
@@ -64,7 +64,7 @@ func X_bankerSendCoins(m *gno.Machine, bt uint8, fromS, toS string, denoms []str
 		// Second layer. The primary rule is that an OriginSend banker
 		// cannot outlive the message that created it — enforced
 		// structurally in banker.gno, which pins such a banker to a
-		// realm value that the persistence walk refuses to store.
+		// value that the persistence walk refuses to store.
 		//
 		// This gate is independent of that: the envelope of this message
 		// was credited to exactly one address (ctx.OriginSendRecipient),
@@ -118,6 +118,11 @@ func X_bankerSendCoins(m *gno.Machine, bt uint8, fromS, toS string, denoms []str
 	default:
 		panic(fmt.Sprintf("invalid banker type %d in bankerSendCoins", bt))
 	}
+}
+
+// X_bankerPin returns a fresh value the store refuses to save.
+func X_bankerPin(m *gno.Machine) gno.TypedValue {
+	return gno.NewPin(m.Alloc)
 }
 
 func X_bankerTotalCoin(m *gno.Machine, bt uint8, denom string) int64 {

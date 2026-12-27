@@ -79,6 +79,8 @@ type meteredWriter struct {
 	cut     bool
 	left    int
 	clipped bool
+
+	quals bool // print v3 mut/scoped qualifiers; error text only, see qualTypeString
 }
 
 // admit returns how many of m bytes a cut section may still write.
@@ -139,7 +141,7 @@ func newUnmeteredWriter(w io.Writer) *meteredWriter {
 	mw.n = 0
 	mw.gasMeter = nil
 	mw.store = nil
-	mw.cut, mw.clipped = false, false
+	mw.cut, mw.clipped, mw.quals = false, false, false
 	return mw
 }
 
@@ -159,7 +161,7 @@ func newMeteredWriter(w io.Writer, m *Machine) *meteredWriter {
 	mw.n = 0
 	mw.gasMeter = m.GasMeter
 	mw.store = m.Store
-	mw.cut, mw.clipped = false, false
+	mw.cut, mw.clipped, mw.quals = false, false, false
 	return mw
 }
 
@@ -814,6 +816,9 @@ func writeType(w *meteredWriter, t Type) {
 	if w.clipped {
 		return // a cut section is full: leave the rest of the type unvisited
 	}
+	if w.quals {
+		writeTypeQual(w, t)
+	}
 	switch ct := t.(type) {
 	case *PointerType:
 		w.WriteByte('*')
@@ -835,6 +840,10 @@ func writeType(w *meteredWriter, t Type) {
 		writeFieldTypes(w, ct.Fields, true, "; ")
 		w.WriteByte('}')
 	case *InterfaceType:
+		if w.quals && ct.Generic == "" && len(ct.Methods) == 0 {
+			w.WriteString("any")
+			return
+		}
 		if ct.Generic != "" {
 			w.WriteByte('<')
 			w.WriteString(string(ct.Generic))
@@ -897,6 +906,10 @@ func writeType(w *meteredWriter, t Type) {
 			w.WriteQuote(string(ct.Tag))
 		}
 	case *DeclaredType:
+		if w.quals && ct.PkgPath == uversePkgPath {
+			w.WriteString(string(ct.Name))
+			return
+		}
 		// Written in parts: a type string can hold a leaf per output byte or so.
 		w.WriteString(ct.PkgPath)
 		if !ct.ParentLoc.IsZero() {
@@ -918,6 +931,9 @@ func writeFieldTypes(w *meteredWriter, l []FieldType, withName bool, sep string)
 			w.WriteString(sep)
 		}
 		if withName {
+			if w.quals && ft.MutRecv == IfaceMethodMut {
+				w.WriteString("mut ")
+			}
 			if ft.PkgPath != "" { // stampedName, without the concatenation
 				w.WriteString(ft.PkgPath)
 				w.WriteByte('.')
