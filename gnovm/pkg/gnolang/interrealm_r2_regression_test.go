@@ -578,3 +578,49 @@ func BindInView(b *box.Box) func() func(int) {
 	require.Nil(t, errP)
 	require.Equal(t, int64(1), res[0].GetInt())
 }
+
+func TestR2_6495_P7_LendLint(t *testing.T) {
+	e := newR2Env(t)
+	e.deploy("gno.land/p/r2ll/lib", "lib", `
+type H1 func()
+type H2 func()
+
+type Hub struct{ fns []func() }
+var GlobalHub = &Hub{}
+func (h *Hub) Add(f func()) { h.fns = append(h.fns, f) }
+func CallH1(h H1) { h() }
+`)
+	e.deploy("gno.land/r/r2ll/app", "app", `
+import "gno.land/p/r2ll/lib"
+
+var (
+	count int
+	hooks = map[string]func(){}
+)
+
+func BadPkgGlobalRecv(cur realm) {
+	lib.GlobalHub.Add(func() { count++ })
+}
+
+func BadRefAlias(cur realm) {
+	m := hooks
+	m["k"] = func() { count++ }
+}
+
+func GoodNestedConv(cur realm) {
+	lib.CallH1(lib.H1(lib.H2(func() { count++ })))
+}
+
+func GoodRevive(cur realm) {
+	revive(func() { count++ })
+}
+`)
+	pn := e.store.GetBlockNode(PackageNodeLocation("gno.land/r/r2ll/app")).(*PackageNode)
+	ws := LentCallbackWarnings(e.store, pn)
+	// Expect warnings ONLY on BadPkgGlobalRecv and BadRefAlias (lines 12 and 17), NOT on GoodNestedConv or GoodRevive!
+	var lines []int
+	for _, w := range ws {
+		lines = append(lines, w.Line)
+	}
+	require.Len(t, lines, 2, "expected exactly 2 lend-lint warnings (got lines %v: %v)", lines, ws)
+}
