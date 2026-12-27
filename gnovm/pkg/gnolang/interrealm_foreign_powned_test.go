@@ -195,3 +195,114 @@ func Sum(cur realm) {
 	p := e.drive([]string{"gno.land/r/fplint/okapp"}, `okapp.Sum(cross(cur)); if okapp.Total != 3 { panic("bad") }`)
 	require.Nil(t, p, "holder.Tree.Each must preserve caller loan")
 }
+
+// During StageAdd (package var declarations or init()), a newly deployed /p/
+// or /r/ package must not mutate an already-deployed /p/ package's globals
+// (neither through a pOwned method borrow nor directly while m.Realm is nil),
+// while a /p/ package's own init() may still initialize its own globals.
+func TestStageAddImmutablePOwnedRefused(t *testing.T) {
+	const immutMsg = "package is immutable post-init"
+
+	attackCases := []struct {
+		name    string
+		pkgPath string
+		pkgName string
+		body    string
+		wantErr string
+	}{
+		{
+			name:    "p_init_method_on_deployed_p",
+			pkgPath: "gno.land/p/sa09/evil1",
+			pkgName: "evil1",
+			body: `import "gno.land/p/sa09/victim"
+func init() { victim.Default.Corrupt() }
+`,
+			wantErr: immutMsg,
+		},
+		{
+			name:    "p_vardecl_method_on_deployed_p",
+			pkgPath: "gno.land/p/sa09/evil2",
+			pkgName: "evil2",
+			body: `import "gno.land/p/sa09/victim"
+var _ = func() int { victim.Default.Corrupt(); return 0 }()
+`,
+			wantErr: immutMsg,
+		},
+		{
+			name:    "p_vardecl_direct_write_on_deployed_p",
+			pkgPath: "gno.land/p/sa09/evil3",
+			pkgName: "evil3",
+			body: `import "gno.land/p/sa09/victim"
+var _ = func() int { victim.Default.Secret = "PWNED"; return 0 }()
+`,
+			wantErr: refuseLibWrite,
+		},
+		{
+			name:    "r_init_method_on_deployed_p",
+			pkgPath: "gno.land/r/sa09/evil4",
+			pkgName: "evil4",
+			body: `import "gno.land/p/sa09/victim"
+func init() { victim.Default.Corrupt() }
+`,
+			wantErr: immutMsg,
+		},
+		{
+			name:    "r_vardecl_method_on_deployed_p",
+			pkgPath: "gno.land/r/sa09/evil5",
+			pkgName: "evil5",
+			body: `import "gno.land/p/sa09/victim"
+var _ = func() int { victim.Default.Corrupt(); return 0 }()
+`,
+			wantErr: immutMsg,
+		},
+	}
+
+	for _, cold := range []bool{false, true} {
+		mode := "warm"
+		if cold {
+			mode = "cold"
+		}
+		t.Run(mode, func(t *testing.T) {
+			for _, tc := range attackCases {
+				t.Run(tc.name, func(t *testing.T) {
+					e := newR2Env(t)
+					e.deploy("gno.land/p/sa09/victim", "victim", `
+type Box struct { Secret string }
+var Default = &Box{Secret: "good"}
+func (b *Box) Corrupt() { b.Secret = "PWNED" }
+`)
+					if cold {
+						e.coldReload()
+					}
+					var deployPanic any
+					func() {
+						defer func() { deployPanic = recover() }()
+						e.deploy(tc.pkgPath, tc.pkgName, tc.body)
+					}()
+					require.NotNil(t, deployPanic, "%s must be refused during StageAdd", tc.name)
+					require.Contains(t, fmt.Sprint(deployPanic), tc.wantErr)
+
+					// After tx rollback (store cache reload), victim.Default stays intact.
+					e.coldReload()
+					p := e.drive([]string{"gno.land/p/sa09/victim"}, `if victim.Default.Secret != "good" { panic("bad: " + victim.Default.Secret) }`)
+					require.Nil(t, p)
+				})
+			}
+
+			t.Run("p_own_init_still_allowed", func(t *testing.T) {
+				e := newR2Env(t)
+				e.deploy("gno.land/p/sa09/ownok", "ownok", `
+type Box struct { Secret string }
+var Default = &Box{Secret: "init0"}
+func (b *Box) Set(s string) { b.Secret = s }
+func init() { Default.Set("init1") }
+`)
+				if cold {
+					e.coldReload()
+				}
+				p := e.drive([]string{"gno.land/p/sa09/ownok"}, `if ownok.Default.Secret != "init1" { panic("bad: " + ownok.Default.Secret) }`)
+				require.Nil(t, p)
+			})
+		})
+	}
+}

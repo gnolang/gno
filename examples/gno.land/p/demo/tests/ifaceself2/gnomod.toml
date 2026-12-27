@@ -1,0 +1,2 @@
+module = "gno.land/p/demo/tests/ifaceself2"
+gno = "0.9"

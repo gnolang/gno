@@ -1,0 +1,68 @@
+# A read-only stretch writes only the fresh objects its own realm made: a
+# stored closure of one realm may not write another realm's fresh object.
+adduser alice 100000000ugnot
+gnoland start
+
+gnokey maketx addpkg -pkgdir $WORK/v -pkgpath gno.land/r/test/vthree -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test alice
+stdout OK!
+gnokey maketx addpkg -pkgdir $WORK/a -pkgpath gno.land/r/test/athree -gas-fee 1000000ugnot -gas-wanted 100000000 -broadcast -chainid=tendermint_test alice
+stdout OK!
+
+# writable code may not write another realm's fresh object
+! gnokey maketx call -pkgpath gno.land/r/test/athree -func Direct -gas-fee 1000000ugnot -gas-wanted 10000000 -broadcast -chainid=tendermint_test alice
+stderr 'cannot modify read-only object'
+
+# nor may a read-only stretch of that code
+! gnokey maketx call -pkgpath gno.land/r/test/athree -func Stretch -gas-fee 1000000ugnot -gas-wanted 10000000 -broadcast -chainid=tendermint_test alice
+stderr 'code is read-only here'
+
+gnokey query vm/qrender --data 'gno.land/r/test/vthree:'
+stdout 'val=none'
+
+-- v/gnomod.toml --
+module = "gno.land/r/test/vthree"
+gno = "0.9"
+-- v/v.gno --
+package vthree
+
+import "strconv"
+
+type Obj struct{ Val int }
+
+var Saved *Obj
+
+func NewObj() *Obj { return &Obj{Val: 1} }
+
+func SaveObj(cur realm, o *Obj) { Saved = o }
+
+func Render(string) string {
+	if Saved == nil {
+		return "val=none"
+	}
+	return "val=" + strconv.Itoa(Saved.Val)
+}
+-- a/gnomod.toml --
+module = "gno.land/r/test/athree"
+gno = "0.9"
+-- a/a.gno --
+package athree
+
+import "gno.land/r/test/vthree"
+
+var G func()
+
+func Direct(cur realm) {
+	o := vthree.NewObj()
+	o.Val = 666
+	vthree.SaveObj(cross(cur), o)
+}
+
+func Stretch(cur realm) {
+	G = func() {
+		o := vthree.NewObj()
+		o.Val = 666
+		vthree.SaveObj(cross(cur), o)
+	}
+	G()
+	G = nil
+}

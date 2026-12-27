@@ -1,0 +1,2 @@
+module = "gno.land/r/tests/vm/scratchvictim"
+gno = "0.9"
