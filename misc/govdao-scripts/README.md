@@ -9,9 +9,7 @@ Shared scripts for govDAO governance operations. These scripts require `GNOKEY_N
 ```bash
 # From the deployment directory:
 ./govdao-exec.sh                                     # list available commands
-./govdao-exec.sh add-validator-from-valopers ADDR    # v2: add a validator registered at r/gnops/valopers
-./govdao-exec.sh add-validator ADDR PUBKEY [POWER]   # v2: add a validator with explicit pub_key
-./govdao-exec.sh rm-validator ADDR                   # v2: remove a validator
+./govdao-exec.sh add-validator-from-valopers ADDR    # v0: add a validator registered at r/gnops/valopers
 ./govdao-exec.sh add-validator-v0 OPADDR [POWER]     # v0: add validator by operator-address (test-13+)
 ./govdao-exec.sh rm-validator-v0 OPADDR              # v0: remove validator by operator-address (test-13+)
 ./govdao-exec.sh register-valoper MONIKER DESC TYPE OPADDR PUBKEY   # operator self-register profile (NOT govDAO-signed)
@@ -24,8 +22,12 @@ Shared scripts for govDAO governance operations. These scripts require `GNOKEY_N
 ./govdao-exec.sh set-halt HEIGHT MIN_VERSION          # schedule a coordinated halt (HEIGHT 0 cancels)
 ```
 
-The `-v0` validator commands route through `r/sys/validators/v0` (operator-keyed,
-post-VALOPLAN2). Use them on chains running v0 (test-13 onward). On chains still
-running v2 (gnoland1 pre-hardfork), use the unsuffixed `add-validator` / `rm-validator`.
+The validator commands route through `r/sys/validators/v0` (operator-keyed,
+post-VALOPLAN2), which nodes read since test-13. No command uses
+`r/sys/validators/v2`: no node reads it, so a proposal there changes no validator.
+
+A command that votes sends two transactions: one creates the proposal and votes YES,
+the other executes it. Where one vote does not pass a proposal, the second is refused:
+the command prints the proposal id and fails, and the proposal and the vote stay.
 
 Each deployment wrapper (e.g., `misc/deployments/mainnet.gno.land/govdao-exec.sh`; a couple of older deployments name it `govdao`) sets the correct chain ID, RPC endpoint, and default key name.

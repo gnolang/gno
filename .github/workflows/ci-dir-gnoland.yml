@@ -16,7 +16,8 @@ on:
       # release scripts to parseReleaseVersion, so a change to them (or to the
       # workflow they mirror) has to run this job.
       - misc/release/**
-      - misc/govdao-scripts/set-halt.sh
+      # testdata/govdao_scripts*.txtar run the voting scripts of this folder.
+      - misc/govdao-scripts/**
       - .github/workflows/release-chain-tag.yml
       # *.md is prose, except in the gno source trees where it is valid
       # mempackage content (see gnovm/pkg/gnolang/mempackage.go goodFileXtns).

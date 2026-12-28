@@ -38,8 +38,8 @@ import (
 func main(cur realm) {
 	r := proposal.ProposeNewMinFeeProposalRequest(cross(cur), int64(${MIN_FEE}))
 	pid := dao.MustCreateProposal(cross(cur), r)
-	dao.MustVoteOnProposal(cross(cur), dao.VoteRequest{Option: dao.YesVote, ProposalID: pid})
-	dao.ExecuteProposal(cross(cur), pid)
+	dao.MustVoteOnProposal(cross(cur), dao.NewVoteRequest(dao.YesVote, pid))
+	println("Proposal", int64(pid))
 }
 GOEOF
 
@@ -49,14 +49,7 @@ echo "  Chain:  ${CHAIN_ID}"
 echo "  Remote: ${REMOTE}"
 echo ""
 
-gnokey maketx run \
-  -gas-wanted "$GAS_WANTED" \
-  -gas-fee "$GAS_FEE" \
-  -broadcast \
-  -chainid "$CHAIN_ID" \
-  -remote "$REMOTE" \
-  "$GNOKEY_NAME" \
-  "$TMPDIR/set_minfee.gno"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/propose.sh" "$TMPDIR/set_minfee.gno"
 
 echo ""
 echo "Done — valoper min fee updated to ${MIN_FEE} ugnot."

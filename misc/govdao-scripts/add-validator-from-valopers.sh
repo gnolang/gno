@@ -3,7 +3,8 @@
 #
 # Uses r/gnops/valopers/proposal.NewValidatorProposalRequest to look up the
 # valoper profile on-chain and create a governance proposal, then votes YES
-# and executes it immediately.
+# and executes it. Refuses an operator that is already a validator: the same
+# request would set its power to 1, or remove it if KeepRunning is false.
 #
 # Usage:
 #   ./add-validator-from-valopers.sh <address>
@@ -14,7 +15,8 @@ set -eo pipefail
 GNOKEY_NAME="${GNOKEY_NAME:?GNOKEY_NAME is required}"
 CHAIN_ID="${CHAIN_ID:?CHAIN_ID is required}"
 REMOTE="${REMOTE:?REMOTE is required}"
-GAS_WANTED="${GAS_WANTED:-50000000}"
+# The proposal quotes the operator's whole profile, so its gas grows with it.
+GAS_WANTED="${GAS_WANTED:-100000000}"
 GAS_FEE="${GAS_FEE:-1000000ugnot}"
 
 if [ $# -lt 1 ]; then
@@ -41,14 +43,19 @@ package main
 
 import (
 	"gno.land/r/gov/dao"
+	"gno.land/r/gnops/valopers"
 	"gno.land/r/gnops/valopers/proposal"
+	"gno.land/r/sys/validators/v0"
 )
 
 func main(cur realm) {
+	if validators.IsValidator(valopers.GetByAddr("${ADDR}").SigningAddress) {
+		panic("${ADDR} is already a validator: use add-validator-v0 to set its power, rm-validator-v0 to remove it")
+	}
 	r := proposal.NewValidatorProposalRequest(cross(cur), address("${ADDR}"))
 	pid := dao.MustCreateProposal(cross(cur), r)
-	dao.MustVoteOnProposal(cross(cur), dao.VoteRequest{Option: dao.YesVote, ProposalID: pid})
-	dao.ExecuteProposal(cross(cur), pid)
+	dao.MustVoteOnProposal(cross(cur), dao.NewVoteRequest(dao.YesVote, pid))
+	println("Proposal", int64(pid))
 }
 GOEOF
 
@@ -58,11 +65,4 @@ echo "  Chain:  ${CHAIN_ID}"
 echo "  Remote: ${REMOTE}"
 echo ""
 
-gnokey maketx run \
-  -gas-wanted "$GAS_WANTED" \
-  -gas-fee "$GAS_FEE" \
-  -broadcast \
-  -chainid "$CHAIN_ID" \
-  -remote "$REMOTE" \
-  "$GNOKEY_NAME" \
-  "$TMPDIR/add_from_valopers.gno"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/propose.sh" "$TMPDIR/add_from_valopers.gno"

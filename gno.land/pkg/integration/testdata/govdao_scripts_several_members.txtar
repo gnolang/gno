@@ -1,0 +1,69 @@
+# A voting script of misc/govdao-scripts run where one vote does not pass a proposal. The execution
+# is refused, the proposal and the vote stay, and it executes once the second T1 member has voted.
+# govdao_scripts.txtar runs every script with a single member.
+
+adduserfrom member 'success myself purchase tray reject demise scene little legend someone lunar hope media goat regular test area smart save flee surround attack rapid smoke'
+stdout 'g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0'
+
+loadpkg gno.land/r/gnops/valopers/proposal
+loadpkg gno.land/r/gov/dao
+loadpkg gno.land/r/gov/dao/impl/v0
+loadpkg gno.land/r/gov/dao/loader/v0 $WORK/loader
+
+gnoland start
+
+env GNOKEY_NAME=test1
+env CHAIN_ID=tendermint_test
+env REMOTE=none
+env KEEP=$WORK/out
+mkdir $WORK/out
+chmod 755 $WORK/bin/gnokey
+env PATH=$WORK/bin:$PATH
+
+# The script names the proposal left on the chain, and does not report success. gnokey also fails
+# when the node stops waiting for the block, so the script does not say that nothing was executed.
+! exec bash $GNOROOT/misc/govdao-scripts/set-valoper-minfee.sh 1000
+stderr 'Proposal 42 exists, with your YES vote, but was not confirmed as executed'
+stderr 'check the proposal before retrying'
+! stdout 'Done'
+
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/out/set_minfee.gno
+stdout 'Proposal 0'
+! gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 0 -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+stderr 'proposal didn''t reach supermajority yet'
+
+# The proposal and the vote stayed, so one more vote passes it.
+gnokey query vm/qrender --data 'gno.land/r/gov/dao:0'
+stdout 'YES PERCENT: 50'
+gnokey query params/node:valoper:register_fee
+! stdout '"1000"'
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -args 0 -args YES -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test member
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 0 -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test member
+stdout '\(true bool\)'
+gnokey query params/node:valoper:register_fee
+stdout '"1000"'
+
+-- bin/gnokey --
+#!/usr/bin/env bash
+# Keeps the program in $KEEP, and refuses the execution as the chain does below.
+[ "$2" = run ] || exit 1
+cp "${@: -1}" "$KEEP/"
+echo "Proposal 42"
+-- loader/load_govdao.gno --
+package loader
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/gov/dao/impl/v0"
+	"gno.land/r/gov/dao/memberstore/v0"
+)
+
+func init(cur realm) {
+	memberstore.Get(0, cur).SetTier(memberstore.T1)
+	memberstore.Get(0, cur).SetTier(memberstore.T2)
+	memberstore.Get(0, cur).SetTier(memberstore.T3)
+	memberstore.Get(0, cur).SetMember(memberstore.T1, address("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"), memberstore.NewMember(3))
+	memberstore.Get(0, cur).SetMember(memberstore.T1, address("g1c0j899h88nwyvnzvh5jagpq6fkkyuj76nld6t0"), memberstore.NewMember(3))
+	dao.UpdateImpl(cross(cur), dao.NewUpdateRequest(impl.GetInstance(0, cur), []string{"gno.land/r/gov/dao/impl/v0"}))
+}
