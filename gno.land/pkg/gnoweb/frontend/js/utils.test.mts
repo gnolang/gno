@@ -5,6 +5,7 @@ import {
 	addressSlotText,
 	argSlotText,
 	evalArgs,
+	findNearest,
 	gnoLiteral,
 	isAddress,
 	postEval,
@@ -422,4 +423,51 @@ test("isAddress tells a g1 address from a key name or a typo", () => {
 	assert.ok(!isAddress("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqfb")); // b is not bech32
 	assert.ok(!isAddress("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf6")); // checksum
 	assert.ok(!isAddress(" g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"));
+});
+
+// FakeElement is the part of a DOM element findNearest reads: its selector is
+// a plain name.
+class FakeElement {
+	parentElement: FakeElement | null = null;
+	readonly name: string;
+	readonly children: FakeElement[];
+
+	constructor(name: string, ...children: FakeElement[]) {
+		this.name = name;
+		this.children = children;
+		for (const child of children) child.parentElement = this;
+	}
+
+	matches(selector: string): boolean {
+		return this.name === selector;
+	}
+
+	querySelector(selector: string): FakeElement | null {
+		for (const child of this.children) {
+			if (child.matches(selector)) return child;
+			const match = child.querySelector(selector);
+			if (match) return match;
+		}
+		return null;
+	}
+}
+
+test("findNearest gives each button its own command when a page repeats one", () => {
+	const nearest = (from: FakeElement, selector: string) =>
+		findNearest(from as unknown as HTMLElement, selector) as unknown;
+	const buttons = [new FakeElement("button"), new FakeElement("button")];
+	const commands = [new FakeElement("command"), new FakeElement("command")];
+	const source = new FakeElement("source");
+	new FakeElement(
+		"page",
+		new FakeElement("form", buttons[0], new FakeElement("pre", commands[0])),
+		new FakeElement("form", buttons[1], new FakeElement("pre", commands[1])),
+		source,
+	);
+
+	assert.equal(nearest(buttons[0], "command"), commands[0]);
+	assert.equal(nearest(buttons[1], "command"), commands[1]);
+	// A target outside the button's block is still found, and a missing one is not.
+	assert.equal(nearest(buttons[0], "source"), source);
+	assert.equal(nearest(buttons[0], "missing"), null);
 });

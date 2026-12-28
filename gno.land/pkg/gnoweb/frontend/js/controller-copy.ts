@@ -192,7 +192,7 @@ export class CopyController extends BaseController {
 
 		// Handle data-copy-remote (remote content in DOM)
 		if (this.getValue("remote")) {
-			const target = this.getGlobalTarget(this.getValue("remote"));
+			const target = this.getNearestTarget(this.getValue("remote"));
 			if (!target) {
 				console.warn(`Copy: No target found for "${this.getValue("remote")}".`);
 				return;
