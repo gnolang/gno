@@ -7,6 +7,7 @@ import {
 	evalArgs,
 	findAllInclusive,
 	findFirstInclusive,
+	findNearest,
 	isAddress,
 	makeCopyIcon,
 	makeIcon,
@@ -100,10 +101,12 @@ export abstract class BaseController {
 		);
 	}
 
-	// get target by attribute globally
-	// eg. getGlobalTarget("source-code") -> <div data-[CONTROLLER]-target="source-code">
-	protected getGlobalTarget(attribute: string): HTMLElement | null {
-		return document.querySelector(
+	// get the target nearest to the element, anywhere on the page: two forms
+	// calling the same function repeat its target name
+	// eg. getNearestTarget("source-code") -> <div data-[CONTROLLER]-target="source-code">
+	protected getNearestTarget(attribute: string): HTMLElement | null {
+		return findNearest(
+			this.element,
 			`[data-${this.controllerKebabName}-target="${attribute}"]`,
 		);
 	}

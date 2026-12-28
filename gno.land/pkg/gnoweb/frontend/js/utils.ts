@@ -76,6 +76,18 @@ export function findFirstInclusive(
 	return root.matches(selector) ? root : root.querySelector(selector);
 }
 
+// findNearest returns the first match inside the closest ancestor of start that
+// holds one, start itself included.
+export function findNearest(
+	start: HTMLElement,
+	selector: string,
+): HTMLElement | null {
+	return (
+		findFirstInclusive(start, selector) ??
+		(start.parentElement && findNearest(start.parentElement, selector))
+	);
+}
+
 export function findAllInclusive(
 	root: HTMLElement,
 	selector: string,
