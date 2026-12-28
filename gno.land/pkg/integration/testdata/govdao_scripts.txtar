@@ -1,0 +1,180 @@
+# Each voting script of misc/govdao-scripts sends a program that proposes and votes, then a call
+# that executes the proposal. Run the scripts with a gnokey on their PATH that keeps the program and
+# writes down its arguments, then send both transactions with the chain's own gnokey, at the
+# scripts' default gas and fee, and read back what each one changed. The caller is the only T1
+# member, so its vote passes the proposal; govdao_scripts_several_members.txtar has two.
+
+loadpkg gno.land/r/gnops/valopers
+loadpkg gno.land/r/gnops/valopers/proposal
+loadpkg gno.land/r/sys/cla
+loadpkg gno.land/r/sys/users
+loadpkg gno.land/r/sys/params
+loadpkg gno.land/r/gov/dao
+loadpkg gno.land/r/gov/dao/impl/v0
+loadpkg gno.land/r/gov/dao/loader/v0 $WORK/loader
+
+gnoland start
+
+gnokey maketx run -gas-fee 300000000ugnot -gas-wanted 3_000_000_000 -chainid=tendermint_test test1 $WORK/run/register.gno
+stdout OK!
+
+env GNOKEY_NAME=test1
+env CHAIN_ID=tendermint_test
+env REMOTE=none
+env KEEP=$WORK/out
+mkdir $WORK/out
+chmod 755 $WORK/bin/gnokey
+chmod 755 $WORK/bin/wget
+env PATH=$WORK/bin:$PATH
+
+exec bash $GNOROOT/misc/govdao-scripts/add-validator-from-valopers.sh g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
+exec bash $GNOROOT/misc/govdao-scripts/add-validator-v0.sh g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 2
+exec bash $GNOROOT/misc/govdao-scripts/rm-validator-v0.sh g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
+exec bash $GNOROOT/misc/govdao-scripts/register-user.sh someuser g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
+exec bash $GNOROOT/misc/govdao-scripts/unrestrict-account.sh g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
+exec bash $GNOROOT/misc/govdao-scripts/restrict-account.sh g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
+exec bash $GNOROOT/misc/govdao-scripts/set-valoper-minfee.sh 1000
+exec bash $GNOROOT/misc/govdao-scripts/set-cla.sh https://example.com/CLA.md
+cp $WORK/out/set_cla.gno $WORK/out/set_cla_url.gno
+exec bash $GNOROOT/misc/govdao-scripts/set-cla.sh ''
+cmp $WORK/out/calls $WORK/want-calls
+
+# add-validator-from-valopers.sh, for an operator with the longest description
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 100_000_000 -chainid=tendermint_test test1 $WORK/out/add_from_valopers.gno
+stdout 'Proposal 0'
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 0 -gas-fee 1000000ugnot -gas-wanted 100_000_000 -chainid=tendermint_test test1
+stdout '\(true bool\)'
+gnokey query params/node:valset:current
+stdout 'gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zqkn3nln2k8glpf9kpqtz4h63n7cd0jvxkq6rpk4dxzp4sq527mhqwv40hr:1'
+
+# The same script on an operator that is a validator already
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 100_000_000 -chainid=tendermint_test test1 $WORK/out/add_from_valopers.gno
+stderr 'is already a validator: use add-validator-v0'
+
+# add-validator-v0.sh
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/out/add_validator.gno
+stdout 'Proposal 1'
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 1 -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+stdout '\(true bool\)'
+gnokey query params/node:valset:current
+stdout 'gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zqkn3nln2k8glpf9kpqtz4h63n7cd0jvxkq6rpk4dxzp4sq527mhqwv40hr:2'
+
+# rm-validator-v0.sh
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/out/rm_validator.gno
+stdout 'Proposal 2'
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 2 -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+stdout '\(true bool\)'
+gnokey query params/node:valset:current
+stdout 'gpub1'
+! stdout 'gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zqkn3nln2k8glpf9kpqtz4h63n7cd0jvxkq6rpk4dxzp4sq527mhqwv40hr'
+
+# register-user.sh
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/out/register_user.gno
+stdout 'Proposal 3'
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 3 -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+stdout '\(true bool\)'
+gnokey query vm/qeval --data "gno.land/r/sys/users.ResolveAddress(\"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\").Name()"
+stdout '"someuser" string'
+
+# unrestrict-account.sh
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/out/unrestrict.gno
+stdout 'Proposal 4'
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 4 -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+stdout '\(true bool\)'
+gnokey query params/auth:p:unrestricted_addrs
+stdout 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5'
+
+# restrict-account.sh
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/out/restrict.gno
+stdout 'Proposal 5'
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 5 -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+stdout '\(true bool\)'
+gnokey query params/auth:p:unrestricted_addrs
+! stdout 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5'
+
+# set-valoper-minfee.sh
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/out/set_minfee.gno
+stdout 'Proposal 6'
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 6 -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+stdout '\(true bool\)'
+gnokey query params/node:valoper:register_fee
+stdout '"1000"'
+
+# set-cla.sh, with the sha256 of the document
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/out/set_cla_url.gno
+stdout 'Proposal 7'
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 7 -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+stdout '\(true bool\)'
+gnokey query vm/qrender --data 'gno.land/r/sys/cla:'
+stdout 'https://example.com/CLA.md'
+stdout 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+
+# set-cla.sh with no document
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1 $WORK/out/set_cla.gno
+stdout 'Proposal 8'
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 8 -gas-fee 1000000ugnot -gas-wanted 50_000_000 -chainid=tendermint_test test1
+stdout '\(true bool\)'
+gnokey query vm/qrender --data 'gno.land/r/sys/cla:'
+stdout 'DISABLED'
+
+-- bin/gnokey --
+#!/usr/bin/env bash
+# Writes its arguments down, the program by its file name, and keeps the program in $KEEP.
+echo "${*:1:$#-1} $(basename "${@: -1}")" >>"$KEEP/calls"
+if [ "$2" = run ]; then
+  cp "${@: -1}" "$KEEP/"
+  echo "Proposal 42"
+fi
+-- bin/wget --
+#!/usr/bin/env bash
+# wget -q -O <file> <url>
+printf abc >"$3"
+-- want-calls --
+maketx run -gas-wanted 100000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1 add_from_valopers.gno
+maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 42 -gas-wanted 100000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1
+maketx run -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1 add_validator.gno
+maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 42 -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1
+maketx run -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1 rm_validator.gno
+maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 42 -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1
+maketx run -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1 register_user.gno
+maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 42 -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1
+maketx run -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1 unrestrict.gno
+maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 42 -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1
+maketx run -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1 restrict.gno
+maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 42 -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1
+maketx run -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1 set_minfee.gno
+maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 42 -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1
+maketx run -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1 set_cla.gno
+maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 42 -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1
+maketx run -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1 set_cla.gno
+maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -args 42 -gas-wanted 50000000 -gas-fee 1000000ugnot -broadcast -chainid tendermint_test -remote none test1
+-- run/register.gno --
+package main
+
+import (
+	"strings"
+
+	"gno.land/r/gnops/valopers"
+)
+
+func main(cur realm) {
+	valopers.Register(cross(cur), "berty", strings.Repeat("a", valopers.DescriptionMaxLength), "on-prem",
+		address("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"),
+		"gpub1pggj7ard9eg82cjtv4u52epjx56nzwgjyg9zqkn3nln2k8glpf9kpqtz4h63n7cd0jvxkq6rpk4dxzp4sq527mhqwv40hr")
+}
+-- loader/load_govdao.gno --
+package loader
+
+import (
+	"gno.land/r/gov/dao"
+	"gno.land/r/gov/dao/impl/v0"
+	"gno.land/r/gov/dao/memberstore/v0"
+)
+
+func init(cur realm) {
+	memberstore.Get(0, cur).SetTier(memberstore.T1)
+	memberstore.Get(0, cur).SetTier(memberstore.T2)
+	memberstore.Get(0, cur).SetTier(memberstore.T3)
+	memberstore.Get(0, cur).SetMember(memberstore.T1, address("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"), memberstore.NewMember(3))
+	dao.UpdateImpl(cross(cur), dao.NewUpdateRequest(impl.GetInstance(0, cur), []string{"gno.land/r/gov/dao/impl/v0"}))
+}

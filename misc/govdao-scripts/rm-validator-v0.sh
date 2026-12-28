@@ -2,7 +2,7 @@
 # Remove an operator from the test-13 active valset via govDAO proposal.
 #
 # Routes through r/sys/validators/v0's operator-keyed
-# NewValidatorProposalRequest (non-crossing) with Power=0. This is a
+# NewValidatorProposalRequest with Power=0. This is a
 # force-remove — unlike the higher-level facade in
 # r/gnops/valopers/proposal.NewValidatorProposalRequest, this does
 # not require the operator to have called UpdateKeepRunning(false)
@@ -10,7 +10,7 @@
 # valoperCache (v0 enforces that at proposal-creation time).
 #
 # Usage:
-#   ./rm-validator.sh <operator_address>
+#   ./rm-validator-v0.sh <operator_address>
 #
 # Environment: see README.md.
 set -eo pipefail
@@ -44,15 +44,16 @@ import (
 
 func main(cur realm) {
 	r := valv3.NewValidatorProposalRequest(
+		cross(cur),
 		[]valv3.ValoperChange{
-			{OperatorAddress: address("${ADDR}"), Power: 0},
+			valv3.NewValoperChange(address("${ADDR}"), 0),
 		},
 		"Remove validator ${ADDR}",
 		"Remove operator ${ADDR} from the active valset.",
 	)
 	pid := dao.MustCreateProposal(cross(cur), r)
-	dao.MustVoteOnProposal(cross(cur), dao.VoteRequest{Option: dao.YesVote, ProposalID: pid})
-	dao.ExecuteProposal(cross(cur), pid)
+	dao.MustVoteOnProposal(cross(cur), dao.NewVoteRequest(dao.YesVote, pid))
+	println("Proposal", int64(pid))
 }
 GOEOF
 
@@ -62,11 +63,4 @@ echo "  Chain:  ${CHAIN_ID}"
 echo "  Remote: ${REMOTE}"
 echo ""
 
-gnokey maketx run \
-  -gas-wanted "$GAS_WANTED" \
-  -gas-fee "$GAS_FEE" \
-  -broadcast \
-  -chainid "$CHAIN_ID" \
-  -remote "$REMOTE" \
-  "$GNOKEY_NAME" \
-  "$TMPDIR/rm_validator.gno"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/propose.sh" "$TMPDIR/rm_validator.gno"

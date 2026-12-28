@@ -59,10 +59,10 @@ import (
 )
 
 func main(cur realm) {
-	r := cla.ProposeNewCLA("${CLA_HASH}", "${CLA_URL}")
+	r := cla.ProposeNewCLA(cross(cur), "${CLA_HASH}", "${CLA_URL}")
 	pid := dao.MustCreateProposal(cross(cur), r)
-	dao.MustVoteOnProposal(cross(cur), dao.VoteRequest{Option: dao.YesVote, ProposalID: pid})
-	dao.ExecuteProposal(cross(cur), pid)
+	dao.MustVoteOnProposal(cross(cur), dao.NewVoteRequest(dao.YesVote, pid))
+	println("Proposal", int64(pid))
 }
 GOEOF
 
@@ -71,14 +71,7 @@ echo "  Chain:  ${CHAIN_ID}"
 echo "  Remote: ${REMOTE}"
 echo ""
 
-gnokey maketx run \
-  -gas-wanted "$GAS_WANTED" \
-  -gas-fee "$GAS_FEE" \
-  -broadcast \
-  -chainid "$CHAIN_ID" \
-  -remote "$REMOTE" \
-  "$GNOKEY_NAME" \
-  "$TMPDIR/set_cla.gno"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/propose.sh" "$TMPDIR/set_cla.gno"
 
 echo ""
 echo "Done — CLA updated."

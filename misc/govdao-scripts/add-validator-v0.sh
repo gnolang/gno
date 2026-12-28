@@ -2,7 +2,7 @@
 # Add an operator to the test-13 active valset via govDAO proposal.
 #
 # Routes through r/sys/validators/v0's operator-keyed
-# NewValidatorProposalRequest (non-crossing) with the given Power.
+# NewValidatorProposalRequest with the given Power.
 # The operator must already exist in r/gnops/valopers' valoperCache
 # (i.e. have called valopers.Register themselves) with
 # KeepRunning=true (the default at Register time). v0's executor
@@ -10,7 +10,7 @@
 # so a mid-flight key rotation publishes the current key.
 #
 # Usage:
-#   ./add-validator.sh <operator_address> [voting_power]
+#   ./add-validator-v0.sh <operator_address> [voting_power]
 #
 # Environment: see README.md.
 set -eo pipefail
@@ -38,7 +38,7 @@ POWER="${2:-1}"
 # remove if a user passes 0 by mistake. Catch it here.
 if ! [[ "$POWER" =~ ^[1-9][0-9]*$ ]]; then
   echo "ERROR: voting_power must be a positive integer (got: '$POWER')"
-  echo "       use ./rm-validator.sh to remove an operator from the valset"
+  echo "       use ./rm-validator-v0.sh to remove an operator from the valset"
   exit 1
 fi
 
@@ -55,15 +55,16 @@ import (
 
 func main(cur realm) {
 	r := valv3.NewValidatorProposalRequest(
+		cross(cur),
 		[]valv3.ValoperChange{
-			{OperatorAddress: address("${ADDR}"), Power: ${POWER}},
+			valv3.NewValoperChange(address("${ADDR}"), ${POWER}),
 		},
 		"Add validator ${ADDR}",
 		"Add operator ${ADDR} to the active valset with voting power ${POWER}.",
 	)
 	pid := dao.MustCreateProposal(cross(cur), r)
-	dao.MustVoteOnProposal(cross(cur), dao.VoteRequest{Option: dao.YesVote, ProposalID: pid})
-	dao.ExecuteProposal(cross(cur), pid)
+	dao.MustVoteOnProposal(cross(cur), dao.NewVoteRequest(dao.YesVote, pid))
+	println("Proposal", int64(pid))
 }
 GOEOF
 
@@ -73,11 +74,4 @@ echo "  Chain:  ${CHAIN_ID}"
 echo "  Remote: ${REMOTE}"
 echo ""
 
-gnokey maketx run \
-  -gas-wanted "$GAS_WANTED" \
-  -gas-fee "$GAS_FEE" \
-  -broadcast \
-  -chainid "$CHAIN_ID" \
-  -remote "$REMOTE" \
-  "$GNOKEY_NAME" \
-  "$TMPDIR/add_validator.gno"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/propose.sh" "$TMPDIR/add_validator.gno"
