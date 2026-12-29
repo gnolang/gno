@@ -1834,13 +1834,16 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 						fv = cx.GetFunc()
 					}
 					if fv != nil && fv.PkgPath == uversePkgPath {
+						// As in Go, deferring a builtin that only returns a
+						// value is refused: its result has nowhere to go.
+						if ftype == TRANS_DEFER_CALL {
+							switch fv.Name {
+							case "append", "cap", "len", "make", "new":
+								panic(fmt.Sprintf("defer discards result of %s", fv.Name))
+							}
+						}
 						switch fv.Name {
 						case "len", "cap":
-							// As in Go, a deferred len or cap is refused:
-							// its result has nowhere to go.
-							if ftype == TRANS_DEFER_CALL {
-								panic("defer discards result of " + fv.Name)
-							}
 							// As in Go, len and cap of an array, or of a
 							// pointer to one, are constant when the operand
 							// holds no call, and the operand is then not
@@ -2410,8 +2413,12 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 					if t.Elem().Kind() != ArrayKind {
 						panic(fmt.Sprintf("cannot slice variable of type %v", t))
 					}
-				case SliceKind, StringKind:
+				case SliceKind:
 					// good.
+				case StringKind:
+					if n.Max != nil {
+						panic("invalid operation: 3-index slice of string")
+					}
 				case ArrayKind:
 					if !isAddressable(store, last, n.X) {
 						panic(fmt.Sprintf(
@@ -2444,9 +2451,17 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 				// or special case form `c, ok := x.(<type>)`.
 				t := evalStaticTypeOf(store, last, n.X)
 				baseType := baseOf(t) // The base type of the asserted value must be an interface.
-				switch baseType.(type) {
+				switch it := baseType.(type) {
 				case *InterfaceType:
-					break
+					// As in Go, a concrete type must implement the interface.
+					tt := evalStaticType(store, last, n.Type)
+					if tt.Kind() != InterfaceKind {
+						if err := it.checkImplementedBy(preprocessGasMeterOf(store), tt); err != nil {
+							panic(fmt.Sprintf(
+								"impossible type assertion: %s does not implement %s (%s)",
+								tt.String(), t.String(), err.Error()))
+						}
+					}
 				default:
 					panic(
 						fmt.Sprintf(
@@ -3162,6 +3177,7 @@ func preprocess1(store Store, ctx BlockNode, n Node) Node {
 					if len(n.Results) == 0 {
 						if ft.Results.IsNamed() {
 							// ok, results already named.
+							assertResultsNotShadowed(last, fnode, ft, n)
 						} else {
 							panic(fmt.Sprintf("expected %d return values; got %d",
 								len(ft.Results),
@@ -5011,6 +5027,30 @@ func funcOf(last BlockNode) (BlockNode, *FuncTypeExpr) {
 			return fd, &fd.Type
 		}
 		last = last.GetParentNode(nil)
+	}
+}
+
+// assertResultsNotShadowed panics if a named result of fnode is shadowed at the
+// bare return statement rs, as in Go. Every name of a block is reserved before
+// its statements are preprocessed, so a declaration that follows rs, which
+// shadows nothing yet, is told apart by its position.
+func assertResultsNotShadowed(last, fnode BlockNode, ft *FuncTypeExpr, rs *ReturnStmt) {
+	for bn := last; bn != fnode; bn = bn.GetParentNode(nil) {
+		for i := range ft.Results {
+			name := ft.Results[i].Name
+			idx, ok := bn.GetLocalIndex(name)
+			if !ok {
+				// A for loop's init variable is renamed.
+				idx, ok = bn.GetLocalIndex(name + ".loopvar")
+			}
+			if !ok {
+				continue
+			}
+			nx := bn.GetNameSources()[idx].NameExpr
+			if nx != nil && nx.GetPos().Compare(rs.GetPos()) < 0 {
+				panic(fmt.Sprintf("result parameter %s not in scope at return", name))
+			}
+		}
 	}
 }
 
