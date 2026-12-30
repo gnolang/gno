@@ -17,8 +17,11 @@ gpao start -start-height 1 -max-spend 300000ugnot
 
 # Compared against itself at the end rather than against a literal, because
 # what this proves is that nothing moved, and the figure it started from does
-# not matter to that.
+# not matter to that. Only the data line is kept: the query also prints the
+# height it read at, which the heartbeat moves between the two reads.
 gnokey query bank/balances/$GPAO_ADDR
+cp stdout query-before.txt
+exec grep '^data:' query-before.txt
 cp stdout balance-before.txt
 
 # ---- Three packages that verify clean and die at simulate
@@ -51,6 +54,8 @@ stdout '"reason":"simulate says the enable would fail'
 # The balance did not move, so no transaction for any of the three ever reached
 # BroadcastTxCommit and the ante handler never ran.
 gnokey query bank/balances/$GPAO_ADDR
+cp stdout query-after.txt
+exec grep '^data:' query-after.txt
 cp stdout balance-after.txt
 cmp balance-before.txt balance-after.txt
 

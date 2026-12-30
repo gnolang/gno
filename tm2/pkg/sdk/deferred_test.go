@@ -155,6 +155,37 @@ func TestDeferredCommitsAnswerFromDisk(t *testing.T) {
 	require.Equal(t, app.LastCommitID(), restarted.LastCommitID())
 }
 
+// TestDeferredCommitsQueryHeight pins that while commits are held, a query
+// without a height reports the version on disk, the one it is answered from.
+func TestDeferredCommitsQueryHeight(t *testing.T) {
+	t.Parallel()
+
+	app := newDeferTestApp(t, memdb.NewMemDB(), nil, AllowDeferredCommits())
+	app.InitChain(abci.RequestInitChain{ChainID: deferTestChain})
+	deferTestBlock(t, app, 1)
+	deferTestBlock(t, app, 2) // on disk
+
+	require.True(t, app.DeferCommits(true))
+	for n := int64(3); n <= 5; n++ {
+		deferTestBlock(t, app, n) // held in memory
+	}
+	require.Equal(t, int64(5), app.LastBlockHeight())
+	require.Equal(t, int64(2), app.getLastBlockHeader().GetHeight())
+
+	for _, req := range []abci.RequestQuery{
+		{Path: ".store/main/key", Data: []byte("k1")},
+		{Path: ".app/version"},
+		{Path: ".app/simulate", Data: deferTestTx(t, msgCounter{Counter: 9})},
+	} {
+		res := app.Query(req)
+		require.Nil(t, res.Error, req.Path)
+		require.Equal(t, int64(2), res.Height, req.Path)
+	}
+
+	require.NoError(t, app.WriteCommits())
+	require.Equal(t, int64(5), app.Query(abci.RequestQuery{Path: ".app/version"}).Height)
+}
+
 // TestDeferredCommitsFreshNodeRefusesQueries pins that a node with nothing on
 // disk answers no query and no Simulate while its commits are held: custom
 // queries would read an empty version, Simulate the live state.

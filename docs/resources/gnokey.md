@@ -426,7 +426,7 @@ gnokey query auth/accounts/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 -remote http
 ```
 
 ```console
-height: 0
+height: 2649718
 data: {
   "BaseAccount": {
     "address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
@@ -442,8 +442,8 @@ data: {
 }
 ```
 
-`height` is always `0`, since module queries leave it unset. The state
-itself is read at the latest block, or at `-height` if given.
+`height` is the block the state was read at: the latest block, or `-height`
+if given.
 
 In `data`, the `BaseAccount` object is the TM2 struct for account data, and
 gno.land adds an `attributes` field next to it:
@@ -467,7 +467,7 @@ gnokey query bank/balances/g15vj5q08amlvyd0nx6zjgcvwq2d0gt9fcchrvum -remote http
 ```
 
 ```console
-height: 0
+height: 2649718
 data: "5147968835830ugnot"
 ```
 
@@ -481,7 +481,7 @@ gnokey query bank/supply/ugnot -remote https://rpc.gno.land:443
 ```
 
 ```console
-height: 0
+height: 2649718
 data: "1333000221686563"
 ```
 
@@ -504,7 +504,7 @@ gnokey query auth/gasprice -remote https://rpc.gno.land:443
 ```
 
 ```console
-height: 0
+height: 2649718
 data: {
   "gas": "1000",
   "price": "1ugnot"
@@ -528,7 +528,7 @@ The JSON comes back on one line; here it is indented, with the `realm` type of
 `cur` cut short:
 
 ```
-height: 0
+height: 2649718
 data: [
   {
     "FuncName": "Deposit",
@@ -557,7 +557,7 @@ gnokey query vm/qfile -data "gno.land/r/gnoland/wugnot" -remote https://rpc.gno.
 ```
 
 ```console
-height: 0
+height: 2649718
 data: gnomod.toml
 wugnot.gno
 z0_filetest.gno
@@ -570,7 +570,7 @@ gnokey query vm/qfile -data "gno.land/r/gnoland/wugnot/wugnot.gno" -remote https
 ```
 
 ```console
-height: 0
+height: 2649718
 data: package wugnot
 
 import (
@@ -600,7 +600,7 @@ The JSON comes back on one line; here it is indented, and `...` marks what is
 cut:
 
 ```
-height: 0
+height: 2649718
 data: {
   "package_path": "gno.land/r/gnops/valopers",
   "package_line": "package valopers // import \"gno.land/r/gnops/valopers\"",
@@ -662,7 +662,7 @@ gnokey query vm/qrender --data "gno.land/r/gnoland/wugnot:" -remote https://rpc.
 ```
 
 ```console
-height: 0
+height: 2649718
 data: # wrapped GNOT ($wugnot)
 
 * **Decimals**: 0
@@ -694,7 +694,7 @@ gnokey query vm/qpaths --data "gno.land/r/gnoland" -remote https://rpc.gno.land:
 ```
 
 ```console
-height: 0
+height: 2649718
 data: gno.land/r/gnoland/blog
 gno.land/r/gnoland/boards2/v0
 gno.land/r/gnoland/coins
@@ -728,7 +728,7 @@ gnokey query "vm/qinertpaths?limit=3" -remote https://rpc.gno.land:443
 ```
 
 ```console
-height: 0
+height: 2649718
 data: gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/genesis
 gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/gnft
 gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/zdex/v1
@@ -744,7 +744,7 @@ gnokey query vm/qpkgmeta_json -data "gno.land/r/gnoland/wugnot" -remote https://
 ```
 
 ```console
-height: 0
+height: 2649718
 data: {"path":"gno.land/r/gnoland/wugnot","status":"live","creator":"g1edq4dugw0sgat4zxcw9xardvuydqf6cgleuc8p"}
 ```
 
@@ -757,7 +757,7 @@ gnokey query vm/qstorage --data "gno.land/r/gnoland/wugnot" -remote https://rpc.
 ```
 
 ```
-height: 0
+height: 2649718
 data: storage: 1297109, deposit: 129710900
 ```
 

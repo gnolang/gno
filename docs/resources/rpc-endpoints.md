@@ -252,12 +252,14 @@ top-level key reads it as a success carrying no data.
 curl -s 'https://rpc.gno.land:443/abci_query?path=%22auth/accounts/g1manfred47kzduec920z88wfr64ylksmdcedlf5%22'
 # "response": { "ResponseBase": { "Error": null, "Data": "ewogICJCYXNlQWNjb3VudCI6...",
 #                                 "Events": null, "Log": "", "Info": "" },
-#               "Key": null, "Value": null, "Proof": null, "Height": "0" }
+#               "Key": null, "Value": null, "Proof": null, "Height": "2649718" }
 ```
 
 The account is in `Data`, base64, two levels down. On the module paths `Key`
-and `Value` stay null and `Height` stays `"0"`, whatever height was asked for;
-the `.store/` paths set all three.
+and `Value` stay null, and `Height` is the block the state was read at, or
+`"0"` when the query fails. The `.store/` paths set `Key` and `Value`. They and
+`.app/` return the height you asked for, or the latest one if you gave none;
+`.app/simulate` always runs on the latest state.
 
 ```bash
 curl -s 'https://rpc.gno.land:443/abci_query?path=%22auth/accounts/g1manfred47kzduec920z88wfr64ylksmdcedlf5%22' \
