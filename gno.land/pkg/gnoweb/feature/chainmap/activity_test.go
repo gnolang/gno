@@ -352,3 +352,62 @@ func TestComputeActivityPanicAfterASiblingFailsIsLogged(t *testing.T) {
 		t.Fatalf("logged %d errors, want the panic once:\n%s", n, logs.String())
 	}
 }
+
+type rateChangeIndexer struct{ *fakeIndexer }
+
+func (f rateChangeIndexer) Block(ctx context.Context, h int) (*indexer.Block, error) {
+	b, err := f.fakeIndexer.Block(ctx, h)
+	if err == nil && h <= f.tip-rateProbe {
+		b.Time = b.Time.Add(-time.Duration(f.tip-rateProbe-h) * time.Second)
+	}
+	return b, err
+}
+
+func TestWeeklyUsersWindow(t *testing.T) {
+	t.Parallel()
+
+	const pkg = "gno.land/r/demo/page"
+	f := rateChangeIndexer{&fakeIndexer{tip: 700000, t0: time.Unix(0, 0), calls: map[int][]indexer.Tx{
+		300000: {call(300000, true, "past", pkg)},
+		699999: {call(699999, true, "recent", pkg)},
+	}}}
+	ctx := context.Background()
+	a, err := computeActivity(ctx, f, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Until.Sub(a.Since) > activityWindow {
+		t.Errorf("window span = %s, want at most %s", a.Until.Sub(a.Since), activityWindow)
+	}
+	if got := a.Callers[pkg]; got != 1 {
+		t.Errorf("want one weekly user, got %d (from=%d since=%s until=%s)", got, a.From, a.Since, a.Until)
+	}
+}
+
+type slowDownIndexer struct{ *fakeIndexer }
+
+func (f slowDownIndexer) Block(ctx context.Context, h int) (*indexer.Block, error) {
+	b, err := f.fakeIndexer.Block(ctx, h)
+	if err == nil && h > f.tip-rateProbe {
+		b.Time = b.Time.Add(time.Duration(h-f.tip+rateProbe) * time.Second)
+	}
+	return b, err
+}
+
+func TestWeeklyUsersWindowSlow(t *testing.T) {
+	t.Parallel()
+
+	const pkg = "gno.land/r/demo/page"
+	f := slowDownIndexer{&fakeIndexer{tip: 700000, t0: time.Unix(0, 0), calls: map[int][]indexer.Tx{
+		288000: {call(288000, true, "fivedays", pkg)},
+		699999: {call(699999, true, "recent", pkg)},
+	}}}
+	ctx := context.Background()
+	a, err := computeActivity(ctx, f, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := a.Callers[pkg]; got != 2 {
+		t.Errorf("want two weekly users, got %d (from=%d since=%s until=%s)", got, a.From, a.Since, a.Until)
+	}
+}

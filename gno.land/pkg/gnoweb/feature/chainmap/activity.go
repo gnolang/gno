@@ -331,15 +331,17 @@ func readBand(ctx context.Context, idx Indexer, lower, upper int) ([]indexer.Tx,
 }
 
 // windowStart estimates the first height of the window from the block rate
-// over the last rateProbe blocks, then reads that block's time so the map can
-// say exactly where its window starts. A chain younger than the probe is
-// counted from its first block. until is the tip's time, which anchors
-// estimates made from a cached aggregate to the chain, not to the reader.
+// over the last rateProbe blocks, then brackets and binary-searches block
+// times so the returned height is the earliest block at or after
+// head.Time - activityWindow. A chain younger than the window is counted from
+// its first block. until is the tip's time, which anchors estimates made from
+// a cached aggregate to the chain, not to the reader.
 func windowStart(ctx context.Context, idx Indexer, tip int) (from int, since, until time.Time, err error) {
 	head, err := idx.Block(ctx, tip)
 	if err != nil {
 		return 0, time.Time{}, time.Time{}, err
 	}
+	target := head.Time.Add(-activityWindow)
 	from = 1
 	if tip > rateProbe {
 		probe, err := idx.Block(ctx, tip-rateProbe)
@@ -351,11 +353,74 @@ func windowStart(ctx context.Context, idx Indexer, tip int) (from int, since, un
 			return 0, time.Time{}, time.Time{}, errors.New("indexer block times do not increase")
 		}
 		blocks := int(float64(rateProbe) * float64(activityWindow) / float64(elapsed))
-		from = max(tip-blocks, 1)
+		from = max(min(tip-blocks, tip), 1)
 	}
 	start, err := idx.Block(ctx, from)
 	if err != nil {
 		return 0, time.Time{}, time.Time{}, err
 	}
-	return from, start.Time, head.Time, nil
+	if from == 1 && !start.Time.Before(target) {
+		return 1, start.Time, head.Time, nil
+	}
+	if start.Time.Equal(target) {
+		return from, start.Time, head.Time, nil
+	}
+
+	// Bracket target in (lo, hi] where Block(lo).Time < target <= Block(hi).Time.
+	var lo, hi int
+	var hiTime time.Time
+	step := max(rateProbe, 1)
+	if start.Time.Before(target) {
+		lo = from
+		hi = tip
+		hiTime = head.Time
+		for cur := min(lo+step, tip); cur < tip; cur = min(lo+step, tip) {
+			b, err := idx.Block(ctx, cur)
+			if err != nil {
+				return 0, time.Time{}, time.Time{}, err
+			}
+			if !b.Time.Before(target) {
+				hi = cur
+				hiTime = b.Time
+				break
+			}
+			lo = cur
+			step *= 2
+		}
+	} else {
+		hi = from
+		hiTime = start.Time
+		lo = 1
+		for cur := max(hi-step, 1); ; cur = max(hi-step, 1) {
+			b, err := idx.Block(ctx, cur)
+			if err != nil {
+				return 0, time.Time{}, time.Time{}, err
+			}
+			if b.Time.Before(target) {
+				lo = cur
+				break
+			}
+			hi = cur
+			hiTime = b.Time
+			if cur == 1 {
+				return 1, hiTime, head.Time, nil
+			}
+			step *= 2
+		}
+	}
+
+	for lo+1 < hi {
+		mid := lo + (hi-lo)/2
+		b, err := idx.Block(ctx, mid)
+		if err != nil {
+			return 0, time.Time{}, time.Time{}, err
+		}
+		if b.Time.Before(target) {
+			lo = mid
+		} else {
+			hi = mid
+			hiTime = b.Time
+		}
+	}
+	return hi, hiTime, head.Time, nil
 }
