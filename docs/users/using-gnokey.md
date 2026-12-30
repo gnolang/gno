@@ -98,7 +98,7 @@ gnokey query bank/balances/<your-g1-address> -remote https://rpc.gno.land:443
 An address holding 1 GNOT prints:
 
 ```console
-height: 0
+height: 2649718
 data: "1000000ugnot"
 ```
 

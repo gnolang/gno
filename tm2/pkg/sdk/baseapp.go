@@ -499,7 +499,7 @@ func handleQueryApp(app *BaseApp, path []string, req abci.RequestQuery) (res abc
 
 		// when a client did not provide a query height, manually inject the latest
 		if req.Height == 0 {
-			req.Height = app.LastBlockHeight()
+			req.Height = app.writtenCommitID().Version
 		}
 
 		// A case that runs code also belongs in QueryRunsCode.
